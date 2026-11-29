@@ -19746,6 +19746,17 @@ guarda. O último job foi o dos fluxos entre dispositivos (x86_64 e
 aarch64), que esperou 34,1 minutos na fila e rodou 30,6; o maior, a
 bancada de tempo do ARM, parte 3/3, com 45,9.
 
+A CI 554 (`69cadac`, os itens de precisão do texto do lote A18 e a CI 553)
+passou verde, 48 de 48, na primeira tentativa, em 73,3 minutos e 1079 de
+máquina. O cabeçalho novo da ação do compilador, só de comentário, passou
+nos 48 jobs: no job de lints, a ação com as invariantes levou 49 s, e nos
+outros 47, de 14 a 21 s. O ARM em release, 1068 de 1068. O holdover da
+bancada de tempo, na parte 3/3: o x86 a -86 ppm (2056 s em 2056) e o ARM a
+-5 ppm (2056 s em 2056), os dois dentro da guarda. O último job foi o dos
+fluxos entre dispositivos (x86_64 e aarch64), que esperou 38,6 minutos na
+fila e rodou 30,4; o maior, a bancada de tempo do x86, parte 3/3, com
+46,0.
+
 Os runners variam — o mesmo trabalho levou de 0,6 a 1,6 vez entre as CI
 505 e 506, e a mesma parte 2/3 da persistência do x86 levou 44 minutos na
 508 e 58 na 509 —, e o que sobra até o piso é a ordem da fila, que não se
