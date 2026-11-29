@@ -65862,8 +65862,9 @@ fn suite_o_executor_confere_depois_de_cada_caso() -> Resultado {
 /// administrador, a chave e o nome de um editor, o conteúdo das fontes de
 /// hora e o de uma lápide; e, dentro das fontes de hora, a chave, o destino
 /// e o nome de uma delas, a ordem delas, o quórum e o salto; e os papéis de
-/// dois agentes e as chaves de dois editores, trocados entre eles — cada um
-/// mudado e devolvido antes do seguinte. O controle de antes só registra um
+/// dois agentes, as chaves de dois editores, e as chaves e as assinaturas
+/// de dois administradores, trocados entre eles — cada um mudado e
+/// devolvido antes do seguinte. O controle de antes só registra um
 /// administrador — a conta deles muda —, e uma impressão reduzida às contas
 /// passaria nele (o achado 4 do adversário do lote ICACHE-3). As cinco
 /// mudanças do lote ICACHE-4 — o papel de um agente, a lápide, a ordem, as
@@ -65890,7 +65891,13 @@ fn suite_o_executor_confere_depois_de_cada_caso() -> Resultado {
 /// à parte — cada um, e não de quem é —: as duas seguintes trocam os papéis
 /// do primeiro agente e do primeiro de outro papel — o primeiro, `operador`,
 /// passa a `sistema` —, e as chaves dos dois editores, cada uma com o resto
-/// igual (o adversário do kernel da rodada 11).
+/// igual (o adversário do kernel da rodada 11). E todas deixavam passar uma
+/// impressão que visse dos administradores a assinatura só pelo "tem ou
+/// não tem" — a de um mudava só de presença —, e as chaves à parte: as
+/// duas seguintes trocam as chaves e as assinaturas dos dois primeiros
+/// administradores, cada uma com o resto igual — a credencial de um passa
+/// a assinar o quórum com a chave do outro (o adversário do kernel da
+/// rodada 13).
 ///
 /// Cada mudança mexe só no campo dela: a de um agente troca o registro de
 /// agentes por um igual com só aquele campo mudado
@@ -65899,18 +65906,21 @@ fn suite_o_executor_confere_depois_de_cada_caso() -> Resultado {
 /// (`identidade::substituir_administradores_de_teste`), e o grupo trocado
 /// por ele mesmo não muda a impressão — o controle o confere antes; a de um
 /// editor, a lista dos editores da imagem por uma igual
-/// (`identidade::trocar_editores_de_teste`); a das fontes, o registro da
-/// imagem por um refeito pelo texto com as mesmas fontes e outra incerteza
-/// — e refeito com a de antes ele sai igual ao da imagem, o que confere o
-/// texto —, e as de dentro delas, por um refeito com o resto igual: a chave,
-/// o destino ou o nome das duas primeiras trocados entre si, ou as duas
-/// inteiras, ou o quórum ou o salto, um a mais, ou um a menos no limite; a
-/// revogação põe a lápide do primeiro e a esquece logo depois: a marca dele
-/// fica, e a lista das lápides volta a ser a do começo, vazia — o controle
-/// também o confere —; e o conteúdo de uma lápide troca uma pela outra, e
-/// confere contra o registro com a primeira. A lápide anula as mensagens
-/// vivas da credencial, como em `persistencia: a lapide vence a imagem`; a
-/// suíte não tem nenhuma de um administrador da imagem.
+/// (`identidade::trocar_editores_de_teste`); as trocas entre dois, o
+/// registro dos agentes, a lista dos editores e o grupo dos administradores
+/// por iguais com só aquele campo trocado entre os dois, e o resto de cada
+/// um como está; a das fontes, o registro da imagem por um refeito pelo
+/// texto com as mesmas fontes e outra incerteza — e refeito com a de antes
+/// ele sai igual ao da imagem, o que confere o texto —, e as de dentro
+/// delas, por um refeito com o resto igual: a chave, o destino ou o nome
+/// das duas primeiras trocados entre si, ou as duas inteiras, ou o quórum
+/// ou o salto, um a mais, ou um a menos no limite; a revogação põe a lápide
+/// do primeiro e a esquece logo depois: a marca dele fica, e a lista das
+/// lápides volta a ser a do começo, vazia — o controle também o confere —;
+/// e o conteúdo de uma lápide troca uma pela outra, e confere contra o
+/// registro com a primeira. A lápide anula as mensagens vivas da
+/// credencial, como em `persistencia: a lapide vence a imagem`; a suíte não
+/// tem nenhuma de um administrador da imagem.
 ///
 /// O controle chama a conferência ele mesmo: prova a função, e não que o
 /// laço do executor a chama depois de cada caso — isso é
@@ -65988,6 +65998,34 @@ fn suite_a_impressao_do_registro_ve_cada_campo() -> Resultado {
     if editores.len() < 2 || editores[0].chave == editores[1].chave {
         return Err("a imagem nao tem dois editores de chaves diferentes");
     }
+    if grupo.len() < 2
+        || grupo[0].chave == grupo[1].chave
+        || grupo[0].assinatura == grupo[1].assinatura
+    {
+        return Err("a imagem nao tem dois administradores de chaves e assinaturas diferentes");
+    }
+    // O grupo com a chave, ou a assinatura, dos dois primeiros trocada entre
+    // eles, e o resto como está.
+    let com_os_dois_trocados = |chaves: bool| {
+        let membros: alloc::vec::Vec<MembroDeTeste> = grupo
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let par = match i {
+                    0 => &grupo[1],
+                    1 => &grupo[0],
+                    _ => a,
+                };
+                (
+                    if chaves { par.chave } else { a.chave },
+                    a.nome.as_str(),
+                    a.papel.as_deref().unwrap_or(""),
+                    if chaves { a.assinatura } else { par.assinatura },
+                )
+            })
+            .collect();
+        crate::identidade::substituir_administradores_de_teste(&membros);
+    };
     let com_o_editor = |mudar: &dyn Fn(&mut crate::identidade::Editor)| {
         let mut lista = editores.clone();
         mudar(&mut lista[0]);
@@ -66225,6 +66263,20 @@ fn suite_a_impressao_do_registro_ve_cada_campo() -> Resultado {
         lista[1].chave = chave;
         let _ = crate::identidade::trocar_editores_de_teste(lista);
     });
+    // E entre dois administradores: as chaves, e as assinaturas, dos dois
+    // primeiros, trocadas entre eles (o adversário do kernel da rodada 13).
+    conferir(
+        "as chaves de dois administradores, trocadas entre si",
+        &|| {
+            com_os_dois_trocados(true);
+        },
+    );
+    conferir(
+        "as assinaturas de dois administradores, trocadas entre si",
+        &|| {
+            com_os_dois_trocados(false);
+        },
+    );
     // O conteúdo de uma lápide: uma trocada por outra, com a conta igual. A
     // referência é o registro com a primeira, e não o do começo, sem lápide
     // nenhuma — contra ele, qualquer lápide muda a conta.
