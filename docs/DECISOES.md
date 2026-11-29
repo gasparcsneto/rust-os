@@ -3403,7 +3403,10 @@ pendência #298.
     agora as chamadas, e o controle exige a falha dele numa chamada só; e
     roda, também pela função, um caso por motivo da conferência que não o
     do shift, cada um exigido numa chamada só, com o motivo dele: pega a
-    retentativa pelo resultado e pela conferência, por cada motivo dela;
+    retentativa pelo resultado e a pela conferência, por cada motivo dela,
+    cada uma sozinha — a dos dois jeitos juntos, a do caso que reprova pelo
+    próprio resultado e deixa o estado mudado, não, até o lote ICACHE-11
+    (abaixo);
   - os controles não trocavam o papel de uma linha entre dois papéis, nem um
     campo entre dois agentes ou entre os dois editores: o da política muda
     também os alcances de dois papéis para `fs.read` e as taxas, os
@@ -3422,13 +3425,60 @@ pendência #298.
   conferência reprova e as ligações entre dois, que este fecha; a
   retentativa restrita a uma classe de falha que os casos do controle do
   laço não têm — um `Err` de prazo, uma lista de funções —, que o
+  adversário deduziu do código e não rodou — e o adversário do kernel da
+  rodada 13, mais duas: o prazo pelo relógio, e o coletor solto com o
+  journal solto, lido das marcas da auditoria —; a do caso que reprova
+  pelos dois jeitos juntos, que nenhum caso do controle exercia, e que o
+  lote ICACHE-11 fecha; um motivo que a conferência ganhe, até o caso dele;
+  e a troca entre dois de outro campo do registro — a chave e o nome de
+  dois agentes, o nome dos dois editores, e a chave, o nome e a assinatura
+  de dois administradores, com a de um, que mudava só de presença —, a das
+  credenciais de duas pessoas e a das linhas que, na política da imagem,
+  têm o mesmo valor em todo papel que as tem — as mensagens, os editores e
+  os domínios —, a regressão sem fim de sempre; o lote ICACHE-11 troca as
+  chaves e as assinaturas de dois administradores e as credenciais de duas
+  pessoas. Nenhum teste novo no hospedeiro; as mutações do lote
+  ([README](../README.md#testes)).
+
+  Depois do lote ICACHE-10, o lote ICACHE-11, [B], fez os achados do
+  adversário do kernel da rodada 13 sobre o lote ICACHE-10 e o P2 do revisor
+  da rodada 13 sobre o texto dele, sem autoridade, regra, registro,
+  identidade, persistência ou semântica de auditoria novos, e só na suíte:
+  - o controle do laço não pegava a retentativa do caso que reprova pelos
+    dois jeitos juntos — pelo próprio resultado, e deixando o estado mudado
+    —: nenhum caso dele reprovava assim, e, com ela, um caso que reprovava e
+    deixava o shift apertado só na primeira chamada saiu `ok`, e a suíte
+    passou. O controle roda agora também, pela função, os seis que deixam o
+    estado mudado reprovando pelo próprio resultado, cada um exigido numa
+    chamada só, com a falha do resultado e o estado devolvido, que uma
+    conferência direta, depois, confere: pega a retentativa dos dois jeitos
+    de falhar que ele exerce, sozinhos e juntos. As retentativas restritas
+    do lote ICACHE-10, que os seis também pegam, exigem agora o resultado
+    `Ok` nas provas de que cada parte do controle é necessária;
+  - os controles não trocavam um campo entre dois administradores, nem entre
+    duas pessoas, e a assinatura de um administrador mudava só de presença:
+    o estendido do registro troca também as chaves e as assinaturas dos dois
+    primeiros administradores — vinte e sete mudanças —, e o das pessoas, as
+    credenciais da pessoa da imagem e da padrão — oito;
+  - o texto: o que o achado 1 desmente no do lote ICACHE-10 — o controle que
+    pegaria a retentativa "pelo resultado e pela conferência", e pegava cada
+    jeito sozinho — e o "Fica" dele, com as duas classes que o adversário
+    acrescentou e as trocas do achado 2, aqui, no README e no doc do
+    controle; e o P2 do revisor da rodada 13: o doc do estendido diz as
+    trocas entre dois ([Testes](../README.md#testes)).
+
+  Fica: o que ficava do lote ICACHE-10, menos a retentativa dos dois jeitos
+  juntos, a troca das chaves e das assinaturas de dois administradores —
+  com a assinatura de um, que mudava só de presença — e a das credenciais
+  de duas pessoas, que este fecha; a retentativa restrita a uma classe de
+  falha que os casos do controle do laço não têm — um prazo, pelo `Err` que
+  o diz ou pelo relógio; uma lista de funções; só as chamadas de fora; o
+  coletor solto com o journal solto, lido das marcas da auditoria —, que o
   adversário deduziu do código e não rodou, e um motivo que a conferência
-  ganhe, até o caso dele; e a troca entre dois de outro campo do registro —
-  a chave e o nome de dois agentes, o nome dos dois editores — e das linhas
-  que, na política da imagem, têm o mesmo valor em todo papel que as tem —
-  as mensagens, os editores e os domínios —, a regressão sem fim de
-  sempre. Nenhum teste novo no
-  hospedeiro; as mutações do lote ([README](../README.md#testes)).
+  ganhe, até o caso dele; e, dos controles, o nome de dois administradores,
+  e o papel e a revogação de dois, que têm o mesmo valor na imagem — a
+  regressão sem fim de sempre. Nenhum teste novo no hospedeiro; as mutações
+  do lote ([README](../README.md#testes)).
 
 ### I7
 
