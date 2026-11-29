@@ -115,10 +115,18 @@ const PUBLICAS: [(&str, &str); 2] = [
 /// `icp-api.io` — e nada que o servidor mande vira âncora. Trocar de
 /// autoridade é trocar este arquivo, e a imagem.
 pub(crate) fn publicas() -> Result<Vec<u8>, String> {
+    publicas_de(&super::raiz_do_projeto(), &PUBLICAS)
+}
+
+/// [`publicas`] com as raízes `fixadas` — o caminho de cada uma, relativo a
+/// `raiz`, e a impressão do DER dela —: cada arquivo tem um bloco só, um
+/// `CERTIFICATE`, com a impressão fixada; qualquer outra coisa recusa tudo.
+/// Os testes lhe dão outra raiz e outras fixadas.
+fn publicas_de(raiz: &Path, fixadas: &[(&str, &str)]) -> Result<Vec<u8>, String> {
     use sha2::{Digest, Sha256};
     let mut saida = Vec::new();
-    for (caminho, impressao) in PUBLICAS {
-        let texto = std::fs::read(super::raiz_do_projeto().join(caminho))
+    for &(caminho, impressao) in fixadas {
+        let texto = std::fs::read(raiz.join(caminho))
             .map_err(|e| format!("a ancora publica {caminho} nao se le: {e}"))?;
         let blocos = pem::parse_many(&texto).map_err(|e| format!("{caminho} nao e PEM: {e}"))?;
         let [bloco] = &blocos[..] else {
@@ -453,4 +461,105 @@ pub(crate) fn conferir_o_hospedeiro() -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// Um diretório só deste caso, vazio, no temporário.
+    fn vazio(caso: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("xtask-publicas-{caso}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A impressão do primeiro bloco de um PEM: o SHA-256 do DER dele, como
+    /// em [`PUBLICAS`].
+    fn impressao(pem: &str) -> String {
+        use sha2::{Digest, Sha256};
+        sigilo::hex(&Sha256::digest(pem::parse(pem).unwrap().contents()).into())
+    }
+
+    /// Uma raiz nova do `rcgen`, em PEM: o certificado, e nada mais.
+    fn raiz_nova(nome: &str) -> String {
+        raiz(nome, chave(&rcgen::PKCS_ECDSA_P256_SHA256, 0).unwrap())
+            .unwrap()
+            .pem()
+    }
+
+    /// As raízes fixadas entram, cada uma conferida pela impressão dela, na
+    /// ordem da lista, e só os certificados.
+    #[test]
+    fn as_raizes_fixadas_entram_na_ordem() {
+        let dir = vazio("ordem");
+        let (a, b) = (raiz_nova("Raiz A"), raiz_nova("Raiz B"));
+        std::fs::write(dir.join("a.pem"), &a).unwrap();
+        std::fs::write(dir.join("b.pem"), &b).unwrap();
+        let (ia, ib) = (impressao(&a), impressao(&b));
+        let saida = publicas_de(&dir, &[("a.pem", &ia), ("b.pem", &ib)]).unwrap();
+        let blocos = pem::parse_many(&saida).unwrap();
+        assert_eq!(blocos.len(), 2);
+        assert!(blocos.iter().all(|b| b.tag() == "CERTIFICATE"));
+        assert_eq!(blocos[0].contents(), pem::parse(&a).unwrap().contents());
+        assert_eq!(blocos[1].contents(), pem::parse(&b).unwrap().contents());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// As recusas da fixação: a outra raiz no lugar da X1, com a impressão
+    /// da X1 — o PEM trocado no repositório —; dois blocos num arquivo; uma
+    /// chave no lugar do certificado; o arquivo que falta; e o texto sem
+    /// bloco nenhum. Cada uma recusa tudo, dizendo o arquivo. Nas três
+    /// primeiras, a impressão fixada é a do primeiro bloco do arquivo: só a
+    /// conferência que recusa separa o arquivo errado de uma âncora.
+    #[test]
+    fn a_fixacao_recusa_o_que_nao_e_a_raiz_fixada() {
+        let dir = vazio("recusas");
+        let recusa = |fixadas: &[(&str, &str)]| publicas_de(&dir, fixadas).unwrap_err();
+
+        // O PEM da X1 trocado por outra raiz.
+        let (x1, impressao_x1) = PUBLICAS[0];
+        std::fs::create_dir_all(dir.join("xtask/ancoras")).unwrap();
+        let outra = raiz_nova("ISRG Root X1");
+        std::fs::write(dir.join(x1), &outra).unwrap();
+        let e = recusa(&[(x1, impressao_x1)]);
+        assert!(e.contains(x1) && e.contains("tem a impressao"), "{e}");
+        assert!(
+            e.contains(&impressao(&outra)) && e.contains(impressao_x1),
+            "{e}"
+        );
+
+        // Dois blocos num arquivo, o primeiro com a impressão fixada.
+        let (a, b) = (raiz_nova("Raiz A"), raiz_nova("Raiz B"));
+        std::fs::write(dir.join("duas.pem"), format!("{a}{b}")).unwrap();
+        let e = recusa(&[("duas.pem", &impressao(&a))]);
+        assert!(
+            e.contains("duas.pem tem 2 blocos; uma raiz por arquivo"),
+            "{e}"
+        );
+
+        // Uma chave, com a impressão dela fixada.
+        let privada = chave(&rcgen::PKCS_ECDSA_P256_SHA256, 0)
+            .unwrap()
+            .serialize_pem();
+        assert!(privada.starts_with("-----BEGIN PRIVATE KEY-----"));
+        std::fs::write(dir.join("chave.pem"), &privada).unwrap();
+        let e = recusa(&[("chave.pem", &impressao(&privada))]);
+        assert!(e.contains("chave.pem nao e um certificado"), "{e}");
+
+        // O arquivo que falta, e o texto sem bloco.
+        let e = recusa(&[("falta.pem", impressao_x1)]);
+        assert!(e.contains("a ancora publica falta.pem nao se le"), "{e}");
+        std::fs::write(dir.join("texto.pem"), "nenhum bloco aqui\n").unwrap();
+        let e = recusa(&[("texto.pem", impressao_x1)]);
+        assert!(e.contains("texto.pem tem 0 blocos"), "{e}");
+
+        // Uma recusa no meio da lista recusa tudo: nada sai pela metade.
+        std::fs::write(dir.join("a.pem"), &a).unwrap();
+        let e = recusa(&[("a.pem", &impressao(&a)), ("duas.pem", &impressao(&a))]);
+        assert!(e.contains("duas.pem"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
