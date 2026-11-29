@@ -64913,18 +64913,28 @@ fn anotar_as_pessoas(quando: &str) {
 /// mudanças de antes moviam — o último, e o M do quórum —, e das listas de
 /// um papel — os prefixos de uma linha `recurso`, os editores, os domínios
 /// e as inclusões — só quantas: ela passava nas dezesseis de antes (o
-/// adversário da rodada 8). E as duas últimas trocam uma permissão
+/// adversário da rodada 8). E as duas seguintes trocam uma permissão
 /// escrita de um papel por outra, com a conta igual — a lista das
 /// permissões só crescia —, e o papel do `remoto` por outro — ele só
 /// saía —: uma comparação que visse das permissões escritas de cada papel
 /// só quantas, e do `remoto` só se há a linha, passava nas vinte e cinco
-/// de antes (o adversário da rodada 9). O nome de um papel que já existe
-/// fica sem mudança própria: ele está em todas as linhas do papel e nas que
-/// o citam, e trocá-lo é reescrever a política inteira; a comparação de
-/// hoje é a `PartialEq` da política, que o vê. Ficam também sem mudança
-/// própria a permissão de uma linha `recurso` — trocada sozinha, a do papel
-/// fica sem o alcance, e a leitura recusa a política —, o serviço de uma
-/// linha `servico` e a operação de um `quorum`. No fim, o controle põe a do
+/// de antes (o adversário da rodada 9). E as duas seguintes trocam entre
+/// duas linhas a palavra que liga uma coisa à outra, com as contas, as
+/// listas e os prefixos iguais: a permissão de duas linhas `recurso` de um
+/// papel — a de `fs.read` e a de `fs.write`, com prefixos diferentes; o
+/// papel passa a escrever onde lia —, e o papel de dois serviços. Uma
+/// comparação que visse das linhas `recurso` e `servico` cada parte, e não
+/// qual vai com qual, passava nas vinte e sete de antes — trocada sozinha,
+/// a permissão de uma linha `recurso` deixa a do papel sem o alcance, e a
+/// leitura recusa a política; trocada com a de outra linha, não (o
+/// adversário da rodada 10). O nome de um papel que já existe fica sem
+/// mudança própria: ele está em todas as linhas do papel e nas que o
+/// citam, e trocá-lo é reescrever a política inteira; a comparação de hoje
+/// é a `PartialEq` da política, que o vê. Fica também sem mudança própria
+/// a operação de um `quorum`: as duas operações de quórum
+/// (`politica::arquivo::OPERACOES_DE_QUORUM`) têm, na política da imagem,
+/// o mesmo `2 3` — trocar a de uma linha repete a outra, e a leitura
+/// recusa; trocar as duas não muda nada. No fim, o controle põe a do
 /// começo ele mesmo: uma comparação que não visse a última mudança a
 /// deixaria em vigor para os casos seguintes.
 ///
@@ -64955,6 +64965,40 @@ fn suite_o_executor_ve_e_devolve_a_politica_em_vigor() -> Resultado {
         }
         if !achou {
             return Err("a politica do comeco nao tem a linha que o controle muda");
+        }
+        politica::Politica::ler(&novo).map_err(|_| "a politica mudada pelo controle nao se le")
+    };
+    // O texto da política do começo com a palavra `n` trocada entre a
+    // primeira linha que `a` aceita e a primeira outra que `b` aceita junto
+    // com ela, lido como um arquivo: as duas ligações trocadas, e as contas
+    // e as listas iguais.
+    let trocando = |a: &dyn Fn(&str) -> bool,
+                    b: &dyn Fn(&str, &str) -> bool,
+                    n: usize|
+     -> Result<politica::Politica, &'static str> {
+        let linhas: alloc::vec::Vec<&str> = texto.lines().collect();
+        let mut palavras: alloc::vec::Vec<alloc::vec::Vec<&str>> =
+            linhas.iter().map(|l| l.split(' ').collect()).collect();
+        let i = linhas.iter().position(|l| a(l));
+        let j = i.and_then(|i| {
+            linhas
+                .iter()
+                .enumerate()
+                .position(|(j, l)| j != i && b(linhas[i], l))
+        });
+        let (Some(i), Some(j)) = (i, j) else {
+            return Err("a politica do comeco nao tem as linhas que o controle troca");
+        };
+        if palavras[i].len() <= n || palavras[j].len() <= n {
+            return Err("a politica do comeco nao tem as linhas que o controle troca");
+        }
+        let (x, y) = (palavras[i][n], palavras[j][n]);
+        palavras[i][n] = y;
+        palavras[j][n] = x;
+        let mut novo = alloc::string::String::new();
+        for p in &palavras {
+            novo.push_str(&p.join(" "));
+            novo.push('\n');
         }
         politica::Politica::ler(&novo).map_err(|_| "a politica mudada pelo controle nao se le")
     };
@@ -65198,6 +65242,30 @@ fn suite_o_executor_ve_e_devolve_a_politica_em_vigor() -> Resultado {
             com_a_linha(&|l| l.starts_with("remoto "), &|_| {
                 alloc::string::String::from("remoto dispositivo")
             })?,
+        ),
+        // E a ligação de dentro de duas linhas, trocada entre elas (o
+        // adversário da rodada 10): a permissão de duas linhas `recurso`
+        // de um papel, com prefixos diferentes, e o papel de dois serviços.
+        (
+            "as permissoes de duas linhas recurso de um papel, trocadas entre si",
+            trocando(
+                &|l| l.starts_with("recurso ") && l.split(' ').nth(2) == Some("fs.read"),
+                &|a, l| {
+                    l.starts_with("recurso ")
+                        && l.split(' ').nth(1) == a.split(' ').nth(1)
+                        && l.split(' ').nth(2) == Some("fs.write")
+                        && l.split(' ').skip(3).ne(a.split(' ').skip(3))
+                },
+                2,
+            )?,
+        ),
+        (
+            "os papeis de dois servicos, trocados entre si",
+            trocando(
+                &|l| l.starts_with("servico "),
+                &|a, l| l.starts_with("servico ") && l.split(' ').nth(2) != a.split(' ').nth(2),
+                2,
+            )?,
         ),
     ];
     let esperado: Resultado = Err("o caso deixou a politica em vigor mudada");
@@ -65555,14 +65623,14 @@ fn suite_o_executor_confere_depois_de_cada_caso() -> Resultado {
 /// deles; as fontes de hora e os editores; e, um nível abaixo, a chave de um
 /// administrador, a chave e o nome de um editor, o conteúdo das fontes de
 /// hora e o de uma lápide; e, dentro das fontes de hora, a chave, o destino
-/// e o nome de uma delas, o quórum e o salto — cada um mudado e devolvido
-/// antes do seguinte. O controle de antes só registra um administrador — a
-/// conta deles muda —, e uma impressão reduzida às contas passaria nele (o
-/// achado 4 do adversário do lote ICACHE-3). As cinco mudanças do lote
-/// ICACHE-4 — o papel de um agente, a lápide, a ordem, as fontes e os
-/// editores — deixavam passar uma impressão reduzida aos campos que elas
-/// mudam; as sete seguintes são a guarda dela (o achado 5 do adversário da
-/// rodada 5).
+/// e o nome de uma delas, a ordem delas, o quórum e o salto — cada um mudado
+/// e devolvido antes do seguinte. O controle de antes só registra um
+/// administrador — a conta deles muda —, e uma impressão reduzida às contas
+/// passaria nele (o achado 4 do adversário do lote ICACHE-3). As cinco
+/// mudanças do lote ICACHE-4 — o papel de um agente, a lápide, a ordem, as
+/// fontes e os editores — deixavam passar uma impressão reduzida aos campos
+/// que elas mudam; as sete seguintes são a guarda dela (o achado 5 do
+/// adversário da rodada 5).
 /// E essas doze deixavam passar uma impressão sem a chave dos
 /// administradores — a ordem também muda os nomes —, com só a conta dos
 /// editores e das lápides e só o "tem ou não tem" das fontes; as cinco
@@ -65574,7 +65642,11 @@ fn suite_o_executor_confere_depois_de_cada_caso() -> Resultado {
 /// E a chave e a incerteza deixavam passar uma impressão que visse das
 /// fontes só a incerteza e as chaves, na ordem: as quatro seguintes mudam o
 /// quórum, o salto, e os destinos e os nomes das duas primeiras trocados
-/// entre si, cada um com o resto igual (o adversário da rodada 9).
+/// entre si, cada um com o resto igual (o adversário da rodada 9). E essas
+/// deixavam passar uma impressão que visse as fontes em ordem de nome —
+/// cada uma inteira, e não a ordem do registro, que é a da rodada
+/// (`hora::registro::Registro::fontes`): a seguinte troca as duas primeiras
+/// de lugar, inteiras (o adversário da rodada 10).
 ///
 /// Cada mudança mexe só no campo dela: a de um agente troca o registro de
 /// agentes por um igual com só aquele campo mudado
@@ -65587,14 +65659,14 @@ fn suite_o_executor_confere_depois_de_cada_caso() -> Resultado {
 /// imagem por um refeito pelo texto com as mesmas fontes e outra incerteza
 /// — e refeito com a de antes ele sai igual ao da imagem, o que confere o
 /// texto —, e as de dentro delas, por um refeito com o resto igual: a chave,
-/// o destino ou o nome das duas primeiras trocados entre si, ou o quórum ou
-/// o salto, um a mais, ou um a menos no limite; a revogação põe a lápide do
-/// primeiro e a esquece logo depois: a marca dele fica, e a lista das
-/// lápides volta a ser a do começo, vazia — o controle também o
-/// confere —; e o conteúdo de uma lápide troca uma pela outra, e confere
-/// contra o registro com a primeira. A lápide anula as mensagens vivas da
-/// credencial, como em `persistencia: a lapide vence a imagem`; a suíte não
-/// tem nenhuma de um administrador da imagem.
+/// o destino ou o nome das duas primeiras trocados entre si, ou as duas
+/// inteiras, ou o quórum ou o salto, um a mais, ou um a menos no limite; a
+/// revogação põe a lápide do primeiro e a esquece logo depois: a marca dele
+/// fica, e a lista das lápides volta a ser a do começo, vazia — o controle
+/// também o confere —; e o conteúdo de uma lápide troca uma pela outra, e
+/// confere contra o registro com a primeira. A lápide anula as mensagens
+/// vivas da credencial, como em `persistencia: a lapide vence a imagem`; a
+/// suíte não tem nenhuma de um administrador da imagem.
 ///
 /// O controle chama a conferência ele mesmo: prova a função, e não que o
 /// laço do executor a chama depois de cada caso — isso é
@@ -65674,13 +65746,14 @@ fn suite_a_impressao_do_registro_ve_cada_campo() -> Resultado {
     // texto. A outra incerteza muda o conteúdo, e não as fontes.
     let fontes = crate::identidade::fontes_de_hora().ok_or("a imagem nao tem fontes de hora")?;
     // O que se troca entre as duas primeiras fontes: nada, as chaves, os
-    // destinos ou os nomes — o resto igual.
+    // destinos, os nomes ou as fontes inteiras — o resto igual.
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Trocar {
         Nada,
         Chaves,
         Destinos,
         Nomes,
+        Fontes,
     }
     let refeito = |q: u64,
                    salto_s: u64,
@@ -65699,6 +65772,7 @@ fn suite_a_impressao_do_registro_ve_cada_campo() -> Resultado {
                 Trocar::Chaves => (f.nome(), f.destino(), par.chave()),
                 Trocar::Destinos => (f.nome(), par.destino(), f.chave()),
                 Trocar::Nomes => (par.nome(), f.destino(), f.chave()),
+                Trocar::Fontes => (par.nome(), par.destino(), par.chave()),
                 Trocar::Nada => (f.nome(), f.destino(), f.chave()),
             };
             texto.push_str(&alloc::format!(
@@ -65748,6 +65822,8 @@ fn suite_a_impressao_do_registro_ve_cada_campo() -> Resultado {
         .ok_or("as fontes de hora com os destinos trocados nao se leem")?;
     let nomes_trocados = refeito(quorum, salto_s, incerteza_s, Trocar::Nomes)
         .ok_or("as fontes de hora com os nomes trocados nao se leem")?;
+    let em_outra_ordem = refeito(quorum, salto_s, incerteza_s, Trocar::Fontes)
+        .ok_or("as fontes de hora em outra ordem nao se leem")?;
     let esperado: Resultado = Err("o caso deixou o registro de identidade mudado");
     let mut falhas: alloc::vec::Vec<&'static str> = alloc::vec::Vec::new();
     let mut conferir = |qual: &'static str, mudar: &dyn Fn()| {
@@ -65874,6 +65950,10 @@ fn suite_a_impressao_do_registro_ve_cada_campo() -> Resultado {
     });
     conferir("o nome de uma fonte de hora", &|| {
         let _ = crate::identidade::trocar_fontes_de_hora_de_teste(Some(nomes_trocados));
+    });
+    // E a ordem delas, a da rodada (o adversário da rodada 10).
+    conferir("a ordem das fontes de hora", &|| {
+        let _ = crate::identidade::trocar_fontes_de_hora_de_teste(Some(em_outra_ordem));
     });
     // O conteúdo de uma lápide: uma trocada por outra, com a conta igual. A
     // referência é o registro com a primeira, e não o do começo, sem lápide
