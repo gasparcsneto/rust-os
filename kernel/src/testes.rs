@@ -65371,7 +65371,12 @@ fn suite_o_executor_ve_e_devolve_a_politica_em_vigor() -> Resultado {
 /// pessoa padrão, que ela ganha a cada devolução, não conta. O controle
 /// positivo da conferência que o adversário do lote ICACHE-3 pediu (o achado
 /// 2). As mudanças que não mudam quantas pessoas há são a guarda de uma
-/// comparação reduzida às contas, que passaria pela primeira.
+/// comparação reduzida às contas, que passaria pela primeira. E a última
+/// troca as credenciais da pessoa da imagem e da pessoa padrão entre elas,
+/// com o resto igual: uma comparação que visse as credenciais à parte —
+/// cada uma, e não de quem é — passava nas sete de antes, com a pessoa da
+/// imagem entrando com a senha da de teste (o adversário do kernel da
+/// rodada 13).
 ///
 /// O controle chama a conferência ele mesmo: prova a função, e não que o
 /// laço do executor a chama depois de cada caso — isso é
@@ -65403,6 +65408,9 @@ fn suite_o_executor_ve_e_devolve_o_registro_de_pessoas() -> Resultado {
     crate::pessoas::restaurar(&comeco);
     if o_identificador_da_padrao_contou {
         return Err("o identificador novo da pessoa padrao contou como mudanca");
+    }
+    if comeco[da_imagem].credencial == comeco[padrao].credencial {
+        return Err("a pessoa da imagem e a padrao tem a mesma credencial");
     }
     let outra = crate::pessoas::credencial_de_teste(b"senha do controle da suite");
     let mudancas = [
@@ -65439,6 +65447,14 @@ fn suite_o_executor_ve_e_devolve_o_registro_de_pessoas() -> Resultado {
             mudada(&|l| l[padrao].credencial = outra.clone()),
         ),
         ("a ordem das pessoas", mudada(&|l| l.reverse())),
+        (
+            "as credenciais de duas pessoas, trocadas entre si",
+            mudada(&|l| {
+                let credencial = l[da_imagem].credencial.clone();
+                l[da_imagem].credencial = l[padrao].credencial.clone();
+                l[padrao].credencial = credencial;
+            }),
+        ),
     ];
     let esperado: Resultado = Err("o caso deixou o registro de pessoas mudado");
     let mut falhas: Vec<&'static str> = Vec::new();
