@@ -19892,6 +19892,22 @@ fluxos entre dispositivos (x86_64 e aarch64), que esperou 38,6 minutos na
 fila e rodou 30,4; o maior, a bancada de tempo do x86, parte 3/3, com
 46,0.
 
+A CI 555 (`8f020d8`, o lote CERT-B e a CI 554) passou verde, 48 de 48, na
+primeira tentativa, em 66,0 minutos e 1069 de máquina. Os casos novos do
+lote, no `tls`, no `web3` e no `xtask`, passaram com os testes do
+hospedeiro no job de lints; e as catorze suítes, em que os casos do
+`gestor` leem o `bancada.pem` pelo `Ancoras::de_pem` novo, deram o placar
+cheio, com o `gestor` do x86 em 987 048 bytes, a 60 KiB do teto. O ARM em
+release, 1068 de 1068. O holdover da bancada de tempo, na parte 3/3: o x86
+a -99 ppm (2056 s em 2056) e o ARM a +2 ppm (2056 s em 2056), os dois
+dentro da guarda. O maior job foi a persistência do x86, parte 2/3, com
+54,7 minutos, contra 36,0 na CI 554: dezenove dos vinte cenários dela
+levaram de 1,4 a 1,7 vez o tempo de lá, e o outro dura um ou dois segundos
+— um runner mais lento, e não o lote, que não toca a persistência; as
+partes 1/3 e 3/3 do x86 ficaram com o tempo de antes, 42,5 e 34,9 minutos.
+O último foi o dos fluxos entre dispositivos (x86_64 e aarch64), que
+esperou 37,8 minutos na fila e rodou 20,5.
+
 Os runners variam — o mesmo trabalho levou de 0,6 a 1,6 vez entre as CI
 505 e 506, e a mesma parte 2/3 da persistência do x86 levou 44 minutos na
 508 e 58 na 509 —, e o que sobra até o piso é a ordem da fila, que não se
