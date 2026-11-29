@@ -64945,6 +64945,17 @@ fn anotar_as_pessoas(quando: &str) {
 /// começo ele mesmo: uma comparação que não visse a última mudança a
 /// deixaria em vigor para os casos seguintes.
 ///
+/// E as quatro últimas trocam entre dois papéis o papel de uma linha que
+/// não é a `papel`, com as contas e os valores iguais: o alcance de dois
+/// papéis para a mesma permissão — o do `operador` em `fs.read` com o do
+/// `sistema`, `/` —, e a taxa, os processos e a cota do armazém de dois
+/// papéis. Uma comparação que visse dessas linhas o papel numa parte e o
+/// resto noutra — da `recurso`, o papel com a permissão e a permissão com
+/// os prefixos, e não qual papel tem quais prefixos — passava nas vinte e
+/// nove de antes, com o `operador` lendo `/` (o adversário do kernel da
+/// rodada 11). As mensagens, os editores e os domínios ficam sem a troca:
+/// na política da imagem, os papéis que têm a linha têm o mesmo valor.
+///
 /// O controle chama a conferência ele mesmo: prova a função, e não que o
 /// laço do executor a chama depois de cada caso — isso é
 /// [`suite_o_executor_confere_depois_de_cada_caso`].
@@ -65272,6 +65283,49 @@ fn suite_o_executor_ve_e_devolve_a_politica_em_vigor() -> Resultado {
                 &|l| l.starts_with("servico "),
                 &|a, l| l.starts_with("servico ") && l.split(' ').nth(2) != a.split(' ').nth(2),
                 2,
+            )?,
+        ),
+        // E o papel de uma linha de um papel, trocado entre duas (o
+        // adversário do kernel da rodada 11): o alcance de dois papéis para
+        // a mesma permissão, com prefixos diferentes, e as cotas de dois
+        // papéis, com valores diferentes.
+        (
+            "os alcances de dois papeis para a mesma permissao, trocados entre si",
+            trocando(
+                &|l| l.starts_with("recurso ") && l.split(' ').nth(2) == Some("fs.read"),
+                &|a, l| {
+                    l.starts_with("recurso ")
+                        && l.split(' ').nth(2) == a.split(' ').nth(2)
+                        && l.split(' ').nth(1) != a.split(' ').nth(1)
+                        && l.split(' ').skip(3).ne(a.split(' ').skip(3))
+                },
+                1,
+            )?,
+        ),
+        (
+            "as taxas de dois papeis, trocadas entre si",
+            trocando(
+                &|l| l.starts_with("taxa "),
+                &|a, l| l.starts_with("taxa ") && l.split(' ').skip(2).ne(a.split(' ').skip(2)),
+                1,
+            )?,
+        ),
+        (
+            "os processos de dois papeis, trocados entre si",
+            trocando(
+                &|l| l.starts_with("processos "),
+                &|a, l| {
+                    l.starts_with("processos ") && l.split(' ').skip(2).ne(a.split(' ').skip(2))
+                },
+                1,
+            )?,
+        ),
+        (
+            "as cotas do armazem de dois papeis, trocadas entre si",
+            trocando(
+                &|l| l.starts_with("armazem "),
+                &|a, l| l.starts_with("armazem ") && l.split(' ').skip(2).ne(a.split(' ').skip(2)),
+                1,
             )?,
         ),
     ];
@@ -65737,8 +65791,9 @@ fn suite_o_executor_confere_depois_de_cada_caso() -> Resultado {
 /// deles; as fontes de hora e os editores; e, um nível abaixo, a chave de um
 /// administrador, a chave e o nome de um editor, o conteúdo das fontes de
 /// hora e o de uma lápide; e, dentro das fontes de hora, a chave, o destino
-/// e o nome de uma delas, a ordem delas, o quórum e o salto — cada um mudado
-/// e devolvido antes do seguinte. O controle de antes só registra um
+/// e o nome de uma delas, a ordem delas, o quórum e o salto; e os papéis de
+/// dois agentes e as chaves de dois editores, trocados entre eles — cada um
+/// mudado e devolvido antes do seguinte. O controle de antes só registra um
 /// administrador — a conta deles muda —, e uma impressão reduzida às contas
 /// passaria nele (o achado 4 do adversário do lote ICACHE-3). As cinco
 /// mudanças do lote ICACHE-4 — o papel de um agente, a lápide, a ordem, as
@@ -65760,7 +65815,12 @@ fn suite_o_executor_confere_depois_de_cada_caso() -> Resultado {
 /// deixavam passar uma impressão que visse as fontes em ordem de nome —
 /// cada uma inteira, e não a ordem do registro, que é a da rodada
 /// (`hora::registro::Registro::fontes`): a seguinte troca as duas primeiras
-/// de lugar, inteiras (o adversário da rodada 10).
+/// de lugar, inteiras (o adversário da rodada 10). E todas deixavam passar
+/// uma impressão que visse dos agentes os papéis, e dos editores as chaves,
+/// à parte — cada um, e não de quem é —: as duas seguintes trocam os papéis
+/// do primeiro agente e do primeiro de outro papel — o primeiro, `operador`,
+/// passa a `sistema` —, e as chaves dos dois editores, cada uma com o resto
+/// igual (o adversário do kernel da rodada 11).
 ///
 /// Cada mudança mexe só no campo dela: a de um agente troca o registro de
 /// agentes por um igual com só aquele campo mudado
@@ -65848,6 +65908,15 @@ fn suite_a_impressao_do_registro_ve_cada_campo() -> Resultado {
     let _ = crate::identidade::trocar_editores_de_teste(editores.clone());
     if editores.is_empty() {
         return Err("a imagem nao tem editor");
+    }
+    // O primeiro agente de outro papel que o do primeiro, e os dois
+    // primeiros editores, para as trocas entre dois (abaixo).
+    let de_outro_papel = agentes
+        .iter()
+        .position(|a| a.papel != agentes[0].papel)
+        .ok_or("a imagem nao tem dois agentes de papeis diferentes")?;
+    if editores.len() < 2 || editores[0].chave == editores[1].chave {
+        return Err("a imagem nao tem dois editores de chaves diferentes");
     }
     let com_o_editor = |mudar: &dyn Fn(&mut crate::identidade::Editor)| {
         let mut lista = editores.clone();
@@ -66068,6 +66137,23 @@ fn suite_a_impressao_do_registro_ve_cada_campo() -> Resultado {
     // E a ordem delas, a da rodada (o adversário da rodada 10).
     conferir("a ordem das fontes de hora", &|| {
         let _ = crate::identidade::trocar_fontes_de_hora_de_teste(Some(em_outra_ordem));
+    });
+    // E a ligação entre dois do mesmo registro: o papel de dois agentes e
+    // a chave de dois editores, trocados entre eles (o adversário do
+    // kernel da rodada 11).
+    conferir("os papeis de dois agentes, trocados entre si", &|| {
+        let mut lista = agentes.clone();
+        let papel = lista[0].papel.take();
+        lista[0].papel = lista[de_outro_papel].papel.take();
+        lista[de_outro_papel].papel = papel;
+        crate::identidade::restaurar_agentes(&lista);
+    });
+    conferir("as chaves de dois editores, trocadas entre si", &|| {
+        let mut lista = editores.clone();
+        let chave = lista[0].chave;
+        lista[0].chave = lista[1].chave;
+        lista[1].chave = chave;
+        let _ = crate::identidade::trocar_editores_de_teste(lista);
     });
     // O conteúdo de uma lápide: uma trocada por outra, com a conta igual. A
     // referência é o registro com a primeira, e não o do começo, sem lápide
