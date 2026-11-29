@@ -19914,6 +19914,30 @@ partes 1/3 e 3/3 do x86 ficaram com o tempo de antes, 42,5 e 34,9 minutos.
 O último foi o dos fluxos entre dispositivos (x86_64 e aarch64), que
 esperou 37,8 minutos na fila e rodou 20,5.
 
+A CI 556 (`495b6a6`, o lote ICACHE-10, os commits da rodada 12 e a CI 555)
+passou verde, 48 de 48, na primeira tentativa, em 65,0 minutos e 1076 de
+máquina. O controle do laço do ICACHE-10, que roda pelo `rodar_um_caso` um
+caso por motivo da conferência, passou — no ARM em release, "o laco
+reprova o caso que a conferencia reprova", `ok` —, e as catorze suítes
+deram o placar cheio; os casos novos da rodada 12 passaram com os testes
+do hospedeiro no job de lints. O ARM em release, 1068 de 1068. O holdover
+da bancada de tempo, na parte 3/3: o x86 a -63 ppm (2056 s em 2056) e o
+ARM a -1 ppm (2056 s em 2056), os dois dentro da guarda. A persistência
+do x86, parte 2/3, voltou a 45,3 minutos. O maior job foi o da
+atualização do ARM, com 45,8 minutos; o último, o dos fluxos entre
+dispositivos (x86_64 e aarch64), que esperou 39,1 minutos na fila e rodou
+19,1.
+
+A CI 557 (`fa82a55`, os itens do revisor da rodada 13, só texto) passou
+verde, 48 de 48, na primeira tentativa, em 83,2 minutos e 1128 de máquina:
+ela dividiu os runners com a CI 556 até as 13:01 — 21 dos 48 jobs
+começaram antes do fim dela, e as duas juntas chegaram a 20 jobs ao mesmo
+tempo. O ARM em release, 1068 de 1068. O holdover da bancada de tempo, na
+parte 3/3: o x86 a -127 ppm (2057 s em 2057) e o ARM a -4 ppm (2056 s em
+2056), os dois dentro da guarda. O maior job foi a persistência do x86,
+parte 1/3, com 51,6 minutos; o último, o dos fluxos entre dispositivos
+(x86_64 e aarch64), que esperou 39,1 minutos na fila e rodou 28,7.
+
 O lote HIGIENE-1, [B], fechou o que o lote CERT-B e a rodada 12 deixaram
 para depois (a [CERT-B](docs/DECISOES.md#cert-b), *Feito depois*):
 
