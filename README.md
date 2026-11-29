@@ -20255,9 +20255,9 @@ recomendada, em [`docs/DECISOES.md`](docs/DECISOES.md).
       MiB/s em software, contra 104 do AES-128-GCM —, e a rede principal o
       negocia (ver [O TLS de um programa](#o-tls-de-um-programa)). O SIMD
       nos processos, a regra das raízes e a revogação dos certificados, o
-      mTLS e o *proxy* pedem, cada um, uma decisão — o contrato dos
-      registradores, quem admite uma raiz na imagem e o que vale sem a
-      lista de revogação, um domínio de assinatura novo e um destino que o
+      mTLS e o *proxy* pedem decisões — o contrato dos registradores; quem
+      admite uma raiz na imagem e o que vale sem a lista de revogação, as
+      duas da R12-CERT; um domínio de assinatura novo; e um destino que o
       gate não vê. O HTTP/3 teve a avaliação do QUIC (ver
       [`docs/QUIC.md`](docs/QUIC.md)): adiado, sem consumidor — a conexão
       caberia no gate de hoje, e o caminho pediria o relógio do programa no

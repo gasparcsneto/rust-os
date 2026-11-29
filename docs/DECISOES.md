@@ -6,10 +6,11 @@ pedem a aprovação explícita do dono do projeto antes da primeira linha
 [5.3](../CLAUDE.md#53-as-decisões-c)). Elas estão espalhadas pelo README e
 por `docs/`; aqui ficam juntas, cada uma com os dados para decidir, para
 que o dono decida de uma vez e o desenvolvimento siga. O bloco a decidir
-agora são os itens 1 a 6 da [ordem](#a-ordem-recomendada): as entradas
-curtas dos itens 7 a 12 não são para decidir neste bloco — a recomendação
-delas é provisória, e cada uma ganha a proposta completa quando chegar a
-vez.
+agora são os itens 1 a 6 da [ordem](#a-ordem-recomendada) e a
+[R12-CERT](#r12-cert), do item 9, que já traz a proposta inteira: as
+outras entradas curtas dos itens 7 a 12 não são para decidir neste bloco
+— a recomendação delas é provisória, e cada uma ganha a proposta completa
+quando chegar a vez.
 
 **Nada aqui está decidido.** Recomendar não é aprovar (1.6): cada entrada
 diz o que este dossiê recomenda, e nenhuma muda de estado sem a palavra do
@@ -31,7 +32,8 @@ que não espera.
   validação; e mais o que não espera e as fechadas que cada uma toca.
   [As outras](#as-outras) têm uma entrada curta: o problema, as
   alternativas, a recomendação provisória e o que destrava — e as do lote
-  rápido e a R12-CERT, também os riscos, o impacto e o plano.
+  rápido, também os riscos, o impacto e o plano; a R12-CERT, a proposta
+  inteira, no formato de 5.3.
 - [As que o coordenador executa](#as-que-o-coordenador-executa) são as
   [B]: o coordenador as classificou assim (5.8), e elas não esperam o
   dono. Cada uma diz o que se faz e o estado; não contam no índice nem na
@@ -47,9 +49,10 @@ que não espera.
   lado dos deste dossiê, com as recomendações dadas lá; e os da pendência
   #298 — o A3, o A5, o F4, o F6 e o I7 —, nas entradas em que cabem.
 - As fontes são as do commit `7564758`, de 17/11/2026 — as linhas citadas
-  do código e do README, na forma `arquivo:linha`, são as dele —, mais o
-  relatório da continuidade e a pendência #298, do coordenador. Se uma
-  fonte mudar, ela vale. Quando o dono decidir, a entrada passa às
+  do código e do README, na forma `arquivo:linha`, são as dele, salvo onde
+  a entrada diz outro commit, como a [R12-CERT](#r12-cert) (`69cadac`) —,
+  mais o relatório da continuidade e a pendência #298, do coordenador. Se
+  uma fonte mudar, ela vale. Quando o dono decidir, a entrada passa às
   fechadas, com a data e a alternativa, e o README — as [Decisões
   pendentes](../README.md#decisões-pendentes) e o
   [Roteiro](../README.md#roteiro) — se acerta.
@@ -1668,8 +1671,9 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
   cadeia real de `icp-api.io` fecha na X2 só pela assinatura cruzada da
   ISRG Root YE ([ICP, A fumaça real](ICP.md#a-fumaça-real)); no dia em que
   o servidor deixar de mandá-la, a rede principal cai fechada
-  (`TLS_UNTRUSTED`) até uma imagem com a Root YE. (2) **A revogação**:
-  nenhuma.
+  (`TLS_UNTRUSTED`) até uma imagem com a Root YE — sem contorno em
+  execução: desde a CERT-B, o `gestor` também só lê as âncoras da imagem,
+  como o `livro`. (2) **A revogação**: nenhuma.
 - **As evidências.** A avaliação, [B], está feita, e o que ela achou de
   [B] entrou na [CERT-B](#cert-b). As âncoras de um programa são um
   arquivo que ele lê pelo gate, o pacote `tls` não traz nenhuma
@@ -1686,7 +1690,8 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
   pacote do slot, que o manifesto assinado cobre e o kernel confere na
   instalação e em cada boot (`xtask/src/producao.rs:632-658`;
   `kernel/src/slots.rs:379-420`): trocá-las é uma imagem nova, pelo
-  quórum ([ATUALIZACAO](ATUALIZACAO.md#quem-confia-em-quê)), como no
+  quórum `system.update` ([ATUALIZACAO](ATUALIZACAO.md#o-que-não-muda);
+  [quem confia em quê](ATUALIZACAO.md#quem-confia-em-quê)), como no
   registro de editores, no de fontes de hora (`hora/src/registro.rs:1-7`)
   e no das redes do IC (`web3/src/icp/registro.rs:1-8`). A validação é a
   do `webpki`, pela hora da regra única: a cadeia até uma âncora, o nome, a
@@ -1695,7 +1700,12 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
   intermediários e o perfil de algoritmos ([ICP, O TLS
   público](ICP.md#o-tls-público-icp-4a)). A validade da raiz não se
   confere: da âncora, o `webpki` guarda o sujeito, a chave e as restrições
-  de nome (`rustls-webpki` 0.103.15, `src/trust_anchor.rs:89-99`). E não
+  de nome (`rustls-webpki` 0.103.15, `src/trust_anchor.rs:89-99`), e nada
+  mais vale na âncora: o uso, o `cA` e o `pathLen`, que ele confere nos
+  intermediários (`src/verify_cert.rs:347-373`, `:411-443`), não se
+  conferem nela, nem a extensão crítica desconhecida, que recusa um
+  intermediário e na âncora se ignora (`src/cert.rs:53-55`) — uma folha
+  comum serve de âncora, como mostrou o adversário da rodada 12. E não
   há revogação: nenhuma lista — o `with_root_certificates` monta o
   verificador sem ela (`rustls` 0.23.45,
   `src/webpki/server_verifier.rs:177-189`) —, o OCSP grampeado é pedido e
@@ -1708,8 +1718,10 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
       fixada pela impressão no repositório e posta no pacote do slot; nada
       em execução, nada da rede; tirar é uma imagem nova. A raiz que uma
       âncora da imagem já assina de forma cruzada — a Root YE, pela X2 —,
-      por um certificado cruzado que não restringe nada que a raiz não
-      restrinja (nome, uso, `pathLen`), é [B]: o que ela assina já fecha
+      por um certificado cruzado sem restrição que a âncora perderia — da
+      âncora, só as restrições de nome valem: o cruzado sem restrição de
+      uso nem de `pathLen`, e sem restrição de nome que o certificado da
+      raiz não tenha —, é [B]: o que ela assina já fecha
       hoje, pelo cruzado, e como âncora só deixa de depender dele; o
       coordenador a admite com o pré-voo e a impressão no commit. Uma
       autoridade nova — sem esse elo — é [C], do dono, uma a uma.
@@ -1741,20 +1753,26 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
 - **As vantagens.** RAIZ (a): nada a construir; o caso da Root YE vira um
   commit [B] quando a cadeia mudar, sem a rede principal fechada esperando
   uma decisão; o crescimento da confiança — uma autoridade nova — continua
-  do dono. REVOGA (a): nenhum insumo de confiança nem semântica nova, como
-  na hora, em que bloquear uma fonte não tira a confiança nela e tirá-la é
-  uma imagem nova ([O tempo](../README.md#o-tempo)).
+  do dono. RAIZ (b): nenhuma raiz entra sem a palavra do dono, e não há
+  elo cruzado a conferir. REVOGA (a): nenhum insumo de confiança nem
+  semântica nova, como na hora, em que bloquear uma fonte não tira a
+  confiança nela e tirá-la é uma imagem nova ([O tempo](../README.md#o-tempo)).
 - **Os riscos.** RAIZ (a): o elo se confere no certificado cruzado — o
   emissor dele é uma âncora da imagem, e a chave do sujeito é a da raiz
   nova —, nunca pelo nome; um erro aí admitiria como [B] uma autoridade
-  nova. E a raiz, como âncora, não leva o que o cruzado tem: as restrições
-  dele e o prazo — a âncora não vence —; um cruzado com restrição que a
-  raiz não tem faz dela uma confiança maior, e então é [C]. RAIZ (c) e
-  (d): ver as alternativas. REVOGA (a): um certificado revogado — a chave
-  do servidor vazada — vale até vencer — a folha de `ic0.app` que a
-  fumaça real viu valia 90 dias ([ICP, A fumaça
-  real](ICP.md#a-fumaça-real)) —, para quem já está no caminho de um
-  destino da política; no IC, perdem-se o sigilo e a disponibilidade, e
+  nova. E a raiz, como âncora, não leva o que o cruzado tem — as
+  restrições dele e o prazo: a âncora não vence —, nem o uso e o
+  `pathLen` do próprio certificado dela, só as restrições de nome; um
+  cruzado com uma restrição de uso ou de `pathLen` — mesmo que a raiz
+  tenha a mesma — ou com uma de nome que a raiz não tem faz dela uma
+  confiança maior, e então é [C]. RAIZ (b): quando o servidor deixar de
+  mandar o cruzado, a rede principal fica fechada (`TLS_UNTRUSTED`) até a
+  decisão e uma imagem com a Root YE. RAIZ (c) e (d): ver as
+  alternativas. REVOGA (a): um certificado revogado — a chave do servidor
+  vazada — vale até vencer — a folha de `ic0.app` que a fumaça real viu
+  valia 90 dias ([ICP, A fumaça real](ICP.md#a-fumaça-real)) —, para quem
+  já está no caminho de um destino da política; no IC, perdem-se o
+  sigilo e a disponibilidade, e
   não a integridade da resposta. REVOGA (b): o estado desconhecido é uma
   troca entre negar serviço (a lista que não chega fecha a conexão) e não
   proteger (a lista que não chega deixa passar); a lista vencida, a
@@ -1764,9 +1782,17 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
   `tls/src/sessao.rs`, muda junto. REVOGA (c): a lista fica velha em dias.
 - **O impacto.** RAIZ (a) e REVOGA (a): nenhum código além da
   [CERT-B](#cert-b), que já entrou; o roteiro põe a gestão das âncoras
-  entre os feitos. REVOGA (b): o verificador montado com a lista, a
-  conferência do `xtask`, um destino por autoridade na política de quem
-  conecta, a bancada com certificados revogados, e a memória das listas.
+  entre os feitos. RAIZ (b): o mesmo, e uma proposta ao dono por raiz
+  nova. RAIZ (c): o teto de 16 KiB do arquivo de âncoras do programa
+  (`programas/src/tls.rs:37-38`) teria de crescer mais de dez vezes — o
+  pacote de raízes do sistema no hospedeiro de desenvolvimento
+  (`/etc/ssl/certs/ca-certificates.crt`) tinha, em 29/11/2026, 120
+  certificados em 182 023 bytes —, e com ele a memória de cada programa
+  que conecta. RAIZ (d): um comando novo no kernel, uma permissão no
+  vocabulário fechado, a persistência das âncoras e a auditoria da troca.
+  REVOGA (b): o verificador montado com a lista, a conferência do
+  `xtask`, um destino por autoridade na política de quem conecta, a
+  bancada com certificados revogados, e a memória das listas.
 - **A recomendação provisória.** RAIZ (a): a regra das raízes de hoje,
   escrita — uma autoridade nova é [C], uma a uma, e a raiz que uma âncora
   da imagem já assina de forma cruzada, nos termos da (a), é [B]. REVOGA
@@ -1777,8 +1803,10 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
   recusá-la mudaria a semântica da confiança, e entraria aqui — o caso
   vira, com a decisão. Nenhuma raiz entra antes da decisão: a Root YE
   espera por ela.
-- **O plano de validação.** RAIZ (a), quando a Root YE entrar: a impressão
-  dela fixada no `xtask`, com as recusas da fixação testadas — elas já têm
+- **O plano de validação.** RAIZ (a), quando a Root YE entrar: o cruzado
+  dela pela X2 conferido contra o critério **(a conferir)** — nenhuma
+  restrição de uso nem de `pathLen`, e nenhuma de nome que o certificado
+  dela não tenha —; a impressão dela fixada no `xtask`, com as recusas da fixação testadas — elas já têm
   caso, na CERT-B (`a_fixacao_recusa_o_que_nao_e_a_raiz_fixada`) —; o
   teste que conta os blocos do arquivo público
   (`as_ancoras_publicas_da_imagem`) e a leitura única dele que a suíte
@@ -1815,7 +1843,7 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
   autorização. A revogação de um certificado não é a do R1: é a do
   servidor, de fora, e não tira nem dá autoridade a ninguém no Duke.
 - **Destrava.** A gestão de certificados do roteiro, e com ela a
-  [R12-mTLS](#r12-mtls): o que o programa confia no servidor fica decidido
+  [R12-mTLS](#r12-mtls): o que o programa confia no servidor se decide
   aqui; o certificado do cliente — onde mora, quem o emite, como se renova,
   e como se prova a chave dele (um pedido de certificado assinado pela
   chave do kernel seria outro domínio de assinatura **(minha, a
@@ -3558,31 +3586,40 @@ fora](ICP.md#o-que-fica-de-fora)).
   as restrições de base não tinham caso; o arquivo de âncoras com um bloco
   quebrado ao lado de uma raiz boa não tinha caso, e o bloco de outro tipo
   — uma chave — era pulado calado; e o `gestor` lia as âncoras de qualquer
-  caminho que o pedido dissesse, também do armazém compartilhado, onde
-  outra pessoa grava — o módulo, o pedido o prende pelo SHA-256; as
+  caminho absoluto que o pedido dissesse, também do armazém compartilhado,
+  onde outra pessoa grava — o módulo, o pedido o prende pelo SHA-256; as
   âncoras, nada.
-- **O que se faz.** O `gestor` só com âncoras de `/dados/tls`, na forma
-  normal, e o resto recusado com a linha (`web3::icp::gestor`); a raiz
-  vencida presa por um caso; as recusas da fixação, pela `publicas_de` do
-  `xtask`; as âncoras que se leem pela metade e as com um bloco de outro
-  tipo, recusadas inteiras (`tls::Ancoras::de_pem`); os usos da folha, as
-  restrições de base e as de nome, presos por casos; e o texto — o README,
-  o ICP, o SEGURANCA, o OPERACAO, o SDK, o roteiro e este dossiê. O
-  kernel, a política, o gate e as permissões não mudam, e nenhuma raiz
-  entra.
-- **O estado.** Feito, no lote CERT-B. As mutações da análise, uma de cada
-  vez e restauradas, reprovam pelo caso novo: as sete da B1, em
-  `web3::icp::gestor`; as três da B3, no `xtask`; as duas da B4 e a da B4b,
-  no `tls` — e, sem o caso novo, as da B3, as da B4 e a da B4b passavam
-  pelos outros testes —; e a do braço geral de `Falha::do_rustls`, também
-  pelos casos da B5. A B2 e a B5 prendem o `webpki`, e não têm mutação no Duke. O
+- **O que se faz.** A CERT-B1: o `gestor` só com âncoras de `/dados/tls`,
+  na forma normal, e o resto recusado com a linha (`web3::icp::gestor`); a
+  CERT-B2: a raiz vencida presa por um caso; a CERT-B3: as recusas da
+  fixação, pela `publicas_de` do `xtask`; a CERT-B4 e a CERT-B4b: as
+  âncoras que se leem pela metade e as com um bloco de outro tipo,
+  recusadas inteiras (`tls::Ancoras::de_pem`); a CERT-B5: os usos da
+  folha, as restrições de base e as de nome, presos por casos; e a
+  CERT-B6: o texto — o README, o ICP, o SEGURANCA, o OPERACAO, o SDK, o
+  roteiro e este dossiê. O kernel, a política, o gate e as permissões não
+  mudam, e nenhuma raiz entra.
+- **O estado.** Feito, no lote CERT-B. As mutações da análise, e três que
+  o lote acrescentou à CERT-B1 — o diretório sem a barra que só deixa
+  passar os vizinhos, o nome `.` e o vazio —, uma de cada vez e
+  restauradas, reprovam pelo caso novo: as sete da CERT-B1, em
+  `web3::icp::gestor`; as três da CERT-B3, no `xtask`; as duas da CERT-B4
+  e a da CERT-B4b, no `tls` — e, sem o caso novo, as da CERT-B3, as da
+  CERT-B4 e a da CERT-B4b passavam pelos outros testes que rodaram —; e a
+  do braço geral de `Falha::do_rustls`, também pelos casos da CERT-B5. A
+  CERT-B2 e a CERT-B5 prendem o `webpki`, e não têm mutação no Duke. O
   `gestor` ficou com 987 048 bytes no x86 (94,1% do teto) e passou de
   856 592 a 860 688 no ARM ([ICP, O gestor de
   canisters](ICP.md#o-gestor-de-canisters-uso-real), *As medidas*); os
-  oito casos da suíte que o lançam, e os dois que leem as âncoras reais da
-  imagem pelo `Ancoras::de_pem` novo — o `publicas.pem` no da rede
-  principal, o `bancada.pem` no do `cifrado` —, passaram nas duas
-  arquiteturas.
+  oito casos da suíte que o lançam — com o `bancada.pem`, pelo
+  `Ancoras::de_pem` novo —, e mais dois que leem as âncoras da imagem por
+  ele — o `publicas.pem`, no da rede principal, e o `bancada.pem` das três
+  raízes, no do `cifrado` —, passaram nas duas arquiteturas, em depuração.
+  Na rodada 12, o adversário não achou caminho, texto PEM nem raiz que
+  passasse; o que achou — os cabeçalhos do RFC 1421 na fixação, o texto
+  que cita a abertura fora de um bloco, o pedido em andamento de antes e o
+  disco da fumaça chamado de imagem de produção — entrou, com casos e
+  texto.
 - **O que fica.** A CERT-B7 — as âncoras no `registro.txt` do operador,
   pelas linhas do pacote —; o caso da suíte do desfecho `failed_anchors`
   do `gestor` (um pedido com `ancoras /dados/tls/nao-existe.pem`), que
@@ -3591,7 +3628,9 @@ fora](ICP.md#o-que-fica-de-fora)).
   dizia: o pedido em andamento de antes, com `ancoras` fora de
   `/dados/tls`, não se retoma — repetido, é recusado; outro texto, bloqueado
   por ele —, e a saída está no [ICP](ICP.md#o-gestor-de-canisters-uso-real)
-  (*As proteções*).
+  (*As proteções*). E nenhuma conferência do `xtask` prende que o `gestor`
+  é o único programa em que o pedido diz o arquivo: hoje, todo outro
+  `tls::ancoras` dos programas lê uma constante de `/dados/tls`.
 
 ## As fechadas que não se reabrem
 

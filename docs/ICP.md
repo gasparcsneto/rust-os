@@ -792,7 +792,8 @@ conversa agora pela cadeia mista.
 Depois, a gestão das âncoras (a CERT-B, em
 [`DECISOES.md`](DECISOES.md#cert-b)) prendeu em casos o que o `webpki`
 faz e nada no Duke dizia — se uma versão nova dele mudar, um caso reprova
-—, e as âncoras que se leem pela metade:
+—, as âncoras que se leem pela metade, que o `Ancoras::de_pem` já
+recusava, e as com um bloco de outro tipo, que ele passou a recusar:
 
 | | o que se confere | onde |
 |---|---|---|
@@ -950,8 +951,11 @@ e a fumaça real, que é à mão e fora da CI.
   que falta e o que não tem bloco — cada uma recusa tudo, e a imagem nem
   é gerada. As três mutações da fixação — a
   impressão sem comparar, só o primeiro bloco, a etiqueta sem conferir —
-  reprovam nele, e passam pelos outros testes do `xtask`. São as
-  âncoras do `livro`, do passo da rede principal do `icp` e do `gestor` sem
+  reprovam nele, e passam pelos outros testes do `xtask` que rodaram —
+  394; os dois que ligam um socket Unix ficaram de fora, pelo diretório
+  temporário da rodada, e não leem as âncoras. A quarta, a dos cabeçalhos
+  sem conferir, da rodada 12, também reprova nele. São as âncoras do
+  `livro`, do passo da rede principal do `icp` e do `gestor` sem
   `ancoras` no pedido. As da bancada continuam em `/dados/tls/bancada.pem`,
   e nenhuma conexão mistura as duas. Nada que o servidor mande vira âncora.
 - **A política.** Nenhum destino da rede principal na política padrão. Um
@@ -2429,10 +2433,12 @@ mutação contra os casos `chaves:`, morreu nos dois.
 (`cargo test -p web3 --lib icp::gestor`): a conferência tirada — o
 caminho absoluto bastando, como antes —; o diretório sem a barra do fim,
 nas duas formas — a que estraga os caminhos bons e a que só deixa passar
-o vizinho `/dados/tls.pem` —; e o nome `..`, o `.`, o vazio e o com outra
-barra aceitos. As sete reprovam em `as_ancoras_sao_as_da_imagem`. A suíte
-não as veria: todo pedido dela com `ancoras` aponta
-`/dados/tls/bancada.pem`.
+os vizinhos de nome parecido, `/dados/tls.pem` e `/dados/tlsx` —; e o nome
+`..`, o `.`, o vazio e o com outra barra aceitos. As sete reprovam em
+`as_ancoras_sao_as_da_imagem`, e a que estraga os caminhos bons também em
+`cada_acao_com_o_que_ela_pede`. A suíte só veria essa: todo pedido dela
+com `ancoras` aponta `/dados/tls/bancada.pem`, que as outras seis aceitam
+como antes.
 
 ### As medidas
 
@@ -2450,9 +2456,10 @@ da bancada:
 - **os casos do gestor**: os nove somam uns 8 minutos de tempo do kernel
   por suíte; a CI roda a suíte em depuração, em release e em virtio-gpu,
   nas duas arquiteturas;
-- **o programa**: o `gestor` tem 988 504 bytes no x86, em release — 94,3%
-  do maior executável que o kernel lança (`protocolo::usuario::MAIOR_EXECUTAVEL`,
-  1 MiB). Tinha 1 023 784 (97,6%) até os pacotes de protocolo — o rustls, a
+- **o programa**: o `gestor` tinha 988 504 bytes no x86, em release, na
+  prontidão (`7a81916`, 26/10) — 94,3% do maior executável que o kernel
+  lança (`protocolo::usuario::MAIOR_EXECUTAVEL`, 1 MiB). Tinha 1 023 784
+  (97,6%) até os pacotes de protocolo — o rustls, a
   PKI, o `web3` e o DER — irem para `opt-level = "z"`
   (`programas/Cargo.toml`), sem mudar a vazão cifrada medida pelo caso
   `dados:` (233 e 237 KiB/s, antes e depois). O `xtask` confere cada

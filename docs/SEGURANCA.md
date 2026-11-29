@@ -1036,7 +1036,7 @@ contido pelo despertador.
   gate sobre a conexão, como as de qualquer outra; um programa que
   insiste num servidor que não prova o nome aparece como conexões
   curtas e repetidas ao mesmo destino, e não como "certificado recusado".
-- **Sem revogação de certificado.** Nem lista (CRL), nem OCSP — o
+- **Sem revogação de certificado, por ora.** Nem lista (CRL), nem OCSP — o
   cliente pede a resposta grampeada e não a confere —, nem transparência
   (CT): um certificado vale até vencer. O freio de agora é o destino, que o
   `policy.write` tira e o `net.block` corta; se fica assim é a
