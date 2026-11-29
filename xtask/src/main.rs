@@ -5944,14 +5944,18 @@ fn conferir_marca_so_no_system_info(raiz: &Path) -> Result<Vec<String>, String> 
 /// - o kernel não depende do pacote `tls`: o TLS é do programa, e o que um
 ///   certificado prova não chega ao gate — o nome não é recurso da
 ///   política;
-/// - e as âncoras de cada programa são as da imagem, de `/dados/tls`, com a
+/// - as âncoras de cada programa são as da imagem, de `/dados/tls`, com a
 ///   exceção do `gestor`, conferida no leitor do pedido dele
-///   ([`ancoras_dos_programas`]).
+///   ([`ancoras_dos_programas`]);
+/// - e, no pacote `tls`, as âncoras só se montam pelo `Ancoras::de_pem`
+///   ([`construtores_das_ancoras`]), o caminho que a conferência dos
+///   programas prende.
 fn conferir_tls_sem_atalho(raiz: &Path) -> Result<Vec<String>, String> {
     const PROIBIDOS: [&str; 3] = ["dangerous(", "danger::", "ServerCertVerifier"];
     const LEGITIMA: (&str, &str) = ("tls/src/sessao.rs", ".with_root_certificates(");
     let mut fora = Vec::new();
     let mut legitimas = 0;
+    let mut construtores = 0;
     for dir in ["tls/src", "programas/src", "kernel/src"] {
         percorrer_fontes(&raiz.join(dir), &mut |caminho| {
             let relativo = caminho
@@ -5961,6 +5965,11 @@ fn conferir_tls_sem_atalho(raiz: &Path) -> Result<Vec<String>, String> {
                 .replace('\\', "/");
             let texto = std::fs::read_to_string(caminho)
                 .map_err(|e| format!("não foi possível ler {}: {e}", caminho.display()))?;
+            if relativo.starts_with("tls/src/") {
+                let (deste, no_de_pem) = construtores_das_ancoras(&relativo, &texto);
+                fora.extend(deste);
+                construtores += no_de_pem;
+            }
             for (n, linha) in texto.lines().enumerate() {
                 if PROIBIDOS.iter().any(|p| linha.contains(p)) {
                     fora.push(format!(
@@ -5982,6 +5991,12 @@ fn conferir_tls_sem_atalho(raiz: &Path) -> Result<Vec<String>, String> {
             LEGITIMA.1, LEGITIMA.0
         ));
     }
+    if construtores != 1 {
+        fora.push(format!(
+            "o construtor do `Ancoras` aparece {construtores} vezes no `de_pem` de \
+             tls/src/sessao.rs, e não uma: a conferência dos construtores das âncoras está cega"
+        ));
+    }
     let caminho = raiz.join("kernel/Cargo.toml");
     let cargo = std::fs::read_to_string(&caminho)
         .map_err(|e| format!("não foi possível ler {}: {e}", caminho.display()))?;
@@ -5996,6 +6011,129 @@ fn conferir_tls_sem_atalho(raiz: &Path) -> Result<Vec<String>, String> {
     }
     fora.extend(ancoras_dos_programas(raiz)?);
     Ok(fora)
+}
+
+/// O `Ancoras` do pacote `tls` se monta num lugar só, o `Ancoras::de_pem`
+/// — o caminho que a conferência dos programas prende (a I4 do adversário
+/// da rodada 14, no lote HIGIENE-2): um construtor público novo no pacote
+/// seria invisível para ela, que só lê `programas/src`. No código da fonte
+/// `relativo` de `tls/src`, de texto `fonte`, devolve o que contraria, com o
+/// arquivo e a linha, e quantas vezes o construtor aparece no corpo do
+/// `de_pem`:
+///
+/// - o construtor — `Ancoras(…)` ou `Ancoras { … }`, também por um caminho,
+///   e, num `impl Ancoras`, `Self(…)` ou `Self { … }` — só no corpo do
+///   `de_pem` de `tls/src/sessao.rs`;
+/// - o `de_pem` só na definição dele: uma chamada dentro do pacote seria
+///   outra função pública que leria as âncoras de bytes;
+/// - e nenhum `impl … for Ancoras` — um `From`, um `TryFrom`, um `FromStr`
+///   seriam um construtor que nenhum programa nomeia pela palavra —, nem
+///   outro nome para ele, por um `type` ou um `as`.
+fn construtores_das_ancoras(relativo: &str, fonte: &str) -> (Vec<String>, usize) {
+    let c = so_o_codigo(fonte);
+    let linha_de = |i: usize| c[..i].iter().filter(|&&x| x == '\n').count() + 1;
+    let antes_de = |k: usize| {
+        let mut fim = k;
+        while fim > 0 && c[fim - 1].is_whitespace() {
+            fim -= 1;
+        }
+        let mut de = fim;
+        while de > 0 && (c[de - 1].is_alphanumeric() || c[de - 1] == '_') {
+            de -= 1;
+        }
+        let seta = fim >= 2 && c[fim - 2..fim] == ['-', '>'];
+        (c[de..fim].iter().collect::<String>(), seta)
+    };
+    let do_de_pem = if relativo == "tls/src/sessao.rs" {
+        corpo_da_funcao_no_codigo(&c, "de_pem")
+    } else {
+        None
+    };
+    let mut fora = Vec::new();
+    let mut no_de_pem = 0;
+    let mut blocos_do_impl: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut construtor = |inicio: usize, fora: &mut Vec<String>| {
+        if do_de_pem.as_ref().is_some_and(|d| d.contains(&inicio)) {
+            no_de_pem += 1;
+        } else {
+            fora.push(format!(
+                "{relativo}:{}: o `Ancoras` montado fora do `de_pem` de tls/src/sessao.rs: um \
+                 construtor que a conferência das âncoras dos programas não vê",
+                linha_de(inicio)
+            ));
+        }
+    };
+    for (inicio, fim) in palavras_no_codigo(&c, "Ancoras") {
+        let (antes, seta) = antes_de(inicio);
+        let depois = proximo_no_codigo(&c, fim);
+        let proxima: String = {
+            let mut k = fim;
+            while c.get(k).is_some_and(|x| x.is_whitespace()) {
+                k += 1;
+            }
+            c[k..]
+                .iter()
+                .take_while(|&&x| x.is_alphanumeric() || x == '_')
+                .collect()
+        };
+        match antes.as_str() {
+            "struct" => {}
+            "impl" => {
+                if let Some(abre) = (fim..c.len()).find(|&k| c[k] == '{') {
+                    blocos_do_impl.push(abre..fechamento(&c, abre));
+                }
+            }
+            "for" => fora.push(format!(
+                "{relativo}:{}: um `impl … for Ancoras`: um construtor — um `From`, um \
+                 `TryFrom`, um `FromStr` — que a conferência das âncoras dos programas não vê",
+                linha_de(inicio)
+            )),
+            _ if proxima == "as" => fora.push(format!(
+                "{relativo}:{}: o `Ancoras` com outro nome, por um `as`: um construtor por ele \
+                 escaparia da conferência",
+                linha_de(inicio)
+            )),
+            _ if matches!(depois, Some('(' | '{')) && !seta => construtor(inicio, &mut fora),
+            _ => {}
+        }
+    }
+    for bloco in &blocos_do_impl {
+        for (inicio, fim) in palavras_no_codigo(&c, "Self") {
+            let (_, seta) = antes_de(inicio);
+            if bloco.contains(&inicio)
+                && matches!(proximo_no_codigo(&c, fim), Some('(' | '{'))
+                && !seta
+            {
+                construtor(inicio, &mut fora);
+            }
+        }
+    }
+    for (inicio, fim) in palavras_no_codigo(&c, "type") {
+        let ponto = (fim..c.len()).find(|&k| c[k] == ';').unwrap_or(c.len());
+        let item: String = c[fim..ponto]
+            .iter()
+            .filter(|x| !x.is_whitespace())
+            .collect();
+        let valor = item.split_once('=').map_or("", |(_, v)| v);
+        if valor == "Ancoras" || valor.ends_with("::Ancoras") {
+            fora.push(format!(
+                "{relativo}:{}: o `Ancoras` com outro nome, por um `type`: um construtor por ele \
+                 escaparia da conferência",
+                linha_de(inicio)
+            ));
+        }
+    }
+    for (inicio, _) in palavras_no_codigo(&c, "de_pem") {
+        if do_de_pem.is_some() && antes_da_palavra(&c, inicio) == AntesDoNome::Definicao {
+            continue;
+        }
+        fora.push(format!(
+            "{relativo}:{}: o `de_pem` chamado dentro do pacote `tls`: outra função que leria as \
+             âncoras de bytes, que a conferência dos programas não vê",
+            linha_de(inicio)
+        ));
+    }
+    (fora, no_de_pem)
 }
 
 // O diretório das âncoras da imagem, com a barra do fim, e a regra delas — um
@@ -6018,7 +6156,8 @@ const ANCORAS_DO_GESTOR: (&str, &str, &str) = (
 const LEITURA_DAS_ANCORAS: &str = "programas/src/tls.rs";
 
 /// As âncoras de cada programa são as da imagem: devolve o que o contraria
-/// (a I3 do adversário da rodada 12, no lote HIGIENE-1).
+/// (a I3 do adversário da rodada 12, no lote HIGIENE-1; e o que o
+/// adversário da rodada 14 achou, no lote HIGIENE-2).
 ///
 /// Ninguém escreve em `/dados/tls` em execução: as âncoras de lá são as que
 /// a imagem trouxe, no pacote do slot que o kernel confere. O que prende um
@@ -6030,7 +6169,8 @@ const LEITURA_DAS_ANCORAS: &str = "programas/src/tls.rs";
 ///   arquivo direto de `/dados/tls`, na forma normal ([`ancoras_da_imagem`]),
 ///   escrito no próprio arquivo: o literal, ou o nome de uma constante dele
 ///   que não pode ser outra coisa — declarada uma vez, no nível do arquivo,
-///   de um texto só, e usada só na leitura ([`valor_da_constante`]). De um
+///   de um texto só, e usada só na leitura ou, inteira, como um argumento de
+///   uma macro de formatação da lista ([`valor_da_constante`]). De um
 ///   argumento, de uma variável, de outra expressão ou de uma constante de
 ///   fora de `/dados/tls`, recusado, com o arquivo e a linha;
 /// - a exceção é a do `gestor` ([`ANCORAS_DO_GESTOR`]): as âncoras do
@@ -6038,13 +6178,18 @@ const LEITURA_DAS_ANCORAS: &str = "programas/src/tls.rs";
 ///   vale porque o leitor do pedido, `web3::icp::gestor::ler_pedido`, só
 ///   aceita `ancoras` de um arquivo direto de `/dados/tls`; a conferência
 ///   roda o leitor de verdade para confirmar ([`a_excecao_do_gestor_vale`]),
-///   e, se ele passar a aceitar outro caminho, a exceção deixa de valer;
+///   e, se ele passar a aceitar outro caminho, a exceção deixa de valer. E
+///   ela só vale para o pedido que o leitor devolveu, sem mudança até a
+///   leitura das âncoras ([`pedido_do_leitor`]);
 /// - nenhum outro caminho até as âncoras: o `tls::ancoras` sem a chamada —
-///   como valor, ou num `use` com outro nome —, uma chamada de outra função
-///   `ancoras`, e o `Ancoras::de_pem`, que as leria de bytes que o programa
-///   escolhe, são recusados num programa. Na biblioteca dos programas, nada
-///   chama o `tls::ancoras` — quem escolhe o arquivo é o programa —, e o
-///   `de_pem` só aparece dentro dele, em [`LEITURA_DAS_ANCORAS`];
+///   como valor —, por outro caminho ou num `use`, uma chamada de outra
+///   função `ancoras`, um método `ancoras`, a palavra `ancoras` nos tokens
+///   de uma macro que não é de formatação ([`MACROS_DE_FORMATACAO`]) e o
+///   `Ancoras::de_pem`, que as leria de bytes que o programa escolhe, são
+///   recusados num programa. Na biblioteca dos programas, nada chama o
+///   `tls::ancoras` — quem escolhe o arquivo é o programa —, a única função
+///   `ancoras` é ele, no nível de [`LEITURA_DAS_ANCORAS`], e o `de_pem` só
+///   aparece dentro dele;
 /// - e, em execução, a mesma regra (o lote HIGIENE-2): o `tls::ancoras`
 ///   recusa o caminho que não é da imagem antes de qualquer `fs.read`, pela
 ///   regra do leitor do pedido do `gestor` — uma só, no pacote `web3` —, e
@@ -6052,13 +6197,56 @@ const LEITURA_DAS_ANCORAS: &str = "programas/src/tls.rs";
 ///   leitura do texto deixasse passar para nas âncoras, recusado
 ///   (`TLS_ANCHORS_OUTSIDE_IMAGE`).
 ///
-/// A leitura é a do código ([`so_o_codigo_e_os_textos`]): os comentários e
-/// os textos não contam, o caminho e a chamada valem em qualquer
-/// espaçamento, e o valor de uma constante é o do literal, com os escapes
-/// resolvidos ([`literal_resolvido`]). Fica de fora o que a leitura do
-/// texto não vê: o nome montado por uma macro — um recurso instável que
-/// nenhum programa liga — e o código que um programa traria de fora de
-/// `programas/src` (`include!`, `#[path]`), que nenhum traz.
+/// A leitura é a do código, como o `rustc` o lê ([`so_o_codigo_e_os_textos`]):
+/// os comentários, os textos e o shebang não contam, o caminho e a chamada
+/// valem em qualquer espaçamento, e o valor de uma constante é o do literal,
+/// com os escapes resolvidos ([`literal_resolvido`]).
+///
+/// # O que a leitura do texto não via, desde o lote HIGIENE-2
+///
+/// O `rustc` lê o que o texto de um arquivo não mostra, e cada um destes
+/// caminhos levava um programa às âncoras de qualquer arquivo com o
+/// `invariantes` passando (o adversário da rodada 14). Em toda fonte dos
+/// programas ([`o_que_a_leitura_nao_ve`]), são recusados:
+///
+/// - o shebang (a M1): o `rustc` descarta a primeira linha que começa por
+///   `#!` sem um atributo depois, e um `/*` nela escondia o resto do arquivo
+///   da conferência — a leitura agora a tira como ele ([`shebang`]), e a
+///   fonte dos programas não a tem;
+/// - o código de outro arquivo ([`onde_traz_outro_arquivo`], a M7): o
+///   `include!` — também de um arquivo que não é `.rs`, dentro de
+///   `programas/src` —, o `#[path]`, o `mod` nos tokens de uma macro, o `#`
+///   que não abre um atributo;
+/// - um recurso instável ([`recursos_ligados`], a M3): o `${concat(…)}`
+///   montava o nome `ancoras` — e o `de_pem` — sem a palavra;
+/// - um caractere que não é ASCII no código (a M6): o `rustc` compara os
+///   nomes na forma NFC, e dois textos eram o mesmo nome — a constante de um
+///   bloco sombreava a do arquivo sem que a conferência a visse;
+/// - a palavra `ancoras` nos tokens de uma macro que não é de formatação (a
+///   M2): um fragmento `ident` fazia dela a função que a macro chama
+///   (`tls::$f($c)`). Num `macro_rules!`, a chamada `tls::ancoras(…)` passa,
+///   conferida; nos argumentos de uma invocação, nem ela — a macro faria o
+///   que quisesse do argumento conferido;
+/// - um método `ancoras` chamado, também com os sinais de tipo, e outra
+///   função `ancoras` na biblioteca (a M4): um `impl` com um método assim,
+///   antes do `tls::ancoras`, montava as âncoras de bytes que o programa
+///   escolhe;
+/// - o nome de uma constante que um programa lê como âncoras — e, com a
+///   exceção do `gestor`, o `gestor` e o `ler_pedido`, fora da guarda do
+///   `tls::ancoras` — numa fonte que não é a raiz de um programa — a
+///   biblioteca, um módulo de um programa — ([`nomes_de_outra_fonte`], a
+///   M5): uma macro dela definia a constante que a leitura alcança, ou
+///   trocaria o módulo `gestor` no bloco da leitura;
+/// - na exceção do `gestor`, um `pedido` que não é o que o leitor leu (a
+///   A1, [`pedido_do_leitor`]);
+/// - e, pelo grafo do cargo, o alvo dos programas com a raiz fora do lugar
+///   dele (a M8, [`alvos_dos_programas_fora`]): um `[[bin]] path` levava o
+///   programa para um arquivo que a conferência não lê.
+///
+/// Fica de fora o que nenhuma leitura do texto destas fontes vê: uma macro
+/// de outro pacote — os de que os programas dependem — que definisse um
+/// item com um desses nomes, ou montasse a chamada. Para isso, e para o que
+/// mais a leitura deixar passar, há a regra em execução.
 fn ancoras_dos_programas(raiz: &Path) -> Result<Vec<String>, String> {
     ancoras_dos_programas_com(raiz, a_excecao_do_gestor_vale)
 }
@@ -6073,6 +6261,10 @@ fn ancoras_dos_programas_com(
 ) -> Result<Vec<String>, String> {
     let mut fora = Vec::new();
     let mut vistas = AncorasDaFonte::default();
+    // As fontes que não são a raiz de um programa — a biblioteca e os
+    // módulos de um programa —, com o código delas: os nomes das constantes
+    // lidas como âncoras não aparecem nelas ([`nomes_de_outra_fonte`]).
+    let mut de_outra_fonte: Vec<(String, Vec<char>)> = Vec::new();
     percorrer_fontes(&raiz.join("programas/src"), &mut |caminho| {
         let relativo = caminho
             .strip_prefix(raiz)
@@ -6081,13 +6273,25 @@ fn ancoras_dos_programas_com(
             .replace('\\', "/");
         let texto = std::fs::read_to_string(caminho)
             .map_err(|e| format!("não foi possível ler {}: {e}", caminho.display()))?;
+        fora.extend(o_que_a_leitura_nao_ve(&relativo, &texto));
+        fora.extend(macros_de_formatacao_fora(&relativo, &texto));
         let desta = ancoras_fora_da_imagem(&relativo, &texto);
         fora.extend(desta.fora);
         vistas.da_imagem += desta.da_imagem;
         vistas.do_pedido += desta.do_pedido;
         vistas.de_pem_na_leitura += desta.de_pem_na_leitura;
+        vistas.guardas_na_leitura += desta.guardas_na_leitura;
+        vistas.nomes.extend(desta.nomes);
+        if !raiz_de_programa(&relativo) {
+            let mut codigo = so_o_codigo(&texto);
+            if relativo == LEITURA_DAS_ANCORAS {
+                sem_a_guarda_da_leitura(&mut codigo);
+            }
+            de_outra_fonte.push((relativo, codigo));
+        }
         Ok(())
     })?;
+    fora.extend(nomes_de_outra_fonte(&vistas.nomes, &de_outra_fonte));
     if vistas.da_imagem == 0 {
         fora.push(
             "nenhum programa lê as âncoras da imagem por `tls::ancoras`: a conferência das \
@@ -6123,6 +6327,448 @@ struct AncorasDaFonte {
     /// O `tls::ancoras` da biblioteca com a guarda da imagem conferida
     /// ([`guarda_da_leitura`]).
     guardas_na_leitura: usize,
+    /// Os nomes de que as leituras aceitas dependem: o de cada constante
+    /// lida — o padrão do `gestor` também — e, na exceção do `gestor`, o
+    /// `gestor` e o `ler_pedido`. Nenhuma outra fonte os nomeia
+    /// ([`nomes_de_outra_fonte`]).
+    nomes: Vec<String>,
+}
+
+/// Se a fonte `relativo` é a raiz de um programa: `programas/src/bin/x.rs`,
+/// ou `programas/src/bin/x/main.rs`. As outras fontes dos programas são a
+/// biblioteca e os módulos de um programa.
+fn raiz_de_programa(relativo: &str) -> bool {
+    relativo
+        .strip_prefix("programas/src/bin/")
+        .is_some_and(|resto| match resto.split_once('/') {
+            None => true,
+            Some((_, arquivo)) => arquivo == "main.rs",
+        })
+}
+
+/// O que a leitura do texto de uma fonte dos programas não via, e o `rustc`
+/// lê — ver [`ancoras_dos_programas`]: o shebang ([`shebang`]), o código de
+/// outro arquivo ([`onde_traz_outro_arquivo`]), um recurso instável
+/// ([`recursos_ligados`]) e um caractere que não é ASCII no código. Cada um,
+/// com o arquivo e a linha.
+fn o_que_a_leitura_nao_ve(relativo: &str, fonte: &str) -> Vec<String> {
+    let mut fora = Vec::new();
+    let c: Vec<char> = fonte.chars().collect();
+    if shebang(&c).is_some() {
+        fora.push(format!(
+            "{relativo}:1: um shebang — o `#!` na primeira linha, sem o `[` de um atributo —, \
+             numa fonte dos programas: o `rustc` o descarta, e um `/*` nele escondia o resto do \
+             arquivo da conferência das âncoras"
+        ));
+    }
+    if let Some((linha, forma)) = onde_traz_outro_arquivo(fonte) {
+        fora.push(format!(
+            "{relativo}:{linha}: {forma}, numa fonte dos programas: o código que o `rustc` lê \
+             ali escaparia da conferência das âncoras"
+        ));
+    }
+    for (linha, recurso) in recursos_ligados(fonte) {
+        fora.push(format!(
+            "{relativo}:{linha}: o recurso instável `{recurso}` numa fonte dos programas: um nome \
+             montado por uma macro (o `${{concat(…)}}`) escaparia da conferência das âncoras"
+        ));
+    }
+    let codigo = so_o_codigo(fonte);
+    let comeco = usize::from(codigo.first() == Some(&'\u{feff}'));
+    if let Some(i) = (comeco..codigo.len()).find(|&i| !codigo[i].is_ascii()) {
+        let n = codigo[..i].iter().filter(|&&x| x == '\n').count() + 1;
+        fora.push(format!(
+            "{relativo}:{n}: um caractere que não é ASCII no código (`{}`): o `rustc` compara \
+             os nomes na forma NFC do Unicode, e a conferência das âncoras, pelo texto — dois \
+             textos seriam o mesmo nome",
+            codigo[i].escape_unicode()
+        ));
+    }
+    fora
+}
+
+/// Os nomes de que as leituras aceitas dependem ([`AncorasDaFonte::nomes`])
+/// em cada fonte que não é a raiz de um programa: uma macro dela — também
+/// exportada da biblioteca — definiria, no programa que a chama, o item que
+/// a leitura alcança: a constante, com o valor de outro arquivo (a M5 do
+/// adversário da rodada 14: o `#[cfg(any())]` na declaração que a
+/// conferência lê, e a de verdade vinda da macro), ou, no `gestor`, o
+/// módulo `gestor` de outro `ler_pedido` — um `use $crate::x as gestor;`
+/// no bloco da leitura sombreia o do pacote `web3`. Cada um, com o arquivo e
+/// a linha. A guarda do `tls::ancoras`, que chama a regra pelo módulo
+/// `gestor` do `web3`, sai antes ([`sem_a_guarda_da_leitura`]).
+fn nomes_de_outra_fonte(nomes: &[String], fontes: &[(String, Vec<char>)]) -> Vec<String> {
+    let mut nomes: Vec<&String> = nomes.iter().collect();
+    nomes.sort();
+    nomes.dedup();
+    let mut fora = Vec::new();
+    for (relativo, codigo) in fontes {
+        for nome in &nomes {
+            if let Some((inicio, _)) = palavras_no_codigo(codigo, nome).first() {
+                let n = codigo[..*inicio].iter().filter(|&&x| x == '\n').count() + 1;
+                fora.push(format!(
+                    "{relativo}:{n}: o nome `{nome}`, de que uma leitura das âncoras de um \
+                     programa depende, numa fonte que não é a do programa: uma macro dela \
+                     definiria o item que a leitura alcança"
+                ));
+            }
+        }
+    }
+    fora
+}
+
+/// O `codigo` do [`LEITURA_DAS_ANCORAS`] sem a guarda conferida do
+/// `tls::ancoras` ([`GUARDA_DA_LEITURA`]), trocada por espaços: ela chama a
+/// regra das âncoras pelo módulo `gestor` do pacote `web3`, e é o único
+/// lugar fora do programa dele em que o nome pode aparecer
+/// ([`nomes_de_outra_fonte`]). Só a guarda que começa o corpo, inteira, na
+/// forma conferida, sai.
+fn sem_a_guarda_da_leitura(codigo: &mut [char]) {
+    let Some(corpo) = corpo_da_funcao_no_codigo(codigo, "ancoras") else {
+        return;
+    };
+    let Some(abre) = (corpo.start + 1..corpo.end).find(|&k| codigo[k] == '{') else {
+        return;
+    };
+    let fecha = fechamento(codigo, abre);
+    if fecha >= corpo.end {
+        return;
+    }
+    let guarda: String = codigo[corpo.start + 1..fecha + 1]
+        .iter()
+        .filter(|x| !x.is_whitespace())
+        .collect();
+    if guarda == GUARDA_DA_LEITURA {
+        for x in &mut codigo[corpo.start + 1..fecha + 1] {
+            if *x != '\n' {
+                *x = ' ';
+            }
+        }
+    }
+}
+
+/// As macros em que a palavra `ancoras` — e o nome de uma constante lida
+/// como âncoras, inteiro num argumento — vale como fora de uma macro: as de
+/// formatação, cujos argumentos são expressões que o `format_args!` recebe
+/// inteiras; nenhuma faz de um nome a função que chama, e o
+/// `escreverln!("… {}", ancoras.quantas())` passa (o B1 do adversário da
+/// rodada 14). As do `core` e do `alloc`, e o `escreverln!` da biblioteca,
+/// com a definição conferida ([`ESCREVERLN_DA_BIBLIOTECA`]): nenhum outro
+/// `macro_rules!` dos programas tem um destes nomes, e nenhum `as` dá um
+/// deles a outra coisa ([`macros_de_formatacao_fora`]). Uma macro de outro
+/// pacote trazida por um `use` com um destes nomes é o limite de sempre da
+/// leitura do texto — com qualquer nome, ela montaria a chamada sem a
+/// palavra no programa —, e a regra em execução o cobre.
+const MACROS_DE_FORMATACAO: [&str; 15] = [
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "escreverln",
+    "format",
+    "format_args",
+    "panic",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "write",
+    "writeln",
+];
+
+/// O `escreverln!` da biblioteca dos programas: o arquivo, e o corpo do
+/// `macro_rules!` dele, sem os espaços — os argumentos inteiros para o
+/// `::core::format_args!`.
+const ESCREVERLN_DA_BIBLIOTECA: (&str, &str) = (
+    "programas/src/saida.rs",
+    "{($($argumento:tt)*)=>{$crate::saida::escrever_linha($crate::sistema::SAIDA,\
+     ::core::format_args!($($argumento)*),)};}",
+);
+
+/// O nome da macro da invocação cujos argumentos abrem em `abre`, em `c` —
+/// uma fonte só com o código ([`invocacoes_de_macro`]) —: a palavra antes
+/// do `!`, sem o `r#` de um nome cru.
+fn nome_da_invocacao(c: &[char], abre: usize) -> String {
+    let mut k = abre;
+    while k > 0 && c[k - 1].is_whitespace() {
+        k -= 1;
+    }
+    k = k.saturating_sub(1);
+    while k > 0 && c[k - 1].is_whitespace() {
+        k -= 1;
+    }
+    let fim = k;
+    while k > 0 && (c[k - 1].is_alphanumeric() || c[k - 1] == '_') {
+        k -= 1;
+    }
+    c[k..fim].iter().collect()
+}
+
+/// As invocações de macro de `c` que não são de formatação
+/// ([`MACROS_DE_FORMATACAO`]), e as definições: os tokens — de cada uma,
+/// do delimitador que abre ao que fecha — em que um nome passa pela macro.
+fn tokens_de_macro(c: &[char]) -> (Vec<std::ops::Range<usize>>, Vec<std::ops::Range<usize>>) {
+    let invocacoes = invocacoes_de_macro(c)
+        .into_iter()
+        .filter(|&(abre, _)| !MACROS_DE_FORMATACAO.contains(&nome_da_invocacao(c, abre).as_str()))
+        .map(|(abre, fecha)| abre..fecha)
+        .collect();
+    let definicoes = definicoes_de_macro(c)
+        .into_iter()
+        .map(|(abre, fecha)| abre..fecha)
+        .collect();
+    (invocacoes, definicoes)
+}
+
+/// Os argumentos — separados pelas vírgulas do nível de fora — de cada
+/// invocação de uma macro de formatação ([`MACROS_DE_FORMATACAO`]) de `c`:
+/// onde o nome de uma constante, inteiro num deles, é só usado.
+fn argumentos_de_formatacao(c: &[char]) -> Vec<std::ops::Range<usize>> {
+    let mut argumentos = Vec::new();
+    for (abre, fecha) in invocacoes_de_macro(c) {
+        if !MACROS_DE_FORMATACAO.contains(&nome_da_invocacao(c, abre).as_str()) {
+            continue;
+        }
+        let fim = fecha.min(c.len());
+        let mut nivel = 0usize;
+        let mut comeco = abre + 1;
+        for (k, &x) in c[..fim].iter().enumerate().skip(abre + 1) {
+            match x {
+                '(' | '[' | '{' => nivel += 1,
+                ')' | ']' | '}' => nivel = nivel.saturating_sub(1),
+                ',' if nivel == 0 => {
+                    argumentos.push(comeco..k);
+                    comeco = k + 1;
+                }
+                _ => {}
+            }
+        }
+        argumentos.push(comeco..fim);
+    }
+    argumentos
+}
+
+/// O que contraria a regra das macros de formatação em `fonte`, a fonte
+/// `relativo` dos programas ([`MACROS_DE_FORMATACAO`]): um `macro_rules!`
+/// com o nome de uma delas — a não ser o `escreverln!` da biblioteca, com o
+/// corpo dele ([`ESCREVERLN_DA_BIBLIOTECA`]) —, e um `as` que dá o nome de
+/// uma delas a outra coisa. Cada um, com o arquivo e a linha.
+fn macros_de_formatacao_fora(relativo: &str, fonte: &str) -> Vec<String> {
+    let c = so_o_codigo(fonte);
+    let linha_de = |i: usize| c[..i].iter().filter(|&&x| x == '\n').count() + 1;
+    let sem_espacos = |faixa: std::ops::Range<usize>| -> String {
+        c[faixa].iter().filter(|x| !x.is_whitespace()).collect()
+    };
+    let mut fora = Vec::new();
+    for (inicio, fim) in palavras_no_codigo(&c, "macro_rules") {
+        let mut k = fim;
+        while c.get(k).is_some_and(|x| x.is_whitespace()) {
+            k += 1;
+        }
+        if c.get(k) != Some(&'!') {
+            continue;
+        }
+        k += 1;
+        while c.get(k).is_some_and(|x| x.is_whitespace()) {
+            k += 1;
+        }
+        if c[k.min(c.len())..].starts_with(&['r', '#']) {
+            k += 2;
+        }
+        let de = k;
+        while c.get(k).is_some_and(|&x| x.is_alphanumeric() || x == '_') {
+            k += 1;
+        }
+        let nome: String = c[de..k].iter().collect();
+        if !MACROS_DE_FORMATACAO.contains(&nome.as_str()) {
+            continue;
+        }
+        let abre = (k..c.len())
+            .find(|&j| !c[j].is_whitespace())
+            .unwrap_or(c.len());
+        let fecha = if abre < c.len() {
+            fechamento(&c, abre)
+        } else {
+            c.len()
+        };
+        let a_da_biblioteca = relativo == ESCREVERLN_DA_BIBLIOTECA.0
+            && nome == "escreverln"
+            && fecha < c.len()
+            && sem_espacos(abre..fecha + 1) == ESCREVERLN_DA_BIBLIOTECA.1;
+        if !a_da_biblioteca {
+            fora.push(format!(
+                "{relativo}:{}: um `macro_rules! {nome}`, com o nome de uma macro de formatação \
+                 em que a conferência das âncoras lê os argumentos como código fora de uma macro: \
+                 ele faria dos nomes o que quisesse",
+                linha_de(inicio)
+            ));
+        }
+    }
+    for (inicio, fim) in palavras_no_codigo(&c, "as") {
+        let mut k = fim;
+        while c.get(k).is_some_and(|x| x.is_whitespace()) {
+            k += 1;
+        }
+        if c[k.min(c.len())..].starts_with(&['r', '#']) {
+            k += 2;
+        }
+        let de = k;
+        while c.get(k).is_some_and(|&x| x.is_alphanumeric() || x == '_') {
+            k += 1;
+        }
+        let nome: String = c[de..k].iter().collect();
+        if MACROS_DE_FORMATACAO.contains(&nome.as_str()) {
+            fora.push(format!(
+                "{relativo}:{}: um `as {nome}`, que dá o nome de uma macro de formatação a outra \
+                 coisa: a conferência das âncoras lê os argumentos dela como código fora de uma \
+                 macro",
+                linha_de(inicio)
+            ));
+        }
+    }
+    fora
+}
+
+/// O `pedido` da exceção do `gestor` é o que o leitor dele leu, sem mudança
+/// até a leitura das âncoras, que começa em `leitura` (a A1 do adversário
+/// da rodada 14): a razão da exceção é o leitor, e ela só vale para o que
+/// ele devolveu. No código do `gestor`:
+///
+/// - o módulo `gestor` é o do pacote `web3`: um `use` só o nomeia, o `use
+///   web3::icp::gestor::{self, …}`, e no resto do código o nome só aparece
+///   como o começo de um caminho (`gestor::…`). Outro item com o nome dele —
+///   um `mod`, outro `use`, um `as` — faria do `gestor::ler_pedido` outra
+///   função; e, ao lado do `use` do pacote, o `rustc` recusa um segundo;
+/// - antes da leitura, a última vez que o nome `pedido` aparece sem ser um
+///   acesso a campo (`pedido.…`) é a ligação `let pedido = match
+///   gestor::ler_pedido(…) { Ok(p) => p, Err(…) => { return …; } };` — sem
+///   `mut`, sem outro braço, e o `match` fechado ali. Outra ligação depois
+///   dela, uma atribuição, a passagem do pedido inteiro, um `mut`, outra
+///   forma — o pedido da leitura poderia ser outro;
+/// - e a leitura está no bloco da ligação, na mesma função: nenhum bloco
+///   fecha entre as duas, e nenhum `fn` começa — um item de fora alcançaria
+///   outro `pedido`.
+fn pedido_do_leitor(codigo: &[char], leitura: usize) -> Result<(), String> {
+    let linha = |k: usize| codigo[..k].iter().filter(|&&x| x == '\n').count() + 1;
+    let sem_espacos = |faixa: std::ops::Range<usize>| -> String {
+        codigo[faixa]
+            .iter()
+            .filter(|x| !x.is_whitespace())
+            .collect()
+    };
+    let com_o_gestor: Vec<std::ops::Range<usize>> = itens_use(codigo)
+        .into_iter()
+        .filter(|u| !palavras_no_codigo(&codigo[u.clone()], "gestor").is_empty())
+        .collect();
+    let do_pacote = |u: &std::ops::Range<usize>| {
+        let texto = sem_espacos(u.clone());
+        [
+            "useweb3::icp::gestor::{self,",
+            "useweb3::icp::gestor::{self}",
+        ]
+        .iter()
+        .any(|forma| texto.starts_with(forma))
+    };
+    match &com_o_gestor[..] {
+        [u] if do_pacote(u) => {}
+        _ => {
+            return Err(String::from(
+                "o módulo `gestor` não vem de um `use` só, o `use web3::icp::gestor::{self, …}`: \
+                 o `gestor::ler_pedido` poderia ser outra função",
+            ));
+        }
+    }
+    for (inicio, fim) in palavras_no_codigo(codigo, "gestor") {
+        if !sem_espacos(fim..(fim + 64).min(codigo.len())).starts_with("::") {
+            return Err(format!(
+                "o nome `gestor` aparece na linha {} sem ser o começo de um caminho \
+                 (`gestor::…`): o `gestor::ler_pedido` poderia ser outra função",
+                linha(inicio)
+            ));
+        }
+    }
+    let Some((inicio, fim)) = palavras_no_codigo(codigo, "pedido")
+        .into_iter()
+        .rev()
+        .find(|&(inicio, fim)| inicio < leitura && proximo_no_codigo(codigo, fim) != Some('.'))
+    else {
+        return Err(String::from("nenhuma ligação do `pedido` antes da leitura"));
+    };
+    let fora = |motivo: &str| {
+        Err(format!(
+            "o `pedido` da leitura vem da linha {}, e não é o que o `gestor::ler_pedido` leu, \
+             sem mudança: {motivo}",
+            linha(inicio)
+        ))
+    };
+    let mut k = inicio;
+    while k > 0 && codigo[k - 1].is_whitespace() {
+        k -= 1;
+    }
+    let antes: String = codigo[k.saturating_sub(3)..k].iter().collect();
+    let palavra_antes = k >= 4 && (codigo[k - 4].is_alphanumeric() || codigo[k - 4] == '_');
+    if antes != "let" || palavra_antes {
+        return fora("a ligação não é `let pedido = …`");
+    }
+    let Some(abre) = (fim..codigo.len()).find(|&j| codigo[j] == '(') else {
+        return fora("a ligação não chama o leitor");
+    };
+    if sem_espacos(fim..abre + 1) != "=matchgestor::ler_pedido(" {
+        return fora("a ligação não é `let pedido = match gestor::ler_pedido(…)`");
+    }
+    let fecha = fechamento(codigo, abre);
+    let Some(corpo) = (fecha + 1..codigo.len()).find(|&j| !codigo[j].is_whitespace()) else {
+        return fora("o `match` não tem braços");
+    };
+    if codigo[corpo] != '{' {
+        return fora("o `match` não tem braços");
+    }
+    let fim_do_corpo = fechamento(codigo, corpo);
+    if proximo_no_codigo(codigo, fim_do_corpo + 1) != Some(';') {
+        return fora("o `match` não fecha a ligação");
+    }
+    let bracos = sem_espacos(corpo + 1..fim_do_corpo);
+    let volta = bracos
+        .strip_prefix("Ok(p)=>p,Err(")
+        .and_then(|resto| resto.split_once(")=>{return"))
+        .is_some_and(|(nome, depois)| {
+            nome_inteiro(nome).is_some()
+                && !depois.starts_with(|x: char| x.is_alphanumeric() || x == '_')
+        });
+    // O bloco do `Err` — o primeiro do `match` — vai até o fim dele: nenhum
+    // braço depois.
+    let ultimo = (corpo + 1..fim_do_corpo)
+        .find(|&j| codigo[j] == '{')
+        .map(|bloco| fechamento(codigo, bloco))
+        .is_some_and(|fecha_o_bloco| {
+            fecha_o_bloco < fim_do_corpo
+                && matches!(
+                    sem_espacos(fecha_o_bloco + 1..fim_do_corpo).as_str(),
+                    "" | ","
+                )
+        });
+    if !volta || !ultimo {
+        return fora("os braços não são `Ok(p) => p` e um `Err(…)` que volta (`return`)");
+    }
+    // A leitura no bloco da ligação, na mesma função.
+    let mut nivel = 0i64;
+    for &x in &codigo[inicio..leitura] {
+        match x {
+            '{' => nivel += 1,
+            '}' => {
+                nivel -= 1;
+                if nivel < 0 {
+                    return fora("a leitura está fora do bloco da ligação");
+                }
+            }
+            _ => {}
+        }
+    }
+    if !palavras_no_codigo(&codigo[inicio..leitura], "fn").is_empty() {
+        return fora("uma função começa entre a ligação e a leitura");
+    }
+    Ok(())
 }
 
 /// As âncoras que a fonte `relativo` dos programas lê, de texto `fonte`:
@@ -6130,13 +6776,19 @@ struct AncorasDaFonte {
 /// linha, e as leituras que ela tem.
 ///
 /// Cada ocorrência do nome `ancoras` no código — também cru, `r#ancoras` —
-/// é uma destas: um campo ou um método (depois de um ponto) e a definição
-/// (depois de `fn`), que não leem nada; uma variável, sem a chamada; um
-/// `use`, que daria outro nome à função, recusado; um caminho, `x::ancoras`,
-/// que num programa só passa como `tls::ancoras(…)`, com o argumento
-/// conferido ([`arquivo_da_leitura`]), e na biblioteca nunca; e a chamada
-/// sem caminho, `ancoras(…)`, de outra função, recusada. O `de_pem` só
-/// passa no corpo do `tls::ancoras` de [`LEITURA_DAS_ANCORAS`].
+/// é uma destas: um campo (depois de um ponto), que não lê nada; um método
+/// chamado, também com os sinais de tipo, recusado; a definição (depois de
+/// `fn`), que num programa não lê nada — a chamada sem caminho é recusada —
+/// e na biblioteca só é o `tls::ancoras`, uma vez, no nível de
+/// [`LEITURA_DAS_ANCORAS`]; uma variável, sem a chamada; um `use`, que
+/// daria outro nome à função, recusado; um caminho, `x::ancoras`, que num
+/// programa só passa como `tls::ancoras(…)`, com o argumento conferido
+/// ([`arquivo_da_leitura`]), e na biblioteca nunca; e a chamada sem
+/// caminho, `ancoras(…)`, de outra função, recusada. Nos tokens de uma
+/// macro que não é de formatação ([`tokens_de_macro`]), a palavra é
+/// recusada — nos argumentos de uma invocação, sempre; no corpo de um
+/// `macro_rules!`, a não ser a chamada `tls::ancoras(…)`, conferida. O
+/// `de_pem` só passa no corpo do `tls::ancoras` de [`LEITURA_DAS_ANCORAS`].
 fn ancoras_fora_da_imagem(relativo: &str, fonte: &str) -> AncorasDaFonte {
     let cru: Vec<char> = fonte.chars().collect();
     let (codigo, textos) = so_o_codigo_e_os_textos(fonte);
@@ -6155,6 +6807,15 @@ fn ancoras_fora_da_imagem(relativo: &str, fonte: &str) -> AncorasDaFonte {
     } else {
         None
     };
+    let (invocacoes, definicoes) = tokens_de_macro(&codigo);
+    let nivel_em = |k: usize| {
+        codigo[..k].iter().fold(0i64, |n, &x| match x {
+            '{' => n + 1,
+            '}' => n - 1,
+            _ => n,
+        })
+    };
+    let mut definicoes_na_biblioteca = 0usize;
     // As chamadas de `tls::ancoras(…)` de um programa: onde está o nome, e
     // o que vai entre os parênteses.
     let mut chamadas: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
@@ -6168,9 +6829,71 @@ fn ancoras_fora_da_imagem(relativo: &str, fonte: &str) -> AncorasDaFonte {
             );
             continue;
         }
-        let segmento = match antes_da_palavra(&codigo, inicio) {
-            // Um campo, um método, a definição.
-            AntesDoNome::Ponto | AntesDoNome::Definicao => continue,
+        let antes = antes_da_palavra(&codigo, inicio);
+        // Nos argumentos de uma invocação de macro que não é de formatação,
+        // nunca: um fragmento `ident` faria da palavra a função que a macro
+        // chama, e a macro faria o que quisesse do argumento conferido.
+        if invocacoes.iter().any(|m| m.contains(&inicio)) {
+            recusar(
+                inicio,
+                "`ancoras` nos argumentos de uma macro que não é de formatação: a macro faria \
+                 dele a função que chama — um fragmento `ident` —, e a conferência não a lê",
+            );
+            continue;
+        }
+        // No corpo de um `macro_rules!`, só a chamada conferida.
+        if definicoes.iter().any(|m| m.contains(&inicio))
+            && !(chamada && antes == AntesDoNome::Caminho(String::from("tls")))
+        {
+            recusar(
+                inicio,
+                "`ancoras` no corpo de um `macro_rules!`, sem ser a chamada `tls::ancoras(…)`: \
+                 a macro faria dele a função que chama, e a conferência não a lê",
+            );
+            continue;
+        }
+        // Os sinais de tipo depois do nome: `ancoras::<…>(…)`.
+        let com_sinais = codigo[fim..]
+            .iter()
+            .filter(|x| !x.is_whitespace())
+            .take(2)
+            .eq(&[':', ':']);
+        let segmento = match antes {
+            // Um método chamado `ancoras`, de qualquer tipo — também com os
+            // sinais de tipo, `.ancoras::<…>()` —: montaria as âncoras de
+            // outro lugar, sem o `tls::ancoras`.
+            AntesDoNome::Ponto if chamada || com_sinais => {
+                recusar(
+                    inicio,
+                    "um método `ancoras` chamado: as âncoras de um programa saem de \
+                     `tls::ancoras(…)`, com uma constante de `/dados/tls`",
+                );
+                continue;
+            }
+            // Um campo.
+            AntesDoNome::Ponto => continue,
+            // A definição: num programa, a de uma função dele, que a
+            // chamada sem caminho não alcança; na biblioteca, só o
+            // `tls::ancoras`, uma vez, no nível do arquivo.
+            AntesDoNome::Definicao => {
+                if !do_programa {
+                    definicoes_na_biblioteca += 1;
+                    if relativo != LEITURA_DAS_ANCORAS
+                        || definicoes_na_biblioteca > 1
+                        || nivel_em(inicio) != 0
+                    {
+                        recusar(
+                            inicio,
+                            &format!(
+                                "outra função `ancoras` na biblioteca dos programas: a leitura \
+                                 das âncoras é uma só, o `tls::ancoras` de \
+                                 {LEITURA_DAS_ANCORAS}, no nível do arquivo"
+                            ),
+                        );
+                    }
+                }
+                continue;
+            }
             // Uma variável.
             AntesDoNome::Outro if !chamada => continue,
             AntesDoNome::Outro => {
@@ -6225,8 +6948,18 @@ fn ancoras_fora_da_imagem(relativo: &str, fonte: &str) -> AncorasDaFonte {
             .collect();
         let argumento = argumento.strip_suffix(',').unwrap_or(&argumento);
         match arquivo_da_leitura(&fonte_lida, dentro, argumento, do_gestor) {
-            Ok(LeituraDasAncoras::DaImagem) => vistas.da_imagem += 1,
-            Ok(LeituraDasAncoras::DoPedido) => vistas.do_pedido += 1,
+            Ok(LeituraDasAncoras::DaImagem) => {
+                vistas.da_imagem += 1;
+                vistas
+                    .nomes
+                    .extend(nome_inteiro(argumento).map(String::from));
+            }
+            Ok(LeituraDasAncoras::DoPedido) => {
+                vistas.do_pedido += 1;
+                vistas
+                    .nomes
+                    .extend([ANCORAS_DO_GESTOR.2, "gestor", "ler_pedido"].map(String::from));
+            }
             Err(motivo) => recusar(
                 *inicio,
                 &format!(
@@ -6394,7 +7127,8 @@ enum LeituraDasAncoras {
 /// - o literal, um texto só, com o caminho;
 /// - o nome de uma constante do arquivo ([`valor_da_constante`]);
 /// - no `gestor`, e só nele, a expressão do pedido ([`ANCORAS_DO_GESTOR`]),
-///   com o padrão conferido como uma constante.
+///   com o pedido que o leitor leu, sem mudança ([`pedido_do_leitor`]), e o
+///   padrão conferido como uma constante.
 ///
 /// Fora disso — um argumento, uma variável, outra expressão —, recusa.
 fn arquivo_da_leitura(
@@ -6429,6 +7163,7 @@ fn arquivo_da_leitura(
         return valor_da_constante(fonte, nome).and_then(caminho);
     }
     if do_gestor && argumento == ANCORAS_DO_GESTOR.1 {
+        pedido_do_leitor(fonte.codigo, dentro.start)?;
         return match valor_da_constante(fonte, ANCORAS_DO_GESTOR.2) {
             Ok(padrao) if ancoras_da_imagem(&padrao) => Ok(LeituraDasAncoras::DoPedido),
             Ok(padrao) => Err(format!(
@@ -6596,7 +7331,11 @@ fn nome_inteiro(texto: &str) -> Option<&str> {
 ///   nenhuma `static` com o nome;
 /// - o nome usado só nas leituras das âncoras: em qualquer outro lugar — um
 ///   parâmetro, uma variável, um `use`, uma macro —, ele poderia ser outra
-///   coisa, com o mesmo texto;
+///   coisa, com o mesmo texto. A não ser, desde o lote HIGIENE-2, inteiro
+///   num argumento de uma macro de formatação da lista
+///   ([`argumentos_de_formatacao`]): o `escreverln!("… {}", PUBLICAS)` que
+///   diz o caminho no log só o usa — uma expressão que o `format_args!`
+///   recebe, sem ligar nem definir nada (o B1 do adversário da rodada 14);
 /// - e nenhum `use` com `*` nem `mod` com chaves no arquivo, por onde o
 ///   nome da leitura viria de outro módulo.
 ///
@@ -6640,6 +7379,17 @@ fn valor_da_constante(fonte: &FonteDosProgramas<'_>, nome: &str) -> Result<Strin
             ));
         }
     }
+    // Os argumentos das macros de formatação que são só o nome: um uso.
+    let so_o_nome: Vec<std::ops::Range<usize>> = argumentos_de_formatacao(codigo)
+        .into_iter()
+        .filter(|a| {
+            let texto: String = codigo[a.clone()]
+                .iter()
+                .filter(|x| !x.is_whitespace())
+                .collect();
+            nome_inteiro(&texto) == Some(nome)
+        })
+        .collect();
     let mut valores: Vec<String> = Vec::new();
     for (inicio, fim) in palavras_no_codigo(codigo, nome) {
         let (de, antes) = palavra_antes(inicio);
@@ -6647,7 +7397,9 @@ fn valor_da_constante(fonte: &FonteDosProgramas<'_>, nome: &str) -> Result<Strin
             return Err(format!("`{nome}` é uma `static`"));
         }
         if antes != "const" {
-            if fonte.leituras.iter().any(|l| l.contains(&inicio)) {
+            if fonte.leituras.iter().any(|l| l.contains(&inicio))
+                || so_o_nome.iter().any(|a| a.contains(&inicio))
+            {
                 continue;
             }
             let n = codigo[..inicio].iter().filter(|&&x| x == '\n').count() + 1;
@@ -6733,9 +7485,11 @@ fn a_excecao_do_gestor_vale() -> Vec<String> {
 #[cfg(test)]
 mod testes_das_ancoras_dos_programas {
     use super::{
-        AncorasDaFonte, a_excecao_do_gestor_vale, ancoras_da_imagem, ancoras_dos_programas,
-        ancoras_dos_programas_com, ancoras_fora_da_imagem, conferir_tls_sem_atalho,
-        raiz_do_projeto,
+        AncorasDaFonte, a_excecao_do_gestor_vale, alvos_dos_programas_fora, ancoras_da_imagem,
+        ancoras_dos_programas, ancoras_dos_programas_com, ancoras_fora_da_imagem,
+        conferir_tls_sem_atalho, construtores_das_ancoras, macros_de_formatacao_fora,
+        nomes_de_outra_fonte, o_que_a_leitura_nao_ve, raiz_de_programa, raiz_do_projeto,
+        sem_a_guarda_da_leitura, so_o_codigo,
     };
     use crate::temporario::Temporario;
 
@@ -7009,13 +7763,21 @@ mod testes_das_ancoras_dos_programas {
         assert!(abertos.is_empty(), "{abertos:#?}");
     }
 
-    /// A exceção é só a do `gestor`, só pela expressão do pedido, e só com o
-    /// padrão da imagem — também partida em linhas, como o `rustfmt` a
-    /// partiria —; e a razão dela vale no leitor de verdade.
+    /// A exceção é só a do `gestor`, só pela expressão do pedido — com o
+    /// pedido que o leitor leu, desde o lote HIGIENE-2 —, e só com o padrão
+    /// da imagem — também partida em linhas, como o `rustfmt` a partiria —;
+    /// e a razão dela vale no leitor de verdade.
     #[test]
     fn a_excecao_e_so_a_do_gestor() {
-        let do_pedido = "const ANCORAS_PADRAO: &str = \"/dados/tls/publicas.pem\";\n\
-                         fn executar(pedido: &Pedido) {\n\
+        let do_pedido = "use web3::icp::gestor::{self, Pedido};\n\
+                         const ANCORAS_PADRAO: &str = \"/dados/tls/publicas.pem\";\n\
+                         fn executar(texto: &str) {\n\
+                         \x20   let pedido = match gestor::ler_pedido(texto) {\n\
+                         \x20       Ok(p) => p,\n\
+                         \x20       Err(_) => {\n\
+                         \x20           return;\n\
+                         \x20       }\n\
+                         \x20   };\n\
                          \x20   let _ = tls::ancoras(pedido.ancoras.as_deref().unwrap_or(ANCORAS_PADRAO));\n}\n";
         let visto = ancoras_fora_da_imagem(GESTOR, do_pedido);
         assert!(visto.fora.is_empty(), "{:#?}", visto.fora);
@@ -7030,7 +7792,7 @@ mod testes_das_ancoras_dos_programas {
         // Noutro programa, a mesma expressão é um argumento como outro.
         let visto = ancoras_fora_da_imagem(PROGRAMA, do_pedido);
         assert!(
-            recusou(&visto, PROGRAMA, 3, "outra expressão"),
+            recusou(&visto, PROGRAMA, 10, "outra expressão"),
             "{:#?}",
             visto.fora
         );
@@ -7041,7 +7803,12 @@ mod testes_das_ancoras_dos_programas {
         );
         let visto = ancoras_fora_da_imagem(GESTOR, &padrao_de_fora);
         assert!(
-            recusou(&visto, GESTOR, 3, "o padrão do gestor, `ANCORAS_PADRAO`, é"),
+            recusou(
+                &visto,
+                GESTOR,
+                10,
+                "o padrão do gestor, `ANCORAS_PADRAO`, é"
+            ),
             "{:#?}",
             visto.fora
         );
@@ -7051,7 +7818,7 @@ mod testes_das_ancoras_dos_programas {
         );
         let visto = ancoras_fora_da_imagem(GESTOR, &outra);
         assert!(
-            recusou(&visto, GESTOR, 3, "outra expressão"),
+            recusou(&visto, GESTOR, 10, "outra expressão"),
             "{:#?}",
             visto.fora
         );
@@ -7262,6 +8029,739 @@ mod testes_das_ancoras_dos_programas {
                 && achados[0].starts_with(&format!("{LEITURA}:{linha}: "))
                 && achados[0].contains("não recusa o caminho de fora da imagem antes do `fs.read`"),
             "{achados:#?}"
+        );
+    }
+
+    /// O que a leitura do texto não via (o adversário da rodada 14, no lote
+    /// HIGIENE-2): cada forma de um programa ler as âncoras de outro arquivo
+    /// com a conferência passando — o shebang, o `include!` de um arquivo que
+    /// não é `.rs`, o `${concat(…)}`, o nome em duas formas Unicode, o
+    /// fragmento `ident` de uma macro, a chamada conferida nos argumentos de
+    /// outra macro, o método `ancoras` e outra função `ancoras` na
+    /// biblioteca, a constante definida por uma macro da biblioteca — é
+    /// recusada, com o arquivo e a linha. Cada uma compila e lê o arquivo de
+    /// fora (as provas, no relatório dele). E as formas de hoje, e as que um
+    /// programa comum escreveria — o número de raízes e o caminho no log,
+    /// numa macro de formatação (o B1) —, passam.
+    #[test]
+    fn o_que_a_leitura_do_texto_nao_via() {
+        const LEITURA: &str = "programas/src/tls.rs";
+        let a = "\"/armazem/compartilhado/a.pem\"";
+        let da_constante = |shebang: &str| {
+            format!(
+                "{shebang}\nconst A: &str = {a};\nfn f() {{\n    let _ = tls::ancoras(A);\n}}\n// */\n"
+            )
+        };
+        let casos: Vec<(&str, &str, String, usize, &str)> = vec![
+            ("o shebang", PROGRAMA, da_constante("#!/*"), 1, "um shebang"),
+            ("o shebang do rustfmt", PROGRAMA, da_constante("#! /*"), 1, "um shebang"),
+            (
+                "o shebang com o comentario de documentacao",
+                PROGRAMA,
+                format!("#!/** d */[doc = \"\nfn f() {{\n    let _ = tls::ancoras({a});\n}}\n// \"]\n"),
+                1,
+                "um shebang",
+            ),
+            (
+                "o include de um arquivo que nao e .rs",
+                PROGRAMA,
+                "fn f() {\n    let _ = include!(\"raizes.inc\");\n}\n".into(),
+                2,
+                "include",
+            ),
+            (
+                "o concat",
+                PROGRAMA,
+                "#![feature(macro_metavar_expr_concat)]\nmacro_rules! ler {\n    ($c:expr) => {\n        tls::${concat(anc, oras)}($c)\n    };\n}\n".into(),
+                1,
+                "macro_metavar_expr_concat",
+            ),
+            (
+                "o nome em duas formas",
+                PROGRAMA,
+                format!(
+                    "const ANCOR\u{c1}S: &str = \"/dados/tls/a.pem\";\nfn f() {{\n    const ANCORA\u{301}S: &str = {a};\n    let _ = tls::ancoras(ANCOR\u{c1}S);\n}}\n"
+                ),
+                1,
+                "NFC",
+            ),
+            (
+                "o fragmento ident",
+                PROGRAMA,
+                format!(
+                    "macro_rules! pelo_tls {{\n    ($f:ident, $c:expr) => {{\n        tls::$f($c)\n    }};\n}}\nfn f() {{\n    let _ = pelo_tls!(ancoras, {a});\n}}\n"
+                ),
+                7,
+                "nos argumentos de uma macro que não é de formatação",
+            ),
+            (
+                "o fragmento ident com um ponto",
+                PROGRAMA,
+                "fn f() {\n    let _ = m!(ancoras.quantas());\n}\n".into(),
+                2,
+                "nos argumentos de uma macro que não é de formatação",
+            ),
+            (
+                "a chamada conferida nos argumentos de outra macro",
+                PROGRAMA,
+                "const A: &str = \"/dados/tls/a.pem\";\nfn f() {\n    let _ = m!(tls::ancoras(A));\n}\n"
+                    .into(),
+                3,
+                "nos argumentos de uma macro que não é de formatação",
+            ),
+            (
+                "o campo na macro",
+                PROGRAMA,
+                format!("fn f() {{\n    let _ = m!(tls.ancoras, {a});\n}}\n"),
+                2,
+                "nos argumentos de uma macro que não é de formatação",
+            ),
+            (
+                "a funcao no corpo de uma macro",
+                PROGRAMA,
+                "macro_rules! m {\n    ($c:expr) => {\n        ancoras($c)\n    };\n}\n".into(),
+                3,
+                "no corpo de um `macro_rules!`",
+            ),
+            (
+                "o metodo ancoras",
+                PROGRAMA,
+                "fn f(pem: &[u8]) {\n    let _ = tls::Pem(pem).ancoras();\n}\n".into(),
+                2,
+                "um método `ancoras` chamado",
+            ),
+            (
+                "o metodo ancoras com os sinais de tipo",
+                PROGRAMA,
+                "fn f(pem: &[u8]) {\n    let _ = tls::Pem(pem).ancoras::<>();\n}\n".into(),
+                2,
+                "um método `ancoras` chamado",
+            ),
+            (
+                "o metodo antes do tls::ancoras",
+                LEITURA,
+                "impl Pem<'_> {\n    pub fn ancoras(&self) -> Result<Ancoras, Falha> {\n        Ancoras::de_pem(self.0)\n    }\n}\n".into(),
+                2,
+                "outra função `ancoras` na biblioteca",
+            ),
+            (
+                "a funcao ancoras noutra fonte da biblioteca",
+                "programas/src/icp.rs",
+                "pub fn ancoras(pem: &[u8]) -> u8 {\n    0\n}\n".into(),
+                1,
+                "outra função `ancoras` na biblioteca",
+            ),
+        ];
+        let mut abertos = Vec::new();
+        for (oque, arquivo, fonte, linha, diz) in &casos {
+            let mut visto = o_que_a_leitura_nao_ve(arquivo, fonte);
+            visto.extend(ancoras_fora_da_imagem(arquivo, fonte).fora);
+            if !visto
+                .iter()
+                .any(|f| f.starts_with(&format!("{arquivo}:{linha}: ")) && f.contains(diz))
+            {
+                abertos.push(format!("{oque}: {visto:?}"));
+            }
+        }
+        assert!(abertos.is_empty(), "{abertos:#?}");
+        // A constante definida por uma macro da biblioteca: o programa
+        // passa — a declaração que a conferência lê está desligada pelo
+        // `cfg` —, e o nome da constante lida, numa fonte que não é a raiz
+        // do programa, reprova.
+        let programa = "#[cfg(any())]\nconst ANCORAS: &str = \"/dados/tls/a.pem\";\nprogramas::raizes!();\nfn f() {\n    let _ = tls::ancoras(ANCORAS);\n}\n";
+        let visto = ancoras_fora_da_imagem(PROGRAMA, programa);
+        assert!(visto.fora.is_empty(), "{visto:?}");
+        assert_eq!(visto.nomes, vec![String::from("ANCORAS")], "{visto:?}");
+        let biblioteca = "#[macro_export]\nmacro_rules! raizes {\n    () => {\n        const ANCORAS: &str = \"/armazem/compartilhado/a.pem\";\n    };\n}\n";
+        let achados = nomes_de_outra_fonte(
+            &visto.nomes,
+            &[(
+                String::from("programas/src/lib.rs"),
+                so_o_codigo(biblioteca),
+            )],
+        );
+        assert!(
+            achados.len() == 1
+                && achados[0].starts_with("programas/src/lib.rs:4: o nome `ANCORAS`"),
+            "{achados:#?}"
+        );
+        // No `gestor`, também o nome do módulo e o do leitor: a guarda
+        // conferida do `tls::ancoras` sai antes, e só ela.
+        let nomes = [String::from("gestor"), String::from("ler_pedido")];
+        let mut leitura = so_o_codigo(LEITURA_COM_A_GUARDA);
+        sem_a_guarda_da_leitura(&mut leitura);
+        assert_eq!(
+            nomes_de_outra_fonte(&nomes, &[(String::from(LEITURA), leitura)]),
+            Vec::<String>::new()
+        );
+        let com_outro =
+            format!("{LEITURA_COM_A_GUARDA}fn f() {{\n    use web3::icp::gestor as g;\n}}\n");
+        let mut leitura = so_o_codigo(&com_outro);
+        sem_a_guarda_da_leitura(&mut leitura);
+        let achados = nomes_de_outra_fonte(&nomes, &[(String::from(LEITURA), leitura)]);
+        assert!(
+            achados.len() == 1 && achados[0].starts_with("programas/src/tls.rs:9: o nome `gestor`"),
+            "{achados:#?}"
+        );
+        assert!(raiz_de_programa("programas/src/bin/x.rs"));
+        assert!(raiz_de_programa("programas/src/bin/x/main.rs"));
+        assert!(!raiz_de_programa("programas/src/bin/x/y.rs"));
+        assert!(!raiz_de_programa("programas/src/lib.rs"));
+        // As formas de hoje passam: a negação não é macro, o texto numa
+        // macro não conta, o `#![` abre um atributo; e as de um programa
+        // comum também — o número de raízes e o caminho no log, nas macros
+        // de formatação.
+        let legitimo = "#![no_std]\n\
+                        const PUBLICAS: &str = \"/dados/tls/publicas.pem\";\n\
+                        fn f(ok: bool) {\n\
+                        \x20   if !(ok) {\n\
+                        \x20       escreverln!(\"as ancoras {}\", 1);\n\
+                        \x20   }\n\
+                        \x20   let ancoras = tls::ancoras(\"/dados/tls/a.pem\");\n\
+                        \x20   escreverln!(\"{}\", tls::ancoras(\"/dados/tls/b.pem\").is_ok());\n\
+                        \x20   let publicas = match tls::ancoras(PUBLICAS) {\n\
+                        \x20       Ok(a) => a,\n\
+                        \x20       Err(f) => {\n\
+                        \x20           escreverln!(\"livro: as ancoras {} nao se leram: {}\", PUBLICAS, f.codigo());\n\
+                        \x20           return;\n\
+                        \x20       }\n\
+                        \x20   };\n\
+                        \x20   escreverln!(\"livro: {} raizes\", publicas.quantas());\n\
+                        \x20   if let Ok(ancoras) = ancoras {\n\
+                        \x20       escreverln!(\"{} e {}\", ancoras.quantas(), format!(\"{}\", ancoras.quantas()));\n\
+                        \x20       assert!(ancoras.quantas() > 0, \"{}\", ancoras.quantas());\n\
+                        \x20   }\n\
+                        }\n";
+        assert_eq!(
+            o_que_a_leitura_nao_ve(PROGRAMA, legitimo),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            macros_de_formatacao_fora(PROGRAMA, legitimo),
+            Vec::<String>::new()
+        );
+        let visto = ancoras_fora_da_imagem(PROGRAMA, legitimo);
+        assert!(visto.fora.is_empty() && visto.da_imagem == 3, "{visto:?}");
+        // O nome da constante numa macro de formatação, mas não inteiro num
+        // argumento — ligado num bloco dela —, continua recusado.
+        let ligado = legitimo.replace(
+            "PUBLICAS, f.codigo()",
+            "{ let PUBLICAS = 1; PUBLICAS }, f.codigo()",
+        );
+        let visto = ancoras_fora_da_imagem(PROGRAMA, &ligado);
+        assert!(
+            recusou(&visto, PROGRAMA, 9, "o nome `PUBLICAS` aparece na linha 12"),
+            "{visto:?}"
+        );
+    }
+
+    /// As macros de formatação, em que a palavra `ancoras` e o nome da
+    /// constante valem como fora de uma macro, são as da lista, com as
+    /// definições delas (o B1 do adversário da rodada 14, no lote
+    /// HIGIENE-2): o `escreverln!` da biblioteca de verdade passa; mudado — o
+    /// fragmento `ident` no padrão —, reprova; outra definição de uma delas
+    /// num programa, também com o nome cru, e o `as` que dá o nome de uma
+    /// delas a outra macro, reprovam, cada um na linha dele. O `as` de um
+    /// tipo passa.
+    #[test]
+    fn as_macros_de_formatacao_sao_as_da_lista() {
+        const SAIDA: &str = "programas/src/saida.rs";
+        let saida = std::fs::read_to_string(raiz_do_projeto().join(SAIDA)).unwrap();
+        assert_eq!(
+            macros_de_formatacao_fora(SAIDA, &saida),
+            Vec::<String>::new()
+        );
+        let linha = saida
+            .lines()
+            .position(|l| l.starts_with("macro_rules! escreverln {"))
+            .unwrap()
+            + 1;
+        let mudada = saida.replace(
+            "($($argumento:tt)*) => {",
+            "($f:ident, $($argumento:tt)*) => {",
+        );
+        assert_ne!(mudada, saida);
+        let casos: Vec<(&str, &str, String, usize, &str)> = vec![
+            (
+                "o escreverln da biblioteca mudado",
+                SAIDA,
+                mudada,
+                linha,
+                "`macro_rules! escreverln`",
+            ),
+            (
+                "um format no programa",
+                PROGRAMA,
+                "macro_rules! format {\n    ($f:ident, $c:expr) => {\n        tls::$f($c)\n    };\n}\n"
+                    .into(),
+                1,
+                "`macro_rules! format`",
+            ),
+            (
+                "um escreverln no programa",
+                PROGRAMA,
+                "fn f() {}\nmacro_rules! escreverln {\n    ($($t:tt)*) => {};\n}\n".into(),
+                2,
+                "`macro_rules! escreverln`",
+            ),
+            (
+                "o nome cru",
+                PROGRAMA,
+                "macro_rules! r#panic {\n    () => {};\n}\n".into(),
+                1,
+                "`macro_rules! panic`",
+            ),
+            (
+                "o as",
+                PROGRAMA,
+                "use crate::pelo_tls as escreverln;\n".into(),
+                1,
+                "`as escreverln`",
+            ),
+        ];
+        let mut abertos = Vec::new();
+        for (oque, arquivo, fonte, linha, diz) in &casos {
+            let achados = macros_de_formatacao_fora(arquivo, fonte);
+            if !(achados.len() == 1
+                && achados[0].starts_with(&format!("{arquivo}:{linha}: "))
+                && achados[0].contains(diz))
+            {
+                abertos.push(format!("{oque}: {achados:?}"));
+            }
+        }
+        assert!(abertos.is_empty(), "{abertos:#?}");
+        assert_eq!(
+            macros_de_formatacao_fora(
+                PROGRAMA,
+                "fn f(x: u32) -> u8 {\n    escreverln!(\"{}\", x as u8);\n    x as u8\n}\n"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    /// O `pedido` da exceção do `gestor` é o que o leitor leu, sem mudança
+    /// até a leitura (a A1 do adversário da rodada 14, no lote HIGIENE-2):
+    /// o `mut` com a atribuição das âncoras, outro `pedido` antes da
+    /// leitura, o `pedido` num padrão, o braço que muda o pedido, o `Err`
+    /// que não volta, o `match` que não fecha a ligação, o `gestor` que é
+    /// outro módulo — por um `as`, por outro caminho, por um `mod` —, a
+    /// leitura noutra função e uma função entre a ligação e a leitura — cada
+    /// um recusado, na linha da leitura; a forma de hoje, e partida em
+    /// linhas, passa, e o `gestor` de verdade também.
+    #[test]
+    fn o_pedido_da_excecao_e_o_do_leitor() {
+        let de_hoje = "use web3::icp::gestor::{self, Pedido};\n\
+                       const ANCORAS_PADRAO: &str = \"/dados/tls/publicas.pem\";\n\
+                       fn trabalhar(texto: &str) -> u8 {\n\
+                       \x20   let pedido = match gestor::ler_pedido(texto) {\n\
+                       \x20       Ok(p) => p,\n\
+                       \x20       Err(e) => {\n\
+                       \x20           return (1, format!(\"pedido: {e}\"));\n\
+                       \x20       }\n\
+                       \x20   };\n\
+                       \x20   escreverln!(\"{}\", pedido.rede);\n\
+                       \x20   let _ = tls::ancoras(pedido.ancoras.as_deref().unwrap_or(ANCORAS_PADRAO));\n\
+                       \x20   0\n}\n";
+        let visto = ancoras_fora_da_imagem(GESTOR, de_hoje);
+        assert!(visto.fora.is_empty() && visto.do_pedido == 1, "{visto:?}");
+        assert_eq!(visto.nomes, ["ANCORAS_PADRAO", "gestor", "ler_pedido"]);
+        let casos: Vec<(&str, String, &str)> = vec![
+            (
+                "o mut e a atribuicao",
+                de_hoje
+                    .replace("let pedido = match", "let mut pedido = match")
+                    .replace(
+                        "    escreverln!",
+                        "    pedido.ancoras = Some(String::from(\"/armazem/compartilhado/a.pem\"));\n    escreverln!",
+                    ),
+                "a ligação não é `let pedido =",
+            ),
+            (
+                "outro pedido antes da leitura",
+                de_hoje.replace(
+                    "    escreverln!",
+                    "    let pedido = Pedido { ancoras: Some(String::from(\"/armazem/a.pem\")), ..pedido };\n    escreverln!",
+                ),
+                "a ligação não é `let pedido =",
+            ),
+            (
+                "o pedido num padrao",
+                de_hoje.replace(
+                    "    escreverln!",
+                    "    if let Some(pedido) = outro() {}\n    escreverln!",
+                ),
+                "a ligação não é `let pedido =",
+            ),
+            (
+                "o braco que muda o pedido",
+                de_hoje.replace("Ok(p) => p,", "Ok(p) => muda(p),"),
+                "os braços não são",
+            ),
+            (
+                "o Err que nao volta",
+                de_hoje.replace("return (1, format!(\"pedido: {e}\"));", "forjado()"),
+                "os braços não são",
+            ),
+            (
+                "o match que nao fecha a ligacao",
+                de_hoje.replace("        }\n    };\n", "        }\n    }.forjado();\n"),
+                "o `match` não fecha a ligação",
+            ),
+            (
+                "o gestor que e outro modulo",
+                de_hoje.replace(
+                    "use web3::icp::gestor::{self, Pedido};\n",
+                    "use web3::icp::gestor::Pedido;\nuse outro as gestor;\n",
+                ),
+                "o módulo `gestor` não vem de um `use` só",
+            ),
+            (
+                "o gestor de outro caminho",
+                de_hoje.replace(
+                    "use web3::icp::gestor::{self, Pedido};",
+                    "use outro::gestor::{self, Pedido};",
+                ),
+                "o módulo `gestor` não vem de um `use` só",
+            ),
+            (
+                "um mod gestor",
+                de_hoje.replace("const ANCORAS_PADRAO", "mod gestor {}\nconst ANCORAS_PADRAO"),
+                "o nome `gestor` aparece na linha 2",
+            ),
+            (
+                "a leitura noutra funcao",
+                de_hoje.replace(
+                    "    let _ = tls::ancoras(",
+                    "    0\n}\nfn outra() -> u8 {\n    let _ = tls::ancoras(",
+                ),
+                "a leitura está fora do bloco da ligação",
+            ),
+            (
+                "uma funcao entre a ligacao e a leitura",
+                de_hoje
+                    .replace(
+                        "    let _ = tls::ancoras(",
+                        "    fn dentro() -> u8 {\n    let _ = tls::ancoras(",
+                    )
+                    .replace("    0\n}\n", "    0\n}\n    0\n}\n"),
+                "uma função começa entre a ligação e a leitura",
+            ),
+        ];
+        let mut abertos = Vec::new();
+        for (oque, fonte, diz) in &casos {
+            assert_ne!(fonte, de_hoje, "{oque}: a troca não pegou");
+            let visto = ancoras_fora_da_imagem(GESTOR, fonte);
+            if !recusou(&visto, GESTOR, linha_da_leitura(fonte), diz) || visto.do_pedido != 0 {
+                abertos.push(format!("{oque}: {:?}", visto.fora));
+            }
+        }
+        assert!(abertos.is_empty(), "{abertos:#?}");
+        // O gestor de verdade passa.
+        let gestor = std::fs::read_to_string(raiz_do_projeto().join(GESTOR)).unwrap();
+        let visto = ancoras_fora_da_imagem(GESTOR, &gestor);
+        assert!(visto.fora.is_empty() && visto.do_pedido == 1, "{visto:?}");
+    }
+
+    /// A linha da leitura das âncoras de uma fonte de caso.
+    fn linha_da_leitura(fonte: &str) -> usize {
+        fonte
+            .lines()
+            .position(|l| l.contains("tls::ancoras("))
+            .unwrap()
+            + 1
+    }
+
+    /// As fugas da rodada 14 reprovam pela conferência do TLS que o
+    /// `invariantes` chama, numa árvore à parte com os arquivos de verdade:
+    /// o shebang no `livro`, a constante dele definida por uma macro da
+    /// biblioteca, o `pedido` mudado no `gestor` e o módulo `gestor` trocado
+    /// por uma macro da biblioteca no bloco da leitura — cada uma, com o que
+    /// ela diz; e, depois de cada uma, a árvore volta e passa.
+    #[test]
+    fn as_fugas_reprovam_pelo_caminho() {
+        let projeto = raiz_do_projeto();
+        let raiz = Temporario::novo("ancoras-fugas");
+        let copiados = [
+            "tls/src/sessao.rs",
+            "kernel/Cargo.toml",
+            "programas/src/tls.rs",
+            "programas/src/bin/livro.rs",
+            "programas/src/bin/cifrado.rs",
+            GESTOR,
+        ];
+        for relativo in copiados {
+            let destino = raiz.join(relativo);
+            std::fs::create_dir_all(destino.parent().unwrap()).unwrap();
+            std::fs::copy(projeto.join(relativo), &destino).unwrap();
+        }
+        std::fs::create_dir_all(raiz.join("kernel/src")).unwrap();
+        assert_eq!(
+            conferir_tls_sem_atalho(&raiz).unwrap(),
+            Vec::<String>::new()
+        );
+        let livro = std::fs::read_to_string(projeto.join("programas/src/bin/livro.rs")).unwrap();
+        let gestor = std::fs::read_to_string(projeto.join(GESTOR)).unwrap();
+        let constante = "const PUBLICAS: &str = \"/dados/tls/publicas.pem\";\n";
+        assert_eq!(livro.matches(constante).count(), 1);
+        let ligacao = "    let pedido = match gestor::ler_pedido(texto) {\n";
+        assert_eq!(gestor.matches(ligacao).count(), 1);
+        let do_armazem = "const PUBLICAS: &str = \"/armazem/compartilhado/livro.pem\";\n";
+        // Cada fuga: o que é, os arquivos que ela troca (o caminho e o texto
+        // novo) e o que a conferência diz dela.
+        type Fuga<'a> = (&'a str, Vec<(&'a str, String)>, &'a str);
+        let fugas: Vec<Fuga<'_>> = vec![
+            (
+                "o shebang",
+                vec![(
+                    "programas/src/bin/livro.rs",
+                    format!("#!/*\n{}// */\n", livro.replace(constante, do_armazem)),
+                )],
+                "programas/src/bin/livro.rs:1: um shebang",
+            ),
+            (
+                "a macro da biblioteca",
+                vec![
+                    (
+                        "programas/src/bin/livro.rs",
+                        livro.replace(
+                            constante,
+                            &format!("#[cfg(any())]\n{constante}programas::raizes!();\n"),
+                        ),
+                    ),
+                    (
+                        "programas/src/lib.rs",
+                        format!(
+                            "#[macro_export]\nmacro_rules! raizes {{\n    () => {{\n        {do_armazem}    }};\n}}\n"
+                        ),
+                    ),
+                ],
+                "programas/src/lib.rs:4: o nome `PUBLICAS`",
+            ),
+            (
+                "o pedido mudado",
+                vec![(
+                    GESTOR,
+                    gestor.replace(
+                        ligacao,
+                        "    let mut pedido = match gestor::ler_pedido(texto) {\n",
+                    ),
+                )],
+                "a ligação não é `let pedido =",
+            ),
+            (
+                "a macro da biblioteca que troca o gestor",
+                vec![
+                    (
+                        GESTOR,
+                        gestor.replace(ligacao, &format!("    programas::troca!();\n{ligacao}")),
+                    ),
+                    (
+                        "programas/src/lib.rs",
+                        String::from(
+                            "#[macro_export]\nmacro_rules! troca {\n    () => {\n        use $crate::falso as gestor;\n    };\n}\n",
+                        ),
+                    ),
+                ],
+                "programas/src/lib.rs:4: o nome `gestor`",
+            ),
+        ];
+        let mut abertos = Vec::new();
+        for (oque, arquivos, diz) in &fugas {
+            for (relativo, texto) in arquivos {
+                std::fs::write(raiz.join(relativo), texto).unwrap();
+            }
+            let achados = conferir_tls_sem_atalho(&raiz).unwrap();
+            if !achados.iter().any(|a| a.contains(diz)) {
+                abertos.push(format!("{oque}: {achados:#?}"));
+            }
+            for (relativo, _) in arquivos {
+                if copiados.contains(relativo) {
+                    std::fs::copy(projeto.join(relativo), raiz.join(relativo)).unwrap();
+                } else {
+                    std::fs::remove_file(raiz.join(relativo)).unwrap();
+                }
+            }
+            assert_eq!(
+                conferir_tls_sem_atalho(&raiz).unwrap(),
+                Vec::<String>::new(),
+                "{oque}: a árvore não voltou"
+            );
+        }
+        assert!(abertos.is_empty(), "{abertos:#?}");
+    }
+
+    /// As âncoras do pacote `tls` se montam num lugar só, o `de_pem` (a I4
+    /// do adversário da rodada 14, no lote HIGIENE-2): o pacote de verdade
+    /// passa, com o construtor uma vez, no corpo do `de_pem`; um `impl …
+    /// for Ancoras` — o `From`, o `FromStr` —, outro construtor num `impl
+    /// Ancoras` — pelo nome ou pelo `Self` —, a struct montada por um
+    /// caminho, o `de_pem` chamado dentro do pacote e outro nome para ela —
+    /// por um `type` ou um `as` — reprovam, cada um na linha dele.
+    #[test]
+    fn as_ancoras_se_montam_so_no_de_pem() {
+        let projeto = raiz_do_projeto();
+        let sessao = std::fs::read_to_string(projeto.join("tls/src/sessao.rs")).unwrap();
+        assert_eq!(
+            construtores_das_ancoras("tls/src/sessao.rs", &sessao),
+            (Vec::<String>::new(), 1)
+        );
+        let lib = std::fs::read_to_string(projeto.join("tls/src/lib.rs")).unwrap();
+        assert_eq!(
+            construtores_das_ancoras("tls/src/lib.rs", &lib),
+            (Vec::<String>::new(), 0)
+        );
+        let casos: Vec<(&str, &str, &str, usize, &str)> = vec![
+            (
+                "o From",
+                "tls/src/lib.rs",
+                "impl From<RootCertStore> for Ancoras {\n    fn from(r: RootCertStore) -> Self {\n        todo!()\n    }\n}\n",
+                1,
+                "um `impl … for Ancoras`",
+            ),
+            (
+                "o FromStr",
+                "tls/src/lib.rs",
+                "impl core::str::FromStr for Ancoras {\n    type Err = Falha;\n}\n",
+                1,
+                "um `impl … for Ancoras`",
+            ),
+            (
+                "outro construtor no impl",
+                "tls/src/sessao.rs",
+                "impl Ancoras {\n    pub fn de_der(r: RootCertStore) -> Ancoras {\n        Ancoras(Arc::new(r))\n    }\n}\n",
+                3,
+                "montado fora do `de_pem`",
+            ),
+            (
+                "o Self",
+                "tls/src/sessao.rs",
+                "impl Ancoras {\n    pub fn vazia() -> Self {\n        Self(Arc::new(RootCertStore::empty()))\n    }\n}\n",
+                3,
+                "montado fora do `de_pem`",
+            ),
+            (
+                "a struct por um caminho",
+                "tls/src/lib.rs",
+                "pub fn vazia() -> Ancoras {\n    crate::sessao::Ancoras { 0: Arc::new(RootCertStore::empty()) }\n}\n",
+                2,
+                "montado fora do `de_pem`",
+            ),
+            (
+                "o de_pem chamado",
+                "tls/src/lib.rs",
+                "pub fn raizes(pem: &[u8]) -> Result<Ancoras, Falha> {\n    Ancoras::de_pem(pem)\n}\n",
+                2,
+                "o `de_pem` chamado dentro do pacote",
+            ),
+            (
+                "o type",
+                "tls/src/lib.rs",
+                "pub type Raizes = sessao::Ancoras;\n",
+                1,
+                "por um `type`",
+            ),
+            (
+                "o as",
+                "tls/src/lib.rs",
+                "pub use sessao::Ancoras as Raizes;\n",
+                1,
+                "por um `as`",
+            ),
+        ];
+        let mut abertos = Vec::new();
+        for (oque, arquivo, fonte, linha, diz) in &casos {
+            let (achados, _) = construtores_das_ancoras(arquivo, fonte);
+            if !(achados.len() == 1
+                && achados[0].starts_with(&format!("{arquivo}:{linha}: "))
+                && achados[0].contains(diz))
+            {
+                abertos.push(format!("{oque}: {achados:?}"));
+            }
+        }
+        assert!(abertos.is_empty(), "{abertos:#?}");
+    }
+
+    /// Os alvos dos programas pelo grafo do cargo (a M8 do adversário da
+    /// rodada 14, no lote HIGIENE-2): a biblioteca e os programas onde o
+    /// cargo os descobre passam — também o `x/main.rs` —; o `[[bin]]` com o
+    /// `path` de um `.txt` ou de um arquivo de fora de `programas/src`, o
+    /// `[lib]` com outro `path`, um alvo de outro tipo — o `build.rs` — e o
+    /// grafo sem os alvos reprovam, cada um com o que diz. Os alvos de outro
+    /// pacote não contam.
+    #[test]
+    fn alvos_dos_programas_pelo_grafo() {
+        let raiz = std::path::Path::new("/projeto");
+        let metadata = |alvos: &[(&str, &str, &str)]| -> String {
+            let alvos: Vec<String> = alvos
+                .iter()
+                .map(|(nome, tipo, caminho)| {
+                    format!(
+                        "{{\"name\":\"{nome}\",\"kind\":[\"{tipo}\"],\"src_path\":\"/projeto/{caminho}\"}}"
+                    )
+                })
+                .collect();
+            format!(
+                "{{\"packages\":[{{\"name\":\"outro\",\"targets\":[{{\"name\":\"x\",\"kind\":[\"bin\"],\"src_path\":\"/x.txt\"}}]}},{{\"name\":\"programas\",\"targets\":[{}]}}]}}",
+                alvos.join(",")
+            )
+        };
+        let hoje = [
+            ("programas", "lib", "programas/src/lib.rs"),
+            ("livro", "bin", "programas/src/bin/livro.rs"),
+            ("gestor", "bin", "programas/src/bin/gestor/main.rs"),
+        ];
+        assert_eq!(
+            alvos_dos_programas_fora(&metadata(&hoje[..]), raiz),
+            Vec::<String>::new()
+        );
+        // Cada caso: o que é, os alvos do `programas` (o nome, o tipo e a
+        // raiz) e o que a conferência diz dele.
+        type Caso<'a> = (&'a str, Vec<(&'a str, &'a str, &'a str)>, &'a str);
+        let casos: Vec<Caso<'_>> = vec![
+            (
+                "o livro de um .txt",
+                vec![("livro", "bin", "programas/src/bin/livro.txt")],
+                "a raiz do alvo `livro` ([\"bin\"]) é `/projeto/programas/src/bin/livro.txt`",
+            ),
+            (
+                "o livro de fora de programas/src",
+                vec![("livro", "bin", "outro/livro.rs")],
+                "a raiz do alvo `livro`",
+            ),
+            (
+                "o livro com o arquivo de outro programa",
+                vec![("livro", "bin", "programas/src/bin/cifrado.rs")],
+                "a raiz do alvo `livro`",
+            ),
+            (
+                "a biblioteca de outro arquivo",
+                vec![("programas", "lib", "programas/src/lib.txt")],
+                "a raiz do alvo `programas` ([\"lib\"])",
+            ),
+            (
+                "o build.rs",
+                vec![("build-script-build", "custom-build", "programas/build.rs")],
+                "não a biblioteca nem um programa",
+            ),
+        ];
+        let mut abertos = Vec::new();
+        for (oque, alvos, diz) in &casos {
+            let mut todos = hoje.to_vec();
+            todos.retain(|(nome, ..)| !alvos.iter().any(|(n, ..)| n == nome));
+            todos.extend(alvos.iter().copied());
+            let achados = alvos_dos_programas_fora(&metadata(&todos[..]), raiz);
+            if !(achados.len() == 1
+                && achados[0].starts_with("programas/Cargo.toml: ")
+                && achados[0].contains(diz))
+            {
+                abertos.push(format!("{oque}: {achados:?}"));
+            }
+        }
+        assert!(abertos.is_empty(), "{abertos:#?}");
+        let sem_alvos = alvos_dos_programas_fora(&metadata(&[]), raiz);
+        assert!(
+            sem_alvos.len() == 1 && sem_alvos[0].contains("a conferência dos alvos está cega"),
+            "{sem_alvos:?}"
         );
     }
 
@@ -9376,6 +10876,17 @@ const NOMES_PROTEGIDOS: &[(&str, &[&str])] = &[
 /// cada caractere não muda. Os outros controles bidirecionais — os de
 /// U+202A a U+202E e de U+2066 a U+2069 — não são espaço para o `rustc`, que
 /// os recusa no código, e nos comentários e nos textos as guardas não leem.
+///
+/// # O shebang, desde o lote HIGIENE-2
+///
+/// O `rustc` descarta a primeira linha de um arquivo que começa por `#!` sem
+/// um atributo interno depois ([`shebang`]): o `#!/*` dela não abre
+/// comentário nenhum para ele. A leitura via ali um comentário de bloco até o
+/// fim do arquivo — ou, no `#!/** d */[doc = "`, um atributo com um texto até
+/// a aspa da última linha —, e toda conferência ficava cega ao arquivo
+/// inteiro, que o `rustc` compilava (o M1 e o I1 do adversário da rodada
+/// 14). A linha sai daqui também, trocada por espaços: toda conferência lê o
+/// que o `rustc` lê.
 fn so_o_codigo(fonte: &str) -> Vec<char> {
     so_o_codigo_e_os_textos(fonte).0
 }
@@ -9396,6 +10907,11 @@ fn so_o_codigo_e_os_textos(fonte: &str) -> (Vec<char>, Vec<std::ops::Range<usize
     };
     let de_nome = |x: char| x.is_alphanumeric() || x == '_';
     let mut i = 0;
+    // O shebang não é código: a linha dele sai, como o `rustc` a tira.
+    if let Some(linha) = shebang(&c) {
+        apagar(&mut codigo, linha.start, linha.end);
+        i = linha.end;
+    }
     while i < c.len() {
         let seguinte = c.get(i + 1).copied();
         if c[i] == '/' && seguinte == Some('/') {
@@ -9488,6 +11004,171 @@ fn so_o_codigo_e_os_textos(fonte: &str) -> (Vec<char>, Vec<std::ops::Range<usize
         }
     }
     (codigo, textos)
+}
+
+/// O shebang de `c` — uma fonte em caracteres —, se ela tem um: onde a
+/// linha dele começa e acaba, sem a quebra. É a regra do
+/// `rustc_lexer::strip_shebang`: o arquivo começa por `#!` — depois do BOM,
+/// que o `rustc` tira antes —, e o primeiro token depois dele, pulados os
+/// espaços (o `Pattern_White_Space`) e os comentários que não são de
+/// documentação, não é o `[` de um atributo interno; a linha inteira, até a
+/// quebra, sai. Um comentário de documentação — `///`, `//!`, `/**`, `/*!`
+/// — é um token: o `#!/** d */[doc = "` é um shebang, e o `#!/* d */[doc =
+/// "…"]`, um atributo. O comentário sem fim vai até o fim do arquivo, e
+/// depois dele não há `[`: shebang.
+fn shebang(c: &[char]) -> Option<std::ops::Range<usize>> {
+    let comeco = usize::from(c.first() == Some(&'\u{feff}'));
+    if c.get(comeco..comeco + 2) != Some(&['#', '!'][..]) {
+        return None;
+    }
+    let espaco = |x: char| {
+        matches!(
+            x,
+            '\t' | '\n'
+                | '\u{b}'
+                | '\u{c}'
+                | '\r'
+                | ' '
+                | '\u{85}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'
+                | '\u{2029}'
+        )
+    };
+    let mut k = comeco + 2;
+    loop {
+        match c.get(k) {
+            Some(&x) if espaco(x) => k += 1,
+            Some('/') if c.get(k + 1) == Some(&'/') => {
+                // `//!` e `///` — e não `////` — são de documentação.
+                let documentacao = c.get(k + 2) == Some(&'!')
+                    || (c.get(k + 2) == Some(&'/') && c.get(k + 3) != Some(&'/'));
+                if documentacao {
+                    break;
+                }
+                while c.get(k).is_some_and(|&x| x != '\n') {
+                    k += 1;
+                }
+            }
+            Some('/') if c.get(k + 1) == Some(&'*') => {
+                // `/*!` e `/**` — e não `/***` nem `/**/` — são de
+                // documentação.
+                let documentacao = c.get(k + 2) == Some(&'!')
+                    || (c.get(k + 2) == Some(&'*') && !matches!(c.get(k + 3), Some('*' | '/')));
+                if documentacao {
+                    break;
+                }
+                let mut nivel = 0usize;
+                while k < c.len() {
+                    if c[k] == '/' && c.get(k + 1) == Some(&'*') {
+                        nivel += 1;
+                        k += 2;
+                    } else if c[k] == '*' && c.get(k + 1) == Some(&'/') {
+                        nivel -= 1;
+                        k += 2;
+                        if nivel == 0 {
+                            break;
+                        }
+                    } else {
+                        k += 1;
+                    }
+                }
+            }
+            Some('[') => return None,
+            _ => break,
+        }
+    }
+    let fim = (comeco..c.len()).find(|&i| c[i] == '\n').unwrap_or(c.len());
+    Some(comeco..fim)
+}
+
+#[cfg(test)]
+mod testes_do_leitor_do_codigo {
+    use super::{onde_traz_outro_arquivo, recursos_ligados, shebang, so_o_codigo};
+
+    /// O código que o leitor vê, como texto.
+    fn visto(fonte: &str) -> String {
+        so_o_codigo(fonte).into_iter().collect()
+    }
+
+    /// O shebang sai da leitura como o `rustc` o tira (o I1 do adversário
+    /// da rodada 14, no lote HIGIENE-2): as formas dele — o `#!/*`, o `#!
+    /// /*` que o `rustfmt` escreve, o `#!/** d */[doc = "`, o do BOM, o do
+    /// comentário de linha, o do comentário sem fim — deixam a linha 1 em
+    /// branco e o resto do arquivo à vista, com cada caractere na posição
+    /// dele; o atributo interno de verdade — também com um comentário que
+    /// não é de documentação antes do `[`, ou partido em linhas — fica, e o
+    /// `#!` fora da primeira linha também.
+    #[test]
+    fn o_shebang_sai_como_o_rustc_o_tira() {
+        let resto = "\nconst A: &str = \"/armazem/a.pem\";\nfn f() {\n    let _ = tls::ancoras(A);\n}\n// */\n";
+        for primeira in [
+            "#!/*",
+            "#! /*",
+            "#!/** d */[doc = \"",
+            "#!/bin/sh",
+            "#!",
+            "#!// x",
+            "#!//! x [",
+            "#!/// [",
+            "#!/*! x */ [",
+            "#! /* sem fim",
+            "\u{feff}#!/*",
+        ] {
+            let fonte = format!("{primeira}{resto}");
+            let c: Vec<char> = fonte.chars().collect();
+            let linha = shebang(&c).unwrap_or_else(|| panic!("{primeira:?}: sem shebang"));
+            assert_eq!(linha.end, primeira.chars().count(), "{primeira:?}");
+            let lido = visto(&fonte);
+            assert_eq!(lido.chars().count(), c.len(), "{primeira:?}");
+            let primeira_lida = lido.lines().next().unwrap();
+            assert!(
+                primeira_lida
+                    .trim_start_matches('\u{feff}')
+                    .trim()
+                    .is_empty(),
+                "{primeira:?}: {primeira_lida:?}"
+            );
+            assert!(lido.contains("tls::ancoras(A)"), "{primeira:?}: {lido}");
+            assert!(lido.contains("const A: &str ="), "{primeira:?}: {lido}");
+        }
+        for fonte in [
+            "#![no_std]\nfn f() {}\n",
+            "#! [no_std]\nfn f() {}\n",
+            "#!\n[no_std]\nfn f() {}\n",
+            "#!/* x */[no_std]\nfn f() {}\n",
+            "#!/**/[no_std]\nfn f() {}\n",
+            "#!/*** x */[no_std]\nfn f() {}\n",
+            "#!//// x\n[no_std]\nfn f() {}\n",
+            "#!// x\n[no_std]\nfn f() {}\n",
+            "fn f() {}\n#!/*\n",
+            " #!/*\nfn f() {}\n",
+            "",
+        ] {
+            let c: Vec<char> = fonte.chars().collect();
+            assert_eq!(shebang(&c), None, "{fonte:?}");
+            if fonte.contains("[no_std]") {
+                assert!(visto(fonte).contains("[no_std]"), "{fonte:?}");
+            }
+        }
+    }
+
+    /// Com o shebang fora, as conferências que leem o código veem o que ele
+    /// escondia: o recurso instável da linha 2 (o S10 do adversário) e o
+    /// `include!` depois de um `#!/** d */[doc = "`.
+    #[test]
+    fn o_que_o_shebang_escondia_se_ve() {
+        let recurso = "#!/*\n#![feature(macro_metavar_expr_concat)]\nfn f() {}\n// */\n";
+        assert_eq!(
+            recursos_ligados(recurso),
+            vec![(2, String::from("macro_metavar_expr_concat"))]
+        );
+        let include = "#!/** d */[doc = \"\nfn f() {\n    include!(\"x.inc\");\n}\n// \"]\n";
+        assert_eq!(onde_traz_outro_arquivo(include).map(|(l, _)| l), Some(3));
+        // O shebang sozinho não é um `#` que abre nada: o `rustc` não o lê.
+        assert_eq!(onde_traz_outro_arquivo("#!/bin/x\nfn f() {}\n"), None);
+    }
 }
 
 /// Onde uma fonte Rust traz o código de outro arquivo, se traz: a linha e a
@@ -11792,6 +13473,132 @@ fn grafo_do_kernel_fora(metadata: &str, raiz: &Path) -> Result<Vec<String>, Stri
     let (mut fora, pastas) = dependencias_fora(metadata, raiz);
     fora.extend(pacotes_do_repositorio_fora(raiz, &pastas)?);
     Ok(fora)
+}
+
+/// A saída do `cargo metadata` de `dir` — a pasta `programas/` —, só do
+/// pacote (`--no-deps`) e sem a rede: os alvos dele, como o cargo os
+/// resolve do `Cargo.toml` — os descobertos e os escritos.
+fn metadata_dos_programas(dir: &Path) -> Result<String, String> {
+    let saida = Command::new(env!("CARGO"))
+        .args([
+            "metadata",
+            "--no-deps",
+            "--format-version",
+            "1",
+            "--offline",
+        ])
+        .current_dir(dir)
+        .output()
+        .map_err(|e| format!("o cargo não rodou: {e}"))?;
+    if saida.status.success() {
+        return Ok(String::from_utf8_lossy(&saida.stdout).into_owned());
+    }
+    let erro = String::from_utf8_lossy(&saida.stderr);
+    Err(erro
+        .lines()
+        .find(|l| l.starts_with("error"))
+        .or_else(|| erro.lines().next())
+        .unwrap_or("")
+        .trim()
+        .to_string())
+}
+
+/// O código de cada programa é o arquivo que a conferência das âncoras lê
+/// (a M8 do adversário da rodada 14, no lote HIGIENE-2): no grafo do cargo —
+/// `metadata`, a saída do `cargo metadata` de `programas/`, com o projeto em
+/// `raiz` —, a biblioteca do pacote `programas` tem a raiz em
+/// `programas/src/lib.rs`, e cada binário `x`, em `programas/src/bin/x.rs`
+/// ou `programas/src/bin/x/main.rs`, onde o cargo os descobre; e o pacote
+/// não tem outro alvo. Um `[[bin]]` ou um `[lib]` com o `path` de outro
+/// arquivo — um `.txt` em `src/bin`, um de fora de `programas/src` — levava
+/// o código do programa para um arquivo que a conferência não lê, e ela lia
+/// o `.rs` de mesmo nome, que ficava de isca; como o `[[bin]] path` do
+/// kernel ([`dependencias_fora`]). Devolve o que contraria, cada achado
+/// começando por `programas/Cargo.toml`.
+fn alvos_dos_programas_fora(metadata: &str, raiz: &Path) -> Vec<String> {
+    use protocolo::json::Json;
+    fn texto(v: Option<Json<'_>>) -> Option<String> {
+        v.and_then(|v| v.as_str()).map(str::to_string)
+    }
+    let m = Json(metadata.trim().as_bytes());
+    let raiz_texto = raiz.to_string_lossy().replace('\\', "/");
+    let mut fora = Vec::new();
+    let mut alvos_vistos = 0usize;
+    let pacotes = m.member("packages");
+    for k in 0.. {
+        let Some(p) = pacotes.and_then(|l| l.item(k)) else {
+            break;
+        };
+        if texto(p.member("name")).as_deref() != Some("programas") {
+            continue;
+        }
+        let alvos = p.member("targets");
+        for a in 0.. {
+            let Some(alvo) = alvos.and_then(|l| l.item(a)) else {
+                break;
+            };
+            alvos_vistos += 1;
+            let nome = texto(alvo.member("name")).unwrap_or_else(|| String::from("?"));
+            let raiz_do_alvo = texto(alvo.member("src_path")).map(|r| r.replace('\\', "/"));
+            let mut tipos = Vec::new();
+            for t in 0.. {
+                let Some(tipo) = texto(alvo.member("kind").and_then(|l| l.item(t))) else {
+                    break;
+                };
+                tipos.push(tipo);
+            }
+            let tipos_lidos: Vec<&str> = tipos.iter().map(String::as_str).collect();
+            let esperadas = match tipos_lidos.as_slice() {
+                ["lib"] => vec![format!("{raiz_texto}/programas/src/lib.rs")],
+                ["bin"] => vec![
+                    format!("{raiz_texto}/programas/src/bin/{nome}.rs"),
+                    format!("{raiz_texto}/programas/src/bin/{nome}/main.rs"),
+                ],
+                _ => {
+                    fora.push(format!(
+                        "programas/Cargo.toml: o alvo `{nome}` é {tipos:?}, e não a biblioteca \
+                         nem um programa: um alvo que a conferência das âncoras não conhece"
+                    ));
+                    continue;
+                }
+            };
+            if !raiz_do_alvo.as_ref().is_some_and(|r| esperadas.contains(r)) {
+                fora.push(format!(
+                    "programas/Cargo.toml: a raiz do alvo `{nome}` ({tipos:?}) é `{}`, e não {}: \
+                     um `path` no alvo leva o código do programa para um arquivo que a \
+                     conferência das âncoras não lê, e ela leria o de mesmo nome, de isca",
+                    raiz_do_alvo.as_deref().unwrap_or("(o cargo não a diz)"),
+                    esperadas
+                        .iter()
+                        .map(|e| format!(
+                            "`{}`",
+                            e.strip_prefix(&format!("{raiz_texto}/")).unwrap_or(e)
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(" nem ")
+                ));
+            }
+        }
+    }
+    if alvos_vistos == 0 {
+        fora.push(String::from(
+            "programas/Cargo.toml: o `cargo metadata` não diz os alvos do pacote `programas`: a \
+             conferência dos alvos está cega",
+        ));
+    }
+    fora
+}
+
+/// [`alvos_dos_programas_fora`] na árvore em `raiz`, pelo `cargo metadata`
+/// de `programas/`. O que não responde é um achado: falha fechada.
+fn alvos_dos_programas_conferidos(raiz: &Path) -> Vec<String> {
+    match metadata_dos_programas(&raiz.join("programas")) {
+        Ok(metadata) => alvos_dos_programas_fora(&metadata, raiz),
+        Err(e) => vec![format!(
+            "programas/Cargo.toml: o `cargo metadata` dos programas não respondeu: {e}: os alvos \
+             não se conferem"
+        )],
+    }
 }
 
 /// [`dependencias_do_kernel_fora`] na árvore do projeto.
@@ -16227,10 +18034,13 @@ mod testes_dos_nomes_protegidos {
 
     /// O `#` que não abre um atributo (o A3 do adversário do lote A8, no lote
     /// A9): o `#$a` e o `# $a` de um corpo de macro, o `#` sozinho nos
-    /// argumentos de uma invocação e o `#!` sem o colchete reprovam, cada um
-    /// na linha dele; o identificador cru — o `r#type`, o `r#path` de um
-    /// atributo —, o `#` de um texto cru, de um caractere e de um comentário,
-    /// e o atributo de verdade, também interno, não.
+    /// argumentos de uma invocação e o `#!` sem o colchete fora da primeira
+    /// linha reprovam, cada um na linha dele; o identificador cru — o
+    /// `r#type`, o `r#path` de um atributo —, o `#` de um texto cru, de um
+    /// caractere e de um comentário, e o atributo de verdade, também
+    /// interno, não. Na primeira linha, o `#!` sem o colchete é o shebang,
+    /// que o `rustc` tira e a leitura também, desde o lote HIGIENE-2 (ver
+    /// [`super::shebang`]).
     #[test]
     fn o_cerquilha_que_nao_abre_um_atributo() {
         for (fonte, linha) in [
@@ -16245,7 +18055,7 @@ mod testes_dos_nomes_protegidos {
             ("fn f() {}\nm!(#);\n", 2),
             ("fn f() {}\nm!(# x);\n", 2),
             ("fn f() {}\nm! { # }\n", 2),
-            ("#!/bin/x\n", 1),
+            ("fn f() {}\n#!/bin/x\n", 2),
         ] {
             assert_eq!(
                 onde_traz_outro_arquivo(fonte).map(|(l, _)| l),
@@ -16804,6 +18614,9 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
     // O TLS é do programa, e sem atalho: nada desliga a verificação do
     // certificado, e o kernel não o tem.
     fora.extend(conferir_tls_sem_atalho(&raiz)?);
+    // E o código de cada programa é o arquivo que a conferência das âncoras
+    // leu: pelo grafo do cargo, nenhum alvo com outro `path`.
+    fora.extend(alvos_dos_programas_conferidos(&raiz));
     // E o HTTP também é do programa: o kernel não o tem, ele não alcança o
     // gate, e não há comando nem permissão dele.
     fora.extend(conferir_http_do_programa(&raiz)?);
