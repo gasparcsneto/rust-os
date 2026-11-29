@@ -19694,6 +19694,17 @@ ARM, parte 3/3, com 47,7. O canário disparado no mesmo commit passou
 verde, em 20 minutos: o passo dos testes, que reprovava no run 5, passou
 com a instalação do oficial uma vez só.
 
+A CI 552 (`05fc5e2`, o lote A18) passou verde, 48 de 48, na primeira
+tentativa, em 71,7 minutos e 1137 de máquina. A mensagem nova do
+`invariantes` e os casos novos da forma canônica passaram contra os
+workflows de verdade: no job de lints, a ação com as invariantes levou
+52 s, e nos outros 47 jobs, de 14 a 20 s. O ARM em release, 1068 de 1068.
+O holdover da bancada de tempo, na parte 3/3: o x86 a -133 ppm (2057 s em
+2057) e o ARM a -4 ppm (2056 s em 2056), os dois dentro da guarda. O
+último job foi o do SDK da malha entre dispositivos (x86_64 e aarch64),
+que esperou 44,3 minutos na fila e rodou 23,2; o maior, a persistência do
+x86, parte 2/3, com 53,9.
+
 Os runners variam — o mesmo trabalho levou de 0,6 a 1,6 vez entre as CI
 505 e 506, e a mesma parte 2/3 da persistência do x86 levou 44 minutos na
 508 e 58 na 509 —, e o que sobra até o piso é a ordem da fila, que não se
