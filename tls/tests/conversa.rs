@@ -259,7 +259,12 @@ fn raiz_que_assina_com(chave: &Assinante, assinante: Assinante, nome: &str) -> R
 }
 
 fn raiz_de(assinante: Assinante, nome: &str) -> Raiz {
-    let p = params_de_autoridade(nome, 2024, 2040);
+    raiz_valida(assinante, nome, 2024, 2040)
+}
+
+/// Uma raiz válida de `de` a `ate` (anos).
+fn raiz_valida(assinante: Assinante, nome: &str, de: i32, ate: i32) -> Raiz {
+    let p = params_de_autoridade(nome, de, ate);
     Raiz {
         certificado: p.self_signed(&assinante).unwrap(),
         emissor: Issuer::new(p, assinante),
@@ -1202,6 +1207,33 @@ fn a_validade_nas_cadeias_novas() {
     let f = folha_com(&meio, &rcgen::PKCS_ECDSA_P256_SHA256, &[NOME], 2025, 2030);
     let r = conectar(Bancada::nova(config(f)), &ancoras(&raiz));
     assert_eq!(r.err(), Some(Falha::Vencido));
+}
+
+/// A validade da raiz não se confere: da âncora, o verificador guarda o
+/// nome, a chave e as restrições de nome, e não as datas (o
+/// `rustls-webpki`, `src/trust_anchor.rs`). Uma raiz que valeu de 2020 a
+/// 2021 ainda fecha, em 2026, a cadeia de uma folha em dia — e a que só
+/// vale de 2030 em diante também —, enquanto o intermediário vencido do
+/// caso de cima é recusado: vencem a folha e os intermediários. O
+/// comportamento é da dependência, e o caso o prende contra uma troca de
+/// versão. Se o dono decidir recusar a âncora vencida (a R12-CERT, em
+/// `docs/DECISOES.md`), este caso vira, com a decisão.
+#[test]
+fn a_raiz_vencida_ainda_e_ancora() {
+    for (de, ate, texto) in [
+        (2020, 2021, &b"pela raiz vencida"[..]),
+        (2030, 2040, &b"pela raiz que ainda nao vale"[..]),
+    ] {
+        let raiz = raiz_valida(
+            Assinante::de(&rcgen::PKCS_ECDSA_P256_SHA256, 10),
+            "Raiz fora da validade",
+            de,
+            ate,
+        );
+        let mut s = conectar(Bancada::nova(config(folha(&raiz))), &ancoras(&raiz))
+            .unwrap_or_else(|f| panic!("a raiz de {de} a {ate}: {f:?}"));
+        eco(&mut s, texto);
+    }
 }
 
 /// O nome errado nas cadeias novas: a folha RSA de outro nome, e a P-384 de
