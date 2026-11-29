@@ -2152,6 +2152,7 @@ pub(crate) fn guardar(parada: &Parada, emulador: &mut dyn Emulador, raiz: &Path)
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::temporario::Temporario;
 
     /// Uma memória de teste: faixas de bytes em endereços.
     struct MemoriaDeTeste {
@@ -2635,9 +2636,8 @@ mod testes {
 
     #[test]
     fn o_incidente_sem_kernel_desta_execucao_diz_isso_e_guarda_o_resto() {
-        let raiz = std::env::temp_dir().join(format!("incidente-teste-{}", std::process::id()));
+        let raiz = Temporario::novo("incidente");
         let serial = raiz.join("serial");
-        std::fs::create_dir_all(&raiz).unwrap();
         std::fs::write(&serial, "iniciador: vivo em aarch64\n[ 3] 0ms passo\n").unwrap();
         let mut m = MemoriaDeTeste {
             faixas: Vec::new(),
@@ -2675,6 +2675,5 @@ mod testes {
             std::fs::read(&serial).unwrap()
         );
         assert!(i.resumo[0].starts_with("o incidente: "));
-        let _ = std::fs::remove_dir_all(&raiz);
     }
 }

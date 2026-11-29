@@ -633,6 +633,7 @@ impl Drop for DiscoHostil {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::temporario::Temporario;
 
     /// A negociação de um cliente NBD, como a do emulador: o newstyle fixo,
     /// sem os zeros, e o `NBD_OPT_EXPORT_NAME` direto para a transmissão.
@@ -672,9 +673,7 @@ mod testes {
     /// continua zerada.
     #[test]
     fn o_fim_espera_a_conexao_em_curso() {
-        let dir = std::env::temp_dir().join(format!("xtask-disco-hostil-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Temporario::novo("disco-hostil");
         let arquivo = dir.join("disco.img");
         std::fs::write(&arquivo, vec![0u8; 64 * 1024]).unwrap();
         let socket = dir.join("nbd.sock");
@@ -714,6 +713,5 @@ mod testes {
             std::fs::read(&arquivo).unwrap().iter().all(|&b| b == 0),
             "o disco hostil escreveu no arquivo depois do Drop"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

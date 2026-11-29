@@ -8251,6 +8251,7 @@ fn a_fotografia_da_fronteira_e_recusada(
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::temporario::Temporario;
 
     /// As duas metades de todos os cenários da bancada — os de queda
     /// incluídos — somam a bancada inteira e têm o mesmo tamanho, a menos
@@ -8501,19 +8502,13 @@ BdsDxe: loading Boot0001 \"UEFI Misc Device\"\r\n";
         assert!(ultimas_linhas("", 5).is_empty());
     }
 
-    /// Um arquivo deste teste, por nome, no diretório temporário.
-    fn temporario(nome: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("xtask-persistencia-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join(nome)
-    }
-
-    /// Os olhos de uma máquina sem QMP: os discos ficam onde estavam.
-    fn olhos(serial: &Path, canal_na_serial: bool) -> Olhos {
+    /// Os olhos de uma máquina sem QMP — o socket que ninguém abre, no
+    /// diretório `dir` do caso —: os discos ficam onde estavam.
+    fn olhos(dir: &Path, serial: &Path, canal_na_serial: bool) -> Olhos {
         Olhos {
             arch: Arquitetura::X86_64,
             memoria_mib: 128,
-            qmp: temporario("sem-qmp.sock"),
+            qmp: dir.join("sem-qmp.sock"),
             serial: Some(serial.to_path_buf()),
             firmware: None,
             codigo_do_firmware: None,
@@ -8529,9 +8524,10 @@ BdsDxe: loading Boot0001 \"UEFI Misc Device\"\r\n";
     /// andamento.
     #[test]
     fn o_canal_do_arm_vai_para_a_serial() {
-        let serial = temporario("arm.serial");
+        let dir = Temporario::novo("persistencia-canal");
+        let serial = dir.join("arm.serial");
         std::fs::write(&serial, b"").unwrap();
-        let mut arm = olhos(&serial, true);
+        let mut arm = olhos(&dir, &serial, true);
         arm.ouvir_o_canal(b"UEFI firmware (version 2024.02)\r\n");
         arm.ouvir_o_canal(b"");
         arm.ouvir_o_canal(b"BdsDxe: loading Boot0001");
@@ -8545,21 +8541,20 @@ BdsDxe: loading Boot0001 \"UEFI Misc Device\"\r\n";
         assert_eq!(vistos.serial, 33 + 25);
         assert_eq!(vistos.discos, 0);
 
-        let x86 = temporario("x86.serial");
+        let x86 = dir.join("x86.serial");
         std::fs::write(&x86, b"").unwrap();
-        let mut olhos_do_x86 = olhos(&x86, false);
+        let mut olhos_do_x86 = olhos(&dir, &x86, false);
         olhos_do_x86.ouvir_o_canal(b"lixo da UART\n");
         assert_eq!(std::fs::read(&x86).unwrap(), b"");
         assert_eq!(olhos_do_x86.sinais(agora).canal, 13);
-        let _ = std::fs::remove_file(serial);
-        let _ = std::fs::remove_file(x86);
     }
 
     /// O diagnóstico de uma máquina que não atendeu: sem TPM, diz; o log de
     /// depuração do firmware, o fim dele, com o rótulo — ou que está vazio.
     #[test]
     fn o_diagnostico_do_tpm_e_do_firmware() {
-        let firmware = temporario("firmware.log");
+        let dir = Temporario::novo("persistencia-firmware");
+        let firmware = dir.join("firmware.log");
         std::fs::write(&firmware, b"").unwrap();
         let mut sem_tpm = Ambiente::sem_tpm(None);
         let vazio = tpm_e_firmware(&mut sem_tpm, Some(&firmware));
@@ -8586,7 +8581,6 @@ BdsDxe: loading Boot0001 \"UEFI Misc Device\"\r\n";
         );
         // Sem firmware — o ARM —, nada dele.
         assert!(!tpm_e_firmware(&mut sem_tpm, None).contains("firmware"));
-        let _ = std::fs::remove_file(firmware);
     }
 
     /// O `swtpm` da máquina que não atendeu: se vive ou saiu, e o fim do
@@ -8594,7 +8588,8 @@ BdsDxe: loading Boot0001 \"UEFI Misc Device\"\r\n";
     /// `Ambiente::ligar`.
     #[test]
     fn o_diagnostico_diz_se_o_swtpm_vive() {
-        let log = temporario("swtpm.log");
+        let dir = Temporario::novo("persistencia-swtpm");
+        let log = dir.join("swtpm.log");
         std::fs::write(&log, b"erro um\nerro dois\n").unwrap();
         let filho = Command::new("sleep").arg("30").spawn().unwrap();
         let mut ambiente = Ambiente::sem_tpm(None);
@@ -8615,7 +8610,6 @@ BdsDxe: loading Boot0001 \"UEFI Misc Device\"\r\n";
         }
         let morto = tpm_e_firmware(&mut ambiente, None);
         assert!(morto.contains("\n  o swtpm: saiu ("), "{morto}");
-        let _ = std::fs::remove_file(log);
     }
 
     /// O diagnóstico da CI 439: só a recusa por revogação marca a máquina

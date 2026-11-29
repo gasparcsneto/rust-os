@@ -395,6 +395,7 @@ fn sha256(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::temporario::Temporario;
     use protocolo::json::Json;
 
     fn compilado<'a>(arquivo: &'a Path, lock: &'a Path, features: &'a [&'a str]) -> Compilado<'a> {
@@ -538,9 +539,7 @@ mod testes {
 
     #[test]
     fn o_registro_gravado_se_acha_pelo_resumo_do_artefato() {
-        let dir = std::env::temp_dir().join(format!("xtask-proveniencia-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("o diretório");
+        let dir = Temporario::novo("proveniencia");
         let arquivo = dir.join("duke");
         let lock = dir.join("Cargo.lock");
         std::fs::write(&arquivo, b"o kernel").expect("o artefato");
@@ -585,7 +584,6 @@ mod testes {
                 .count(),
             1
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -627,10 +625,7 @@ mod testes {
 
     #[test]
     fn com_dois_registros_dos_mesmos_bytes_vale_o_mais_recente() {
-        let dir =
-            std::env::temp_dir().join(format!("xtask-proveniencia-recente-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("o diretório");
+        let dir = Temporario::novo("proveniencia-recente");
         let arquivo = dir.join("duke");
         let lock = dir.join("Cargo.lock");
         std::fs::write(&arquivo, b"os mesmos bytes").expect("o artefato");
@@ -654,7 +649,6 @@ mod testes {
         assert_eq!(do_artefato_em(&registros, &resumo), Some(outro.clone()));
         envelhecer(&outro, 7200);
         assert_eq!(do_artefato_em(&registros, &resumo), Some(um));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

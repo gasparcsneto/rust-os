@@ -472,14 +472,12 @@ pub(crate) fn conferir_o_hospedeiro() -> Result<(), String> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::temporario::Temporario;
 
-    /// Um diretório só deste caso, vazio, no temporário.
-    fn vazio(caso: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("xtask-publicas-{caso}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    /// Um diretório só deste caso, vazio, no temporário — apagado quando o
+    /// caso sai de cena, também quando reprova.
+    fn vazio(caso: &str) -> Temporario {
+        Temporario::novo(&format!("publicas-{caso}"))
     }
 
     /// A impressão do primeiro bloco de um PEM: o SHA-256 do DER dele, como
@@ -511,7 +509,6 @@ mod testes {
         assert!(blocos.iter().all(|b| b.tag() == "CERTIFICATE"));
         assert_eq!(blocos[0].contents(), pem::parse(&a).unwrap().contents());
         assert_eq!(blocos[1].contents(), pem::parse(&b).unwrap().contents());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// As recusas da fixação: a outra raiz no lugar da X1, com a impressão
@@ -580,6 +577,5 @@ mod testes {
         std::fs::write(dir.join("a.pem"), &a).unwrap();
         let e = recusa(&[("a.pem", &impressao(&a)), ("duas.pem", &impressao(&a))]);
         assert!(e.contains("duas.pem"), "{e}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

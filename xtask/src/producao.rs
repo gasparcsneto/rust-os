@@ -1341,6 +1341,7 @@ pub(crate) fn operar(
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::temporario::Temporario;
 
     /// O `operar --imagem` lê e confere a imagem antes de abrir o canal: o
     /// método tem de ser o `update.stage`, e o kernel do manifesto não pode
@@ -1350,9 +1351,7 @@ mod testes {
     fn a_imagem_acima_do_teto_nao_vai_para_a_maquina() {
         use atualizacao::cabecalho;
         use atualizacao::manifesto::{self, Manifesto, Parte};
-        let dir = std::env::temp_dir().join(format!("xtask-producao-teto-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Temporario::novo("producao-teto");
         let privada = [11u8; 32];
         let pacote = crate::slots::pacote_vazio();
         let de_fora = |kernel: u64| {
@@ -1434,7 +1433,6 @@ mod testes {
             "{:?}",
             r.as_ref().err()
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// O ELF inteiro de uma versão publicada fica ao lado da imagem, e
@@ -1519,10 +1517,7 @@ mod testes {
         caso: &str,
         mudar: impl FnOnce(&Path),
     ) -> Result<(Operador, politica::Politica), String> {
-        let dir =
-            std::env::temp_dir().join(format!("xtask-operador-{caso}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Temporario::novo(&format!("operador-{caso}"));
         let exemplo = super::super::raiz_do_projeto().join("docs/exemplos/producao");
         for nome in [NOME, POLITICA, REDE] {
             std::fs::copy(exemplo.join(nome), dir.join(nome)).unwrap();
@@ -1550,11 +1545,8 @@ mod testes {
             chave_nova("atualizacao", "publicador-1", None).unwrap().1,
         )
         .unwrap();
-        mudar(&dir);
-        let resultado =
-            ler_o_operador(&dir).and_then(|op| conferir(&op).map(|politica| (op, politica)));
-        let _ = std::fs::remove_dir_all(&dir);
-        resultado
+        mudar(dir.caminho());
+        ler_o_operador(&dir).and_then(|op| conferir(&op).map(|politica| (op, politica)))
     }
 
     /// A raiz de produção não leva chave do Duke nenhuma — ela nasce no
@@ -1801,8 +1793,7 @@ mod testes {
     #[test]
     fn o_que_leva_a_privada_e_so_do_dono() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("xtask-dono-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = Temporario::novo("dono");
         let montagem = dir.join("montagem");
         so_do_dono(&montagem, true).unwrap();
         let imagem = montagem.join("duke.img");
@@ -1810,15 +1801,12 @@ mod testes {
         so_do_dono(&imagem, false).unwrap();
         let modo = |c: &Path| std::fs::metadata(c).unwrap().permissions().mode() & 0o777;
         assert_eq!((modo(&montagem), modo(&imagem)), (0o700, 0o600));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_copia_baixada_e_so_do_dono_e_nunca_por_cima() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("xtask-copia-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Temporario::novo("copia");
         let arquivo = dir.join("compartilhado.copia");
         gravar_so_do_dono(&arquivo, b"DUKECOP1").unwrap();
         let modo = std::fs::metadata(&arquivo).unwrap().permissions().mode() & 0o777;
@@ -1826,7 +1814,6 @@ mod testes {
         // Uma segunda cópia no mesmo arquivo é recusada, e a primeira fica.
         assert!(gravar_so_do_dono(&arquivo, b"outra").is_err());
         assert_eq!(std::fs::read(&arquivo).unwrap(), b"DUKECOP1");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

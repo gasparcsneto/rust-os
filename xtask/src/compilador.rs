@@ -4431,6 +4431,7 @@ fn comandos_do_job(workflow: &str, job: &str) -> Vec<String> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::temporario::Temporario;
 
     #[test]
     fn o_canal_com_data_passa() {
@@ -4567,7 +4568,6 @@ mod testes {
         }
         let dir = com_config("rustdoc", "[build]\nrustdoc = \"ferramentas/rustdoc\"\n");
         let desvios = desvios_do_config(&dir, "rustdoc", false);
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(
             desvios.len() == 1 && desvios[0].contains("`build.rustdoc`: troca o compilador"),
             "{desvios:?}"
@@ -4664,7 +4664,6 @@ mod testes {
         ] {
             let dir = com_config_cru(nome, &texto);
             let desvios = desvios_do_config(&dir, nome, false);
-            let _ = std::fs::remove_dir_all(&dir);
             assert!(
                 desvios.len() == 1
                     && desvios[0].starts_with(&format!("em `{nome}`, "))
@@ -4682,7 +4681,6 @@ mod testes {
         ] {
             let dir = com_config_cru(nome, &texto);
             let desvios = desvios_do_config(&dir, nome, false);
-            let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(desvios, Vec::<String>::new(), "{nome}");
         }
     }
@@ -4707,7 +4705,6 @@ mod testes {
         ] {
             let dir = com_config(&format!("lista-{nome}"), &texto);
             let desvios = desvios_do_config(&dir, nome, false);
-            let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(desvios, Vec::<String>::new(), "{nome}");
         }
         let flags = |par: &str| {
@@ -4832,7 +4829,6 @@ mod testes {
             assert_ne!(texto, &programas, "{nome}");
             let dir = com_config(&format!("lista-{nome}"), texto);
             let desvios = desvios_do_config(&dir, nome, false);
-            let _ = std::fs::remove_dir_all(&dir);
             if !desvios.iter().any(|d| d.contains(esperado)) {
                 cegos.push(format!("{nome}: {desvios:?}"));
             }
@@ -4896,8 +4892,7 @@ mod testes {
         );
         // A conferência lê os dois arquivos da árvore: o do modelo do SDK
         // com `path`, e o canal igual, se acusa pelo nome dele.
-        let arvore = std::env::temp_dir().join(format!("xtask-toolchains-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&arvore);
+        let arvore = Temporario::novo("toolchains");
         std::fs::create_dir_all(arvore.join("sdk/modelo")).expect("a árvore");
         std::fs::write(arvore.join(TOOLCHAIN_DA_RAIZ), raiz).expect("o da raiz");
         std::fs::write(
@@ -4906,7 +4901,6 @@ mod testes {
         )
         .expect("o do modelo");
         let desvios = desvios_dos_toolchains(&arvore);
-        let _ = std::fs::remove_dir_all(&arvore);
         assert!(
             desvios.len() == 1
                 && desvios[0].starts_with(&format!("o {TOOLCHAIN_DO_MODELO} tem `path`")),
@@ -5426,11 +5420,7 @@ mod testes {
         static INSTALADO: OnceLock<Result<Instalado, String>> = OnceLock::new();
         INSTALADO.get_or_init(|| {
             let projeto = super::super::raiz_do_projeto();
-            let base = std::env::temp_dir().join(format!(
-                "xtask-instalacao-do-oficial-{}",
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&base);
+            let base = Temporario::novo("instalacao-do-oficial");
             let arvore = base.join("arvore");
             let casa = base.join("casa");
             std::fs::create_dir_all(&arvore).map_err(|e| format!("a árvore: {e}"))?;
@@ -5462,7 +5452,7 @@ mod testes {
             };
             let versao = rodar(&["-V"]);
             let sysroot = rodar(&["--print", "sysroot"]);
-            let _ = std::fs::remove_dir_all(&base);
+            drop(base);
             let sysroot = sysroot?;
             Ok(Instalado {
                 versao: format!("{}, o toolchain {}", versao?, nome_do_toolchain(&sysroot)),
@@ -5498,12 +5488,10 @@ mod testes {
         rustup
     }
 
-    /// Uma pasta à parte para as árvores dos casos de um teste da ação.
-    fn base_da_acao(teste: &str) -> PathBuf {
-        let base = std::env::temp_dir().join(format!("xtask-{teste}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).expect("a base");
-        base
+    /// Uma pasta à parte para as árvores dos casos de um teste da ação,
+    /// apagada quando o caso sai de cena.
+    fn base_da_acao(teste: &str) -> Temporario {
+        Temporario::novo(teste)
     }
 
     /// Os passos da ação rodados como no runner (o A8 do adversário do lote
@@ -5630,7 +5618,6 @@ mod testes {
                 cegos.push(format!("{nome}: {}", r.saida));
             }
         }
-        let _ = std::fs::remove_dir_all(&base);
         assert!(cegos.is_empty(), "{cegos:#?}");
     }
 
@@ -5819,7 +5806,6 @@ mod testes {
         if !controle.passou {
             cegos.push(format!("controle: {}", controle.saida));
         }
-        let _ = std::fs::remove_dir_all(&base);
         assert!(cegos.is_empty(), "{cegos:#?}");
     }
 
@@ -5908,7 +5894,6 @@ mod testes {
                 cegos.push(format!("{nome}: {}", r.saida));
             }
         }
-        let _ = std::fs::remove_dir_all(&base);
         assert!(cegos.is_empty(), "{cegos:#?}");
     }
 
@@ -5999,7 +5984,6 @@ mod testes {
         if !r.passou {
             cegos.push(format!("nenhum: {}", r.saida));
         }
-        let _ = std::fs::remove_dir_all(&base);
         assert!(cegos.is_empty(), "{cegos:#?}");
     }
 
@@ -6114,7 +6098,6 @@ mod testes {
             }
         }
         let rodou = std::fs::read_to_string(&marca).ok();
-        let _ = std::fs::remove_dir_all(&base);
         assert!(cegos.is_empty(), "{cegos:#?}");
         assert_eq!(rodou, None, "o programa do core.fsmonitor rodou");
         for (rotulo, velho, novo) in [
@@ -6276,7 +6259,6 @@ mod testes {
         if !r.passou {
             cegos.push(format!("o do toolchain oficial reprovou: {}", r.saida));
         }
-        let _ = std::fs::remove_dir_all(&base);
         assert!(cegos.is_empty(), "{cegos:#?}");
     }
 
@@ -6489,7 +6471,6 @@ mod testes {
                 cegos.push(format!("{rotulo}: {}", r.saida));
             }
         }
-        let _ = std::fs::remove_dir_all(&base);
         assert!(
             cegos.is_empty(),
             "os passos da ação deixaram passar: {cegos:#?}"
@@ -6528,7 +6509,6 @@ mod testes {
                 cegos.push(format!("{pasta}: {}", r.saida));
             }
         }
-        let _ = std::fs::remove_dir_all(&base);
         assert!(cegos.is_empty(), "o passo não leu: {cegos:#?}");
     }
 
@@ -6647,7 +6627,6 @@ mod testes {
                 cegos.push(format!("{rotulo}: {}", r.saida));
             }
         }
-        let _ = std::fs::remove_dir_all(&base);
         assert!(
             cegos.is_empty(),
             "o passo do ambiente deixou passar: {cegos:#?}"
@@ -6749,7 +6728,7 @@ mod testes {
     /// Um diretório temporário com um `.cargo/config.toml` de `texto` e o
     /// apelido oficial do `xtask`, como o da raiz do repositório o dá a todo
     /// diretório de build.
-    fn com_config(nome: &str, texto: &str) -> PathBuf {
+    fn com_config(nome: &str, texto: &str) -> Temporario {
         let (apelido, valor) = APELIDO_DO_XTASK;
         com_config_cru(
             nome,
@@ -6758,10 +6737,8 @@ mod testes {
     }
 
     /// Um diretório temporário com um `.cargo/config.toml` de `texto`, e só.
-    fn com_config_cru(nome: &str, texto: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("xtask-compilador-{}-{nome}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn com_config_cru(nome: &str, texto: &str) -> Temporario {
+        let dir = Temporario::novo(&format!("compilador-{nome}"));
         std::fs::create_dir_all(dir.join(".cargo")).expect("o diretório");
         std::fs::write(dir.join(".cargo").join("config.toml"), texto).expect("o config");
         dir
@@ -6784,7 +6761,6 @@ mod testes {
         ] {
             let dir = com_config(nome, texto);
             let desvios = desvios_do_config(&dir, nome, false);
-            let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(desvios.len(), 1, "{nome}: {desvios:?}");
             assert!(
                 desvios[0].contains("troca o compilador"),
@@ -6793,7 +6769,6 @@ mod testes {
         }
         let dir = com_config("sem", "[build]\ntarget = \"x86_64-unknown-none\"\n");
         let desvios = desvios_do_config(&dir, "sem", false);
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(desvios, Vec::<String>::new());
     }
 
@@ -6803,7 +6778,6 @@ mod testes {
         // resposta que mudasse num nightly novo — não passa calado.
         let dir = com_config("quebrado", "[build\nrustc-wrapper = \"sccache\"\n");
         let desvios = desvios_do_config(&dir, "quebrado", false);
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(desvios.len(), 1, "{desvios:?}");
         assert!(desvios[0].contains("não respondeu"), "{desvios:?}");
     }
@@ -6835,7 +6809,6 @@ mod testes {
             let dir = com_config(nome, texto);
             let fora_da_raiz = desvios_do_config(&dir, nome, false);
             let na_raiz = desvios_do_config(&dir, nome, true);
-            let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(fora_da_raiz, Vec::<String>::new(), "{nome}");
             assert!(
                 na_raiz.len() == 1
@@ -9390,9 +9363,7 @@ jobs:
     #[test]
     fn adversario_a15_o_nome_que_o_git_cita() {
         use std::os::unix::ffi::OsStrExt;
-        let arvore =
-            std::env::temp_dir().join(format!("xtask-nomes-citados-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&arvore);
+        let arvore = Temporario::novo("nomes-citados");
         std::fs::create_dir_all(arvore.join(".github/workflows")).expect("a pasta");
         let git = |args: &[&str]| {
             let feito = Command::new("git")
@@ -9453,7 +9424,6 @@ jobs:
         std::fs::write(arvore.join(latino), fora).expect("o latino");
         let erro = arquivos_do_repositorio(&arvore).expect_err("o caminho que não é UTF-8");
         assert!(erro.contains("não é UTF-8"), "{erro}");
-        let _ = std::fs::remove_dir_all(&arvore);
     }
 
     /// As versões das ações no canário (o M2 do adversário do lote A15): o

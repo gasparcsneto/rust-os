@@ -890,6 +890,7 @@ xtask/src/
 ├── kernel_do_slot.rs o kernel que vai para o slot: a cópia do ELF sem a tabela de símbolos e sem o DWARF, conferida a cada cópia contra o ELF inteiro — o cabeçalho, os cabeçalhos de programa, os bytes de cada `PT_LOAD` e a tabela de relocações que o iniciador aplica
 ├── slots.rs         a atualização do lado do hospedeiro: a imagem de um slot montada e assinada, conferida como o kernel a confere, com o kernel contra o teto do iniciador; o slot A e o controle do disco de testes
 ├── tempo.rs         a bancada de tempo: o Roughtime pela rede de verdade, do gate ao servidor e de volta, uma máquina por cenário
+├── temporario.rs    os diretórios temporários dos testes do `xtask`: a guarda que apaga o dela quando sai de cena — no fim do caso e no `panic` do que reprova —, com um nome por pedido
 └── tls.rs           a bancada TLS: a PKI gerada a cada máquina — as raízes P-256, RSA e P-384 e as cadeias com a forma das públicas —, o eco TLS — o OpenSSL, por `xtask/bancada/tls.py` —, e o servidor HTTP claro e cifrado, HTTP/1.1 e HTTP/2 — `xtask/bancada/http.py` e `http2.py` —, a cada conexão
 ```
 

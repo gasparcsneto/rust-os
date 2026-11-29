@@ -399,16 +399,12 @@ impl<'a> Elf<'a> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::temporario::Temporario;
 
-    /// Um diretório só deste teste, nesta execução.
-    fn diretorio(nome: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "xtask-kernel-do-slot-{}-{nome}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    /// Um diretório só deste teste, nesta execução, apagado quando o caso
+    /// sai de cena.
+    fn diretorio(nome: &str) -> Temporario {
+        Temporario::novo(&format!("kernel-do-slot-{nome}"))
     }
 
     fn por(b: &mut [u8], em: usize, bytes: &[u8]) {
@@ -666,7 +662,6 @@ mod testes {
                 "{ficou} fora de {nomes:?}"
             );
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A conferência roda em cada cópia, e recusa a que não serve, pelo
@@ -707,7 +702,6 @@ mod testes {
                 "{opcoes:?}: {r:?}"
             );
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A conferência sozinha, sobre bytes trocados à mão: o motivo é o do

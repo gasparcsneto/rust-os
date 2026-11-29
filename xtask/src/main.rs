@@ -42,6 +42,8 @@ mod senha;
 mod servidor_de_hora;
 mod slots;
 mod tempo;
+#[cfg(test)]
+mod temporario;
 mod tls;
 
 use std::collections::BTreeMap;
@@ -10709,6 +10711,7 @@ mod testes_dos_nomes_protegidos {
         fonte_traz_outro_arquivo, nomes_protegidos_fora, onde_traz_outro_arquivo,
         onde_um_nome_protegido_se_renomeia, tem_a_palavra, trinco_fora_de_ordem,
     };
+    use crate::temporario::Temporario;
 
     /// Os números das linhas de uma lista de achados de `arquivo` —
     /// `arquivo:N: …` —, na ordem, sem repetir.
@@ -11330,7 +11333,7 @@ mod testes_dos_nomes_protegidos {
     fn a_carga_fora_do_lugar_reprova_pelo_caminho() {
         let arquivo = super::ARQUIVO_DO_LANCAMENTO;
         let real = std::fs::read_to_string(super::raiz_do_projeto().join(arquivo)).unwrap();
-        let raiz = std::env::temp_dir().join(format!("xtask-carga-{}", std::process::id()));
+        let raiz = Temporario::novo("carga");
         let caminho = raiz.join(arquivo);
         std::fs::create_dir_all(caminho.parent().unwrap()).unwrap();
         std::fs::write(&caminho, &real).unwrap();
@@ -11341,7 +11344,6 @@ mod testes_dos_nomes_protegidos {
         )
         .unwrap();
         let achados = super::conferir_o_fio_novo_do_lancamento(&raiz).unwrap();
-        let _ = std::fs::remove_dir_all(&raiz);
         assert_eq!(limpo, Vec::<String>::new());
         assert!(
             achados.len() == 1 && achados[0].contains("`carregar` fora de"),
@@ -12592,8 +12594,7 @@ mod testes_dos_nomes_protegidos {
         let ler = |arquivo: &str| {
             std::fs::read_to_string(super::raiz_do_projeto().join(arquivo)).unwrap()
         };
-        let raiz =
-            std::env::temp_dir().join(format!("xtask-carga-programa-{}", std::process::id()));
+        let raiz = Temporario::novo("carga-programa");
         std::fs::create_dir_all(raiz.join("kernel/src/usuario")).unwrap();
         std::fs::write(raiz.join(codigo), ler(codigo)).unwrap();
         std::fs::write(raiz.join(programa), ler(programa)).unwrap();
@@ -12608,7 +12609,6 @@ mod testes_dos_nomes_protegidos {
         )
         .unwrap();
         let achados = super::conferir_os_carregadores(&raiz).unwrap();
-        let _ = std::fs::remove_dir_all(&raiz);
         assert_eq!(limpo, Vec::<String>::new());
         assert!(
             achados.len() == 1 && achados[0].contains("`carregar` fora de"),
@@ -12749,7 +12749,6 @@ mod testes_dos_nomes_protegidos {
             &format!("on: push\nenv:\n  RUSTFLAGS: {opcao}\n"),
         );
         let achados = super::recursos_do_kernel_fora(&raiz).unwrap();
-        let _ = std::fs::remove_dir_all(&raiz);
         assert_eq!(limpo, Vec::<String>::new());
         let onde: Vec<&str> = achados
             .iter()
@@ -12782,11 +12781,10 @@ mod testes_dos_nomes_protegidos {
     /// Uma árvore à parte, no diretório temporário, com o que
     /// [`super::recursos_do_kernel_fora`] lê, de verdade: o `main.rs`, o
     /// config do cargo e o `Cargo.toml` do kernel, o config da raiz; uma
-    /// fonte da suíte, o `xtask` e a CI, de mentira, que passam. Quem a pede
-    /// a apaga.
-    fn arvore_do_build(nome: &str) -> std::path::PathBuf {
-        let raiz = std::env::temp_dir().join(format!("xtask-build-{}-{nome}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&raiz);
+    /// fonte da suíte, o `xtask` e a CI, de mentira, que passam. A guarda
+    /// que ela devolve a apaga ao sair de cena.
+    fn arvore_do_build(nome: &str) -> Temporario {
+        let raiz = Temporario::novo(&format!("build-{nome}"));
         for pasta in [
             "kernel/src/testes",
             "kernel/.cargo",
@@ -12968,7 +12966,6 @@ mod testes_dos_nomes_protegidos {
             ));
             std::fs::write(raiz.join(arquivo), &texto).unwrap();
             let achados = super::recursos_do_kernel_fora(&raiz).unwrap();
-            let _ = std::fs::remove_dir_all(&raiz);
             let pelos_rustflags = achados
                 .iter()
                 .filter(|a| {
@@ -13483,8 +13480,7 @@ mod testes_dos_nomes_protegidos {
     /// `include_bytes!`, não. Os onze de verdade passam.
     #[test]
     fn os_pacotes_do_repositorio_nao_exportam_macro() {
-        let raiz = std::env::temp_dir().join(format!("xtask-pacotes-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&raiz);
+        let raiz = Temporario::novo("pacotes");
         for (arquivo, texto) in [
             (
                 "a/src/lib.rs",
@@ -13503,7 +13499,6 @@ mod testes_dos_nomes_protegidos {
         }
         let pastas: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
         let achados = super::pacotes_do_repositorio_fora(&raiz, &pastas).unwrap();
-        let _ = std::fs::remove_dir_all(&raiz);
         let onde: Vec<&str> = achados
             .iter()
             .map(|a| a.split(": ").next().unwrap())
@@ -13527,8 +13522,7 @@ mod testes_dos_nomes_protegidos {
         );
         // Pelo grafo: as pastas que o `cargo metadata` dá se leem — o grafo
         // de hoje numa raiz à parte, com o `diario` exportando uma macro.
-        let raiz = std::env::temp_dir().join(format!("xtask-grafo-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&raiz);
+        let raiz = Temporario::novo("grafo");
         for pasta in &de_verdade {
             std::fs::create_dir_all(raiz.join(pasta).join("src")).unwrap();
         }
@@ -13539,7 +13533,6 @@ mod testes_dos_nomes_protegidos {
         .unwrap();
         let metadata = metadata_de_mentira(&raiz.to_string_lossy(), &grafo_de_hoje());
         let achados = super::grafo_do_kernel_fora(&metadata, &raiz).unwrap();
-        let _ = std::fs::remove_dir_all(&raiz);
         assert!(
             achados.len() == 1 && achados[0].starts_with("diario/src/lib.rs:1: `#[macro_export]`"),
             "{achados:?}"
@@ -13651,7 +13644,6 @@ mod testes_dos_nomes_protegidos {
             let limpo = super::config_do_kernel_fora(&raiz);
             std::fs::write(raiz.join("kernel/.cargo/config.toml"), &texto).unwrap();
             let achados = super::config_do_kernel_fora(&raiz);
-            let _ = std::fs::remove_dir_all(&raiz);
             assert_eq!(limpo, Vec::<String>::new(), "{rotulo}");
             assert_eq!(achados.len(), esperados.len(), "{rotulo}: {achados:?}");
             for (achado, esperado) in achados.iter().zip(esperados) {
@@ -13666,7 +13658,6 @@ mod testes_dos_nomes_protegidos {
         let raiz = arvore_do_build("config-sem-extensao");
         std::fs::write(raiz.join("kernel/.cargo/config"), &config).unwrap();
         let achados = super::recursos_do_kernel_fora(&raiz).unwrap();
-        let _ = std::fs::remove_dir_all(&raiz);
         assert!(
             achados.len() == 1
                 && achados[0].starts_with("kernel/.cargo/config: o config do cargo sem a extensão"),
@@ -13720,7 +13711,6 @@ mod testes_dos_nomes_protegidos {
         )
         .unwrap();
         let pelo_caminho = super::recursos_do_kernel_fora(&raiz).unwrap();
-        let _ = std::fs::remove_dir_all(&raiz);
         assert!(
             pelo_caminho.len() == 1
                 && pelo_caminho[0].starts_with("kernel/Cargo.toml:1: `cargo-features`"),
@@ -14448,8 +14438,7 @@ mod testes_dos_nomes_protegidos {
         {
             cegos.push("o `[[bin]] path` do kernel");
         }
-        let raiz = std::env::temp_dir().join(format!("xtask-a8-lib-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&raiz);
+        let raiz = Temporario::novo("a8-lib");
         for (_, pasta) in super::DEPENDENCIAS_DO_KERNEL
             .iter()
             .filter(|(_, origem)| *origem != super::DO_CRATES_IO)
@@ -14478,7 +14467,6 @@ mod testes_dos_nomes_protegidos {
             1,
         );
         let achados = super::grafo_do_kernel_fora(&metadata, &raiz).unwrap();
-        let _ = std::fs::remove_dir_all(&raiz);
         if achados.is_empty() {
             cegos.push("o `[lib] path` de um pacote do repositorio");
         }
@@ -14563,7 +14551,6 @@ mod testes_dos_nomes_protegidos {
             let raiz = arvore_do_build(&format!("a8-{}", rotulo.replace([' ', ','], "-")));
             std::fs::write(raiz.join(arquivo), &texto).unwrap();
             let achados = super::config_do_kernel_fora(&raiz);
-            let _ = std::fs::remove_dir_all(&raiz);
             if achados.is_empty() {
                 cegos.push(rotulo);
             }
@@ -14676,7 +14663,6 @@ mod testes_dos_nomes_protegidos {
         )
         .unwrap();
         let achados = super::recursos_do_kernel_fora(&raiz).unwrap();
-        let _ = std::fs::remove_dir_all(&raiz);
         assert!(
             !achados.is_empty(),
             "o `xtask` passou rustflags ao kernel fora da lista, e nada se acusou"
@@ -15097,8 +15083,7 @@ mod testes_dos_nomes_protegidos {
     /// arquivo sem extensão, não.
     #[test]
     fn os_arquivos_de_github_com_a_extensao_em_qualquer_caixa() {
-        let raiz = std::env::temp_dir().join(format!("xtask-extensao-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&raiz);
+        let raiz = Temporario::novo("extensao");
         for relativo in [
             "xtask/src/main.rs",
             ".github/workflows/a.YML",
@@ -15114,7 +15099,6 @@ mod testes_dos_nomes_protegidos {
             std::fs::write(&caminho, "").unwrap();
         }
         let lista = super::arquivos_do_build(&raiz).unwrap();
-        let _ = std::fs::remove_dir_all(&raiz);
         let da_github: Vec<&str> = lista
             .iter()
             .map(String::as_str)
@@ -15381,7 +15365,6 @@ mod testes_dos_nomes_protegidos {
         )
         .unwrap();
         let achados = super::config_do_kernel_fora(&raiz);
-        let _ = std::fs::remove_dir_all(&raiz);
         assert_eq!(limpo, Vec::<String>::new());
         assert!(!achados.is_empty(), "o `paths` não se acusou");
     }
@@ -29593,7 +29576,7 @@ mod testes {
     #[test]
     fn a_trava_da_bancada_e_de_um_de_cada_vez() {
         use super::*;
-        let dir = std::env::temp_dir().join(format!("xtask-trava-{}", std::process::id()));
+        let dir = crate::temporario::Temporario::novo("trava");
         let caminho = dir.join("bancada.trava");
         let primeira = travar(&caminho).unwrap();
         let recusa = travar(&caminho).unwrap_err();
@@ -29604,7 +29587,6 @@ mod testes {
         drop(primeira);
         let de_novo = travar(&caminho).unwrap();
         drop(de_novo);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A guarda do disco de testes reconhece o emulador que o abre pelo
@@ -29941,10 +29923,8 @@ mod testes {
     #[test]
     fn o_aperto_de_mao_entrega_o_que_veio_antes_da_resposta() {
         use super::*;
-        let dir = std::env::temp_dir().join(format!("xtask-aperto-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::temporario::Temporario::novo("aperto");
         let socket = dir.join("canal.sock");
-        let _ = std::fs::remove_file(&socket);
         let ouvinte = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         // O id do ping de uma conexão, lido até a linha dele; `None` se ela
         // fechou antes.
@@ -30013,7 +29993,6 @@ mod testes {
             }
         });
         assert_eq!(desistiu.err().as_deref(), Some("parou de andar"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
