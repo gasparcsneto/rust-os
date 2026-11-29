@@ -1646,6 +1646,59 @@ fn ancoras_que_nao_se_leem_sao_recusadas() {
     }
 }
 
+/// O arquivo de âncoras só tem certificados: um bloco de outro tipo — a
+/// chave privada, a lista de revogação, o certificado com as marcas de
+/// confiança do OpenSSL (`TRUSTED CERTIFICATE`, um rótulo que o leitor do
+/// PEM nem conhece) — recusa o texto inteiro, sozinho ou ao lado de uma
+/// raiz boa, antes ou depois dela; e o bloco que o leitor não veria, por
+/// não começar a linha, também. Hoje o leitor os pula calado. O texto fora
+/// dos blocos, que o PEM permite, fica.
+#[test]
+fn ancoras_com_outro_bloco_sao_recusadas() {
+    let boa = raiz().pem();
+    // O corpo em base64 de um PEM, sem as linhas de abertura e de fecho.
+    let corpo: String = boa
+        .lines()
+        .filter(|l| !l.starts_with("-----"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let bloco = |rotulo: &str| format!("-----BEGIN {rotulo}-----\n{corpo}-----END {rotulo}-----\n");
+    let chave = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+        .unwrap()
+        .serialize_pem();
+    assert!(chave.starts_with("-----BEGIN PRIVATE KEY-----"), "{chave}");
+    for outro in [
+        chave,
+        bloco("X509 CRL"),
+        bloco("TRUSTED CERTIFICATE"),
+        format!(" {boa}"),
+    ] {
+        for texto in [
+            outro.clone(),
+            format!("{boa}{outro}"),
+            format!("{outro}{boa}"),
+        ] {
+            assert!(
+                matches!(Ancoras::de_pem(texto.as_bytes()), Err(Falha::Ancoras)),
+                "{texto}"
+            );
+        }
+    }
+    // O mesmo corpo como certificado é a raiz boa: só o tipo do bloco
+    // muda.
+    assert_eq!(
+        Ancoras::de_pem(bloco("CERTIFICATE").as_bytes())
+            .unwrap()
+            .quantas(),
+        1
+    );
+    let comentada = format!(
+        "# as raizes da bancada\n{boa}entre as duas\n{}fim\n",
+        raiz().pem()
+    );
+    assert_eq!(Ancoras::de_pem(comentada.as_bytes()).unwrap().quantas(), 2);
+}
+
 #[test]
 fn o_nome_que_nao_se_escreve_e_pedido_invalido() {
     let raiz = raiz();

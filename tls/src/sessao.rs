@@ -78,17 +78,26 @@ pub trait Transporte {
 pub struct Ancoras(Arc<RootCertStore>);
 
 impl Ancoras {
-    /// As âncoras de um texto PEM: cada bloco `CERTIFICATE` vira uma raiz.
-    /// Um texto sem nenhuma, ou com uma que não se lê como certificado, é
-    /// [`Falha::Ancoras`]: confiar em menos do que se mandou seria pior que
-    /// não confiar em nada.
+    /// As âncoras de um texto PEM: cada bloco é um `CERTIFICATE`, e cada um
+    /// vira uma raiz. Um texto sem nenhuma, com uma que não se lê como
+    /// certificado, ou com um bloco de outro tipo — uma chave, uma lista,
+    /// um rótulo que o leitor não conhece — é [`Falha::Ancoras`]: confiar em
+    /// menos do que se mandou seria pior que não confiar em nada, e um
+    /// arquivo de âncoras com uma chave dentro é um arquivo errado. O texto
+    /// fora dos blocos, que o PEM permite (RFC 7468), não muda nada.
     pub fn de_pem(pem: &[u8]) -> Result<Ancoras, Falha> {
         let mut raizes = RootCertStore::empty();
+        // O leitor do PEM pula calado o bloco de outro tipo: o de um tipo
+        // que ele conhece, no filtro dos certificados, e o de um rótulo
+        // desconhecido, antes de qualquer filtro. Por isso os blocos que ele
+        // entrega se contam, e têm de ser todos os que o texto abre.
+        let mut entregues = 0;
         for certificado in CertificateDer::pem_slice_iter(pem) {
+            entregues += 1;
             let certificado = certificado.map_err(|_| Falha::Ancoras)?;
             raizes.add(certificado).map_err(|_| Falha::Ancoras)?;
         }
-        if raizes.is_empty() {
+        if raizes.is_empty() || entregues != aberturas(pem) {
             return Err(Falha::Ancoras);
         }
         Ok(Ancoras(Arc::new(raizes)))
@@ -98,6 +107,17 @@ impl Ancoras {
     pub fn quantas(&self) -> usize {
         self.0.len()
     }
+}
+
+/// Quantos blocos o texto PEM abre: as vezes em que `-----BEGIN ` aparece,
+/// em qualquer lugar. O leitor só abre um bloco no começo de uma linha; a
+/// conta de qualquer lugar é mais larga que a dele, e recusa também o
+/// bloco que ele não veria — o de uma linha que não começa pela abertura.
+fn aberturas(pem: &[u8]) -> usize {
+    const ABERTURA: &[u8] = b"-----BEGIN ";
+    pem.windows(ABERTURA.len())
+        .filter(|janela| *janela == ABERTURA)
+        .count()
 }
 
 /// Um buffer que guarda texto claro, apagado quando sai de cena.
