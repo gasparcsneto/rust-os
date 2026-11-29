@@ -197,7 +197,9 @@ nem os arquivos da suíte, nem a âncora TLS dela, nem as redes da PocketIC,
 nem os programas que são o outro lado de um caso.
 
 A saída tem dois arquivos: `duke.img`, a imagem, e `registro.txt`, o
-resumo de cada arquivo que entrou — as pessoas só pelo nome. A imagem não
+resumo de cada arquivo da raiz e o da imagem do slot — as pessoas só pelo
+nome; os arquivos do pacote, as âncoras TLS entre eles, entram pelo resumo
+do slot, que o manifesto cobre. A imagem não
 leva identidade nenhuma: uma cópia dela não é uma cópia de máquina
 nenhuma. Ela leva os verificadores das senhas das pessoas: por isso sai só
 para o dono (0600), e a montagem — a árvore da raiz — fica num diretório

@@ -31,7 +31,7 @@ que não espera.
   validação; e mais o que não espera e as fechadas que cada uma toca.
   [As outras](#as-outras) têm uma entrada curta: o problema, as
   alternativas, a recomendação provisória e o que destrava — e as do lote
-  rápido, também os riscos, o impacto e o plano.
+  rápido e a R12-CERT, também os riscos, o impacto e o plano.
 - [As que o coordenador executa](#as-que-o-coordenador-executa) são as
   [B]: o coordenador as classificou assim (5.8), e elas não esperam o
   dono. Cada uma diz o que se faz e o estado; não contam no índice nem na
@@ -57,9 +57,9 @@ que não espera.
 ## O índice
 
 Só as decisões do dono, na ordem recomendada. As [B] — a A1-4, a F4, a
-I7, a A9-RESUMO, o DN-4, a SDK-CANAL (DC-1′) e a R12-IC-NOS — estão em
-[As que o coordenador executa](#as-que-o-coordenador-executa), e não
-contam aqui. Entre parênteses, o id que o dono já viu no relatório da
+I7, a A9-RESUMO, o DN-4, a SDK-CANAL (DC-1′), a R12-IC-NOS e a CERT-B —
+estão em [As que o coordenador executa](#as-que-o-coordenador-executa), e
+não contam aqui. Entre parênteses, o id que o dono já viu no relatório da
 continuidade.
 
 | Id | Decisão | Área de 5.3 | Destrava | Exposição de hoje | Fonte |
@@ -78,6 +78,7 @@ continuidade.
 | [ALC-TEMP](#alc-temp) (DX-1) | A expansão temporária de alcance, por titular | Policy; autoridade dada por tempo | parte do consentimento | indireta: o acesso de uma hora vira linha da política até alguém tirá-la | [USABILIDADE](USABILIDADE.md#decisões-novas--para-quem-decide) |
 | [R13-DESFAZER](#r13-desfazer) | O desfazer | persistência e auditoria | fecha a fase 13 | nenhuma nova | [Roteiro](../README.md#roteiro), fase 13 |
 | [R12-SIMD](#r12-simd) | O SIMD nos processos | semântica de operação (o contrato dos registradores) | as otimizações de cifra (fase 12) | nenhuma: o custo da cifra em software | [Roteiro](../README.md#roteiro), fase 12 |
+| [R12-CERT](#r12-cert) | A gestão de certificados: quem admite uma raiz na imagem, e a revogação | confiança (uma raiz nova); semântica de segurança nova (a revogação: o estado desconhecido, a lista vencida) | a gestão de certificados do roteiro, antes da R12-mTLS (fase 12) | baixa: ninguém escreve as âncoras em execução, e a produção leva só as duas raízes da Let's Encrypt; sem revogação, um certificado revogado vale até vencer — a folha pública que a fumaça real viu valia 90 dias —, para quem já está no caminho de um destino da política, e a resposta do IC continua provada pela raiz dele | [Roteiro](../README.md#roteiro), fase 12; [ICP](ICP.md#o-tls-público-icp-4a) |
 | [R12-mTLS](#r12-mtls) | O certificado do cliente no TLS | criptografia e custódia (um domínio de assinatura novo) | a infraestrutura da fase 12 | nenhuma | [Roteiro](../README.md#roteiro), fase 12 |
 | [R12-PROXY](#r12-proxy) | O *proxy* | o Gate (um destino que ele não vê) | a infraestrutura da fase 12 | nenhuma | [Roteiro](../README.md#roteiro), fase 12 |
 | [R12-QUIC](#r12-quic) | O HTTP/3 e o QUIC — a avaliação recomenda adiar; o caminho pede o relógio | o Gate e a autorização (o relógio); semântica de segurança nova (o 0-RTT) | a infraestrutura da fase 12 | nenhuma | [Roteiro](../README.md#roteiro), fase 12; [QUIC](QUIC.md) |
@@ -137,12 +138,12 @@ executa](#as-que-o-coordenador-executa)).
 7. **R13-CONSENT**, com a **ALC-TEMP (DX-1)** — o título da fase 13;
    depende da DT-1. A DX-1 espera um consumidor: o consentimento é ele.
 8. **R13-DESFAZER** — fecha a fase 13; depende do R13-CONSENT.
-9. **R12-SIMD, R12-mTLS e R12-PROXY** — fecham os incrementos de
-   infraestrutura da fase 12. Antes do mTLS, o roteiro põe a gestão de
-   certificados — "o NTP, a gestão de certificados e o mTLS, nessa ordem"
-   (README.md:12706-12707) —, que não está nem entre os feitos nem entre
-   os que pedem uma decisão (README.md:12732-12734): conferir o estado
-   dela antes da R12-mTLS; se pedir uma decisão, ela entra no índice.
+9. **R12-SIMD, R12-CERT, R12-mTLS e R12-PROXY** — fecham os incrementos de
+   infraestrutura da fase 12. A R12-CERT é a gestão de certificados que o
+   roteiro põe antes do mTLS — "o NTP, a gestão de certificados e o mTLS,
+   nessa ordem" ([Roteiro](../README.md#roteiro), fase 12, os incrementos
+   de infraestrutura) —, conferida: a gestão das âncoras está feita, e a
+   regra das raízes e a revogação pedem a decisão dela, antes da R12-mTLS.
    **R12-QUIC**: a avaliação está feita ([QUIC](QUIC.md)) e recomenda
    adiar — sem consumidor, não há o que decidir agora.
 10. **R12-IC-TPM e R12-IC-VALOR**, depois da R13-BOOT; **R12-IC-OUTROS**
@@ -1104,8 +1105,9 @@ inspecionável: nada de reinício automático quando a medição recusa.
 
 Na ordem recomendada. Cada uma: o problema, as alternativas, a
 recomendação provisória e o que destrava; as do lote rápido — a AUD-ANEL,
-a P-HISTORIA, a AUD-JUNTO, a AUD-FALHA e a AUD-CAMPO — também os riscos, o
-impacto e o plano de validação, para se decidirem sem outra rodada.
+a P-HISTORIA, a AUD-JUNTO, a AUD-FALHA e a AUD-CAMPO — e a R12-CERT também
+os riscos, o impacto e o plano de validação, para se decidirem sem outra
+rodada.
 
 ### AUD-ANEL
 
@@ -1647,6 +1649,179 @@ alternativa (b).
 - **Destrava.** As otimizações de cifra da fase 12; o TLS e o IC mais
   depressa.
 
+### R12-CERT
+
+**A gestão de certificados** — "o NTP, a gestão de certificados e o mTLS,
+nessa ordem" ([Roteiro](../README.md#roteiro), fase 12, os incrementos de
+infraestrutura). O tempo está feito; a R12-mTLS espera esta. As linhas de
+código desta entrada são as do `69cadac`, e não as do `7564758`.
+
+- **O problema.** O roteiro põe a gestão de certificados entre o tempo e o
+  mTLS, e não diz o que ela é. A gestão das âncoras existe e basta para os
+  programas de hoje (as evidências, abaixo); faltam duas coisas, e as duas
+  tocam a 5.3. (1) **A regra das raízes.** A arquitetura diz como uma raiz
+  entra — pela imagem, nunca em execução —, e não por que critério, nem de
+  quem é a palavra: "outra âncora é outra configuração da imagem, decidida
+  à parte" ([ICP, O que fica de fora](ICP.md#o-que-fica-de-fora)), e o
+  pré-voo da fumaça real chama a falta dela "o relatório de uma decisão que
+  falta" (`xtask/src/rede_principal.rs:24-26`). E o caso já existe: a
+  cadeia real de `icp-api.io` fecha na X2 só pela assinatura cruzada da
+  ISRG Root YE ([ICP, A fumaça real](ICP.md#a-fumaça-real)); no dia em que
+  o servidor deixar de mandá-la, a rede principal cai fechada
+  (`TLS_UNTRUSTED`) até uma imagem com a Root YE. (2) **A revogação**:
+  nenhuma.
+- **As evidências.** A avaliação, [B], está feita, e o que ela achou de
+  [B] entrou na [CERT-B](#cert-b). As âncoras de um programa são um
+  arquivo que ele lê pelo gate, o pacote `tls` não traz nenhuma
+  (`tls/src/lib.rs:34-37`; `programas/src/tls.rs:107-137`), e o arquivo
+  só tem certificados. Ninguém as escreve em execução: a política padrão e
+  a de emergência não dão `fs.write` fora do armazém — `/dados/x` é
+  `DENY_RESOURCE` até para o `sistema` (`politica/src/lib.rs:1094-1145`)
+  —, e o armazém, o único sistema de arquivos gravável, recusa o caminho
+  que não é dele mesmo depois do gate (`kernel/src/vfs/mod.rs:22-27`;
+  `kernel/src/armazem.rs:386-395`); e o `gestor`, o único programa em que
+  o pedido diz o arquivo, só o aceita de `/dados/tls`. A imagem de
+  produção leva só a ISRG Root X1 e a X2, fixadas pela impressão no
+  repositório (`PUBLICAS` e `publicas_de`, em `xtask/src/tls.rs`), no
+  pacote do slot, que o manifesto assinado cobre e o kernel confere na
+  instalação e em cada boot (`xtask/src/producao.rs:632-658`;
+  `kernel/src/slots.rs:379-420`): trocá-las é uma imagem nova, pelo
+  quórum ([ATUALIZACAO](ATUALIZACAO.md#quem-confia-em-quê)), como no
+  registro de editores, no de fontes de hora (`hora/src/registro.rs:1-7`)
+  e no das redes do IC (`web3/src/icp/registro.rs:1-8`). A validação é a
+  do `webpki`, pela hora da regra única: a cadeia até uma âncora, o nome, a
+  validade da folha e dos intermediários, o `serverAuth` quando a folha
+  declara os usos, as restrições de base e as de nome, no máximo seis
+  intermediários e o perfil de algoritmos ([ICP, O TLS
+  público](ICP.md#o-tls-público-icp-4a)). A validade da raiz não se
+  confere: da âncora, o `webpki` guarda o sujeito, a chave e as restrições
+  de nome (`rustls-webpki` 0.103.15, `src/trust_anchor.rs:89-99`). E não
+  há revogação: nenhuma lista — o `with_root_certificates` monta o
+  verificador sem ela (`rustls` 0.23.45,
+  `src/webpki/server_verifier.rs:177-189`) —, o OCSP grampeado é pedido e
+  não conferido (`src/client/hs.rs:233`; `server_verifier.rs:272-274`), e
+  nenhuma transparência (CT).
+- **As alternativas.** Duas decisões, cada uma com as dela.
+  - **R12-CERT-RAIZ — quem admite uma raiz, e por que critério.**
+    - (a) **(minha)** O modelo de hoje, escrito como regra: a imagem leva,
+      por consumidor, as raízes que a cadeia real dele pede, cada uma
+      fixada pela impressão no repositório e posta no pacote do slot; nada
+      em execução, nada da rede; tirar é uma imagem nova. A raiz que uma
+      âncora da imagem já assina de forma cruzada — a Root YE, pela X2 —,
+      por um certificado cruzado que não restringe nada que a raiz não
+      restrinja (nome, uso, `pathLen`), é [B]: o que ela assina já fecha
+      hoje, pelo cruzado, e como âncora só deixa de depender dele; o
+      coordenador a admite com o pré-voo e a impressão no commit. Uma
+      autoridade nova — sem esse elo — é [C], do dono, uma a uma.
+    - (b) **(minha)** O mesmo modelo, e toda raiz nova [C], a cruzada
+      também.
+    - (c) **(minha)** A lista da Mozilla inteira na imagem, para todo
+      programa: cada autoridade dela passa a poder provar qualquer nome a
+      um programa — uma confiança nova, muito maior que a de hoje.
+    - (d) **(minha)** Âncoras instaláveis em execução, por um comando novo
+      com permissão enumerada e auditoria: um caminho de confiança em
+      execução, ao contrário dos registros de editores, de fontes de hora
+      e de redes do IC, todos da imagem.
+  - **R12-CERT-REVOGA — o que vale sem a lista de revogação.**
+    - (a) **Nenhuma, escrita** — o de hoje: o certificado vale até vencer;
+      a defesa é a validade curta, a hora autenticada, o gate, que decide
+      o destino (o `policy.write` o tira, e o `net.block` o corta), e, no
+      IC, a prova BLS da resposta.
+    - (b) **(minha)** A CRL pelo verificador do próprio `rustls`
+      (`with_crls`, sem verificador próprio), baixada pelo programa, pelo
+      gate, do ponto de distribuição da autoridade — um destino novo,
+      enumerado; a lista vem assinada pela autoridade, e o caminho dela não
+      precisa de TLS.
+    - (c) **(minha)** A CRL na imagem, baixada na montagem.
+    - (d) O OCSP: não — o `rustls` não confere a resposta grampeada, e
+      conferi-la pediria um verificador próprio, que o `xtask` proíbe
+      (`xtask/src/main.rs:5931-5993`).
+    - (e) **(minha)** A transparência (CT): não — uma confiança nova, a
+      dos logs, para um cliente que fala com poucos destinos fixados.
+- **As vantagens.** RAIZ (a): nada a construir; o caso da Root YE vira um
+  commit [B] quando a cadeia mudar, sem a rede principal fechada esperando
+  uma decisão; o crescimento da confiança — uma autoridade nova — continua
+  do dono. REVOGA (a): nenhum insumo de confiança nem semântica nova, como
+  na hora, em que bloquear uma fonte não tira a confiança nela e tirá-la é
+  uma imagem nova ([O tempo](../README.md#o-tempo)).
+- **Os riscos.** RAIZ (a): o elo se confere no certificado cruzado — o
+  emissor dele é uma âncora da imagem, e a chave do sujeito é a da raiz
+  nova —, nunca pelo nome; um erro aí admitiria como [B] uma autoridade
+  nova. E a raiz, como âncora, não leva o que o cruzado tem: as restrições
+  dele e o prazo — a âncora não vence —; um cruzado com restrição que a
+  raiz não tem faz dela uma confiança maior, e então é [C]. RAIZ (c) e
+  (d): ver as alternativas. REVOGA (a): um certificado revogado — a chave
+  do servidor vazada — vale até vencer — a folha de `ic0.app` que a
+  fumaça real viu valia 90 dias ([ICP, A fumaça
+  real](ICP.md#a-fumaça-real)) —, para quem já está no caminho de um
+  destino da política; no IC, perdem-se o sigilo e a disponibilidade, e
+  não a integridade da resposta. REVOGA (b): o estado desconhecido é uma
+  troca entre negar serviço (a lista que não chega fecha a conexão) e não
+  proteger (a lista que não chega deixa passar); a lista vencida, a
+  profundidade (a folha ou a cadeia) e o tamanho das listas contra os
+  tetos do programa **(a conferir)** também se decidem; e a conferência
+  do `xtask`, que exige o `with_root_certificates` uma vez em
+  `tls/src/sessao.rs`, muda junto. REVOGA (c): a lista fica velha em dias.
+- **O impacto.** RAIZ (a) e REVOGA (a): nenhum código além da
+  [CERT-B](#cert-b), que já entrou; o roteiro põe a gestão das âncoras
+  entre os feitos. REVOGA (b): o verificador montado com a lista, a
+  conferência do `xtask`, um destino por autoridade na política de quem
+  conecta, a bancada com certificados revogados, e a memória das listas.
+- **A recomendação provisória.** RAIZ (a): a regra das raízes de hoje,
+  escrita — uma autoridade nova é [C], uma a uma, e a raiz que uma âncora
+  da imagem já assina de forma cruzada, nos termos da (a), é [B]. REVOGA
+  (a): nenhuma revogação, escrita, até haver um consumidor que a peça — um
+  programa com certificados de vida longa, ou um servidor do mTLS que
+  revogue —; nunca o OCSP nem a CT. A âncora vencida fica como está,
+  escrita e testada ([B], na CERT-B: `a_raiz_vencida_ainda_e_ancora`);
+  recusá-la mudaria a semântica da confiança, e entraria aqui — o caso
+  vira, com a decisão. Nenhuma raiz entra antes da decisão: a Root YE
+  espera por ela.
+- **O plano de validação.** RAIZ (a), quando a Root YE entrar: a impressão
+  dela fixada no `xtask`, com as recusas da fixação testadas — elas já têm
+  caso, na CERT-B (`a_fixacao_recusa_o_que_nao_e_a_raiz_fixada`) —; o
+  teste que conta os blocos do arquivo público
+  (`as_ancoras_publicas_da_imagem`) e a leitura única dele que a suíte
+  conta (`icp: a rede principal: o dns nao abre nada`) — o arquivo da
+  imagem tem menos de 3 KB, e uma raiz RSA de 4096 bits a mais, como a X1,
+  o passaria de um `fs.read` de 4 KiB —; o pré-voo sem `TLS_ANCHOR_GAP`
+  com a cadeia sem a assinatura cruzada; e a fumaça real. REVOGA (a): o
+  texto. REVOGA (b), se vier: no hospedeiro, a lista do `rcgen` — a folha
+  revogada, o intermediário revogado, a lista de outra autoridade, a
+  vencida e a que falta, nas duas políticas do estado desconhecido —; a
+  bancada com um certificado revogado; e as mutações (a lista ignorada, a
+  vencida aceita, o desconhecido aberto).
+- **O que não se propõe.** A fixação da chave de cada servidor: as âncoras
+  por consumidor já fixam a autoridade, e a chave da folha muda a cada
+  renovação. O certificado do próprio Duke como servidor: nenhum programa
+  aceita conexão — não há `net.listen` —, o canal do agente e o enlace são
+  Noise com as chaves do registro, e um TLS servidor pediria uma
+  capacidade nova no gate, uma chave de servidor sob a custódia do kernel e
+  um nome público. Os certificados X.509 da cadeia de boot — o Secure Boot
+  e a EK conferida pelo fabricante, a (a) e a (c) da
+  [R13-BOOT](#r13-boot) — são dela, com as raízes dela.
+- **O que não espera.** A [CERT-B](#cert-b): as recusas da fixação, a
+  raiz vencida, os usos e as restrições presos por testes, as âncoras que
+  se leem pela metade ou com um bloco de outro tipo recusadas, as âncoras
+  do `gestor` só da imagem, e o texto — nada dela depende desta decisão.
+- **As fechadas.** As decisões consolidadas do
+  [SEGURANCA](SEGURANCA.md#as-decisões-consolidadas): o TLS é programa, e o
+  certificado prova o nome ao programa sem autorizar nada no gate; o nome
+  não é recurso da política. O B1: a troca das âncoras da produção é a da
+  imagem, pela atualização A/B e o quórum. A D2 do
+  [ENLACE](ENLACE.md#as-decisões): nenhuma PKI entre dispositivos. O
+  grupo C: nada de mTLS para o IC. E as invariantes: nenhuma alternativa
+  daqui dá autoridade a um certificado, nem abre um caminho de
+  autorização. A revogação de um certificado não é a do R1: é a do
+  servidor, de fora, e não tira nem dá autoridade a ninguém no Duke.
+- **Destrava.** A gestão de certificados do roteiro, e com ela a
+  [R12-mTLS](#r12-mtls): o que o programa confia no servidor fica decidido
+  aqui; o certificado do cliente — onde mora, quem o emite, como se renova,
+  e como se prova a chave dele (um pedido de certificado assinado pela
+  chave do kernel seria outro domínio de assinatura **(minha, a
+  conferir)**) — é dela. Um servidor do mTLS costuma ter a autoridade do
+  operador: pela RAIZ (a), uma autoridade nova, decidida com a R12-mTLS.
+
 ### R12-mTLS
 
 **O certificado do cliente no TLS** — "um domínio de assinatura novo"
@@ -1674,9 +1849,10 @@ alternativa (b).
   servidor prova um nome ao programa e não autoriza nada. Nenhuma chave
   exportada.
 - **Destrava.** A infraestrutura da fase 12. A gestão de certificados, que
-  o roteiro põe antes do mTLS (README.md:12706-12707), não está nem entre
-  os feitos nem entre os que pedem decisão (README.md:12732-12734):
-  conferir o estado dela.
+  o roteiro põe antes do mTLS ([Roteiro](../README.md#roteiro), fase 12,
+  os incrementos de infraestrutura), está conferida na
+  [R12-CERT](#r12-cert): o que o programa confia no servidor é de lá; o
+  certificado do cliente é desta entrada.
 
 ### R12-PROXY
 
@@ -1933,6 +2109,7 @@ como [C].
 | [DN-4](#dn-4) | o handoff como o próximo marco da fase 15 | decidido pelo roteiro |
 | [SDK-CANAL](#sdk-canal) (DC-1′) | o canal sem nome | documentado, até um consumidor pedir |
 | [R12-IC-NOS](#r12-ic-nos) | os nós da rede principal achados pela árvore de estado, e escritos na política pelo administrador | no roteiro da fase 12, quando houver um consumidor |
+| [CERT-B](#cert-b) | a gestão das âncoras conferida: as recusas da fixação, a raiz vencida, os usos e as restrições presos por testes; as âncoras que se leem pela metade ou com um bloco de outro tipo recusadas; as âncoras do `gestor` só da imagem; e o texto | feito, no lote CERT-B; ficam a CERT-B7 e o caso da suíte do `failed_anchors` |
 
 ### A1-4
 
@@ -3324,6 +3501,49 @@ fora](ICP.md#o-que-fica-de-fora)).
   destinos que a raiz do IC certifica — uma fonte nova de destino, que
   esbarra na Policy como fonte da decisão: [C].
 - **O estado.** No roteiro da fase 12, quando houver um consumidor.
+
+### CERT-B
+
+**A gestão das âncoras, conferida** — a parte [B] da
+[R12-CERT](#r12-cert).
+
+- **O problema.** As âncoras têm gestão — a da imagem —, mas o que ela
+  garante não estava todo escrito nem testado: as recusas da fixação das
+  raízes públicas não tinham teste; a raiz vencida valia, sem texto nem
+  teste; o `serverAuth` que o [ICP](ICP.md#o-tls-público-icp-4a) promete e
+  as restrições de base não tinham caso; o arquivo de âncoras com um bloco
+  quebrado ao lado de uma raiz boa não tinha caso, e o bloco de outro tipo
+  — uma chave — era pulado calado; e o `gestor` lia as âncoras de qualquer
+  caminho que o pedido dissesse, também do armazém compartilhado, onde
+  outra pessoa grava — o módulo, o pedido o prende pelo SHA-256; as
+  âncoras, nada.
+- **O que se faz.** O `gestor` só com âncoras de `/dados/tls`, na forma
+  normal, e o resto recusado com a linha (`web3::icp::gestor`); a raiz
+  vencida presa por um caso; as recusas da fixação, pela `publicas_de` do
+  `xtask`; as âncoras que se leem pela metade e as com um bloco de outro
+  tipo, recusadas inteiras (`tls::Ancoras::de_pem`); os usos da folha, as
+  restrições de base e as de nome, presos por casos; e o texto — o README,
+  o ICP, o SEGURANCA, o OPERACAO, o SDK, o roteiro e este dossiê. O
+  kernel, a política, o gate e as permissões não mudam, e nenhuma raiz
+  entra.
+- **O estado.** Feito, no lote CERT-B. As mutações da análise, uma de cada
+  vez e restauradas, reprovam pelo caso novo: as sete da B1, em
+  `web3::icp::gestor`; as três da B3, no `xtask`; as duas da B4 e a da B4b,
+  no `tls` — e, sem o caso novo, as da B3, as da B4 e a da B4b passavam
+  pelos outros testes —; e a do braço geral de `Falha::do_rustls`, também
+  pelos casos da B5. A B2 e a B5 prendem o `webpki`, e não têm mutação no Duke. O
+  `gestor` ficou com 987 048 bytes no x86 (94,1% do teto) e passou de
+  856 592 a 860 688 no ARM ([ICP, O gestor de
+  canisters](ICP.md#o-gestor-de-canisters-uso-real), *As medidas*); os
+  oito casos da suíte que o lançam, e os dois que leem as âncoras reais da
+  imagem pelo `Ancoras::de_pem` novo — o `publicas.pem` no da rede
+  principal, o `bancada.pem` no do `cifrado` —, passaram nas duas
+  arquiteturas.
+- **O que fica.** A CERT-B7 — as âncoras no `registro.txt` do operador,
+  pelas linhas do pacote —; o caso da suíte do desfecho `failed_anchors`
+  do `gestor` (um pedido com `ancoras /dados/tls/nao-existe.pem`), que
+  muda a suíte do kernel; e o teto de 16 KiB das âncoras do programa, sem
+  caso — ele protege a memória, e não a confiança.
 
 ## As fechadas que não se reabrem
 

@@ -728,11 +728,14 @@ deles: os casos da suíte que mudaram contam as conexões novas do
 programa e os pedaços do disco, que ficou menor (ver *O tamanho*). O TLS continua
 no programa, e o resto da verificação é o de antes, do `webpki`: a cadeia
 até uma âncora dada, a validade de cada certificado — da folha e de cada
-intermediário — pela hora de quem conecta, o nome, o uso `serverAuth`, o
-teto de seis intermediários. A âncora continua sendo a configuração da
-imagem: o programa não aprende raiz pela rede, nem a que o servidor manda
-junto. Os códigos `TLS_*` continuam do programa, e nenhum vira decisão do
-gate.
+intermediário; a da raiz não se confere — pela hora de quem conecta, o
+nome, o uso `serverAuth`, quando a folha declara os usos, as restrições de
+base e as de nome, o teto de seis intermediários. A âncora continua sendo a
+configuração da imagem: o programa não aprende raiz pela rede, nem a que o
+servidor manda junto; e, dela, o verificador guarda o nome, a chave e as
+restrições de nome — uma raiz vencida ainda fecha cadeias (ver *Os casos*,
+a linha 19). Os códigos `TLS_*` continuam do programa, e nenhum vira
+decisão do gate.
 
 ### A bancada
 
@@ -785,6 +788,19 @@ conversa agora pela cadeia mista.
 | 16 | a política, o firewall e a contenção no meio da sessão | `tls: a politica que tira o destino derruba a sessao`, `tls: o firewall barra a conexao nova com o codigo dele`, `tls: o processo isolado perde a sessao` — pela cadeia mista —; `a_recusa_do_transporte_vale_igual_nas_cadeias_novas` |
 | 17 | o `net.connect` como era | `tls: o programa cifrado conversa pelo gate`: dez nomes, dez decisões `ALLOW` iguais do mesmo destino; a porta ao lado, `DENY_RESOURCE` antes do TLS |
 | 18 | nenhum desvio pelo TLS | o mesmo caso, `tls: sem random.read nada sai`, `os_codigos_do_tls_nao_sao_do_gate`, e o `xtask invariantes` — nenhum verificador próprio, nenhum `dangerous()` |
+
+Depois, a gestão das âncoras (a CERT-B, em
+[`DECISOES.md`](DECISOES.md#cert-b)) prendeu em casos o que o `webpki`
+faz e nada no Duke dizia — se uma versão nova dele mudar, um caso reprova
+—, e as âncoras que se leem pela metade:
+
+| | o que se confere | onde |
+|---|---|---|
+| 19 | a raiz vencida — e a que ainda não vale — ainda é âncora: da âncora, o verificador guarda o nome, a chave e as restrições de nome, e não as datas; vencem a folha e os intermediários (o 8). Vira se a [R12-CERT](DECISOES.md#r12-cert) decidir recusá-la | `a_raiz_vencida_ainda_e_ancora` |
+| 20 | os usos da folha: o `serverAuth` só se exige quando ela declara os usos — a só de `clientAuth` é recusada; a sem usos, aceita | `o_uso_da_folha_e_o_de_servidor` |
+| 21 | as restrições de base: o certificado do meio sem o `cA`, ou com o `cA` falso escrito, não assina; a folha com o `cA` é recusada; o `pathLen` 0 deixa assinar a folha, e não outro intermediário, que o 1 deixa | `as_restricoes_de_base_valem` |
+| 22 | as restrições de nome, do intermediário e da âncora: a que exclui o nome, ou só permite outro, recusa; a que o permite, não | `as_restricoes_de_nome_valem` |
+| 23 | as âncoras só de certificados: um bloco que não se lê — o que o base64 lê e não é certificado, e o que nem é base64 — ao lado de uma raiz boa, antes ou depois; um bloco de outro tipo — a chave, a lista, o `TRUSTED CERTIFICATE` —, e o que não começa a linha: o arquivo inteiro recusado (`TLS_ANCHORS_INVALID`) | `ancoras_que_nao_se_leem_sao_recusadas`, `ancoras_com_outro_bloco_sao_recusadas` |
 
 ### O tamanho
 
@@ -879,6 +895,18 @@ TLS que engole a recusa do gate no meio da sessão é vista pelo `pausado`
 na leitura seguinte, que o gate também recusa. Todas morrem no
 hospedeiro, onde o servidor e as cadeias são feitos sob medida.
 
+Depois, a CERT-B pôs mais quatro, uma de cada vez, no hospedeiro
+(`cargo test -p tls --test conversa`): o bloco de âncoras que não se lê
+pulado — um `continue` no lugar do `?` — e o erro do `RootCertStore::add`
+ignorado, que só os casos novos de `ancoras_que_nao_se_leem_sao_recusadas`
+pegam — a raiz boa ao lado de um bloco quebrado; as asserções de antes do
+mesmo caso passam com as duas —; o bloco de outro tipo aceito, que só
+`ancoras_com_outro_bloco_sao_recusadas` pega; e o braço geral do
+certificado de `Falha::do_rustls` com outro código, que catorze casos
+pegam, os três dos usos e das restrições entre eles. A raiz vencida, os
+usos e as restrições não têm mutação no Duke: o que eles prendem é do
+`webpki`, e a falha deles é o aviso de uma troca de versão.
+
 ## A rede principal (ICP-4b)
 
 O ICP-4b é a primeira leitura da rede principal do IC: uma consulta
@@ -913,10 +941,17 @@ e a fumaça real, que é à mão e fora da CI.
   Root X1 (RSA de 4096 bits) e X2 (P-384) da Let's Encrypt, de
   [`xtask/ancoras/`](../xtask/ancoras), conferidas pela impressão SHA-256
   ao montar o disco (`PUBLICAS`, em [`xtask/src/tls.rs`](../xtask/src/tls.rs)):
-  um PEM trocado no repositório não entra na imagem. São as âncoras do
-  `livro` e do passo da rede principal do `icp`. As da bancada continuam
-  em `/dados/tls/bancada.pem`, e nenhuma conexão mistura as duas. Nada que
-  o servidor mande vira âncora.
+  um PEM trocado no repositório não entra na imagem. As recusas da fixação
+  têm caso no hospedeiro, desde a CERT-B
+  (`a_fixacao_recusa_o_que_nao_e_a_raiz_fixada`): a outra raiz com a
+  impressão da X1, dois blocos num arquivo, uma chave no lugar do
+  certificado, o arquivo que falta e o que não tem bloco — cada uma recusa
+  tudo, e a imagem nem é gerada. As três mutações da fixação — a
+  impressão sem comparar, só o primeiro bloco, a etiqueta sem conferir —
+  reprovam nele, e passam pelos outros testes do `xtask`. São as
+  âncoras do `livro`, do passo da rede principal do `icp` e do `gestor` sem
+  `ancoras` no pedido. As da bancada continuam em `/dados/tls/bancada.pem`,
+  e nenhuma conexão mistura as duas. Nada que o servidor mande vira âncora.
 - **A política.** Nenhum destino da rede principal na política padrão. Um
   destino é um IPv4 concreto, `tcp:<ipv4>:443`, enumerado como todos: sem
   nome, sem faixa, sem uma política com o nome da rede. O teto do
@@ -2378,6 +2413,15 @@ pedir a assinatura: ele lê o estado da chave antes de cada uma e para
 que confere o kernel sozinho é o `key.sign` direto, e a K2b, a mesma
 mutação contra os casos `chaves:`, morreu nos dois.
 
+**As âncoras só da imagem**, da CERT-B, têm as suas, no hospedeiro
+(`cargo test -p web3 --lib icp::gestor`): a conferência tirada — o
+caminho absoluto bastando, como antes —; o diretório sem a barra do fim,
+nas duas formas — a que estraga os caminhos bons e a que só deixa passar
+o vizinho `/dados/tls.pem` —; e o nome `..`, o `.`, o vazio e o com outra
+barra aceitos. As sete reprovam em `as_ancoras_sao_as_da_imagem`. A suíte
+não as veria: todo pedido dela com `ancoras` aponta
+`/dados/tls/bancada.pem`.
+
 ### As medidas
 
 Na suíte em depuração, no emulador sem aceleração (x86), com a PocketIC
@@ -2401,7 +2445,11 @@ da bancada:
   (`programas/Cargo.toml`), sem mudar a vazão cifrada medida pelo caso
   `dados:` (233 e 237 KiB/s, antes e depois). O `xtask` confere cada
   programa contra o teto ao montar o disco: acima dele, recusa; acima de
-  90%, avisa com a folga.
+  90%, avisa com a folga. Em `69cadac`, antes da CERT-B, ele tinha
+  987 048 bytes no x86 (94,1%) e 856 592 no ARM; as âncoras só da imagem
+  e a recusa dos blocos de outro tipo couberam na folga do alinhamento no
+  x86 — o mesmo tamanho, com outros bytes — e puseram uma página no ARM,
+  860 688 (82,1%).
 
 ### Na rede principal
 

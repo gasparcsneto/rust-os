@@ -1396,3 +1396,9 @@ Os residuais da validação final — nenhum é bypass de autoridade:
   são de fluxos. Um fluxo que acaba não volta, e nada dele persiste.
 - **Handoff, continuidade, recursos remotos, descoberta e presença.** Cada
   um exige uma decisão própria, e nenhum foi tomado aqui.
+- **O TLS no contrato.** O `programas::tls` vem com o runtime e não é
+  contrato: o `fs.read`, o `net.*`, o `random.read` e o `system.info`, de
+  que ele depende, são do resto do registro. As âncoras são um arquivo que
+  o programa escolhe; as da imagem moram hoje em `/dados/tls` (ver [O TLS
+  de um programa](../README.md#o-tls-de-um-programa)), e isso também não é
+  promessa.

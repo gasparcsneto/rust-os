@@ -4631,6 +4631,30 @@ atalho na verificação: o `xtask` confere
 que nenhum código chama a API `dangerous()` do `rustls` nem escreve um
 verificador próprio, e que o kernel não depende do pacote `tls`.
 
+**As âncoras são da imagem.** O programa escolhe o arquivo e o lê pelo
+gate; o pacote `tls` não traz nenhuma embutida, e o arquivo só tem
+certificados: um bloco de outro tipo — uma chave, uma lista — ou um
+certificado que não se lê recusa o arquivo inteiro (`TLS_ANCHORS_INVALID`).
+As da imagem moram em `/dados/tls`: no disco de testes, `bancada.pem`, com
+as três raízes da bancada, e `publicas.pem`, com a ISRG Root X1 e a X2 da
+Let's Encrypt; na imagem de produção, só `publicas.pem`, no pacote do slot
+— coberto pelo manifesto assinado, conferido pelo kernel na instalação e
+em cada boot, e montado só de leitura. As raízes públicas são fixadas pela
+impressão SHA-256 no `xtask`: um PEM trocado no repositório não entra na
+imagem. Ninguém as escreve em execução: o único sistema de arquivos
+gravável é o armazém, e um `fs.write` fora dele é recusado mesmo que a
+política o desse — a padrão não dá. O `gestor`, o único programa em que o
+pedido diz o arquivo, só o aceita de `/dados/tls`. Trocar, acrescentar ou
+tirar uma raiz é uma imagem nova — na produção, instalada pelo quórum
+`system.update` —; o freio de agora é o destino — o `policy.write` o tira,
+o `net.block` o corta —, e ele não tira a confiança na raiz. Da âncora, o
+verificador guarda o nome, a chave e as restrições de nome: a validade da
+raiz não se confere, e uma raiz vencida ainda fecha cadeias — vencem a
+folha e os intermediários. Não há revogação: nem lista (CRL), nem OCSP —
+o cliente pede a resposta grampeada e não a confere —, nem transparência
+(CT); um certificado vale até vencer. A regra das raízes e a revogação
+esperam a [R12-CERT](docs/DECISOES.md#r12-cert).
+
 **A bancada é de fora.** O servidor é o **OpenSSL**, pelo módulo `ssl` do
 Python do hospedeiro — outra implementação inteira do protocolo —, que o
 emulador roda a cada conexão a `10.0.2.100:443`, como roda o `cat` do eco
@@ -20071,13 +20095,24 @@ recomendada, em [`docs/DECISOES.md`](docs/DECISOES.md).
       HTTP/2](#o-http2)). E o tempo, no lugar do NTP — a hora autenticada
       pelo Roughtime, de várias fontes com quórum, pelo serviço de hora e
       pelo gate, e o TLS e os cookies dos programas validando por ela (ver
-      [O tempo](#o-tempo)). E as otimizações de cifra, medidas: sem SIMD
+      [O tempo](#o-tempo)). E a gestão das âncoras do TLS: as raízes em que
+      cada consumidor confia vêm na imagem — na de produção, só as duas da
+      Let's Encrypt, no pacote do slot, fixadas pela impressão no
+      repositório —; ninguém as escreve em execução, nada se aprende da
+      rede, e trocar, acrescentar ou tirar uma raiz é uma imagem nova — na
+      produção, pelo quórum —; a validade da folha e dos intermediários se
+      confere pela hora da regra única — a autenticada, ou o tempo lógico
+      sem ela —, e a da raiz, não (ver [O TLS de um
+      programa](#o-tls-de-um-programa)). Sem revogação: um certificado vale
+      até vencer. E as otimizações de cifra, medidas: sem SIMD
       nem AES-NI nos processos, o ChaCha20-Poly1305 vai primeiro — 317
       MiB/s em software, contra 104 do AES-128-GCM —, e a rede principal o
       negocia (ver [O TLS de um programa](#o-tls-de-um-programa)). O SIMD
-      nos processos, o mTLS e o *proxy* pedem, cada um, uma decisão — o
-      contrato dos registradores, um domínio de assinatura novo e um
-      destino que o gate não vê. O HTTP/3 teve a avaliação do QUIC (ver
+      nos processos, a regra das raízes e a revogação dos certificados, o
+      mTLS e o *proxy* pedem, cada um, uma decisão — o contrato dos
+      registradores, quem admite uma raiz na imagem e o que vale sem a
+      lista de revogação, um domínio de assinatura novo e um destino que o
+      gate não vê. O HTTP/3 teve a avaliação do QUIC (ver
       [`docs/QUIC.md`](docs/QUIC.md)): adiado, sem consumidor — a conexão
       caberia no gate de hoje, e o caminho pediria o relógio do programa no
       ritmo dos pacotes, uma decisão.
