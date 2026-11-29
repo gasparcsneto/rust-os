@@ -3587,7 +3587,11 @@ fora](ICP.md#o-que-fica-de-fora)).
   pelas linhas do pacote —; o caso da suíte do desfecho `failed_anchors`
   do `gestor` (um pedido com `ancoras /dados/tls/nao-existe.pem`), que
   muda a suíte do kernel; e o teto de 16 KiB das âncoras do programa, sem
-  caso — ele protege a memória, e não a confiança.
+  caso — ele protege a memória, e não a confiança. E o que o lote não
+  dizia: o pedido em andamento de antes, com `ancoras` fora de
+  `/dados/tls`, não se retoma — repetido, é recusado; outro texto, bloqueado
+  por ele —, e a saída está no [ICP](ICP.md#o-gestor-de-canisters-uso-real)
+  (*As proteções*).
 
 ## As fechadas que não se reabrem
 

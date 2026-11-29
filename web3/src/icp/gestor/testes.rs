@@ -502,6 +502,88 @@ fn as_ancoras_sao_as_da_imagem() {
     );
 }
 
+/// O pedido em andamento de antes da CERT-B, com as âncoras fora de
+/// `/dados/tls`: o registro dele se lê, e o plano manda repeti-lo; mas o
+/// texto repetido não passa mais da leitura do pedido, e o mesmo pedido com
+/// as âncoras da imagem — ou sem a linha — é outro texto, bloqueado por
+/// ele. O que muda alguma coisa na chave, nessa rede, espera a titular
+/// (`docs/ICP.md`, *As proteções*); o que só lê, não.
+#[test]
+fn o_pendente_com_ancoras_de_fora_nao_se_retoma() {
+    let antigo = "acao criar\nrede bancada\nchave chave:bancada\n\
+                  ancoras /armazem/compartilhado/minhas.pem\nciclos 5\nconfirmar 5\n";
+    let registro = Registro {
+        canisters: vec![],
+        ultimo: Some(Ultimo {
+            pedido: 7,
+            acao: Acao::Criar,
+            fase: Fase::Andamento(String::from(antigo)),
+            criado_em_ns: 10,
+            resumo: sha256(antigo.as_bytes()),
+        }),
+    };
+    let lido = ler_registro(&registro.texto()).unwrap();
+    assert_eq!(lido.texto(), registro.texto());
+    assert_eq!(
+        ler_pedido(antigo),
+        Err(Erro {
+            linha: 4,
+            motivo: "ancoras fora da imagem (/dados/tls)"
+        })
+    );
+    let com_as_da_imagem = antigo.replace(
+        "/armazem/compartilhado/minhas.pem",
+        "/dados/tls/publicas.pem",
+    );
+    let sem_a_linha = antigo.replace("ancoras /armazem/compartilhado/minhas.pem\n", "");
+    for novo in [com_as_da_imagem, sem_a_linha] {
+        assert!(ler_pedido(&novo).is_ok(), "{novo}");
+        assert_eq!(
+            planejar(8, Acao::Criar, &sha256(novo.as_bytes()), &lido, 1_000),
+            Plano::Bloqueado {
+                pendente: Acao::Criar,
+                versao: 7
+            },
+            "{novo}"
+        );
+    }
+    // A saída do ICP: a titular reescreve a linha `ultimo` com o mesmo
+    // pedido e as âncoras da imagem — o texto e o resumo dele, a mesma
+    // versão e a mesma hora —, e o repete: o plano o retoma com a hora de
+    // antes.
+    let reescrito = antigo.replace(
+        "/armazem/compartilhado/minhas.pem",
+        "/dados/tls/publicas.pem",
+    );
+    let corrigido = Registro {
+        canisters: vec![],
+        ultimo: Some(Ultimo {
+            pedido: 7,
+            acao: Acao::Criar,
+            fase: Fase::Andamento(reescrito.clone()),
+            criado_em_ns: 10,
+            resumo: sha256(reescrito.as_bytes()),
+        }),
+    };
+    let relido = ler_registro(&corrigido.texto()).unwrap();
+    assert_eq!(
+        planejar(
+            8,
+            Acao::Criar,
+            &sha256(reescrito.as_bytes()),
+            &relido,
+            1_000
+        ),
+        Plano::Retomar { criado_em_ns: 10 }
+    );
+    assert_eq!(
+        planejar(9, Acao::Saldo, &sha256(b"acao saldo"), &lido, 1_000),
+        Plano::Executar {
+            criado_em_ns: 1_000
+        }
+    );
+}
+
 #[test]
 fn onze_controladores_recusam() {
     let mut s = Sorteio::novo(71);

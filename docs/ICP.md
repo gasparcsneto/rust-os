@@ -2255,7 +2255,14 @@ ou está fora da forma recusa o pedido inteiro, com a linha.
   caminho — o armazém, onde outra pessoa grava e trocaria as raízes em que
   o gestor confia — recusa o pedido, com a linha:
   `ancoras fora da imagem (/dados/tls)`. Sem `ancoras`, valem as públicas,
-  `/dados/tls/publicas.pem`;
+  `/dados/tls/publicas.pem`. O pedido em andamento de antes da CERT-B, com
+  `ancoras` fora de `/dados/tls`, não se retoma: repetido, é recusado na
+  leitura, e outro texto que muda alguma coisa fica bloqueado por ele
+  (`o_pendente_com_ancoras_de_fora_nao_se_retoma`). Ou ele termina antes
+  de a versão nova entrar, ou a titular reescreve a linha `ultimo` do
+  registro dela com o mesmo pedido, as âncoras da imagem no lugar — o
+  texto e o resumo dele, com a mesma versão e a mesma hora —, e o repete:
+  o gestor o retoma com a hora de antes;
 - **o que não volta atrás pede `confirmar`** com o que vai ser mexido —
   o canister do `reinstall`, da troca de controladores, do `desinstalar`
   e do `apagar`, e a quantia da criação, da carga e da recarga —; os
@@ -2336,9 +2343,10 @@ outro o retoma como o mesmo.
 
 ### Os testes
 
-No hospedeiro, os treze de `web3::icp::gestor`: cada ação com o que ela
+No hospedeiro, os catorze de `web3::icp::gestor`: cada ação com o que ela
 pede; o que falta, sobra, se repete ou está fora da forma, recusado com
-a linha; as âncoras só de `/dados/tls`, também recusadas com a linha;
+a linha; as âncoras só de `/dados/tls`, também recusadas com a linha, e
+o pendente de antes, com as de fora, que não se retoma;
 onze controladores; a confirmação que tem de ser o que a ação mexe; os
 controladores novos com a própria chave; o registro sorteado
 que vai e volta, e o que não se entende recusado — o texto pendente
