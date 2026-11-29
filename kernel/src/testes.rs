@@ -17039,7 +17039,11 @@ fn executar_admin_com(
 /// [`sem_segredo`]: o `person.register` e o `credential.rotate` levam nos
 /// parâmetros a forma escrita de uma credencial — a da senha da suíte, com
 /// o custo mínimo —, e o caso que reprova pela regra que ele confere a
-/// levava à serial (o adversário da rodada 9).
+/// levava à serial (o adversário da rodada 9). E a senha que um caso manda
+/// no lugar do verificador vai nos parâmetros como veio: o caso usa uma das
+/// senhas da suíte, que [`sem_segredo`] procura — `outra senha`, de fora
+/// delas, com onze bytes e palavras de cinco, ele não via (o adversário do
+/// kernel da rodada 10).
 fn admin_espera(
     sessao: u8,
     chave: &[u8; 32],
@@ -17618,7 +17622,7 @@ fn pessoas_estados_nao_se_confundem() -> Resultado {
 
         // Credencial trocada: a mesma pessoa, a senha velha não entra, a
         // sessão aberta continua.
-        let nova = crate::pessoas::credencial_de_teste(b"outra senha").escrever();
+        let nova = crate::pessoas::credencial_de_teste(OUTRA_SENHA).escrever();
         admin_espera(
             0,
             &ADMIN_DE_TESTE,
@@ -17631,16 +17635,19 @@ fn pessoas_estados_nao_se_confundem() -> Resultado {
         {
             return Err("a senha velha entrou depois da troca");
         }
-        let s4 = autenticar(Console::Terminal(3), "cora", b"outra senha")
+        let s4 = autenticar(Console::Terminal(3), "cora", OUTRA_SENHA)
             .map_err(|_| "a senha nova nao entrou")?;
         if pessoa_da_sessao(s4)? != id || pessoa_da_sessao(s3)? != id {
             return Err("a troca de credencial mudou a pessoa ou acabou a sessao");
         }
 
         // Nada disso aceita uma senha no lugar do verificador, nem um custo
-        // abaixo do mínimo.
+        // abaixo do mínimo. A senha é uma das da suíte: na falha, o
+        // diagnóstico de `admin_espera` diz os parâmetros por `sem_segredo`,
+        // que não via a de antes — `outra senha`, onze bytes, sem pedaço nem
+        // palavra de seis — (o adversário do kernel da rodada 10).
         for credencial in [
-            "outra senha",
+            core::str::from_utf8(OUTRA_SENHA).unwrap_or(""),
             "argon2id:m=8,t=1,p=1:00000000000000000000000000000000:\
              0000000000000000000000000000000000000000000000000000000000000000",
         ] {
@@ -17681,9 +17688,7 @@ fn pessoas_estados_nao_se_confundem() -> Resultado {
             return Err("as sessoes da pessoa revogada continuaram na tabela");
         }
         let antes = crate::autorizacao::ultimo_registro();
-        if autenticar(Console::Terminal(4), "cora", b"outra senha")
-            != Err(RecusaDeLogin::NaoConfere)
-        {
+        if autenticar(Console::Terminal(4), "cora", OUTRA_SENHA) != Err(RecusaDeLogin::NaoConfere) {
             return Err("a pessoa revogada entrou");
         }
         let e =
@@ -17755,7 +17760,9 @@ fn pessoas_estados_nao_se_confundem() -> Resultado {
 const SENHA_NOVA: &str = "jabuticaba pitanga quindim";
 /// Outra, para quando duas trocas disputam a mesma credencial.
 const OUTRA_SENHA_NOVA: &str = "graviola cupuacu bacuri";
-/// A senha de outra pessoa dos casos da troca (`troca-dina`).
+/// A senha de outra pessoa dos casos da troca (`troca-dina`), e a nova de
+/// `cora`, em `pessoas: os estados nao se confundem`, que a manda também
+/// no lugar do verificador.
 const OUTRA_SENHA: &[u8] = b"caju umbu siriguela";
 /// Uma senha digitada onde se pede um comando: longa, com espaço, e
 /// sem pedaço em comum com nada que o sistema escreve.
