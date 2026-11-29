@@ -2149,7 +2149,7 @@ como [C].
 | [DN-4](#dn-4) | o handoff como o próximo marco da fase 15 | decidido pelo roteiro |
 | [SDK-CANAL](#sdk-canal) (DC-1′) | o canal sem nome | documentado, até um consumidor pedir |
 | [R12-IC-NOS](#r12-ic-nos) | os nós da rede principal achados pela árvore de estado, e escritos na política pelo administrador | no roteiro da fase 12, quando houver um consumidor |
-| [CERT-B](#cert-b) | a gestão das âncoras conferida: as recusas da fixação, a raiz vencida, os usos e as restrições presos por testes; as âncoras que se leem pela metade ou com um bloco de outro tipo recusadas; as âncoras do `gestor` só da imagem; e o texto | feito, no lote CERT-B; ficam a CERT-B7 e o caso da suíte do `failed_anchors` |
+| [CERT-B](#cert-b) | a gestão das âncoras conferida: as recusas da fixação, a raiz vencida, os usos e as restrições presos por testes; as âncoras que se leem pela metade ou com um bloco de outro tipo recusadas; as âncoras do `gestor` só da imagem; e o texto | feito, no lote CERT-B; a CERT-B7, o caso da suíte do `failed_anchors` e a conferência das âncoras dos programas, no lote HIGIENE-1 |
 
 ### A1-4
 
@@ -3633,17 +3633,29 @@ fora](ICP.md#o-que-fica-de-fora)).
   que cita a abertura fora de um bloco, o pedido em andamento de antes e o
   disco da fumaça chamado de imagem de produção — entrou: com casos e
   texto, e o do disco da fumaça, só no texto.
-- **O que fica.** A CERT-B7 — as âncoras no `registro.txt` do operador,
-  pelas linhas do pacote —; o caso da suíte do desfecho `failed_anchors`
-  do `gestor` (um pedido com `ancoras /dados/tls/nao-existe.pem`), que
-  muda a suíte do kernel; e o teto de 16 KiB das âncoras do programa, sem
-  caso — ele protege a memória, e não a confiança. E o que o lote não
-  dizia: o pedido em andamento de antes, com `ancoras` fora de
-  `/dados/tls`, não se retoma — repetido, é recusado; outro texto que muda
-  alguma coisa, bloqueado por ele —, e a saída está no [ICP](ICP.md#o-gestor-de-canisters-uso-real)
-  (*As proteções*). E nenhuma conferência do `xtask` prende que o `gestor`
-  é o único programa em que o pedido diz o arquivo: hoje, todo outro
-  `tls::ancoras` dos programas lê uma constante de `/dados/tls`.
+- **O que fica.** O teto de 16 KiB das âncoras do programa, sem caso —
+  ele protege a memória, e não a confiança. E o que o lote não dizia: o
+  pedido em andamento de antes, com `ancoras` fora de `/dados/tls`, não se
+  retoma — repetido, é recusado; outro texto que muda alguma coisa,
+  bloqueado por ele —, e a saída está no [ICP](ICP.md#o-gestor-de-canisters-uso-real)
+  (*As proteções*).
+- **Feito depois, no lote HIGIENE-1.** O resto do que ficava:
+  - a CERT-B7: o `registro.txt` do operador diz cada arquivo do pacote do
+    slot, lido da imagem conferida — `pacote dados/tls/publicas.pem
+    <sha256>`, a rede do IC e os programas ([OPERACAO, A imagem de
+    produção](OPERACAO.md#a-imagem-de-produção)); a proveniência do build
+    (`target/proveniencia`) não o leva: pôr o pacote nela mudaria a lista
+    do 4.4 do `CLAUDE.md`;
+  - o caso da suíte do desfecho `failed_anchors` do `gestor` (`icp: o
+    gestor sem as ancoras do pedido nao vai ao ic`): o pedido com `ancoras
+    /dados/tls/nao-existe.pem` para nas âncoras, recusado, sem nada na rede,
+    sem assinatura e sem mudar o registro da titular;
+  - e a conferência que prende que o `gestor` é o único programa em que o
+    pedido diz o arquivo (a I3 do adversário da rodada 12): o `cargo xtask
+    invariantes` recusa, com o arquivo e a linha, o programa que lê as
+    âncoras de outro lugar que um arquivo de `/dados/tls` escrito nele, e
+    confere a exceção do `gestor` no leitor do pedido dele
+    ([ICP, O TLS público](ICP.md#o-tls-público-icp-4a)).
 
 ## As fechadas que não se reabrem
 

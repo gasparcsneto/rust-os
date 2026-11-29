@@ -197,14 +197,18 @@ nem os arquivos da suíte, nem a âncora TLS dela, nem as redes da PocketIC,
 nem os programas que são o outro lado de um caso.
 
 A saída tem dois arquivos: `duke.img`, a imagem, e `registro.txt`, o
-resumo de cada arquivo da raiz e o da imagem do slot — as pessoas só pelo
-nome; os arquivos do pacote, as âncoras TLS entre eles, entram pelo resumo
-do slot, que o manifesto cobre. A imagem não
-leva identidade nenhuma: uma cópia dela não é uma cópia de máquina
-nenhuma. Ela leva os verificadores das senhas das pessoas: por isso sai só
-para o dono (0600), e a montagem — a árvore da raiz — fica num diretório
-só do dono, apagado ao fim, e também quando o provisionamento falha no
-meio.
+resumo da imagem do slot, o de cada arquivo do pacote dela e o de cada
+arquivo da raiz — as pessoas só pelo nome. Os do pacote saem da imagem
+conferida, um por linha, na ordem do índice — `pacote <caminho> <sha256>`,
+com o caminho como o kernel o monta: `pacote dados/tls/publicas.pem …` são
+as âncoras TLS públicas da máquina, em `/dados/tls/publicas.pem` —, e o
+registro diz que âncoras, que rede do IC e que programas entraram sem
+abrir a imagem; o manifesto assinado os cobre pelo resumo do pacote. A
+imagem não leva identidade nenhuma: uma cópia dela não é uma cópia de
+máquina nenhuma. Ela leva os verificadores das senhas das pessoas: por
+isso sai só para o dono (0600), e a montagem — a árvore da raiz — fica
+num diretório só do dono, apagado ao fim, e também quando o
+provisionamento falha no meio.
 
 O `system.info` diz de onde veio o disco (`image`: `kind`, `name`, `id`),
 e o boot de uma imagem de desenvolvimento avisa no log. A marca não dá nem

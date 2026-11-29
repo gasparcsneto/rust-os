@@ -4645,16 +4645,21 @@ impressão SHA-256 no `xtask`: um PEM trocado no repositório não entra na
 imagem. Ninguém as escreve em execução: o único sistema de arquivos
 gravável é o armazém, e um `fs.write` fora dele é recusado mesmo que a
 política o desse — a padrão não dá. O `gestor`, o único programa em que o
-pedido diz o arquivo, só o aceita de `/dados/tls`. Trocar, acrescentar ou
-tirar uma raiz é uma imagem nova — na produção, instalada pelo quórum
-`system.update` —; o freio de agora é o destino — o `policy.write` o tira,
-o `net.block` o corta —, e ele não tira a confiança na raiz. Da âncora, o
-verificador guarda o nome, a chave e as restrições de nome: a validade da
-raiz não se confere, e uma raiz vencida ainda fecha cadeias — vencem a
-folha e os intermediários. Não há revogação: nem lista (CRL), nem OCSP —
-o cliente pede a resposta grampeada e não a confere —, nem transparência
-(CT); um certificado vale até vencer. A regra das raízes e a revogação
-esperam a [R12-CERT](docs/DECISOES.md#r12-cert).
+pedido diz o arquivo, só o aceita de `/dados/tls`; e o `cargo xtask
+invariantes` confere que todo outro programa lê as âncoras de um arquivo de
+`/dados/tls` escrito nele — de um argumento, de uma variável ou de uma
+constante de fora, recusado com o arquivo e a linha —, e que a exceção do
+`gestor` vale no leitor do pedido dele. O pedido que aponta um arquivo de
+`/dados/tls` que não existe para nas âncoras (`failed_anchors`), antes da
+rede e da chave. Trocar, acrescentar ou tirar uma raiz é uma imagem nova —
+na produção, instalada pelo quórum `system.update` —; o freio de agora é o
+destino — o `policy.write` o tira, o `net.block` o corta —, e ele não tira a
+confiança na raiz. Da âncora, o verificador guarda o nome, a chave e as
+restrições de nome: a validade da raiz não se confere, e uma raiz vencida
+ainda fecha cadeias — vencem a folha e os intermediários. Não há revogação:
+nem lista (CRL), nem OCSP — o cliente pede a resposta grampeada e não a
+confere —, nem transparência (CT); um certificado vale até vencer. A regra
+das raízes e a revogação esperam a [R12-CERT](docs/DECISOES.md#r12-cert).
 
 **A bancada é de fora.** O servidor é o **OpenSSL**, pelo módulo `ssl` do
 Python do hospedeiro — outra implementação inteira do protocolo —, que o
@@ -19908,6 +19913,62 @@ a quatro segundos, 1,3 vez — um runner mais lento, e não o lote, que não toc
 partes 1/3 e 3/3 do x86 ficaram com o tempo de antes, 42,5 e 34,9 minutos.
 O último foi o dos fluxos entre dispositivos (x86_64 e aarch64), que
 esperou 37,8 minutos na fila e rodou 20,5.
+
+O lote HIGIENE-1, [B], fechou o que o lote CERT-B e a rodada 12 deixaram
+para depois (a [CERT-B](docs/DECISOES.md#cert-b), *Feito depois*):
+
+- **os temporários dos testes do `xtask`.** Os testes criavam diretórios no
+  temporário do sistema e os apagavam numa linha deles: o caso que
+  reprovava antes dela os deixava, e o `temporario()` dos testes da
+  persistência nunca apagava o seu — o `/tmp` da máquina de desenvolvimento
+  juntava centenas. Cada um pede o seu, agora, à guarda `Temporario`
+  ([`xtask/src/temporario.rs`](xtask/src/temporario.rs)), que o apaga
+  quando sai de cena — no fim do caso e no `panic` do que reprova —, com um
+  nome por pedido; os vinte e cinco `temp_dir()` dos testes passam por ela;
+- **as âncoras de cada programa**, no `cargo xtask invariantes`
+  (`ancoras_dos_programas`, na conferência do TLS): todo `tls::ancoras(…)`
+  dos programas lê um arquivo direto de `/dados/tls` escrito neles — o
+  literal, ou uma constante declarada uma vez, no nível do arquivo, e usada
+  só ali —, e o que lê de um argumento, de uma variável, de outra expressão
+  ou de uma constante de fora é recusado, com o arquivo e a linha, como o
+  `tls::ancoras` sem a chamada, outra função `ancoras` e o
+  `Ancoras::de_pem` fora da biblioteca; a exceção do `gestor`, que lê as do
+  pedido, vale porque o leitor do pedido só as aceita de `/dados/tls`, e a
+  conferência o roda para confirmar;
+- **as âncoras no registro do operador** (a CERT-B7): o `registro.txt` da
+  imagem de produção diz cada arquivo do pacote do slot, lido da imagem
+  conferida — `pacote dados/tls/publicas.pem <sha256>`, a rede do IC e os
+  programas;
+- **o desfecho `failed_anchors` na suíte** (`icp: o gestor sem as ancoras do
+  pedido nao vai ao ic`): o pedido que aponta um arquivo de `/dados/tls`
+  que não existe para nas âncoras, recusado, sem registro de rede do
+  processo, sem assinatura e sem mudar o registro da titular;
+- e o aviso do `cargo doc` do `tls` — o doc público de `CLARO_POR_REGISTRO`
+  ligava um item privado — saiu.
+
+As provas: os testes do `xtask`, do `tls` e do `web3` — 411, 15 e 44, 199 e
+2 ignorados —, no temporário padrão, como na CI, com o `/tmp` listado antes
+e depois de cada rodada e depois das mutações, sem nenhuma entrada nova;
+cada um dos seis commits do lote, sozinho, com a formatação, o Clippy e os
+testes dos pacotes dele, e o `invariantes` nos do `xtask`; e a suíte, com
+quatro núcleos, em depuração, filtrada aos oito casos do `gestor` e ao novo:
+16 de 16 no x86 e 15 de 15 no ARM, com a cauda. As mutações, uma de cada vez
+e restauradas com o SHA-256 conferido, foram dezenove. Dezoito reprovam pelo
+caso novo do que elas abrem: no hospedeiro, o `Drop` da guarda vazio (os
+três casos dela) e o nome sem o número da ordem; a conferência das âncoras
+desligada da do TLS, a constante aceita sem conferir, só o prefixo de
+`/dados/tls`, a exceção do `gestor` em qualquer programa, o nome da
+constante aceito fora da leitura (o parâmetro com o mesmo nome passaria), a
+constante num bloco, o `use` com outro nome, a chamada de outra `ancoras`, a
+biblioteca conferida como um programa, o `de_pem` em qualquer lugar, a razão
+da exceção tirada ou conferida também sem o `gestor`, e o leitor do pedido
+que aceita âncoras de qualquer caminho — a M1 da CERT-B, que agora também
+reprova o `invariantes` —; o registro sem as linhas do pacote, e as linhas
+sem as âncoras; e, na suíte do x86 só com o caso novo, o `gestor` que não
+acha as âncoras do pedido e lê as da bancada: ele foi ao IC e parou o
+canister (`desfecho verified`, 90), e o caso reprova no desfecho. A do doc
+de antes do `tls` traz o aviso de volta. Sem os casos novos, a conferência
+desligada e o registro sem o pacote passam pelos outros testes do `xtask`.
 
 Os runners variam — o mesmo trabalho levou de 0,6 a 1,6 vez entre as CI
 505 e 506, e a mesma parte 2/3 da persistência do x86 levou 44 minutos na

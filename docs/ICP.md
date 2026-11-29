@@ -803,6 +803,20 @@ recusava, e as com um bloco de outro tipo, que ele passou a recusar:
 | 22 | as restrições de nome, do intermediário e da âncora: a que exclui o nome, ou só permite outro, recusa; a que o permite, não | `as_restricoes_de_nome_valem` |
 | 23 | as âncoras só de certificados: um bloco que não se lê — o que o base64 lê e não é certificado, e o que nem é base64 — ao lado de uma raiz boa, antes ou depois; um bloco de outro tipo — a chave, a lista, o `TRUSTED CERTIFICATE` —, e o que não começa a linha: o arquivo inteiro recusado (`TLS_ANCHORS_INVALID`) — e também o texto fora dos blocos que diz a abertura, como o comentário que a cita ou o BOM antes da primeira: a conta o toma por um bloco | `ancoras_que_nao_se_leem_sao_recusadas`, `ancoras_com_outro_bloco_sao_recusadas` |
 
+E o lote HIGIENE-1 (a I3 do adversário da rodada 12) prendeu numa
+conferência que as âncoras de cada programa são as da imagem: o
+`cargo xtask invariantes` (`ancoras_dos_programas`, na conferência do TLS)
+recusa, com o arquivo e a linha, o programa que lê as âncoras de um
+argumento, de uma variável, de outra expressão ou de uma constante de outro
+módulo ou de fora de `/dados/tls` — a constante vale declarada uma vez, no
+nível do arquivo, e usada só na leitura —, e todo outro caminho até elas: o
+`tls::ancoras` como valor, por outro caminho ou num `use`, outra função
+`ancoras` e o `Ancoras::de_pem` fora do `tls::ancoras` da biblioteca. A
+exceção é a do `gestor`, que lê as do pedido: ela vale porque o leitor do
+pedido só as aceita de `/dados/tls`, e a conferência roda o leitor de
+verdade para confirmar. Os casos estão em
+`testes_das_ancoras_dos_programas`, no `xtask`.
+
 ### O tamanho
 
 O P-384 e o RSA puseram uns 100 KB em cada programa com TLS — a maior
@@ -2270,7 +2284,11 @@ ou está fora da forma recusa o pedido inteiro, com a linha.
   texto e o resumo dele, com a mesma versão e a mesma hora —, e o repete:
   o plano o retoma com a hora de antes — o caso o prova pelo `planejar`,
   que o programa chama; o programa inteiro, com o pedido de antes, não
-  rodou;
+  rodou. E o pedido que aponta um arquivo de `/dados/tls` que não existe
+  para nas âncoras, recusado — `failed_anchors`, com
+  `ancoras: TLS_ANCHORS_INVALID` —, antes da rede e da chave: nada vai ao
+  IC, nada se assina, e o registro da titular não muda (o caso da suíte
+  é do lote HIGIENE-1);
 - **o que não volta atrás pede `confirmar`** com o que vai ser mexido —
   o canister do `reinstall`, da troca de controladores, do `desinstalar`
   e do `apagar`, e a quantia da criação, da carga e da recarga —; os
@@ -2361,7 +2379,7 @@ que vai e volta, e o que não se entende recusado — o texto pendente
 conferido pelo SHA-256 —; o teto dos canisters; e o plano de cada pedido:
 feito, retomado com a hora de antes, bloqueado, executado.
 
-Na suíte, dez casos, nas duas arquiteturas:
+Na suíte, onze casos, nas duas arquiteturas:
 
 | caso | o que confere |
 |---|---|
@@ -2373,6 +2391,7 @@ Na suíte, dez casos, nas duas arquiteturas:
 | o gestor para quando outro grava a resposta | a resposta regravada com o primeiro pedaço esperando a leitura: o pedido assinado não sai, nada mais se assina, o arrendamento fica, o registro volta ao de antes — o da bancada e o da rede lenta, por onde o pedido foi, sem ele em andamento; solto o arrendamento, o mesmo pedido instala |
 | a chave anulada no meio do gestor | o pedaço que já ia assinado chega; o segundo não se assina; nada se instala; o pedido não fica em andamento no registro da rede lenta — o pedaço só encheu o depósito —; o canister continua no módulo de antes pela segunda chave |
 | o gestor carrega e recarrega | a carga pelo ledger de cycles e a recarga pelo CMC, cada uma uma vez |
+| o gestor sem as âncoras do pedido não vai ao IC | o pedido de parar o canister com `ancoras /dados/tls/nao-existe.pem` — a forma da imagem, que o leitor aceita —: recusado, `failed_anchors`, com `ancoras: TLS_ANCHORS_INVALID`; o `fs.read` do arquivo decidido `ALLOW` pelo gate — quem não acha é o sistema de arquivos —; nenhum registro de rede do processo, nenhuma assinatura, nenhuma declaração; o registro da titular com a mesma versão, o mesmo dono e o mesmo texto, sem o pedido em andamento (desde o lote HIGIENE-1) |
 | as conferências do IC não veem o Principal do registro | o caminho do registro de uma chave — `<rede>/<Principal da chave>` — é um arquivo que o gate decidiu, e não o que se alegou: o Principal de uma chave sorteada que começa com `ola` ou `call`, ou tem um grupo igual ao começo de um canister, numa rede da regra do arquivo de redes — minúsculas, dígitos e `-`, até 32 —, não casa com os termos das conferências do IC só na alegação — um em cada 32 768 Principais começa com `ola`, e a CI 469 reprovou por um desses casamentos, no registro da segunda chave de *o gestor do saldo ao apagado*: o log dela só disse os números, e o `ola` é de longe o mais provável —; o IC de verdade no mesmo evento, e o que não tem a forma do registro de uma chave — um canister no lugar do Principal, o caminho que continua depois dele, a rede fora da regra, o mesmo nome fora do diretório do gestor —, sim |
 | btrfs: lê arquivo de várias extensões | os módulos do gestor lidos inteiros, com bytes conferidos em cada borda de extensão |
 
@@ -2439,8 +2458,21 @@ os vizinhos de nome parecido, `/dados/tls.pem` e `/dados/tlsx` —; e o nome
 `..`, o `.`, o vazio e o com outra barra aceitos. As sete reprovam em
 `as_ancoras_sao_as_da_imagem`, e a que estraga os caminhos bons também em
 `cada_acao_com_o_que_ela_pede`. A suíte só veria essa: todo pedido dela
-com `ancoras` aponta `/dados/tls/bancada.pem`, que as outras seis aceitam
-como antes.
+com `ancoras` aponta um arquivo de `/dados/tls` — o `bancada.pem` e, no
+caso do `failed_anchors`, o `nao-existe.pem` —, que as outras seis aceitam
+como antes. Desde o lote HIGIENE-1, a primeira, o leitor que aceita
+âncoras de qualquer caminho absoluto (a M1 da CERT-B), reprova também a
+conferência das âncoras dos programas, do `cargo xtask invariantes`, que
+roda o leitor para confirmar a exceção do `gestor`: o próprio
+`invariantes` e, no `cargo test -p xtask`,
+`os_programas_de_verdade_passam` — a conferência na árvore de verdade —,
+`a_excecao_e_so_a_do_gestor` e
+`a_leitura_fora_da_imagem_reprova_pelo_caminho`.
+
+**O desfecho `failed_anchors`** tem a sua na suíte do x86, só com o caso
+novo: o `gestor` que não acha as âncoras do pedido e lê as da bancada no
+lugar delas foi ao IC e parou o canister (`desfecho verified`, 90), e o
+caso reprova no desfecho, que esperava o 92 com o `failed_anchors`.
 
 ### As medidas
 
@@ -2456,8 +2488,10 @@ da bancada:
   4 KiB abre dois blocos cifrados (XChaCha20-Poly1305); a segunda leitura
   custa o mesmo, e a instalação de um módulo do armazém paga as duas;
 - **os casos do gestor**: os nove somam uns 8 minutos de tempo do kernel
-  por suíte; a CI roda a suíte em depuração, em release e em virtio-gpu,
-  nas duas arquiteturas;
+  por suíte, e o do `failed_anchors`, do lote HIGIENE-1, mais uns 13 s no
+  x86 — o gestor dele, que para nas âncoras, menos de 1 s; o resto é a
+  carteira e a criação do canister que ele pede para parar —; a CI roda a
+  suíte em depuração, em release e em virtio-gpu, nas duas arquiteturas;
 - **o programa**: o `gestor` tinha 988 504 bytes no x86, em release, na
   prontidão (`7a81916`, 26/10) — 94,3% do maior executável que o kernel
   lança (`protocolo::usuario::MAIOR_EXECUTAVEL`, 1 MiB). Tinha 1 023 784
