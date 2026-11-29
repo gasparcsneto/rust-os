@@ -34,12 +34,30 @@ impl Temporario {
     /// Um diretório novo e vazio no diretório temporário do sistema. O que
     /// tivesse sobrado com o mesmo nome — de um processo de antes que
     /// morreu sem desenrolar, com o mesmo pid — sai antes.
+    ///
+    /// O `nome` é uma parte só do caminho: com uma barra — e o `..` depois
+    /// dela —, o diretório sairia do diretório temporário, e o `Drop`
+    /// apagaria lá fora (o adversário da rodada 14). A guarda reprova antes
+    /// de criar qualquer coisa.
     pub(crate) fn novo(nome: &str) -> Temporario {
+        assert!(
+            !nome.contains(['/', '\\']),
+            "o nome de um diretório temporário é uma parte só do caminho: `{nome}`"
+        );
         static PROXIMO: AtomicU64 = AtomicU64::new(0);
         let n = PROXIMO.fetch_add(1, Ordering::Relaxed);
         let caminho = std::env::temp_dir().join(format!("xtask-{nome}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&caminho);
-        if let Err(e) = std::fs::create_dir_all(&caminho) {
+        Temporario::criar(caminho)
+    }
+
+    /// O diretório novo em `caminho`, pelo `create_dir`, que não segue um
+    /// link simbólico no lugar dele: um link plantado ali — por outro
+    /// usuário do `/tmp`, entre a limpeza e a criação — faz a guarda
+    /// reprovar, em vez de ela gravar no diretório do link (o
+    /// `create_dir_all` o aceitava, pelo link).
+    fn criar(caminho: PathBuf) -> Temporario {
+        if let Err(e) = std::fs::create_dir(&caminho) {
             panic!("o diretório temporário {}: {e}", caminho.display());
         }
         Temporario { caminho }
@@ -116,6 +134,52 @@ mod testes {
             "{} ficou depois do caso que reprovou",
             caminho.display()
         );
+    }
+
+    /// O nome com uma barra — a de um caminho ou a invertida — reprova,
+    /// antes de criar qualquer coisa: o diretório sairia do diretório
+    /// temporário pelo `..` (a B3 do adversário da rodada 14, no lote
+    /// HIGIENE-2). O caso usa um nome que, sem a guarda, cairia num
+    /// diretório que existe — o de uma guarda da base —: a criação passaria,
+    /// e o caso reprova por ela, e não pela falta do diretório do meio. O que
+    /// a guarda sem a conferência criasse sai com a guarda que ela devolve.
+    #[test]
+    fn o_nome_com_barra_reprova() {
+        let base = Temporario::novo("guarda-barra");
+        let da_base = base
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix("xtask-"))
+            .unwrap()
+            .to_string();
+        for barra in ['/', '\\'] {
+            let nome = format!("{da_base}{barra}dentro");
+            let reprovou = std::panic::catch_unwind(|| Temporario::novo(&nome));
+            assert!(reprovou.is_err(), "a guarda aceitou o nome `{nome}`");
+        }
+        assert_eq!(std::fs::read_dir(base.caminho()).unwrap().count(), 0);
+    }
+
+    /// Um link simbólico no lugar do diretório faz a guarda reprovar: ela
+    /// não grava no diretório do link, nem o apaga (a B3 do adversário da
+    /// rodada 14, no lote HIGIENE-2). Como os outros, o caso limpa o que
+    /// sobrar — pela guarda da base.
+    #[cfg(unix)]
+    #[test]
+    fn o_link_no_lugar_reprova() {
+        let base = Temporario::novo("guarda-link");
+        let alvo = base.join("alvo");
+        std::fs::create_dir(&alvo).unwrap();
+        std::fs::write(alvo.join("guardado"), b"do outro").unwrap();
+        let lugar = base.join("lugar");
+        std::os::unix::fs::symlink(&alvo, &lugar).unwrap();
+        let usou = std::panic::catch_unwind(|| {
+            let g = Temporario::criar(lugar.clone());
+            std::fs::write(g.join("da-guarda"), b"x").unwrap();
+        });
+        assert!(usou.is_err(), "a guarda usou o link no lugar do diretório");
+        assert!(alvo.join("guardado").exists());
+        assert!(!alvo.join("da-guarda").exists());
     }
 
     /// Dois pedidos do mesmo nome, no mesmo processo, são dois diretórios: o
