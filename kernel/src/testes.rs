@@ -65621,12 +65621,28 @@ static DENTRO_DE_RODAR_UM_CASO: AtomicU64 = AtomicU64::new(0);
 /// shift, e exigido numa chamada só, com o motivo dele: uma retentativa
 /// restrita a um motivo — a do caso que deixou o journal segurado, e não a
 /// do que deixou o shift — passava no controle só com o caso do shift (o
-/// lote ICACHE-10). O controle pega a retentativa dos dois jeitos de falhar
-/// que ele exerce: pelo resultado, o caso instável, e pela conferência, por
-/// cada motivo dela. A restrita a uma classe de falha que os casos daqui
-/// não têm — um `Err` de prazo, uma lista de funções — ele não vê: prova
-/// as condições dos casos dele, como na retentativa só das chamadas de
-/// fora.
+/// lote ICACHE-10).
+///
+/// E os seis que deixam o estado mudado — o do shift e os dos outros
+/// motivos — reprovando também pelo próprio resultado, cada um exigido
+/// numa chamada só, com a falha do resultado, e com o estado devolvido,
+/// que uma conferência direta, depois, confere: uma retentativa restrita
+/// ao caso que reprova e deixa o estado mudado — os dois jeitos de falhar
+/// juntos — o instável não via, porque não deixa nada, nem os que deixam,
+/// porque passavam pelo resultado; com ela, um caso que reprovasse e
+/// deixasse o shift apertado só na primeira chamada passava, dito `ok` (o
+/// adversário do kernel da rodada 13). O controle pega a retentativa dos
+/// dois jeitos de falhar que ele exerce, sozinhos e juntos: pelo resultado,
+/// o caso instável, e pela conferência, por cada motivo dela.
+///
+/// Ele prova as condições dos casos dele, e não vê a retentativa restrita
+/// a uma classe de falha que eles não têm: um prazo — o `Err` que o diz,
+/// ou o relógio, e os casos daqui são instantâneos —; uma lista de
+/// funções; só as chamadas de fora, porque ele roda por dentro; o coletor
+/// solto com o journal solto, lido das marcas da auditoria — a conferência
+/// dá o mesmo motivo com o journal segurado, e o caso do coletor daqui o
+/// segura antes, de propósito —; e um motivo que a conferência ganhe, até
+/// o caso dele aqui.
 fn suite_o_laco_reprova_o_caso_que_a_conferencia_reprova() -> Resultado {
     // Quantas vezes o caso instável e o que deixa o shift, abaixo, foram
     // chamados.
@@ -65651,6 +65667,8 @@ fn suite_o_laco_reprova_o_caso_que_a_conferencia_reprova() -> Resultado {
     // O coletor se solta com o journal segurado antes: solto com o journal
     // solto, ele gravaria a auditoria, e a gravação cairia num caso seguinte.
     static CHAMADAS_DO_QUE_DEIXA: AtomicU64 = AtomicU64::new(0);
+    // A falha do resultado dos que reprovam e deixam o estado mudado, abaixo.
+    const REPROVOU: &str = "o caso reprovou e deixou o estado mudado";
     fn deixa_o_coletor_solto() -> Resultado {
         CHAMADAS_DO_QUE_DEIXA.fetch_add(1, SeqCst);
         crate::persistencia::segurar_a_auditoria_de_teste(true);
@@ -65764,6 +65782,54 @@ fn suite_o_laco_reprova_o_caso_que_a_conferencia_reprova() -> Resultado {
             chamadas
         );
         return Err("o laco nao reprovou o caso que reprovou na primeira chamada");
+    }
+    // E os seis que deixam o estado mudado, reprovando também pelo próprio
+    // resultado — os dois jeitos de falhar juntos —: a falha do resultado,
+    // numa chamada só, e o estado devolvido.
+    let que_reprovam_e_deixam: [QueDeixa; 6] = [
+        (
+            || passa_e_deixa_o_shift().and(Err(REPROVOU)),
+            "o caso deixou o shift do teclado apertado",
+        ),
+        (
+            || deixa_o_coletor_solto().and(Err(REPROVOU)),
+            "o caso deixou o coletor da auditoria solto",
+        ),
+        (
+            || deixa_o_journal_segurado().and(Err(REPROVOU)),
+            "o caso deixou o journal segurado",
+        ),
+        (
+            || deixa_o_registro_mudado().and(Err(REPROVOU)),
+            "o caso deixou o registro de identidade mudado",
+        ),
+        (
+            || deixa_a_politica_mudada().and(Err(REPROVOU)),
+            "o caso deixou a politica em vigor mudada",
+        ),
+        (
+            || deixa_as_pessoas_mudadas().and(Err(REPROVOU)),
+            "o caso deixou o registro de pessoas mudado",
+        ),
+    ];
+    for (caso, motivo) in que_reprovam_e_deixam {
+        CHAMADAS_DO_SHIFT.store(0, SeqCst);
+        CHAMADAS_DO_QUE_DEIXA.store(0, SeqCst);
+        let rodado = rodar_um_caso(caso);
+        let chamadas = CHAMADAS_DO_SHIFT.load(SeqCst) + CHAMADAS_DO_QUE_DEIXA.load(SeqCst);
+        let depois = estado_da_suite_devolvido();
+        crate::teclado::esvaziar();
+        if rodado != Err(REPROVOU) || chamadas != 1 || depois.is_err() {
+            crate::log_error!(
+                "teste",
+                "o caso que reprova e deixa o que a conferencia reprova com {:?} saiu do laco com {:?}, depois de {} chamada(s), e a conferencia de depois deu {:?}",
+                motivo,
+                rodado,
+                chamadas,
+                depois
+            );
+            return Err("o laco nao reprovou o caso que reprovou e deixou o estado mudado");
+        }
     }
     Ok(())
 }
