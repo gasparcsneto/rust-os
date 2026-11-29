@@ -65556,6 +65556,19 @@ static DENTRO_DE_RODAR_UM_CASO: AtomicU64 = AtomicU64::new(0);
 /// deixa o shift reprovava de novo, deixando-o de novo: com ela, um caso
 /// que deixasse o estado mudado só na primeira chamada passava, dito `ok`
 /// (o adversário do kernel da rodada 11).
+///
+/// E um caso por motivo da conferência que não o do shift — o coletor
+/// solto, o journal segurado, e o registro de identidade, a política em
+/// vigor e o registro de pessoas mudados —, cada um contado como o do
+/// shift, e exigido numa chamada só, com o motivo dele: uma retentativa
+/// restrita a um motivo — a do caso que deixou o journal segurado, e não a
+/// do que deixou o shift — passava no controle só com o caso do shift (o
+/// lote ICACHE-10). O controle pega a retentativa dos dois jeitos de falhar
+/// que ele exerce: pelo resultado, o caso instável, e pela conferência, por
+/// cada motivo dela. A restrita a uma classe de falha que os casos daqui
+/// não têm — um `Err` de prazo, uma lista de funções — ele não vê: prova
+/// as condições dos casos dele, como na retentativa só das chamadas de
+/// fora.
 fn suite_o_laco_reprova_o_caso_que_a_conferencia_reprova() -> Resultado {
     // Quantas vezes o caso instável e o que deixa o shift, abaixo, foram
     // chamados.
@@ -65574,6 +65587,48 @@ fn suite_o_laco_reprova_o_caso_que_a_conferencia_reprova() -> Resultado {
         } else {
             Ok(())
         }
+    }
+    // Os que passam e deixam o estado mudado pelos outros motivos da
+    // conferência, numa conta só das chamadas, porque rodam um de cada vez.
+    // O coletor se solta com o journal segurado antes: solto com o journal
+    // solto, ele gravaria a auditoria, e a gravação cairia num caso seguinte.
+    static CHAMADAS_DO_QUE_DEIXA: AtomicU64 = AtomicU64::new(0);
+    fn deixa_o_coletor_solto() -> Resultado {
+        CHAMADAS_DO_QUE_DEIXA.fetch_add(1, SeqCst);
+        crate::persistencia::segurar_a_auditoria_de_teste(true);
+        crate::persistencia::pausar_a_auditoria_de_teste(false);
+        Ok(())
+    }
+    fn deixa_o_journal_segurado() -> Resultado {
+        CHAMADAS_DO_QUE_DEIXA.fetch_add(1, SeqCst);
+        crate::persistencia::segurar_a_auditoria_de_teste(true);
+        Ok(())
+    }
+    fn deixa_o_registro_mudado() -> Resultado {
+        CHAMADAS_DO_QUE_DEIXA.fetch_add(1, SeqCst);
+        crate::identidade::registrar_administrador_de_teste(
+            sigilo::publica_de(&ADMIN_DE_TESTE),
+            "administrador",
+        );
+        Ok(())
+    }
+    fn deixa_a_politica_mudada() -> Resultado {
+        CHAMADAS_DO_QUE_DEIXA.fetch_add(1, SeqCst);
+        let texto = crate::autorizacao::com_politica(|p| p.texto());
+        let texto = alloc::format!("papel controle-da-suite ui.read\n{texto}");
+        let nova = politica::Politica::ler(&texto)
+            .map_err(|_| "a politica mudada pelo controle nao se le")?;
+        crate::autorizacao::trocar_politica(nova);
+        Ok(())
+    }
+    fn deixa_as_pessoas_mudadas() -> Resultado {
+        CHAMADAS_DO_QUE_DEIXA.fetch_add(1, SeqCst);
+        let _ = crate::pessoas::registrar_de_teste(
+            "controle-da-suite",
+            "operador",
+            b"senha do controle da suite",
+        );
+        Ok(())
     }
     let abertas = DENTRO_DE_RODAR_UM_CASO.load(SeqCst);
     if abertas != 1 {
@@ -65601,6 +65656,43 @@ fn suite_o_laco_reprova_o_caso_que_a_conferencia_reprova() -> Resultado {
     }
     if !solto {
         return Err("o laco nao devolveu o shift do caso que o deixou apertado");
+    }
+    // E os outros motivos da conferência: a falha de cada um, com o motivo
+    // dele, numa chamada só.
+    type QueDeixa = (fn() -> Resultado, &'static str);
+    let que_deixam: [QueDeixa; 5] = [
+        (
+            deixa_o_coletor_solto,
+            "o caso deixou o coletor da auditoria solto",
+        ),
+        (deixa_o_journal_segurado, "o caso deixou o journal segurado"),
+        (
+            deixa_o_registro_mudado,
+            "o caso deixou o registro de identidade mudado",
+        ),
+        (
+            deixa_a_politica_mudada,
+            "o caso deixou a politica em vigor mudada",
+        ),
+        (
+            deixa_as_pessoas_mudadas,
+            "o caso deixou o registro de pessoas mudado",
+        ),
+    ];
+    for (caso, motivo) in que_deixam {
+        CHAMADAS_DO_QUE_DEIXA.store(0, SeqCst);
+        let rodado = rodar_um_caso(caso);
+        let chamadas = CHAMADAS_DO_QUE_DEIXA.load(SeqCst);
+        if rodado != Err(motivo) || chamadas != 1 {
+            crate::log_error!(
+                "teste",
+                "o caso que a conferencia reprova com {:?} saiu do laco com {:?}, depois de {} chamada(s)",
+                motivo,
+                rodado,
+                chamadas
+            );
+            return Err("o laco nao reprovou o caso que a conferencia reprovou");
+        }
     }
     // O caso instável: a falha da primeira chamada, numa chamada só.
     CHAMADAS_DO_INSTAVEL.store(0, SeqCst);
