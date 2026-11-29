@@ -19997,6 +19997,23 @@ x86 filtrada ao caso novo, com a cauda (7 de 8), o `gestor` que não acha as
 do `tls` traz o aviso de volta. Sem os casos novos, a conferência desligada
 e o registro sem o pacote passam pelos outros testes do `xtask`.
 
+A CI 558 (`f7394bd`, o lote HIGIENE-1 e as CIs 556 e 557) passou verde, 48
+de 48, na primeira tentativa, em 73,6 minutos e 1091 de máquina. No job de
+lints, o `cargo xtask invariantes` passou com a conferência nova das âncoras
+de cada programa, e os testes do hospedeiro, com a guarda dos temporários e
+as linhas do pacote no registro da imagem de produção: 1717 passaram. O caso
+novo da suíte, o do `gestor` sem as âncoras do pedido, passou na parte 3/3
+das duas arquiteturas; o x86 em release, 1083 de 1083, e o ARM, 1069 de 1069
+— um caso a mais em cada —, e as partes ficaram dentro do que as CIs 553 a
+557 deram. O holdover da bancada de tempo, na parte 3/3: o x86 a -143 ppm
+(2056 s em 2056) e o ARM a -5 ppm (2056 s em 2056), os dois dentro da
+guarda. O maior job foi a persistência do x86, parte 2/3, com 54,1 minutos,
+num runner tão lento quanto o da CI 555: os vinte cenários dela somaram 0,99
+vez o tempo de lá — de 0,9 a 1,0 vez cada um — e 1,5 vez o da CI 554; o lote
+só muda os testes do hospedeiro da persistência. O último, o dos fluxos
+entre dispositivos (x86_64 e aarch64), esperou 36,1 minutos na fila e rodou
+30,7.
+
 Os runners variam — o mesmo trabalho levou de 0,6 a 1,6 vez entre as CI
 505 e 506, e a mesma parte 2/3 da persistência do x86 levou 44 minutos na
 508 e 58 na 509 —, e o que sobra até o piso é a ordem da fila, que não se
