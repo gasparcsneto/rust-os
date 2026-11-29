@@ -809,13 +809,35 @@ conferência que as âncoras de cada programa são as da imagem: o
 recusa, com o arquivo e a linha, o programa que lê as âncoras de um
 argumento, de uma variável, de outra expressão ou de uma constante de outro
 módulo ou de fora de `/dados/tls` — a constante vale declarada uma vez, no
-nível do arquivo, e usada só na leitura —, e todo outro caminho até elas: o
-`tls::ancoras` como valor, por outro caminho ou num `use`, outra função
-`ancoras` e o `Ancoras::de_pem` fora do `tls::ancoras` da biblioteca. A
-exceção é a do `gestor`, que lê as do pedido: ela vale porque o leitor do
-pedido só as aceita de `/dados/tls`, e a conferência roda o leitor de
-verdade para confirmar. Os casos estão em
+nível do arquivo, e usada só na leitura —, e os outros caminhos até elas que
+a leitura do texto vê: o `tls::ancoras` como valor, por outro caminho ou num
+`use`, outra função `ancoras` e o `Ancoras::de_pem` fora do `tls::ancoras`
+da biblioteca. A exceção é a do `gestor`, que lê as do pedido: ela vale
+porque o leitor do pedido só as aceita de `/dados/tls`, e a conferência roda
+o leitor de verdade para confirmar. Os casos estão em
 `testes_das_ancoras_dos_programas`, no `xtask`.
+
+O lote HIGIENE-2 (o adversário da rodada 14) pôs a regra também em
+execução, onde a leitura do texto não alcança: o `tls::ancoras` da
+biblioteca dos programas recusa, antes de qualquer `fs.read`, o caminho que
+não é um arquivo direto de `/dados/tls`, na forma normal
+(`TLS_ANCHORS_OUTSIDE_IMAGE`; no `gestor`, `failed_anchors`), pela regra do
+leitor do pedido — uma só, `web3::icp::gestor::ancoras_da_imagem`, que a
+conferência também usa —, e a conferência prende a guarda no começo dele. E
+fechou o que a leitura do texto não via: a exceção do `gestor` só vale para
+o pedido que o leitor devolveu, sem mudança até a leitura — um `let mut
+pedido` com as âncoras do armazém passava —; nas fontes dos programas, são
+recusados o shebang, o código de outro arquivo — o `include!`, também de um
+`.inc` —, um recurso instável — o `${concat(…)}` —, um caractere que não é
+ASCII no código — dois textos, um nome só para o `rustc` —, a palavra
+`ancoras` nos tokens de uma macro que não é de formatação — um fragmento
+`ident` fazia dela a função chamada —, um método `ancoras`, outra função
+`ancoras` na biblioteca e o nome de uma constante lida noutra fonte — uma
+macro da biblioteca a definia —; e, pelo grafo do cargo, o alvo dos
+programas com o `path` de outro arquivo. O leitor de todas as conferências
+tira o shebang como o `rustc`, e o `Ancoras` do pacote `tls` só se monta
+pelo `de_pem`. Fica de fora o que nenhuma leitura do texto vê — uma macro
+de outro pacote —, e para isso há a regra em execução.
 
 ### O tamanho
 

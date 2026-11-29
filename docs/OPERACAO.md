@@ -205,7 +205,11 @@ pelo nome. Os do pacote saem da imagem conferida, um por linha, na ordem do
 como o kernel o monta: `pacote dados/tls/publicas.pem …` são as âncoras TLS
 públicas da máquina, em `/dados/tls/publicas.pem` —, e o registro diz que
 âncoras, que rede do IC e que programas entraram sem abrir a imagem; o
-manifesto assinado os cobre pelo resumo do pacote. A imagem não leva
+manifesto assinado os cobre pelo resumo do pacote. Cada campo do registro
+fica numa linha só: o caminho da imagem que o operador dá é recusado, antes
+de tudo, com uma quebra de linha ou outro controle — ele forjaria uma linha
+antes das de verdade, como um `pacote dados/tls/publicas.pem …` falso —, e
+os nomes e a versão também se conferem. A imagem não leva
 identidade nenhuma: uma cópia dela não é uma cópia de máquina nenhuma. Ela
 leva os verificadores das senhas das pessoas: por isso sai só para o dono
 (0600), e a montagem — a árvore da raiz — fica num diretório só do dono,

@@ -2149,7 +2149,7 @@ como [C].
 | [DN-4](#dn-4) | o handoff como o próximo marco da fase 15 | decidido pelo roteiro |
 | [SDK-CANAL](#sdk-canal) (DC-1′) | o canal sem nome | documentado, até um consumidor pedir |
 | [R12-IC-NOS](#r12-ic-nos) | os nós da rede principal achados pela árvore de estado, e escritos na política pelo administrador | no roteiro da fase 12, quando houver um consumidor |
-| [CERT-B](#cert-b) | a gestão das âncoras conferida: as recusas da fixação, a raiz vencida, os usos e as restrições presos por testes; as âncoras que se leem pela metade ou com um bloco de outro tipo recusadas; as âncoras do `gestor` só da imagem; e o texto | feito, no lote CERT-B; a CERT-B7, o caso da suíte do `failed_anchors` e a conferência das âncoras dos programas, no lote HIGIENE-1; fica o teto de 16 KiB das âncoras, sem caso |
+| [CERT-B](#cert-b) | a gestão das âncoras conferida: as recusas da fixação, a raiz vencida, os usos e as restrições presos por testes; as âncoras que se leem pela metade ou com um bloco de outro tipo recusadas; as âncoras do `gestor` só da imagem; e o texto | feito, no lote CERT-B; a CERT-B7, o caso da suíte do `failed_anchors` e a conferência das âncoras dos programas, no lote HIGIENE-1; a regra das âncoras também em execução, no `tls::ancoras`, e as fugas da conferência que o adversário da rodada 14 achou, no lote HIGIENE-2; fica o teto de 16 KiB das âncoras, sem caso, e, da conferência, uma macro de outro pacote, que a regra em execução cobre |
 
 ### A1-4
 
@@ -3688,7 +3688,12 @@ fora](ICP.md#o-que-fica-de-fora)).
   pedido em andamento de antes, com `ancoras` fora de `/dados/tls`, não se
   retoma — repetido, é recusado; outro texto que muda alguma coisa,
   bloqueado por ele —, e a saída está no [ICP](ICP.md#o-gestor-de-canisters-uso-real)
-  (*As proteções*).
+  (*As proteções*). E, desde o lote HIGIENE-2, o limite da conferência das
+  âncoras dos programas, que lê o texto: uma macro de outro pacote — os de
+  que os programas dependem — que definisse a constante lida ou montasse a
+  chamada ela não vê; para isso, e para o que mais a leitura deixar
+  passar, a regra vale em execução, no `tls::ancoras`
+  (`TLS_ANCHORS_OUTSIDE_IMAGE`; no `gestor`, `failed_anchors`).
 - **Feito depois, no lote HIGIENE-1.** O resto do que ficava:
   - a CERT-B7: o `registro.txt` do operador diz cada arquivo do pacote do
     slot, lido da imagem conferida — `pacote dados/tls/publicas.pem
@@ -3703,9 +3708,31 @@ fora](ICP.md#o-que-fica-de-fora)).
   - e a conferência que prende que o `gestor` é o único programa em que o
     pedido diz o arquivo (a I3 do adversário da rodada 12): o `cargo xtask
     invariantes` recusa, com o arquivo e a linha, o programa que lê as
-    âncoras de outro lugar que um arquivo de `/dados/tls` escrito nele, e
-    confere a exceção do `gestor` no leitor do pedido dele
-    ([ICP, O TLS público](ICP.md#o-tls-público-icp-4a)).
+    âncoras de outro lugar que um arquivo de `/dados/tls` escrito nele — nas
+    formas que a leitura do texto via; o adversário da rodada 14 achou as
+    que ela não via —, e confere a exceção do `gestor` no leitor do pedido
+    dele ([ICP, O TLS público](ICP.md#o-tls-público-icp-4a)).
+- **Feito depois, no lote HIGIENE-2.** O que o adversário da rodada 14
+  achou na conferência do lote HIGIENE-1, [B]:
+  - a regra também em execução: o `tls::ancoras` da biblioteca dos
+    programas recusa, antes de qualquer `fs.read`, o caminho que não é um
+    arquivo direto de `/dados/tls` (`TLS_ANCHORS_OUTSIDE_IMAGE`), pela regra
+    do leitor do pedido do `gestor` — uma só, no pacote `web3`, que a
+    conferência do `xtask` também usa —, e a conferência prende a guarda
+    dele (a A1, em execução);
+  - a exceção do `gestor` só para o pedido que o leitor devolveu, sem
+    mudança até a leitura (a A1, no texto), e as fugas da leitura do texto
+    nas fontes dos programas — o shebang, o `include!`, o recurso instável,
+    o caractere fora do ASCII, a palavra `ancoras` numa macro que não é de
+    formatação, o método `ancoras` e a constante definida noutra fonte (as
+    M1 a M7) —, sem recusar o que um programa comum escreve: o número de
+    raízes e o caminho no log, numa macro de formatação (o B1); e o alvo
+    dos programas com o `path` de outro arquivo, pelo grafo do cargo (a M8);
+  - o leitor de todas as conferências tira o shebang como o `rustc` (a I1),
+    e o `Ancoras` do pacote `tls` só se monta pelo `de_pem` (a I4);
+  - e, fora das âncoras: a guarda dos temporários dos testes recusa o nome
+    com barra e não segue um link (a B3), e o `registro.txt` recusa o
+    caminho da imagem com uma quebra de linha ou outro controle (a I2).
 
 ## As fechadas que não se reabrem
 

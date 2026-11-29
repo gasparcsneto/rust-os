@@ -18663,8 +18663,12 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
              na decisão; nenhuma camada sobe acima da barra; as cargas do boot só pelo boot; \
              o tecido de segurança só fala como ele mesmo, pelo gate, sem que o gate o leia; \
              o TLS, que é do programa, só verifica pelas âncoras, sem atalho que o desligue, \
-             e cada programa as lê de um arquivo de `/dados/tls` escrito nele — o `gestor`, \
-             do pedido, que o leitor dele só aceita de lá —; \
+             com o `Ancoras` montado só pelo `de_pem`, e cada programa as lê de um arquivo de \
+             `/dados/tls` escrito nele, nas formas que a leitura do texto alcança — o \
+             `gestor`, do pedido que o leitor dele leu, que só as aceita de lá —, sem nada \
+             nas fontes dos programas que esconda do texto o que o `rustc` compila e com o \
+             código de cada programa no arquivo lido; e, em execução, o `tls::ancoras` só \
+             as lê de `/dados/tls`; \
              o HTTP, que é do programa, não tem comando, permissão nem caminho até o gate, \
              e a compressão, os cookies e o HTTP/2 dele não chegam ao kernel nem à política; o \
              Internet Computer, que é do programa, também não, e a declaração dele é genérica \
