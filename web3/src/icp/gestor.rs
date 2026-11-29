@@ -38,7 +38,8 @@
 //! | `recarregar` | ICP da chave em cycles do canister, pelo CMC | `canister`, `icp`, `confirmar` = `icp` |
 //!
 //! Toda ação leva `rede` e `chave`; e, opcionalmente, `ancoras` — o
-//! arquivo de âncoras do TLS — e `dns` — o resolvedor, `udp:<ipv4>:<porta>`.
+//! arquivo de âncoras do TLS, da imagem, em `/dados/tls` — e `dns` — o
+//! resolvedor, `udp:<ipv4>:<porta>`.
 //!
 //! # As proteções
 //!
@@ -52,6 +53,13 @@
 //! que têm esse resumo: o arquivo do módulo pode estar onde outra pessoa
 //! grava — o armazém compartilhado —, e o que a chave instala é o que o
 //! pedido de quem a tem diz, e não o que estiver no caminho.
+//!
+//! As âncoras do TLS são as da imagem: o pedido só aponta um arquivo direto
+//! de `/dados/tls`, na forma normal — que ninguém escreve em execução —, e
+//! outro caminho recusa o pedido inteiro. No armazém compartilhado, outra
+//! pessoa trocaria o arquivo, e com ele as raízes em que o programa confia
+//! para falar com o IC: o módulo, o pedido o prende pelo resumo; as
+//! âncoras, pelo lugar.
 //!
 //! E duas regras que o IC não tem: os controladores novos têm de incluir o
 //! Principal da própria chave ([`conferir_controladores`]) — sem ele, a
@@ -210,7 +218,7 @@ pub struct Pedido {
     pub controladores: Vec<Principal>,
     /// O limiar de congelamento, em segundos.
     pub congelamento: Option<u64>,
-    /// O arquivo de âncoras do TLS, se não o padrão.
+    /// O arquivo de âncoras do TLS, em `/dados/tls`, se não o padrão.
     pub ancoras: Option<String>,
     /// O resolvedor, se não o padrão.
     pub dns: Option<String>,
@@ -252,6 +260,19 @@ fn nome_de_rede(s: &str) -> bool {
 /// Um caminho absoluto, de ASCII visível.
 fn caminho(s: &str) -> bool {
     s.starts_with('/') && s.len() <= MAIOR_CAMINHO && s.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// O diretório das âncoras do TLS da imagem, com a barra do fim.
+const DIRETORIO_DAS_ANCORAS: &str = "/dados/tls/";
+
+/// Um arquivo direto de `/dados/tls`, na forma normal: depois do diretório,
+/// um nome só — nem vazio, nem `.` ou `..`, e sem outra barra, que seria um
+/// subdiretório, uma barra repetida ou a do fim. É a forma que
+/// `politica::caminho::normalizar` não muda: o caminho conferido aqui é o
+/// que o gate decide e o sistema de arquivos percorre.
+fn ancoras_da_imagem(s: &str) -> bool {
+    s.strip_prefix(DIRETORIO_DAS_ANCORAS)
+        .is_some_and(|nome| !matches!(nome, "" | "." | "..") && !nome.contains('/'))
 }
 
 /// Hexadecimal minúsculo, de comprimento par.
@@ -409,6 +430,9 @@ pub fn ler_pedido(texto: &str) -> Result<Pedido, Erro> {
             "ancoras" => {
                 if !caminho(valor) {
                     return Err(erro(n, "ancoras sem caminho absoluto"));
+                }
+                if !ancoras_da_imagem(valor) {
+                    return Err(erro(n, "ancoras fora da imagem (/dados/tls)"));
                 }
                 uma(&mut ancoras, n, String::from(valor))?;
             }

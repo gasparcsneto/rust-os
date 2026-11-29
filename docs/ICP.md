@@ -2212,6 +2212,13 @@ ou está fora da forma recusa o pedido inteiro, com a linha.
   gestor mede o arquivo e soma o resumo numa primeira leitura, antes de
   qualquer pedaço subir; a segunda, que manda, confere de novo. O arquivo
   pode estar onde outra pessoa grava;
+- **as âncoras são da imagem**: o pedido só aponta um arquivo direto de
+  `/dados/tls`, na forma normal — sem `.` nem `..`, sem barra repetida nem
+  barra no fim, sem subdiretório —, que ninguém escreve em execução; outro
+  caminho — o armazém, onde outra pessoa grava e trocaria as raízes em que
+  o gestor confia — recusa o pedido, com a linha:
+  `ancoras fora da imagem (/dados/tls)`. Sem `ancoras`, valem as públicas,
+  `/dados/tls/publicas.pem`;
 - **o que não volta atrás pede `confirmar`** com o que vai ser mexido —
   o canister do `reinstall`, da troca de controladores, do `desinstalar`
   e do `apagar`, e a quantia da criação, da carga e da recarga —; os
@@ -2292,10 +2299,11 @@ outro o retoma como o mesmo.
 
 ### Os testes
 
-No hospedeiro, os doze de `web3::icp::gestor`: cada ação com o que ela
+No hospedeiro, os treze de `web3::icp::gestor`: cada ação com o que ela
 pede; o que falta, sobra, se repete ou está fora da forma, recusado com
-a linha; onze controladores; a confirmação que tem de ser o que a ação
-mexe; os controladores novos com a própria chave; o registro sorteado
+a linha; as âncoras só de `/dados/tls`, também recusadas com a linha;
+onze controladores; a confirmação que tem de ser o que a ação mexe; os
+controladores novos com a própria chave; o registro sorteado
 que vai e volta, e o que não se entende recusado — o texto pendente
 conferido pelo SHA-256 —; o teto dos canisters; e o plano de cada pedido:
 feito, retomado com a hora de antes, bloqueado, executado.

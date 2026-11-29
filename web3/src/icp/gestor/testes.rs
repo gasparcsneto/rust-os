@@ -433,6 +433,75 @@ fn os_valores_fora_da_forma() {
     );
 }
 
+/// As âncoras são as da imagem: um arquivo direto de `/dados/tls`, na forma
+/// normal. O armazém, onde outra pessoa grava, o vizinho de nome parecido,
+/// o diretório, o caminho que sobe, o subdiretório e a forma que a
+/// normalização mudaria recusam o pedido, com a linha.
+#[test]
+fn as_ancoras_sao_as_da_imagem() {
+    // Um nome que só parece `..` é um nome, como na forma normal da
+    // política.
+    for caminho in [
+        "/dados/tls/publicas.pem",
+        "/dados/tls/bancada.pem",
+        "/dados/tls/...",
+    ] {
+        let pedido = com("saldo", &[&format!("ancoras {caminho}")]).unwrap();
+        assert_eq!(pedido.ancoras.as_deref(), Some(caminho));
+    }
+    for caminho in [
+        "/armazem/compartilhado/a.pem",
+        "/armazem/compartilhado/gestor/publicas.pem",
+        "/dados/tlsx/a.pem",
+        "/dados/tls.pem",
+        "/dados/tlsx",
+        "/dados/tls",
+        "/dados/tls/",
+        "/dados/tls/.",
+        "/dados/tls/..",
+        "/dados/tls/../../armazem/compartilhado/a.pem",
+        "/dados/tls/./a.pem",
+        "/dados//tls/a.pem",
+        "/dados/tls//a.pem",
+        "/dados/tls/a.pem/",
+        "/dados/tls/sub/a.pem",
+        "/dados/icp/redes",
+        "/Dados/tls/a.pem",
+    ] {
+        assert_eq!(
+            com("saldo", &[&format!("ancoras {caminho}")]),
+            Err(Erro {
+                linha: 4,
+                motivo: "ancoras fora da imagem (/dados/tls)"
+            }),
+            "{caminho}"
+        );
+    }
+    // Numa ação que muda alguma coisa, a mesma recusa, com a linha.
+    assert_eq!(
+        com(
+            "criar",
+            &[
+                "ciclos 5",
+                "confirmar 5",
+                "ancoras /armazem/compartilhado/a.pem"
+            ]
+        ),
+        Err(Erro {
+            linha: 6,
+            motivo: "ancoras fora da imagem (/dados/tls)"
+        })
+    );
+    // O caminho relativo continua com a recusa dele.
+    assert_eq!(
+        com("saldo", &["ancoras dados/tls/publicas.pem"]),
+        Err(Erro {
+            linha: 4,
+            motivo: "ancoras sem caminho absoluto"
+        })
+    );
+}
+
 #[test]
 fn onze_controladores_recusam() {
     let mut s = Sorteio::novo(71);
