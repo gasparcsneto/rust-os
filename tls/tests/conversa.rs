@@ -1788,7 +1788,8 @@ fn ancoras_que_nao_se_leem_sao_recusadas() {
 /// PEM nem conhece) — recusa o texto inteiro, sozinho ou ao lado de uma
 /// raiz boa, antes ou depois dela; e o bloco que o leitor não veria, por
 /// não começar a linha, também. Hoje o leitor os pula calado. O texto fora
-/// dos blocos, que o PEM permite, fica.
+/// dos blocos, que o PEM permite, fica — menos o que diz a abertura, que a
+/// conta toma por um bloco: o falso positivo, recusado de propósito.
 #[test]
 fn ancoras_com_outro_bloco_sao_recusadas() {
     let boa = raiz().pem();
@@ -1833,6 +1834,19 @@ fn ancoras_com_outro_bloco_sao_recusadas() {
         raiz().pem()
     );
     assert_eq!(Ancoras::de_pem(comentada.as_bytes()).unwrap().quantas(), 2);
+    // O texto fora dos blocos que diz a abertura: a conta o toma por um
+    // bloco que o leitor não entregou — o comentário que a cita, e o BOM
+    // antes da primeira raiz, que a tira do começo da linha. Recusados:
+    // falha fechada.
+    for texto in [
+        format!("# cada raiz num bloco -----BEGIN CERTIFICATE-----\n{boa}"),
+        format!("\u{feff}{boa}"),
+    ] {
+        assert!(
+            matches!(Ancoras::de_pem(texto.as_bytes()), Err(Falha::Ancoras)),
+            "{texto}"
+        );
+    }
 }
 
 #[test]

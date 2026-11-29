@@ -800,7 +800,7 @@ faz e nada no Duke dizia — se uma versão nova dele mudar, um caso reprova
 | 20 | os usos da folha: o `serverAuth` só se exige quando ela declara os usos — a só de `clientAuth` é recusada; a sem usos, aceita | `o_uso_da_folha_e_o_de_servidor` |
 | 21 | as restrições de base: o certificado do meio sem o `cA`, ou com o `cA` falso escrito, não assina; a folha com o `cA` é recusada; o `pathLen` 0 deixa assinar a folha, e não outro intermediário, que o 1 deixa | `as_restricoes_de_base_valem` |
 | 22 | as restrições de nome, do intermediário e da âncora: a que exclui o nome, ou só permite outro, recusa; a que o permite, não | `as_restricoes_de_nome_valem` |
-| 23 | as âncoras só de certificados: um bloco que não se lê — o que o base64 lê e não é certificado, e o que nem é base64 — ao lado de uma raiz boa, antes ou depois; um bloco de outro tipo — a chave, a lista, o `TRUSTED CERTIFICATE` —, e o que não começa a linha: o arquivo inteiro recusado (`TLS_ANCHORS_INVALID`) | `ancoras_que_nao_se_leem_sao_recusadas`, `ancoras_com_outro_bloco_sao_recusadas` |
+| 23 | as âncoras só de certificados: um bloco que não se lê — o que o base64 lê e não é certificado, e o que nem é base64 — ao lado de uma raiz boa, antes ou depois; um bloco de outro tipo — a chave, a lista, o `TRUSTED CERTIFICATE` —, e o que não começa a linha: o arquivo inteiro recusado (`TLS_ANCHORS_INVALID`) — e também o texto fora dos blocos que diz a abertura, como o comentário que a cita ou o BOM antes da primeira: a conta o toma por um bloco | `ancoras_que_nao_se_leem_sao_recusadas`, `ancoras_com_outro_bloco_sao_recusadas` |
 
 ### O tamanho
 

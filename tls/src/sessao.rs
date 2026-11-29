@@ -84,7 +84,10 @@ impl Ancoras {
     /// um rótulo que o leitor não conhece — é [`Falha::Ancoras`]: confiar em
     /// menos do que se mandou seria pior que não confiar em nada, e um
     /// arquivo de âncoras com uma chave dentro é um arquivo errado. O texto
-    /// fora dos blocos, que o PEM permite (RFC 7468), não muda nada.
+    /// fora dos blocos, que o PEM permite (RFC 7468), não muda nada, se não
+    /// diz `-----BEGIN `: a conta das aberturas o toma por um bloco que o
+    /// leitor não entregou, e recusa o arquivo — o comentário que cita a
+    /// abertura, e o BOM antes da primeira, que a tira do começo da linha.
     pub fn de_pem(pem: &[u8]) -> Result<Ancoras, Falha> {
         let mut raizes = RootCertStore::empty();
         // O leitor do PEM pula calado o bloco de outro tipo: o de um tipo
