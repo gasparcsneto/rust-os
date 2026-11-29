@@ -25,11 +25,12 @@
 //!    âncoras, com `TLS_ANCHOR_GAP`: os dois são o relatório de uma decisão
 //!    que falta, e nenhum amplia nada. O pré-voo não é a verificação —
 //!    quem verifica é o programa, na máquina;
-//! 2. **a imagem**: a de produção, com os IPv4 no teto — `tcp:<ipv4>:443`
-//!    no `net.connect` e no `net.block` do `sistema` e do `administrador`,
-//!    e no `net.block` do `seguranca` —, enumerados, como todo destino. O
-//!    operador não os tem: quem os dá é o administrador, pelo
-//!    `policy.write`, com prova;
+//! 2. **a imagem**: a do disco de testes — com as âncoras e as redes da
+//!    bancada, que a fumaça não usa —, com a política padrão e os IPv4 no
+//!    teto — `tcp:<ipv4>:443` no `net.connect` e no `net.block` do
+//!    `sistema` e do `administrador`, e no `net.block` do `seguranca` —,
+//!    enumerados, como todo destino. O operador não os tem: quem os dá é o
+//!    administrador, pelo `policy.write`, com prova;
 //! 3. **o gate antes do transporte**: o agente da porta 2, do papel
 //!    `operador`, lança o [`PROGRAMA`]; o nome resolve, e o `net.connect`
 //!    é `DENY_RESOURCE` — nenhum byte vai à rede principal. E cria a chave
@@ -881,8 +882,10 @@ fn diretorio_da_fumaca() -> Result<std::path::PathBuf, String> {
     Ok(dir)
 }
 
-/// A imagem de produção com a política de [`politica_com_os_destinos`] no
-/// lugar da padrão — o resto é o do [`Preparo`]. Mora em `target/mainnet/`.
+/// O disco da fumaça: o de testes do [`Preparo`] — com as âncoras e as redes
+/// da bancada, que a fumaça não usa —, com a política de
+/// [`politica_com_os_destinos`] no lugar da padrão. Mora em
+/// `target/mainnet/`.
 fn imagem_com_os_destinos(
     arch: Arquitetura,
     preparo: Preparo,

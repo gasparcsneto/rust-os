@@ -1118,7 +1118,9 @@ relatório.
    que não é âncora, para com `TLS_ANCHOR_GAP`. Nenhum dos dois amplia
    nada: são o relatório de uma decisão que falta. O pré-voo não
    verifica; quem verifica é o programa.
-2. **A máquina.** A imagem de produção com os IPv4 no teto, sobre o estado
+2. **A máquina.** O disco de testes — que leva também as âncoras e as
+   redes da bancada, que a fumaça não usa; a imagem de produção leva só
+   as públicas — com a política padrão e os IPv4 no teto, sobre o estado
    zerado e sem servidor de hora. A hora do programa é a do tempo lógico,
    que vem do RTC do emulador — o relógio do hospedeiro —, e o programa
    diz `hora rtc`.
