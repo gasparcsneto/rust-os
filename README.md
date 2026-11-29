@@ -20174,6 +20174,17 @@ só muda os testes do hospedeiro da persistência. O último, o dos fluxos
 entre dispositivos (x86_64 e aarch64), esperou 36,1 minutos na fila e rodou
 30,7.
 
+A CI 559 (`80f2b44`, os itens do revisor da rodada 14 e a CI 558) passou
+verde, 48 de 48, na primeira tentativa, em 64,4 minutos e 1080 de máquina. O
+job de lints saiu sem aviso nenhum: o do `cargo doc` do `iniciador`, o link
+redundante que a CI 558 ainda dava, sumiu; os testes do hospedeiro, 1717. O
+x86 em release, 1083 de 1083, e o ARM, 1069 de 1069. O holdover da bancada
+de tempo, na parte 3/3: o x86 a -332 ppm (2056 s em 2056), perto dos -320 da
+CI 529, e o ARM a -5 ppm (2055 s em 2055), os dois dentro da guarda. O maior
+job foi o da tela virtio-gpu do x86, parte 2/2, com 49,9 minutos; o último,
+o da cópia de segurança do x86, que esperou 35,9 minutos na fila e rodou
+21,6.
+
 O lote HIGIENE-2, [B], fechou o que o adversário da rodada 14 achou na
 conferência das âncoras do lote HIGIENE-1 (a
 [CERT-B](docs/DECISOES.md#cert-b), *Feito depois, no lote HIGIENE-2*):
