@@ -455,6 +455,18 @@ pub(crate) fn kernel_da_imagem(bytes: &[u8]) -> Result<Vec<u8>, String> {
         .ok_or_else(|| "o kernel passa do fim da imagem".to_string())
 }
 
+/// O pacote de uma imagem de slot — os bytes que o manifesto resume: os
+/// arquivos que vêm com ela, no índice do `atualizacao::pacote`.
+pub(crate) fn pacote_da_imagem(bytes: &[u8]) -> Result<&[u8], String> {
+    let c = cabecalho::ler(bytes).map_err(|m| format!("o cabecalho do slot: {m}"))?;
+    let m = Manifesto::ler(c.manifesto)
+        .map_err(|(linha, motivo)| format!("o manifesto, linha {linha}: {motivo}"))?;
+    let em = cabecalho::pacote_em(m.kernel.tamanho);
+    em.checked_add(m.pacote.tamanho)
+        .and_then(|fim| bytes.get(usize::try_from(em).ok()?..usize::try_from(fim).ok()?))
+        .ok_or_else(|| "o pacote passa do fim da imagem".to_string())
+}
+
 /// A imagem inteira do slot `s` do disco, até o fim do que o manifesto
 /// dela diz.
 pub(crate) fn imagem_do_slot(disco_img: &Path, s: Slot) -> Result<Vec<u8>, String> {

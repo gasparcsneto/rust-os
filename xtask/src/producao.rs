@@ -674,6 +674,48 @@ fn resumo(bytes: &[u8]) -> String {
     sigilo::hex_de(&sha2::Sha256::digest(bytes))
 }
 
+/// As linhas do pacote do slot no `registro.txt` (a CERT-B7): uma por
+/// arquivo, `pacote <caminho> <sha256>`, na ordem do índice — as âncoras TLS
+/// públicas (`pacote dados/tls/publicas.pem …`), a rede principal do IC e os
+/// programas do produto. O caminho é o do pacote, que o kernel monta na raiz:
+/// `dados/tls/publicas.pem` é o `/dados/tls/publicas.pem` da máquina. Quem
+/// opera lê no registro que âncoras entraram, sem abrir a imagem.
+fn linhas_do_pacote(pacote: &[u8]) -> Result<String, String> {
+    let cabecalho =
+        atualizacao::pacote::cabecalho(pacote).map_err(|m| format!("o pacote do slot: {m}"))?;
+    let indice = pacote
+        .get(..cabecalho.indice as usize)
+        .ok_or("o índice do pacote do slot passa do fim dele")?;
+    let mut linhas = String::new();
+    for entrada in atualizacao::pacote::entradas(indice, pacote.len() as u64) {
+        let e = entrada.map_err(|m| format!("o pacote do slot: {m}"))?;
+        let bytes = usize::try_from(e.deslocamento)
+            .ok()
+            .zip(usize::try_from(e.tamanho).ok())
+            .and_then(|(de, n)| pacote.get(de..de.checked_add(n)?))
+            .ok_or("um arquivo do pacote do slot passa do fim dele")?;
+        linhas.push_str(&format!("pacote {} {}\n", e.caminho, resumo(bytes)));
+    }
+    Ok(linhas)
+}
+
+/// O que entrou numa imagem de produção, para o `registro.txt`, depois do
+/// cabeçalho: cada arquivo do pacote do slot `slot` — a imagem conferida,
+/// lida dela, e não o que o `xtask` montaria agora ([`linhas_do_pacote`]) —
+/// e cada arquivo da raiz, com o resumo; o registro de pessoas, só pelo
+/// nome: o resumo dos verificadores não os protege de quem testa palpites.
+fn o_que_entrou(slot: &[u8], arquivos: &[(String, Vec<u8>)]) -> Result<String, String> {
+    let mut linhas = linhas_do_pacote(super::slots::pacote_da_imagem(slot)?)?;
+    for (nome, bytes) in arquivos {
+        if nome.starts_with("etc/duke/privado/") {
+            linhas.push_str(&format!("{nome} (privado)\n"));
+        } else {
+            linhas.push_str(&format!("{nome} {}\n", resumo(bytes)));
+        }
+    }
+    Ok(linhas)
+}
+
 /// `cargo xtask provisionar <diretório> --imagem <arquivo>`: o disco de
 /// produção de `arch`, do material do operador, em `saida` (ou
 /// `target/producao/<nome>-<arch>`): a raiz com `/etc/duke`, o iniciador na
@@ -712,6 +754,9 @@ pub(crate) fn provisionar(
     let mut id = [0u8; 16];
     id.copy_from_slice(&aleatorios()?[..16]);
     let arquivos = arquivos_da_raiz(&op, &politica, id)?;
+    // O que entrou, antes de montar o disco: um pacote que não se lesse
+    // pararia tudo antes da imagem.
+    let entrou = o_que_entrou(&bytes_do_slot, &arquivos)?;
 
     // A montagem leva os verificadores das senhas das pessoas — na árvore
     // da raiz e na imagem —: só o dono os lê, e eles somem também quando
@@ -746,15 +791,7 @@ pub(crate) fn provisionar(
         slot.kernel,
         slot.pacote,
     );
-    for (nome, bytes) in &arquivos {
-        // O registro de pessoas não entra: o resumo dos verificadores não
-        // os protege de quem testa palpites.
-        if nome.starts_with("etc/duke/privado/") {
-            registro.push_str(&format!("{nome} (privado)\n"));
-        } else {
-            registro.push_str(&format!("{nome} {}\n", resumo(bytes)));
-        }
-    }
+    registro.push_str(&entrou);
     std::fs::write(saida.join("registro.txt"), registro)
         .map_err(|e| format!("não foi possível gravar o registro: {e}"))?;
     println!(
@@ -1825,5 +1862,79 @@ mod testes {
             sigilo::hex(&[0xcd; 32])
         );
         assert_eq!(chaves_no_texto(&texto), vec![a, [0xcd; 32]]);
+    }
+
+    /// As linhas do pacote no registro (a CERT-B7): uma por arquivo, na
+    /// ordem do índice — e não na de quem montou —, com o caminho do pacote
+    /// e o SHA-256 dos bytes dele; o pacote vazio, nenhuma; o pacote que não
+    /// se lê, recusado.
+    #[test]
+    fn as_linhas_do_pacote_dizem_cada_arquivo() {
+        let pacote = atualizacao::pacote::montar(&[
+            ("programas/x86_64/livro", b"o livro"),
+            ("dados/tls/publicas.pem", b"as raizes da imagem"),
+            ("dados/icp/redes", b"rede mainnet"),
+        ])
+        .unwrap();
+        assert_eq!(
+            linhas_do_pacote(&pacote).unwrap(),
+            "pacote dados/icp/redes bd3d331d4fc27471c2170457b77a20401292b9629f302a7b4103c1a08354b7b6\n\
+             pacote dados/tls/publicas.pem b8459aec9e8488d82614e17857efa4b8d15f6ddb59bc5214280d8c804f099cfa\n\
+             pacote programas/x86_64/livro 42cf66bf314b98911207d46c21df498d1a7793c99760f67bec1979086f9c7583\n"
+        );
+        assert_eq!(linhas_do_pacote(&crate::slots::pacote_vazio()).unwrap(), "");
+        assert!(linhas_do_pacote(&pacote[..pacote.len() - 1]).is_err());
+        assert!(linhas_do_pacote(b"nao e um pacote").is_err());
+    }
+
+    /// O registro diz o pacote do slot que entrou, lido da imagem conferida:
+    /// as âncoras TLS públicas — as de verdade, do `xtask` — e os programas,
+    /// antes dos arquivos da raiz, e o registro de pessoas só pelo nome.
+    #[test]
+    fn o_registro_diz_o_pacote_do_slot() {
+        let publicas = crate::tls::publicas().unwrap();
+        let pacote = atualizacao::pacote::montar(&[
+            (crate::tls::PUBLICAS_NA_IMAGEM, &publicas),
+            ("programas/x86_64/livro", b"o livro"),
+        ])
+        .unwrap();
+        let kernel = b"\x7fELF um kernel de mentira".repeat(64);
+        let i = crate::slots::imagem(
+            &crate::slots::Pedido {
+                arch: Arquitetura::X86_64,
+                kernel: &kernel,
+                pacote: &pacote,
+                versao: "1.0",
+                geracao: 1,
+                estado: (1, 1),
+            },
+            &[11u8; 32],
+        )
+        .unwrap();
+        assert_eq!(
+            crate::slots::pacote_da_imagem(&i.bytes).unwrap(),
+            &pacote[..]
+        );
+        let arquivos = vec![
+            ("etc/duke/imagem".to_string(), b"a marca".to_vec()),
+            (
+                "etc/duke/privado/pessoas".to_string(),
+                b"os verificadores".to_vec(),
+            ),
+        ];
+        let entrou = o_que_entrou(&i.bytes, &arquivos).unwrap();
+        let publicas_no_registro = format!("pacote dados/tls/publicas.pem {}\n", resumo(&publicas));
+        assert_eq!(
+            entrou,
+            format!(
+                "{publicas_no_registro}\
+                 pacote programas/x86_64/livro 42cf66bf314b98911207d46c21df498d1a7793c99760f67bec1979086f9c7583\n\
+                 etc/duke/imagem {}\n\
+                 etc/duke/privado/pessoas (privado)\n",
+                resumo(b"a marca")
+            )
+        );
+        // O slot que não é uma imagem não tem pacote.
+        assert!(o_que_entrou(b"nao e uma imagem", &arquivos).is_err());
     }
 }
