@@ -731,15 +731,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
-  # A bancada da identidade do Duke (B2): a imagem de produção do
-  # `provisionar`, sem chave do Duke nenhuma, pelo firmware, num disco e
-  # num TPM novos por cenário. A identidade nasce no primeiro boot, selada
-  # no TPM, e a máquina a mostra; os boots seguintes a abrem do selo; a
-  # energia cai em cada passo do nascimento; as cópias do selo estragadas,
-  # a máquina sem TPM, o disco clonado noutra máquina e a reinstalação —
-  # com o TPM limpo e sem ele — não fazem nascer outra por cima. Um job à
-  # parte, como a persistência e a atualização: cada cenário é uma série de
-  # boots pelo firmware.
+  # A bancada da identidade do Duke (B2): a imagem de produção, montada com
+  # as peças do `provisionar` — a raiz do operador, o slot conferido e o
+  # disco — sem chamá-lo, e sem chave do Duke nenhuma; pelo firmware, num
+  # disco e num TPM novos por cenário. A identidade nasce no primeiro boot,
+  # selada no TPM, e a máquina a mostra; os boots seguintes a abrem do selo;
+  # a energia cai em cada passo do nascimento; as cópias do selo estragadas,
+  # a máquina sem TPM, o disco clonado noutra máquina e a reinstalação — com
+  # o TPM limpo e sem ele — não fazem nascer outra por cima. Um job à parte,
+  # como a persistência e a atualização: cada cenário é uma série de boots
+  # pelo firmware.
   identidade:
     name: Identidade (${{ matrix.arch }})
     runs-on: ubuntu-latest

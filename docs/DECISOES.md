@@ -2149,7 +2149,7 @@ como [C].
 | [DN-4](#dn-4) | o handoff como o próximo marco da fase 15 | decidido pelo roteiro |
 | [SDK-CANAL](#sdk-canal) (DC-1′) | o canal sem nome | documentado, até um consumidor pedir |
 | [R12-IC-NOS](#r12-ic-nos) | os nós da rede principal achados pela árvore de estado, e escritos na política pelo administrador | no roteiro da fase 12, quando houver um consumidor |
-| [CERT-B](#cert-b) | a gestão das âncoras conferida: as recusas da fixação, a raiz vencida, os usos e as restrições presos por testes; as âncoras que se leem pela metade ou com um bloco de outro tipo recusadas; as âncoras do `gestor` só da imagem; e o texto | feito, no lote CERT-B; a CERT-B7, o caso da suíte do `failed_anchors` e a conferência das âncoras dos programas, no lote HIGIENE-1 |
+| [CERT-B](#cert-b) | a gestão das âncoras conferida: as recusas da fixação, a raiz vencida, os usos e as restrições presos por testes; as âncoras que se leem pela metade ou com um bloco de outro tipo recusadas; as âncoras do `gestor` só da imagem; e o texto | feito, no lote CERT-B; a CERT-B7, o caso da suíte do `failed_anchors` e a conferência das âncoras dos programas, no lote HIGIENE-1; fica o teto de 16 KiB das âncoras, sem caso |
 
 ### A1-4
 

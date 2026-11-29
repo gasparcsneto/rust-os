@@ -2286,9 +2286,9 @@ ou está fora da forma recusa o pedido inteiro, com a linha.
   que o programa chama; o programa inteiro, com o pedido de antes, não
   rodou. E o pedido que aponta um arquivo de `/dados/tls` que não existe
   para nas âncoras, recusado — `failed_anchors`, com
-  `ancoras: TLS_ANCHORS_INVALID` —, antes da rede e da chave: nada vai ao
-  IC, nada se assina, e o registro da titular não muda (o caso da suíte
-  é do lote HIGIENE-1);
+  `ancoras: TLS_ANCHORS_INVALID` —, antes de qualquer conexão e da chave:
+  nada vai ao IC, nada se assina, e o registro da titular não muda (o caso
+  da suíte é do lote HIGIENE-1);
 - **o que não volta atrás pede `confirmar`** com o que vai ser mexido —
   o canister do `reinstall`, da troca de controladores, do `desinstalar`
   e do `apagar`, e a quantia da criação, da carga e da recarga —; os
@@ -2469,10 +2469,11 @@ roda o leitor para confirmar a exceção do `gestor`: o próprio
 `a_excecao_e_so_a_do_gestor` e
 `a_leitura_fora_da_imagem_reprova_pelo_caminho`.
 
-**O desfecho `failed_anchors`** tem a sua na suíte do x86, só com o caso
-novo: o `gestor` que não acha as âncoras do pedido e lê as da bancada no
-lugar delas foi ao IC e parou o canister (`desfecho verified`, 90), e o
-caso reprova no desfecho, que esperava o 92 com o `failed_anchors`.
+**O desfecho `failed_anchors`** tem a sua na suíte do x86, filtrada ao caso
+novo, com a cauda (7 de 8): o `gestor` que não acha as âncoras do pedido e
+lê as da bancada no lugar delas foi ao IC e parou o canister (`desfecho
+verified`, 90), e o caso reprova no desfecho, que esperava o 92 com o
+`failed_anchors`.
 
 ### As medidas
 

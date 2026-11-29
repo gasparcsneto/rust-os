@@ -898,7 +898,7 @@ fn carregar_e_saltar(
 /// monta as próprias pilhas, zera o `.bss` e liga a MMU com tabelas suas.
 /// Então o trabalho do iniciador é **desfazer** o que o firmware deixou até
 /// chegar no estado que o kernel já sabia esperar — ver
-/// [`alvo::partir`](crate::alvo::partir).
+/// [`alvo::partir`].
 ///
 /// # Por que o kernel vai para o endereço dele, e não para onde couber
 ///

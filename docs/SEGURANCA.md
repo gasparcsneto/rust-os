@@ -659,9 +659,11 @@ Um certificado não autoriza nada, e o nome do servidor não é recurso:
   [O TLS de um programa](../README.md#o-tls-de-um-programa)) —; a semente de cada
   conexão vem do `random.read`, e a hora da validade, do objeto `time` do
   `system.info` — o civil autenticado, ou o tempo lógico sem ele, e nunca o
-  RTC cru —, os dois pelo gate. A verificação não tem atalho: o
-  `xtask` confere que nenhum código chama a API `dangerous()` do `rustls`
-  nem escreve um verificador próprio.
+  RTC cru —, os dois pelo gate. A verificação não tem atalho: o `xtask`
+  confere que nenhum código chama a API `dangerous()` do `rustls` nem
+  escreve um verificador próprio, e que cada programa lê as âncoras de um
+  arquivo de `/dados/tls` escrito nele — o `gestor`, as do pedido, que o
+  leitor dele só aceita de lá.
 - **A sessão não autoriza o que vem depois do aperto.** Cada `net.send` e
   cada `net.recv` é decidido de novo: a política que tira o destino, o
   processo isolado e a regra do firewall valem no pedido seguinte, no meio

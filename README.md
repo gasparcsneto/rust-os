@@ -4650,16 +4650,17 @@ invariantes` confere que todo outro programa lê as âncoras de um arquivo de
 `/dados/tls` escrito nele — de um argumento, de uma variável ou de uma
 constante de fora, recusado com o arquivo e a linha —, e que a exceção do
 `gestor` vale no leitor do pedido dele. O pedido que aponta um arquivo de
-`/dados/tls` que não existe para nas âncoras (`failed_anchors`), antes da
-rede e da chave. Trocar, acrescentar ou tirar uma raiz é uma imagem nova —
-na produção, instalada pelo quórum `system.update` —; o freio de agora é o
-destino — o `policy.write` o tira, o `net.block` o corta —, e ele não tira a
-confiança na raiz. Da âncora, o verificador guarda o nome, a chave e as
-restrições de nome: a validade da raiz não se confere, e uma raiz vencida
-ainda fecha cadeias — vencem a folha e os intermediários. Não há revogação:
-nem lista (CRL), nem OCSP — o cliente pede a resposta grampeada e não a
-confere —, nem transparência (CT); um certificado vale até vencer. A regra
-das raízes e a revogação esperam a [R12-CERT](docs/DECISOES.md#r12-cert).
+`/dados/tls` que não existe para nas âncoras (`failed_anchors`), antes de
+qualquer conexão e da chave. Trocar, acrescentar ou tirar uma raiz é uma
+imagem nova — na produção, instalada pelo quórum `system.update` —; o freio
+de agora é o destino — o `policy.write` o tira, o `net.block` o corta —, e
+ele não tira a confiança na raiz. Da âncora, o verificador guarda o nome, a
+chave e as restrições de nome: a validade da raiz não se confere, e uma raiz
+vencida ainda fecha cadeias — vencem a folha e os intermediários. Não há
+revogação: nem lista (CRL), nem OCSP — o cliente pede a resposta grampeada e
+não a confere —, nem transparência (CT); um certificado vale até vencer. A
+regra das raízes e a revogação esperam a
+[R12-CERT](docs/DECISOES.md#r12-cert).
 
 **A bancada é de fora.** O servidor é o **OpenSSL**, pelo módulo `ssl` do
 Python do hospedeiro — outra implementação inteira do protocolo —, que o
@@ -12107,12 +12108,12 @@ Na suíte, do saldo ao canister apagado; os módulos nas bordas do tamanho
 outro SHA-256; a criação contida e a barrada no meio, retomadas como a
 mesma; o pedido e o registro de outra pessoa; dois gestores ao mesmo
 tempo, da mesma pessoa e de outra; o que perde a resposta para outro no
-meio da instalação; a chave anulada no meio dela; e a carga e a recarga. Os
-módulos grandes acharam dois limites do leitor Btrfs da imagem — o mapa
-de pedaços e a leitura de uma extensão só —, corrigidos. Na rede
-principal, só o saldo, que só lê: a fumaça real o confere com uma chave
-nova, pelas duas consultas assinadas (ver [A rede
-principal](#a-rede-principal)). Ver [O gestor de
+meio da instalação; a chave anulada no meio dela; a carga e a recarga; e o
+pedido com âncoras que não existem, que para nelas sem ir ao IC. Os módulos
+grandes acharam dois limites do leitor Btrfs da imagem — o mapa de pedaços e
+a leitura de uma extensão só —, corrigidos. Na rede principal, só o saldo,
+que só lê: a fumaça real o confere com uma chave nova, pelas duas consultas
+assinadas (ver [A rede principal](#a-rede-principal)). Ver [O gestor de
 canisters](docs/ICP.md#o-gestor-de-canisters-uso-real).
 
 ## Vários agentes
@@ -19931,12 +19932,13 @@ dispositivos (x86_64 e aarch64), que esperou 39,1 minutos na fila e rodou
 A CI 557 (`fa82a55`, os itens do revisor da rodada 13, só texto) passou
 verde, 48 de 48, na primeira tentativa, em 83,2 minutos e 1128 de máquina:
 ela dividiu os runners com a CI 556 até as 13:01 — 21 dos 48 jobs
-começaram antes do fim dela, e as duas juntas chegaram a 20 jobs ao mesmo
-tempo. O ARM em release, 1068 de 1068. O holdover da bancada de tempo, na
-parte 3/3: o x86 a -127 ppm (2057 s em 2057) e o ARM a -4 ppm (2056 s em
-2056), os dois dentro da guarda. O maior job foi a persistência do x86,
-parte 1/3, com 51,6 minutos; o último, o dos fluxos entre dispositivos
-(x86_64 e aarch64), que esperou 39,1 minutos na fila e rodou 28,7.
+começaram antes do fim dela, e as duas juntas não passaram de 20 jobs ao
+mesmo tempo, o mesmo pico de cada uma sozinha. O ARM em release, 1068 de
+1068. O holdover da bancada de tempo, na parte 3/3: o x86 a -127 ppm (2057 s
+em 2057) e o ARM a -4 ppm (2056 s em 2056), os dois dentro da guarda. O
+maior job foi a persistência do x86, parte 1/3, com 51,6 minutos; o último,
+o dos fluxos entre dispositivos (x86_64 e aarch64), que esperou 39,1 minutos
+na fila e rodou 28,7.
 
 O lote HIGIENE-1, [B], fechou o que o lote CERT-B e a rodada 12 deixaram
 para depois (a [CERT-B](docs/DECISOES.md#cert-b), *Feito depois*):
@@ -19956,9 +19958,9 @@ para depois (a [CERT-B](docs/DECISOES.md#cert-b), *Feito depois*):
   só ali —, e o que lê de um argumento, de uma variável, de outra expressão
   ou de uma constante de fora é recusado, com o arquivo e a linha, como o
   `tls::ancoras` sem a chamada, outra função `ancoras` e o
-  `Ancoras::de_pem` fora da biblioteca; a exceção do `gestor`, que lê as do
-  pedido, vale porque o leitor do pedido só as aceita de `/dados/tls`, e a
-  conferência o roda para confirmar;
+  `Ancoras::de_pem` fora do `tls::ancoras` da biblioteca; a exceção do
+  `gestor`, que lê as do pedido, vale porque o leitor do pedido só as aceita
+  de `/dados/tls`, e a conferência o roda para confirmar;
 - **as âncoras no registro do operador** (a CERT-B7): o `registro.txt` da
   imagem de produção diz cada arquivo do pacote do slot, lido da imagem
   conferida — `pacote dados/tls/publicas.pem <sha256>`, a rede do IC e os
@@ -19979,20 +19981,21 @@ quatro núcleos, em depuração, filtrada aos oito casos do `gestor` e ao novo:
 16 de 16 no x86 e 15 de 15 no ARM, com a cauda. As mutações, uma de cada vez
 e restauradas com o SHA-256 conferido, foram dezenove. Dezoito reprovam pelo
 caso novo do que elas abrem: no hospedeiro, o `Drop` da guarda vazio (os
-três casos dela) e o nome sem o número da ordem; a conferência das âncoras
-desligada da do TLS, a constante aceita sem conferir, só o prefixo de
-`/dados/tls`, a exceção do `gestor` em qualquer programa, o nome da
-constante aceito fora da leitura (o parâmetro com o mesmo nome passaria), a
-constante num bloco, o `use` com outro nome, a chamada de outra `ancoras`, a
-biblioteca conferida como um programa, o `de_pem` em qualquer lugar, a razão
-da exceção tirada ou conferida também sem o `gestor`, e o leitor do pedido
-que aceita âncoras de qualquer caminho — a M1 da CERT-B, que agora também
-reprova o `invariantes` —; o registro sem as linhas do pacote, e as linhas
-sem as âncoras; e, na suíte do x86 só com o caso novo, o `gestor` que não
-acha as âncoras do pedido e lê as da bancada: ele foi ao IC e parou o
-canister (`desfecho verified`, 90), e o caso reprova no desfecho. A do doc
-de antes do `tls` traz o aviso de volta. Sem os casos novos, a conferência
-desligada e o registro sem o pacote passam pelos outros testes do `xtask`.
+três casos dela) e o número da ordem parado, que dá o mesmo diretório ao
+mesmo nome; a conferência das âncoras desligada da do TLS, a constante
+aceita sem conferir, só o prefixo de `/dados/tls`, a exceção do `gestor` em
+qualquer programa, o nome da constante aceito fora da leitura (o parâmetro
+com o mesmo nome passaria), a constante num bloco, o `use` com outro nome, a
+chamada de outra `ancoras`, a biblioteca conferida como um programa, o
+`de_pem` em qualquer lugar, a razão da exceção tirada ou conferida também
+sem o `gestor`, e o leitor do pedido que aceita âncoras de qualquer caminho
+absoluto — a M1 da CERT-B, que agora também reprova o `invariantes` —; o
+registro sem as linhas do pacote, e as linhas sem as âncoras; e, na suíte do
+x86 filtrada ao caso novo, com a cauda (7 de 8), o `gestor` que não acha as
+âncoras do pedido e lê as da bancada: ele foi ao IC e parou o canister
+(`desfecho verified`, 90), e o caso reprova no desfecho. A do doc de antes
+do `tls` traz o aviso de volta. Sem os casos novos, a conferência desligada
+e o registro sem o pacote passam pelos outros testes do `xtask`.
 
 Os runners variam — o mesmo trabalho levou de 0,6 a 1,6 vez entre as CI
 505 e 506, e a mesma parte 2/3 da persistência do x86 levou 44 minutos na

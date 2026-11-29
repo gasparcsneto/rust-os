@@ -675,9 +675,10 @@ fn resumo(bytes: &[u8]) -> String {
 }
 
 /// As linhas do pacote do slot no `registro.txt` (a CERT-B7): uma por
-/// arquivo, `pacote <caminho> <sha256>`, na ordem do índice — as âncoras TLS
-/// públicas (`pacote dados/tls/publicas.pem …`), a rede principal do IC e os
-/// programas do produto. O caminho é o do pacote, que o kernel monta na raiz:
+/// arquivo, `pacote <caminho> <sha256>`, na ordem do índice, que é a dos
+/// caminhos — a rede principal do IC (`pacote dados/icp/redes …`), as
+/// âncoras TLS públicas (`pacote dados/tls/publicas.pem …`) e os programas
+/// do produto. O caminho é o do pacote, que o kernel monta na raiz:
 /// `dados/tls/publicas.pem` é o `/dados/tls/publicas.pem` da máquina. Quem
 /// opera lê no registro que âncoras entraram, sem abrir a imagem.
 fn linhas_do_pacote(pacote: &[u8]) -> Result<String, String> {
