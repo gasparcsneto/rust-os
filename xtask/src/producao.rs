@@ -717,12 +717,37 @@ fn o_que_entrou(slot: &[u8], arquivos: &[(String, Vec<u8>)]) -> Result<String, S
     Ok(linhas)
 }
 
+/// Um texto que entra numa linha do `registro.txt` — o caminho da imagem
+/// que o operador dá, e os nomes e a versão —: sem quebra de linha nem
+/// outro controle — o `\r`, a U+0085 — e sem as separadoras de linha e de
+/// parágrafo do Unicode, que forjariam linhas do registro antes das de
+/// verdade, como um `pacote dados/tls/publicas.pem <sha256>` falso (a I2 do
+/// adversário da rodada 14, no lote HIGIENE-2). O `campo` diz qual, na
+/// recusa. O caminho é o único texto livre; os nomes — o da máquina e o de
+/// quem assinou (`sigilo::registro::nome_valido`) — e a versão
+/// (`atualizacao::manifesto::versao_valida`) já são de forma fechada, e se
+/// conferem aqui também; os resumos e os números, não precisam.
+fn numa_linha_do_registro(campo: &str, texto: &str) -> Result<(), String> {
+    match texto
+        .chars()
+        .find(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        None => Ok(()),
+        Some(c) => Err(format!(
+            "{campo} tem um caractere de controle ou uma quebra de linha (`{}`): ele forjaria \
+             uma linha do registro.txt — dê ao arquivo um nome sem ele",
+            c.escape_unicode()
+        )),
+    }
+}
+
 /// `cargo xtask provisionar <diretório> --imagem <arquivo>`: o disco de
 /// produção de `arch`, do material do operador, em `saida` (ou
 /// `target/producao/<nome>-<arch>`): a raiz com `/etc/duke`, o iniciador na
 /// ESP, e no slot A a imagem publicada por `cargo xtask publicar` —
 /// conferida aqui como o kernel a confere, com o registro de atualização
-/// do operador.
+/// do operador. O caminho da imagem, que entra no registro, sem controle
+/// ([`numa_linha_do_registro`]), antes de qualquer outra coisa.
 pub(crate) fn provisionar(
     arch: Arquitetura,
     release: bool,
@@ -730,12 +755,22 @@ pub(crate) fn provisionar(
     saida: Option<&Path>,
     imagem_do_slot: &Path,
 ) -> Result<ExitCode, String> {
+    numa_linha_do_registro("o caminho da imagem", &imagem_do_slot.to_string_lossy())?;
     let op = ler_o_operador(dir)?;
     let politica = conferir(&op)?;
     let bytes_do_slot =
         std::fs::read(imagem_do_slot).map_err(|e| format!("{}: {e}", imagem_do_slot.display()))?;
     let slot = super::slots::conferir_imagem(&bytes_do_slot, &op.atualizacao, arch)
         .map_err(|m| format!("a imagem {}: {m}", imagem_do_slot.display()))?;
+    // Os outros textos do registro, cada um numa linha só, antes de criar
+    // qualquer coisa.
+    for (campo, texto) in [
+        ("o nome da máquina", op.nome.as_str()),
+        ("o nome de quem assinou a imagem", slot.chave.as_str()),
+        ("a versão da imagem", slot.versao.as_str()),
+    ] {
+        numa_linha_do_registro(campo, texto)?;
+    }
     let saida = saida.map(Path::to_path_buf).unwrap_or_else(|| {
         super::raiz_do_projeto()
             .join("target")
@@ -1937,5 +1972,55 @@ mod testes {
         );
         // O slot que não é uma imagem não tem pacote.
         assert!(o_que_entrou(b"nao e uma imagem", &arquivos).is_err());
+    }
+
+    /// O caminho da imagem que entra no `registro.txt` não forja uma linha
+    /// (a I2 do adversário da rodada 14, no lote HIGIENE-2): com uma quebra
+    /// de linha, um retorno, a U+0085, a separadora de linha ou de parágrafo
+    /// do Unicode, um NUL, um ESC ou uma tabulação, recusado, com o campo;
+    /// um caminho com espaço, acento e `..`, aceito. E pelo `provisionar`:
+    /// o caminho que forjaria a linha das âncoras é recusado antes de ler o
+    /// operador e a imagem — nenhum dos dois existe aqui —, e nada se cria.
+    #[test]
+    fn o_caminho_da_imagem_nao_forja_o_registro() {
+        for mau in [
+            "a\nb.img",
+            "a\rb.img",
+            "a\u{85}b.img",
+            "a\u{2028}b.img",
+            "a\u{2029}b.img",
+            "a\u{0}b.img",
+            "a\u{1b}[2Jb.img",
+            "a\tb.img",
+        ] {
+            let e = numa_linha_do_registro("o caminho da imagem", mau).unwrap_err();
+            assert!(
+                e.starts_with("o caminho da imagem tem um caractere de controle"),
+                "{mau:?}: {e}"
+            );
+        }
+        for bom in [
+            "duke-slot.img",
+            "/home/joão/imagens/duke slot.img",
+            "./x/../y.img",
+        ] {
+            assert_eq!(numa_linha_do_registro("o caminho da imagem", bom), Ok(()));
+        }
+        let dir = Temporario::novo("producao-registro");
+        let forjado = dir.join("x.img\npacote dados/tls/publicas.pem 00");
+        let saida = dir.join("saida");
+        let e = provisionar(
+            Arquitetura::X86_64,
+            false,
+            &dir.join("operador"),
+            Some(&saida),
+            &forjado,
+        )
+        .unwrap_err();
+        assert!(
+            e.starts_with("o caminho da imagem tem um caractere de controle"),
+            "{e}"
+        );
+        assert!(!saida.exists());
     }
 }
