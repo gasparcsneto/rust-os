@@ -65456,20 +65456,38 @@ static DENTRO_DE_RODAR_UM_CASO: AtomicU64 = AtomicU64::new(0);
 /// ([`rodar_um_caso`]), sai com o motivo da conferência. O controle da
 /// conta prova a chamada, e não o uso do resultado: um laço que chamasse a
 /// conferência e jogasse fora o que ela diz passava nele (o risco 6 do
-/// especialista do lote ICACHE-4; o achado 4 do adversário da rodada 5). A
-/// rodada daqui conta um caso e uma conferência, e as duas contas continuam
-/// casando.
+/// especialista do lote ICACHE-4; o achado 4 do adversário da rodada 5).
+/// Cada rodada daqui conta um caso e uma conferência, e as duas contas
+/// continuam casando.
 ///
 /// E o laço rodou este caso por [`rodar_um_caso`]
 /// ([`DENTRO_DE_RODAR_UM_CASO`]): o resto prova a função, e isto, que ela é
 /// o caminho do laço. Sem isto, um laço que não a chamasse, e chamasse a
 /// conferência por conta própria jogando fora o que ela diz, passava aqui
 /// e no controle da conta (o adversário da rodada 6).
+///
+/// E a função devolve a falha do caso, rodado uma vez: um que reprova na
+/// primeira chamada e passa na segunda sai dela com a falha da primeira, e
+/// chamado uma vez só. Uma retentativa dentro dela — o caso que falha
+/// rodado de novo, e o segundo resultado devolvido, o conserto de costume
+/// de um caso instável — as contas e a impressão que o laço confere não
+/// veem, porque são dela: uma chamada, um caso, nenhum reprovado (o
+/// informativo 6 do adversário do kernel da rodada 10).
 fn suite_o_laco_reprova_o_caso_que_a_conferencia_reprova() -> Resultado {
+    // Quantas vezes o caso instável, abaixo, foi chamado.
+    static CHAMADAS_DO_INSTAVEL: AtomicU64 = AtomicU64::new(0);
     fn passa_e_deixa_o_shift() -> Resultado {
         crate::teclado::esvaziar();
         crate::teclado::evento(42, true);
         Ok(())
+    }
+    // Reprova na primeira chamada e passa nas seguintes: um caso instável.
+    fn reprova_na_primeira() -> Resultado {
+        if CHAMADAS_DO_INSTAVEL.fetch_add(1, SeqCst) == 0 {
+            Err("o caso instavel reprovou na primeira chamada")
+        } else {
+            Ok(())
+        }
     }
     let abertas = DENTRO_DE_RODAR_UM_CASO.load(SeqCst);
     if abertas != 1 {
@@ -65493,6 +65511,19 @@ fn suite_o_laco_reprova_o_caso_que_a_conferencia_reprova() -> Resultado {
     }
     if !solto {
         return Err("o laco nao devolveu o shift do caso que o deixou apertado");
+    }
+    // O caso instável: a falha da primeira chamada, numa chamada só.
+    CHAMADAS_DO_INSTAVEL.store(0, SeqCst);
+    let instavel = rodar_um_caso(reprova_na_primeira);
+    let chamadas = CHAMADAS_DO_INSTAVEL.load(SeqCst);
+    if instavel != Err("o caso instavel reprovou na primeira chamada") || chamadas != 1 {
+        crate::log_error!(
+            "teste",
+            "o caso que reprova na primeira chamada saiu do laco com {:?}, depois de {} chamada(s)",
+            instavel,
+            chamadas
+        );
+        return Err("o laco nao reprovou o caso que reprovou na primeira chamada");
     }
     Ok(())
 }
