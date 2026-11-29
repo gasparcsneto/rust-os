@@ -1614,6 +1614,13 @@ fn a_recusa_no_aperto_nao_manda_alerta() {
 // O que quem chama dá
 // ---------------------------------------------------------------------------
 
+/// As âncoras que não se leem, e as que se leem pela metade: um bloco que
+/// não se lê recusa o texto inteiro, ao lado de uma raiz boa também — antes
+/// ou depois dela —, e não fica de fora calado: confiar em menos do que se
+/// mandou seria pior que não confiar em nada. Dois blocos quebrados: o que
+/// o base64 lê e não é certificado (`AAAA`, três bytes zero), que o
+/// `RootCertStore` recusa, e o que nem é base64, que o leitor do PEM
+/// recusa.
 #[test]
 fn ancoras_que_nao_se_leem_sao_recusadas() {
     assert!(matches!(Ancoras::de_pem(b""), Err(Falha::Ancoras)));
@@ -1625,6 +1632,18 @@ fn ancoras_que_nao_se_leem_sao_recusadas() {
     ));
     let duas = format!("{}{}", raiz().pem(), raiz().pem());
     assert_eq!(Ancoras::de_pem(duas.as_bytes()).unwrap().quantas(), 2);
+
+    let boa = raiz().pem();
+    assert_eq!(Ancoras::de_pem(boa.as_bytes()).unwrap().quantas(), 1);
+    let nem_base64 = "-----BEGIN CERTIFICATE-----\n@@@@\n-----END CERTIFICATE-----\n";
+    for quebrado in [quebrado, nem_base64] {
+        for texto in [format!("{boa}{quebrado}"), format!("{quebrado}{boa}")] {
+            assert!(
+                matches!(Ancoras::de_pem(texto.as_bytes()), Err(Falha::Ancoras)),
+                "{texto}"
+            );
+        }
+    }
 }
 
 #[test]
