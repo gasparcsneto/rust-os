@@ -1415,8 +1415,10 @@ lote EXECUTADO.
   serial por todo diagnóstico que diga o registro em `{:?}` — 32 números —,
   também pelos que passam por `sem_segredo`, que não o vê, como a
   conferência não o vê (o informativo 3 do adversário do kernel da rodada
-  9; ver os riscos). E o canal administrativo, que é de máquina, grava do
-  mesmo jeito a senha que vem no lugar de um verificador: o
+  9; ver os riscos). Sem ninguém entrado, nada disso vai à auditoria. O
+  comportamento é anterior ao lote EXECUTADO, que só o deixou à vista. E o
+  canal administrativo, que é de máquina, grava do mesmo jeito — com alguém
+  entrado ou não — a senha que vem no lugar de um verificador: o
   `credential.rotate` recusado de `pessoas: os estados nao se confundem`,
   que a manda de propósito, vai à auditoria com o `parametros` igual ao
   BLAKE2s sem chave dos parâmetros como vieram, com a senha dentro — a
@@ -1427,8 +1429,6 @@ lote EXECUTADO.
   uma Pessoa entrada, o desta decisão, mas é o princípio que os riscos da
   (a) já dizem; desde o lote ICACHE-9, a senha do caso é uma das da suíte,
   `OUTRA_SENHA` (o informativo 2 do adversário do kernel da rodada 10).
-  Sem ninguém entrado, nada disso vai à auditoria. O comportamento é
-  anterior ao lote EXECUTADO, que só o deixou à vista.
 - **A área de 5.3.** A semântica da auditoria: o que o registro de uma
   recusa grava do que a Pessoa entrada digitou. O N6 do passo 1 da
   continuidade e o I7 do lote B do #448 aplicaram como [B] a regra de que a
@@ -3305,8 +3305,10 @@ pendência #298.
     antes dele e do mesmo iterador, junto com as contas, antes do placar,
     no fim de toda suíte; e o controle do laço roda por ela um caso que
     reprova na primeira chamada e passa na segunda, e exige a falha da
-    primeira, numa chamada só — uma retentativa dentro dela as contas e a
-    impressão não veem;
+    primeira, numa chamada só — uma retentativa dentro dela, do caso que
+    reprova pelo próprio resultado, as contas e a impressão não veem; a do
+    caso que a conferência reprova, o controle não pegava até o lote
+    ICACHE-10 (abaixo);
   - os controles deixavam passar uma comparação que visse das linhas
     `recurso` e `servico` cada parte, e não qual vai com qual, e uma
     impressão que visse as fontes de hora em ordem de nome: o da política
@@ -3334,16 +3336,58 @@ pendência #298.
   de um caso com o nome de outro, que casa as contas e a impressão — a
   suíte reprova pela falha somada, e aponta o caso errado —; a retentativa
   só dos casos de fora, que o controle do laço, rodado por dentro, não vê;
-  as entradas cujas funções o compilador junta num endereço só, na release
-  — as que ficam com o mesmo código: sete no ARM, nove no x86 —, que a
-  impressão toma pelo mesmo caso, e que rodam o mesmo código; as fontes de
-  hora depois da segunda, que mudança nenhuma toca sozinha — a regressão
-  sem fim de sempre —; o diagnóstico de `admin_espera`, que nunca diz o
+  a do caso que a conferência reprova, que ele também não via — o instável
+  não deixa nada, e o do shift reprovava de novo —, e que o lote ICACHE-10
+  fecha; as entradas cujas funções o compilador junta num endereço só, na
+  release — as que ficam com o mesmo código: sete no ARM, nove no x86 —,
+  que a impressão toma pelo mesmo caso, e que rodam o mesmo código; as
+  fontes de hora depois da segunda, que mudança nenhuma toca sozinha — a
+  regressão sem fim de sempre —; a ligação de uma linha com o papel, entre
+  dois papéis, e a de dois do registro, que mudança nenhuma movia, e que o
+  lote ICACHE-10 troca; o diagnóstico de `admin_espera`, que nunca diz o
   desfecho que esperava, e o de um caso do Terminal, que não diz qual
   condição da resposta falhou; o `pela_porta`, que diz cruas as respostas
   de um pedido que não teve uma só; e a própria conferência — as contas e
   a impressão —, que nenhum caso vê. Nenhum teste novo no hospedeiro; as
   mutações do lote ([README](../README.md#testes)).
+
+  Depois do lote ICACHE-9, o lote ICACHE-10, [B], fez os achados do
+  adversário do kernel da rodada 11 sobre o lote ICACHE-9 e os erros de fato
+  do revisor da rodada 11 sobre o texto dele, sem autoridade, regra,
+  registro, identidade, persistência ou semântica de auditoria novos, e só
+  na suíte:
+  - o controle do laço não pegava a retentativa do caso que a conferência
+    reprovou: o instável não deixa nada, e o do shift, rodado de novo,
+    reprovava de novo — com ela, um caso que deixava o shift apertado só na
+    primeira chamada saiu `ok`, e a suíte passou. O caso do shift conta
+    agora as chamadas, e o controle exige a falha dele numa chamada só; e
+    roda, também pela função, um caso por motivo da conferência que não o
+    do shift, cada um exigido numa chamada só, com o motivo dele: pega a
+    retentativa pelo resultado e pela conferência, por cada motivo dela;
+  - os controles não trocavam o papel de uma linha entre dois papéis, nem um
+    campo entre dois agentes ou entre os dois editores: o da política muda
+    também os alcances de dois papéis para `fs.read` e as taxas, os
+    processos e as cotas do armazém de dois papéis — trinta e três mudanças
+    —, e o estendido do registro, os papéis de dois agentes e as chaves dos
+    dois editores — vinte e cinco;
+  - o texto: o que o achado 1 desmente no do lote ICACHE-9 — a retentativa
+    dentro da função, que o controle pegava só pelo resultado — e o "Fica"
+    dele, com as ligações do achado 2, aqui e no README; e os erros de fato
+    do revisor da rodada 11 — o Consoles que o README dizia abaixo, e está
+    acima, e, na [AUD-CAMPO](#aud-campo), as duas frases do console sem
+    ninguém, que tinham ido parar depois do canal administrativo, que grava
+    com alguém entrado ou não ([Testes](../README.md#testes)).
+
+  Fica: o que ficava do lote ICACHE-9, menos a retentativa do caso que a
+  conferência reprova e as ligações entre dois, que este fecha; a
+  retentativa restrita a uma classe de falha que os casos do controle do
+  laço não têm — um `Err` de prazo, uma lista de funções —, que o
+  adversário deduziu do código e não rodou, e um motivo que a conferência
+  ganhe, até o caso dele; e a troca entre dois de outro campo do registro —
+  a chave e o nome de dois agentes, o nome dos dois editores — e das linhas
+  que todo papel tem com o mesmo valor — as mensagens, os editores e os
+  domínios —, a regressão sem fim de sempre. Nenhum teste novo no
+  hospedeiro; as mutações do lote ([README](../README.md#testes)).
 
 ### I7
 

@@ -19347,10 +19347,13 @@ mudanças de antes movia a ordem. O lote ICACHE-9, [B], só na suíte:
   da lista numa rodada filtrada, e a cauda —, no fim de toda suíte;
 - o controle do laço roda também por `rodar_um_caso` um caso que reprova na
   primeira chamada e passa na segunda, e exige a falha da primeira, numa
-  chamada só: uma retentativa dentro da função — o caso que falha rodado de
-  novo, e o segundo resultado devolvido, o conserto de costume de um caso
-  instável — as contas e a impressão não veem, porque são dela (o
-  informativo 6 do adversário);
+  chamada só: uma retentativa dentro da função do caso que reprova pelo
+  próprio resultado — o caso que falha rodado de novo, e o segundo resultado
+  devolvido, o conserto de costume de um caso instável — as contas e a
+  impressão não veem, porque são dela (o informativo 6 do adversário). A do
+  caso que a conferência reprova o controle não pegava — o instável não
+  deixa nada, e o do shift, rodado de novo, reprovava de novo —, até o lote
+  ICACHE-10 (abaixo);
 - o controle da política muda mais duas coisas, cada uma trocada entre duas
   linhas, com as contas, as listas e os prefixos iguais — a permissão de
   duas linhas `recurso` de um papel, a de `fs.read` e a de `fs.write`, com
@@ -19399,7 +19402,7 @@ depois dele, `senha: so a propria…` na 1/3 das duas.
 As mutações, uma de cada vez ou juntas onde cada uma reprova um caso seu, e
 cada uma restaurada com o SHA-256 conferido: as quatro do adversário da
 rodada 10 — o laço que roda outro caso no lugar de um, as duas comparações
-reduzidas e o `credential.rotate` que aceita a senha (abaixo, em Consoles)
+reduzidas e o `credential.rotate` que aceita a senha (acima, em Consoles)
 —, as três do laço da rodada 9 e a retentativa deste lote reprovam como
 acima, e cada parte da conferência — as contas, a impressão e o caso
 instável —, desfeita sozinha, deixa passar o laço que ela fecha.
@@ -19410,7 +19413,12 @@ impressão, porque `rodar_um_caso` não sabe os nomes: a suíte reprova, pela
 falha somada, e a linha `FALHOU` e o resumo apontam o caso errado (o
 informativo 1 do adversário); a retentativa só dos casos de fora, que o
 controle do laço, rodado por dentro, não vê — ele prova a função, e não
-cada chamada dela —; as entradas cujas funções o compilador junta num
+cada chamada dela —; a do caso que a conferência reprova — o que deixou o
+estado mudado rodado de novo sobre o estado que ela devolveu, valendo a
+segunda conferência —, que o controle do laço também não via: o caso
+instável não deixa nada, e o do shift reprovava de novo (o achado 1 do
+adversário do kernel da rodada 11; o lote ICACHE-10 a fecha,
+abaixo); as entradas cujas funções o compilador junta num
 endereço só, que a impressão toma pelo mesmo caso — no código, as tabelas
 não repetem função nenhuma, e na depuração cada entrada tem o seu endereço;
 na release, as que ficam com o mesmo código dividem um: no ARM, sete
@@ -19420,11 +19428,138 @@ leitor de device tree é do ARM —, e que rodam, por isso, o mesmo código:
 trocar uma pela outra não muda o que roda; a operação de um `quorum` — as
 duas operações de quórum têm, na política da imagem, o mesmo `2 3`: trocar
 a de uma linha repete a outra, e a leitura recusa; trocar as duas não muda
-nada —; e as fontes de hora depois da segunda — a imagem tem três —, que
+nada —; as fontes de hora depois da segunda — a imagem tem três —, que
 mudança nenhuma toca sozinha: uma impressão que pulasse a terceira passaria
 nas vinte e três (o informativo 4 do adversário), a mesma regressão sem fim
-da linha de lista. E a própria conferência — as contas e a impressão —, que
+da linha de lista; e a ligação de uma linha com o papel, entre dois papéis
+— o alcance de dois papéis para a mesma permissão, e as taxas, os processos
+e as cotas do armazém de dois papéis —, e a de dois do registro — os papéis
+de dois agentes e as chaves de dois editores —, que mudança nenhuma movia
+(o achado 2 do adversário do kernel da rodada 11; o lote ICACHE-10 as
+troca, abaixo). E a própria conferência — as contas e a impressão —, que
 nenhum caso vê: desfeita, a suíte volta a ser a de antes do lote ICACHE-8.
+
+O adversário do kernel da rodada 11 achou o que o controle do laço e os
+dois controles ainda deixavam passar (os achados 1 e 2 dele). O controle do
+laço roda por `rodar_um_caso` dois casos que reprovam de jeitos diferentes:
+o instável, pelo próprio resultado, sem deixar nada; e o que deixa o shift
+apertado, pela conferência — e deste ele não contava as chamadas. A
+retentativa do caso que a conferência reprovou — o que deixou o estado
+mudado, rodado de novo sobre o estado que ela devolveu, valendo o segundo
+resultado e a segunda conferência — não chamava o instável de novo, porque
+a conferência dele passa, e chamava o do shift, que reprovava de novo: com
+ela, `memoria: copia na escrita nao copia sem socio`, mudado para deixar o
+shift apertado só na primeira chamada, saiu `ok`, e a suíte passou — "34 de
+34 passaram" no ARM em depuração e "33 de 33" no x86 em release, o emulador
+saindo com sucesso e o `cargo xtask test` dizendo que todos passaram, sem
+linha "o laco contou". E os controles: das linhas de um papel que não são a
+`papel`, nenhuma mudança trocava o papel de uma linha com o de outra — o
+alcance de dois papéis para `fs.read`, trocado, se lê, e o `operador` passa
+a ler `/`; as taxas, os processos e as cotas do armazém de dois papéis,
+trocados, também —; e, do registro, nenhuma trocava um campo entre dois
+agentes ou entre os dois editores — os papéis de dois agentes, e o
+primeiro, `operador`, passa a `sistema`; as chaves dos dois editores, e o
+código que o `outro` sela passa a ser o de `bancada`. Uma comparação da
+política que visse dessas linhas o papel numa parte e o resto noutra
+passava nas vinte e nove mudanças, e uma impressão do registro que visse
+dos agentes os papéis, e dos editores as chaves, à parte, nas vinte e três.
+O lote ICACHE-10, [B], só na suíte:
+
+- o caso que deixa o shift, no controle do laço, conta as chamadas, e o
+  controle exige a falha da conferência numa chamada só — senão, diz "o
+  caso que deixou o shift saiu do laco com …, depois de N chamada(s)" (a
+  proposta do adversário) —; e roda, também por `rodar_um_caso`, um caso
+  por motivo da conferência que não o do shift — o coletor solto, com o
+  journal segurado antes; o journal segurado; e o registro de identidade,
+  a política em vigor e o registro de pessoas mudados —, cada um contado e
+  exigido numa chamada só, com o motivo dele — senão, "o caso que a
+  conferencia reprova com … saiu do laco com …, depois de N chamada(s)". O
+  controle pega a retentativa dos dois jeitos de falhar que ele exerce:
+  pelo resultado, o caso instável, e pela conferência, por cada motivo
+  dela — a retentativa de toda falha da conferência, e a restrita a um
+  motivo que não o do shift, que passava só com o caso dele. Cada chamada
+  é de dentro de um caso: conta um caso e uma conferência, como as de
+  antes, e não entra nas contas nem na impressão do laço;
+- o controle da política muda mais quatro coisas, cada uma trocada entre
+  dois papéis pela palavra do papel, com as contas e os valores iguais — os
+  alcances de dois papéis para `fs.read`, com prefixos diferentes, e as
+  taxas, os processos e as cotas do armazém de dois papéis —, trinta e três
+  ao todo; e o estendido do registro, mais duas — os papéis do primeiro
+  agente e do primeiro de outro papel, e as chaves dos dois editores,
+  trocados entre eles —, vinte e cinco ao todo, e confere no começo que a
+  imagem tem os dois agentes de papéis diferentes e os dois editores de
+  chaves diferentes.
+
+As provas, com quatro núcleos e a suíte filtrada à lista do lote — a do
+lote ICACHE-8: 34 casos no ARM e 33 no x86, com a cauda —, nas duas
+arquiteturas, em depuração e em release. A retentativa do caso que a
+conferência reprovou, com `memoria: copia na escrita nao copia sem socio`
+deixando o shift apertado só na primeira chamada e as duas comparações
+reduzidas do adversário, reprova o controle do laço — "o caso que deixou o
+shift saiu do laco com Err("o caso deixou o shift do teclado apertado"),
+depois de 2 chamada(s)" — e os dois controles, só pelas mudanças novas —
+"o executor nao viu, ou nao devolveu: ["os alcances de dois papeis para a
+mesma permissao, trocados entre si", "as taxas de dois papeis, trocadas
+entre si", "os processos de dois papeis, trocados entre si", "as cotas do
+armazem de dois papeis, trocadas entre si"]" e "a impressao nao viu, ou o
+executor nao devolveu: ["os papeis de dois agentes, trocados entre si", "as
+chaves de dois editores, trocadas entre si"]" —, 31 de 34 no ARM e 30 de 33
+no x86, com o emulador saindo com falha; o caso mudado sai `ok`, e as
+contas e a impressão casam: quem reprova são os controles. Com a segunda
+conferência pela função contada, reprovam o controle do laço e o da conta —
+"27 caso(s) comecado(s), 27 conferencia(s) do executor" no ARM e "25 … 25"
+no x86 —, 32 de 34 e 31 de 33. A retentativa restrita ao motivo do shift
+reprova o controle pelo caso do shift, e a restrita aos outros motivos, com
+o mesmo caso deixando o journal segurado só na primeira chamada, pelo
+primeiro deles — "o caso que a conferencia reprova com "o caso deixou o
+coletor da auditoria solto" saiu do laco com Err("o caso deixou o coletor
+da auditoria solto"), depois de 2 chamada(s)" —, 33 de 34 e 32 de 33. A
+retentativa do lote ICACHE-9, a do resultado, reprova pelo caso instável, e
+o laço que roda outro caso no lugar de um, com as comparações reduzidas da
+rodada 10, pela impressão e pelos dois controles, só pelas mudanças da
+rodada 10 — como no lote ICACHE-9. E cada parte nova do controle do laço é
+necessária: sem os casos dos outros motivos, a retentativa restrita a eles
+passa, e, sem a conta do caso do shift, a restrita ao shift — "34 de 34
+passaram" e o código 0, nas duas, no ARM em depuração —; e o caso que deixa
+o journal segurado, sem retentativa nenhuma, reprova — "o caso deixou o
+journal segurado". Sem as mutações, 34 de 34 no ARM e 33 de 33 no x86, em
+depuração e em release, e a conta e a impressão casam. E a suíte inteira,
+nas duas arquiteturas, pelas partes da CI em depuração — 360 de 360 em cada
+parte do ARM; 366 de 366, 365 de 365 e 365 de 365 no x86 — e inteira em
+release — 1068 de 1068 no ARM e 1082 de 1082 no x86 —, passou com a
+conferência no fim de cada uma — nenhuma linha "o laco contou" nem
+"rodar_um_caso nao rodou" —, com o controle do laço na parte 3/3 do ARM e
+na 1/3 do x86, o da política na 2/3 do ARM e na 3/3 do x86, o estendido na
+1/3 do ARM e na 2/3 do x86, e o da conta com os números do lote ICACHE-9:
+"354 caso(s) comecado(s), 353 conferencia(s) do executor" na 2/3 do ARM,
+"358 … 357" na 3/3 do x86, "1061 … 1060" e "1074 … 1073" nos release.
+
+As mutações, uma de cada vez ou juntas onde cada uma reprova um caso seu, e
+cada uma restaurada com o SHA-256 conferido: as cinco do adversário da
+rodada 11 — a retentativa do caso que a conferência reprovou, com a segunda
+conferência solta ou contada; o caso que deixa o shift só na primeira
+chamada; e as duas comparações reduzidas —, as três deste lote — a
+retentativa restrita ao motivo do shift, a restrita aos outros motivos e o
+caso que deixa o journal segurado só na primeira chamada — e as da rodada
+10 que ainda se aplicam ao laço — o laço que roda outro caso no lugar de
+um, com as que vão com ele, e a retentativa do lote ICACHE-9 — reprovam
+como acima; e cada parte nova do controle do laço — a conta do caso do
+shift e os casos dos outros motivos —, desfeita sozinha, deixa passar a
+retentativa que ela fecha.
+
+Fica de fora: a retentativa restrita a uma classe de falha que os casos do
+controle do laço não têm — um `Err` de prazo (mais de cem da suíte dizem "a
+tempo", "prazo", "nao respondeu" ou "nao chegou"), uma lista de funções —,
+que o adversário deduziu do código e não rodou: o controle prova as
+condições dos casos dele, como na retentativa só das chamadas de fora; e um
+motivo que a conferência ganhe, até o caso dele no controle. Dos controles,
+a troca entre dois de outro campo do registro — a chave e o nome de dois
+agentes, o nome dos dois editores —, que uma impressão que visse aquele
+campo à parte deixaria passar; as mensagens, os editores e os domínios
+entre dois papéis, que na política da imagem têm o mesmo valor em todo
+papel que tem a linha; e a operação de um `quorum` e as fontes de hora
+depois da segunda, como no lote ICACHE-9 — uma impressão que pulasse a
+terceira passaria nas vinte e cinco. É a regressão sem fim de sempre.
 
 Os casos que conferem um `person.login` — o registro do login, as recusas,
 o limite de tentativas, a pessoa revogada, o login que chega atrasado — o
