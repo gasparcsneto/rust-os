@@ -2268,7 +2268,9 @@ ou está fora da forma recusa o pedido inteiro, com a linha.
   de a versão nova entrar, ou a titular reescreve a linha `ultimo` do
   registro dela com o mesmo pedido, as âncoras da imagem no lugar — o
   texto e o resumo dele, com a mesma versão e a mesma hora —, e o repete:
-  o gestor o retoma com a hora de antes;
+  o plano o retoma com a hora de antes — o caso o prova pelo `planejar`,
+  que o programa chama; o programa inteiro, com o pedido de antes, não
+  rodou;
 - **o que não volta atrás pede `confirmar`** com o que vai ser mexido —
   o canister do `reinstall`, da troca de controladores, do `desinstalar`
   e do `apagar`, e a quantia da criação, da carga e da recarga —; os

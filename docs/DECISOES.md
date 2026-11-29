@@ -1701,9 +1701,9 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
   público](ICP.md#o-tls-público-icp-4a)). A validade da raiz não se
   confere: da âncora, o `webpki` guarda o sujeito, a chave e as restrições
   de nome (`rustls-webpki` 0.103.15, `src/trust_anchor.rs:89-99`), e nada
-  mais vale na âncora: o uso, o `cA` e o `pathLen`, que ele confere nos
-  intermediários (`src/verify_cert.rs:347-373`, `:411-443`), não se
-  conferem nela, nem a extensão crítica desconhecida, que recusa um
+  mais vale na âncora: o uso, o `cA` e o `pathLen`, que ele confere na
+  folha e nos intermediários (`src/verify_cert.rs:347-373`, `:411-443`),
+  não se conferem nela, nem a extensão crítica desconhecida, que recusa um
   intermediário e na âncora se ignora (`src/cert.rs:53-55`) — uma folha
   comum serve de âncora, como mostrou o adversário da rodada 12. E não
   há revogação: nenhuma lista — o `with_root_certificates` monta o
@@ -1720,10 +1720,13 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
       âncora da imagem já assina de forma cruzada — a Root YE, pela X2 —,
       por um certificado cruzado sem restrição que a âncora perderia — da
       âncora, só as restrições de nome valem: o cruzado sem restrição de
-      uso nem de `pathLen`, e sem restrição de nome que o certificado da
-      raiz não tenha —, é [B]: o que ela assina já fecha
+      `pathLen`, e sem restrição de nome que o certificado da raiz não
+      tenha; a de uso não pesa, porque o programa só confere servidores — a
+      que mantém o `serverAuth` não restringe nada que ele aceite, e a que
+      o tira não fecha a cadeia hoje —, é [B]: o que ela assina já fecha
       hoje, pelo cruzado, e como âncora só deixa de depender dele; o
-      coordenador a admite com o pré-voo e a impressão no commit. Uma
+      coordenador a admite com o cruzado conferido contra esse critério, o
+      pré-voo e a impressão no commit. Uma
       autoridade nova — sem esse elo — é [C], do dono, uma a uma.
     - (b) **(minha)** O mesmo modelo, e toda raiz nova [C], a cruzada
       também.
@@ -1751,8 +1754,9 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
     - (e) **(minha)** A transparência (CT): não — uma confiança nova, a
       dos logs, para um cliente que fala com poucos destinos fixados.
 - **As vantagens.** RAIZ (a): nada a construir; o caso da Root YE vira um
-  commit [B] quando a cadeia mudar, sem a rede principal fechada esperando
-  uma decisão; o crescimento da confiança — uma autoridade nova — continua
+  commit [B] quando a cadeia mudar — se o cruzado dela pela X2 passar no
+  critério, o que está a conferir; senão, ela vem ao dono como [C] —, sem
+  a rede principal fechada esperando uma decisão; o crescimento da confiança — uma autoridade nova — continua
   do dono. RAIZ (b): nenhuma raiz entra sem a palavra do dono, e não há
   elo cruzado a conferir. REVOGA (a): nenhum insumo de confiança nem
   semântica nova, como na hora, em que bloquear uma fonte não tira a
@@ -1763,9 +1767,16 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
   nova. E a raiz, como âncora, não leva o que o cruzado tem — as
   restrições dele e o prazo: a âncora não vence —, nem o uso e o
   `pathLen` do próprio certificado dela, só as restrições de nome; um
-  cruzado com uma restrição de uso ou de `pathLen` — mesmo que a raiz
-  tenha a mesma — ou com uma de nome que a raiz não tem faz dela uma
-  confiança maior, e então é [C]. RAIZ (b): quando o servidor deixar de
+  cruzado com uma restrição de `pathLen` — mesmo que a raiz tenha a
+  mesma — ou com uma de nome que a raiz não tem faz dela uma confiança
+  maior, e então é [C]. A restrição de uso a âncora perde sem aceitar
+  cadeia a mais: o programa só confere servidores, e exige o `serverAuth`
+  de todo certificado do caminho que declara os usos (`rustls` 0.23.45,
+  `src/webpki/verify.rs:258`; `rustls-webpki`, `src/verify_cert.rs:517-518`)
+  — o cruzado que o tem não restringe nada que o programa aceite, e o que
+  não o tem não fecha a cadeia hoje. O prazo do cruzado, que a âncora
+  também perde, fica como o das âncoras de hoje: a raiz admitida vale
+  depois de o cruzado vencer. RAIZ (b): quando o servidor deixar de
   mandar o cruzado, a rede principal fica fechada (`TLS_UNTRUSTED`) até a
   decisão e uma imagem com a Root YE. RAIZ (c) e (d): ver as
   alternativas. REVOGA (a): um certificado revogado — a chave do servidor
@@ -1805,8 +1816,9 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
   espera por ela.
 - **O plano de validação.** RAIZ (a), quando a Root YE entrar: o cruzado
   dela pela X2 conferido contra o critério **(a conferir)** — nenhuma
-  restrição de uso nem de `pathLen`, e nenhuma de nome que o certificado
-  dela não tenha —; a impressão dela fixada no `xtask`, com as recusas da fixação testadas — elas já têm
+  restrição de `pathLen`, e nenhuma de nome que o certificado dela não
+  tenha; o uso, se declarado, com o `serverAuth` —; a impressão dela
+  fixada no `xtask`, com as recusas da fixação testadas — elas já têm
   caso, na CERT-B (`a_fixacao_recusa_o_que_nao_e_a_raiz_fixada`) —; o
   teste que conta os blocos do arquivo público
   (`as_ancoras_publicas_da_imagem`) e a leitura única dele que a suíte
@@ -3413,8 +3425,9 @@ pendência #298.
   adversário deduziu do código e não rodou, e um motivo que a conferência
   ganhe, até o caso dele; e a troca entre dois de outro campo do registro —
   a chave e o nome de dois agentes, o nome dos dois editores — e das linhas
-  que todo papel tem com o mesmo valor — as mensagens, os editores e os
-  domínios —, a regressão sem fim de sempre. Nenhum teste novo no
+  que, na política da imagem, têm o mesmo valor em todo papel que as tem —
+  as mensagens, os editores e os domínios —, a regressão sem fim de
+  sempre. Nenhum teste novo no
   hospedeiro; as mutações do lote ([README](../README.md#testes)).
 
 ### I7
@@ -3618,16 +3631,16 @@ fora](ICP.md#o-que-fica-de-fora)).
   Na rodada 12, o adversário não achou caminho, texto PEM nem raiz que
   passasse; o que achou — os cabeçalhos do RFC 1421 na fixação, o texto
   que cita a abertura fora de um bloco, o pedido em andamento de antes e o
-  disco da fumaça chamado de imagem de produção — entrou, com casos e
-  texto.
+  disco da fumaça chamado de imagem de produção — entrou: com casos e
+  texto, e o do disco da fumaça, só no texto.
 - **O que fica.** A CERT-B7 — as âncoras no `registro.txt` do operador,
   pelas linhas do pacote —; o caso da suíte do desfecho `failed_anchors`
   do `gestor` (um pedido com `ancoras /dados/tls/nao-existe.pem`), que
   muda a suíte do kernel; e o teto de 16 KiB das âncoras do programa, sem
   caso — ele protege a memória, e não a confiança. E o que o lote não
   dizia: o pedido em andamento de antes, com `ancoras` fora de
-  `/dados/tls`, não se retoma — repetido, é recusado; outro texto, bloqueado
-  por ele —, e a saída está no [ICP](ICP.md#o-gestor-de-canisters-uso-real)
+  `/dados/tls`, não se retoma — repetido, é recusado; outro texto que muda
+  alguma coisa, bloqueado por ele —, e a saída está no [ICP](ICP.md#o-gestor-de-canisters-uso-real)
   (*As proteções*). E nenhuma conferência do `xtask` prende que o `gestor`
   é o único programa em que o pedido diz o arquivo: hoje, todo outro
   `tls::ancoras` dos programas lê uma constante de `/dados/tls`.

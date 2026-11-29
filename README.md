@@ -19522,7 +19522,7 @@ necessária: sem os casos dos outros motivos, a retentativa restrita a eles
 passa, e, sem a conta do caso do shift, a restrita ao shift — "34 de 34
 passaram" e o código 0, nas duas, no ARM em depuração —; e o caso que deixa
 o journal segurado, sem retentativa nenhuma, reprova — "o caso deixou o
-journal segurado". Sem as mutações, 34 de 34 no ARM e 33 de 33 no x86, em
+journal segurado", também no ARM em depuração. Sem as mutações, 34 de 34 no ARM e 33 de 33 no x86, em
 depuração e em release, e a conta e a impressão casam. E a suíte inteira,
 nas duas arquiteturas, pelas partes da CI em depuração — 360 de 360 em cada
 parte do ARM; 366 de 366, 365 de 365 e 365 de 365 no x86 — e inteira em
@@ -19901,9 +19901,9 @@ cheio, com o `gestor` do x86 em 987 048 bytes, a 60 KiB do teto. O ARM em
 release, 1068 de 1068. O holdover da bancada de tempo, na parte 3/3: o x86
 a -99 ppm (2056 s em 2056) e o ARM a +2 ppm (2056 s em 2056), os dois
 dentro da guarda. O maior job foi a persistência do x86, parte 2/3, com
-54,7 minutos, contra 36,0 na CI 554: dezenove dos vinte cenários dela
-levaram de 1,4 a 1,7 vez o tempo de lá, e o outro dura um ou dois segundos
-— um runner mais lento, e não o lote, que não toca a persistência; as
+54,7 minutos, contra 36,0 na CI 554: dezoito dos vinte cenários dela
+levaram de 1,5 a 1,6 vez o tempo de lá, e os outros dois, que duram de um
+a quatro segundos, 1,3 vez — um runner mais lento, e não o lote, que não toca a persistência; as
 partes 1/3 e 3/3 do x86 ficaram com o tempo de antes, 42,5 e 34,9 minutos.
 O último foi o dos fluxos entre dispositivos (x86_64 e aarch64), que
 esperou 37,8 minutos na fila e rodou 20,5.
