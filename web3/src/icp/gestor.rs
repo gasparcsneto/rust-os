@@ -263,16 +263,29 @@ fn caminho(s: &str) -> bool {
 }
 
 /// O diretório das âncoras do TLS da imagem, com a barra do fim.
-const DIRETORIO_DAS_ANCORAS: &str = "/dados/tls/";
+pub const DIRETORIO_DAS_ANCORAS: &str = "/dados/tls/";
 
-/// Um arquivo direto de `/dados/tls`, na forma normal: depois do diretório,
-/// um nome só — nem vazio, nem `.` ou `..`, e sem outra barra, que seria um
+/// Se `caminho` é um arquivo de âncoras da imagem: um arquivo direto de
+/// `/dados/tls`, na forma normal — depois do diretório, um nome só, de ASCII
+/// visível, nem vazio, nem `.` ou `..`, e sem outra barra, que seria um
 /// subdiretório, uma barra repetida ou a do fim. É a forma que
 /// `politica::caminho::normalizar` não muda: o caminho conferido aqui é o
 /// que o gate decide e o sistema de arquivos percorre.
-fn ancoras_da_imagem(s: &str) -> bool {
-    s.strip_prefix(DIRETORIO_DAS_ANCORAS)
-        .is_some_and(|nome| !matches!(nome, "" | "." | "..") && !nome.contains('/'))
+///
+/// É a regra das âncoras de todo programa, num lugar só: o leitor do pedido
+/// ([`ler_pedido`]) a usa no campo `ancoras`; o `tls::ancoras` da
+/// biblioteca dos programas, antes de qualquer `fs.read` — o caminho que
+/// não passa por ela é `TLS_ANCHORS_OUTSIDE_IMAGE`, e nada se lê —; e a
+/// conferência do `xtask`, no caminho que cada programa escreve. Num
+/// arquivo do armazém compartilhado, outra pessoa escolheria as raízes.
+pub fn ancoras_da_imagem(caminho: &str) -> bool {
+    caminho
+        .strip_prefix(DIRETORIO_DAS_ANCORAS)
+        .is_some_and(|nome| {
+            !matches!(nome, "" | "." | "..")
+                && !nome.contains('/')
+                && nome.bytes().all(|b| b.is_ascii_graphic())
+        })
 }
 
 /// Hexadecimal minúsculo, de comprimento par.

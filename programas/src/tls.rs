@@ -12,7 +12,9 @@
 //!   um certificado vencido. O RTC cru nunca vale como prova. A mesma hora
 //!   confere os cookies (ver [`crate::http::relogio_dos_cookies`]), e o
 //!   estado dela vai junto, para o programa dizer com que hora conferiu;
-//! - as **âncoras**: um arquivo PEM lido por `fs.read`;
+//! - as **âncoras**: um arquivo PEM da imagem, em `/dados/tls`, lido por
+//!   `fs.read` — o de outro lugar é recusado antes de qualquer leitura
+//!   ([`ancoras`]);
 //! - o **transporte**: a conexão do `net.connect` — o destino inteiro, que
 //!   a política enumera —, com cada `net.send` e cada `net.recv` decididos
 //!   de novo, e os dois esperando pelo evento da pilha (`wait`), sem girar:
@@ -104,8 +106,23 @@ pub fn hora() -> Result<Hora, Falha> {
         .ok_or(Falha::SemRelogio)
 }
 
-/// As âncoras do arquivo PEM `caminho`, lido por `fs.read`, pelo gate.
+/// As âncoras do arquivo PEM `caminho`, lido por `fs.read`, pelo gate — e só
+/// de um arquivo da imagem: o caminho que não é um arquivo direto de
+/// `/dados/tls`, na forma normal, é [`Falha::AncorasForaDaImagem`]
+/// (`TLS_ANCHORS_OUTSIDE_IMAGE`), antes de qualquer `fs.read`. A regra é a
+/// do leitor do pedido do `gestor`, `web3::icp::gestor::ancoras_da_imagem`
+/// — uma só, num lugar só. Ninguém escreve em `/dados/tls` em execução; num
+/// arquivo do armazém compartilhado, outra pessoa escolheria as raízes.
+///
+/// O `cargo xtask invariantes` prende cada programa a um arquivo de
+/// `/dados/tls` escrito nele; esta guarda prende, em execução, o que a
+/// leitura do texto não vê. E a conferência dela é do `invariantes`
+/// também: o corpo começa por ela, e o `caminho` só aparece de novo como o
+/// `path` do `fs.read`.
 pub fn ancoras(caminho: &str) -> Result<Ancoras, Falha> {
+    if !::web3::icp::gestor::ancoras_da_imagem(caminho) {
+        return Err(Falha::AncorasForaDaImagem);
+    }
     let mut pem = Vec::new();
     loop {
         let r = do_pedido(nativo::pedir("fs.read", |w| {

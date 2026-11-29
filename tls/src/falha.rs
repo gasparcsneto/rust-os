@@ -18,7 +18,8 @@
 //! - a do **que falta aqui**: sem aleatório (`ENTROPY_UNAVAILABLE`), sem
 //!   relógio (`CLOCK_UNAVAILABLE`), um nome que não se escreve
 //!   (`INVALID_REQUEST`), âncoras que não se leem (`TLS_ANCHORS_INVALID`),
-//!   uma falha interna (`TECHNICAL_ERROR`).
+//!   âncoras de um arquivo que não é da imagem
+//!   (`TLS_ANCHORS_OUTSIDE_IMAGE`), uma falha interna (`TECHNICAL_ERROR`).
 
 use core::fmt;
 
@@ -74,6 +75,12 @@ pub enum Falha {
     Nome,
     /// As âncoras dadas não se leem: nenhum certificado, ou um que não é.
     Ancoras,
+    /// As âncoras de um arquivo que não é da imagem: num programa do Duke,
+    /// o `tls::ancoras` só lê um arquivo direto de `/dados/tls`, na forma
+    /// normal — a regra do `web3::icp::gestor::ancoras_da_imagem` —, e
+    /// recusa o resto antes de qualquer `fs.read`. Num arquivo do armazém,
+    /// outra pessoa escolheria as raízes.
+    AncorasForaDaImagem,
     /// A cadeia não chega a uma âncora: emissor desconhecido, assinatura
     /// que não confere, algoritmo fora do perfil, certificado malformado ou
     /// para outro uso.
@@ -108,6 +115,7 @@ impl Falha {
             Falha::SemRelogio => "CLOCK_UNAVAILABLE",
             Falha::Nome => "INVALID_REQUEST",
             Falha::Ancoras => "TLS_ANCHORS_INVALID",
+            Falha::AncorasForaDaImagem => "TLS_ANCHORS_OUTSIDE_IMAGE",
             Falha::NaoConfiavel => "TLS_UNTRUSTED",
             Falha::NomeErrado => "TLS_NAME_MISMATCH",
             Falha::Vencido => "TLS_EXPIRED",

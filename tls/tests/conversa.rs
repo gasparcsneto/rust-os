@@ -1885,6 +1885,7 @@ fn os_codigos_do_tls_nao_sao_do_gate() {
         (Falha::SemRelogio, "CLOCK_UNAVAILABLE"),
         (Falha::Nome, "INVALID_REQUEST"),
         (Falha::Ancoras, "TLS_ANCHORS_INVALID"),
+        (Falha::AncorasForaDaImagem, "TLS_ANCHORS_OUTSIDE_IMAGE"),
         (Falha::NaoConfiavel, "TLS_UNTRUSTED"),
         (Falha::NomeErrado, "TLS_NAME_MISMATCH"),
         (Falha::Vencido, "TLS_EXPIRED"),

@@ -5998,9 +5998,11 @@ fn conferir_tls_sem_atalho(raiz: &Path) -> Result<Vec<String>, String> {
     Ok(fora)
 }
 
-/// O diretório das âncoras da imagem, com a barra do fim — o mesmo que o
-/// pedido do `gestor` aceita (`web3::icp::gestor`).
-const DIRETORIO_DAS_ANCORAS: &str = "/dados/tls/";
+// O diretório das âncoras da imagem, com a barra do fim, e a regra delas — um
+// arquivo direto de `/dados/tls`, na forma normal: as do leitor do pedido do
+// `gestor` (`web3::icp::gestor`), as mesmas do `tls::ancoras` dos programas
+// em execução — uma regra só, num lugar só, desde o lote HIGIENE-2.
+use web3::icp::gestor::{DIRETORIO_DAS_ANCORAS, ancoras_da_imagem};
 
 /// O `gestor`, o único programa em que o pedido diz o arquivo das âncoras:
 /// o arquivo dele, a expressão com que ele as lê — o `ancoras` do pedido,
@@ -6042,7 +6044,13 @@ const LEITURA_DAS_ANCORAS: &str = "programas/src/tls.rs";
 ///   `ancoras`, e o `Ancoras::de_pem`, que as leria de bytes que o programa
 ///   escolhe, são recusados num programa. Na biblioteca dos programas, nada
 ///   chama o `tls::ancoras` — quem escolhe o arquivo é o programa —, e o
-///   `de_pem` só aparece dentro dele, em [`LEITURA_DAS_ANCORAS`].
+///   `de_pem` só aparece dentro dele, em [`LEITURA_DAS_ANCORAS`];
+/// - e, em execução, a mesma regra (o lote HIGIENE-2): o `tls::ancoras`
+///   recusa o caminho que não é da imagem antes de qualquer `fs.read`, pela
+///   regra do leitor do pedido do `gestor` — uma só, no pacote `web3` —, e
+///   a conferência prende a guarda dele ([`guarda_da_leitura`]). O que a
+///   leitura do texto deixasse passar para nas âncoras, recusado
+///   (`TLS_ANCHORS_OUTSIDE_IMAGE`).
 ///
 /// A leitura é a do código ([`so_o_codigo_e_os_textos`]): os comentários e
 /// os textos não contam, o caminho e a chamada valem em qualquer
@@ -6112,19 +6120,9 @@ struct AncorasDaFonte {
     do_pedido: usize,
     /// Os `de_pem` dentro do `tls::ancoras` da biblioteca.
     de_pem_na_leitura: usize,
-}
-
-/// Um arquivo direto de `/dados/tls`, na forma normal — a mesma regra do
-/// pedido do `gestor` (`web3::icp::gestor`): depois do diretório, um nome
-/// só, de ASCII visível, nem vazio, nem `.` ou `..`, e sem outra barra.
-fn ancoras_da_imagem(caminho: &str) -> bool {
-    caminho
-        .strip_prefix(DIRETORIO_DAS_ANCORAS)
-        .is_some_and(|nome| {
-            !matches!(nome, "" | "." | "..")
-                && !nome.contains('/')
-                && nome.bytes().all(|b| b.is_ascii_graphic())
-        })
+    /// O `tls::ancoras` da biblioteca com a guarda da imagem conferida
+    /// ([`guarda_da_leitura`]).
+    guardas_na_leitura: usize,
 }
 
 /// As âncoras que a fonte `relativo` dos programas lê, de texto `fonte`:
@@ -6251,8 +6249,123 @@ fn ancoras_fora_da_imagem(relativo: &str, fonte: &str) -> AncorasDaFonte {
             ),
         );
     }
+    // A guarda do `tls::ancoras` da biblioteca, em execução.
+    if let Some(corpo) = &leitura {
+        match guarda_da_leitura(&fonte_lida, corpo) {
+            Ok(()) => vistas.guardas_na_leitura += 1,
+            Err(motivo) => recusar(
+                corpo.start,
+                &format!(
+                    "o `tls::ancoras` de {LEITURA_DAS_ANCORAS} não recusa o caminho de fora da \
+                     imagem antes do `fs.read` — {motivo}: em execução, ele leria as âncoras de \
+                     qualquer arquivo"
+                ),
+            ),
+        }
+    }
     vistas.fora = fora;
     vistas
+}
+
+/// A guarda do `tls::ancoras` da biblioteca dos programas, que o corpo dele
+/// tem de começar por ela (o lote HIGIENE-2): em execução, o caminho que não
+/// é um arquivo direto de `/dados/tls`, na forma normal, é recusado antes de
+/// qualquer `fs.read`, pela regra do leitor do pedido do `gestor` — chamada
+/// pelo caminho absoluto do pacote `web3`, que nenhum item local com o mesmo
+/// nome alcança. Sem os espaços.
+const GUARDA_DA_LEITURA: &str =
+    "if!::web3::icp::gestor::ancoras_da_imagem(caminho){returnErr(Falha::AncorasForaDaImagem);}";
+
+/// Se o `tls::ancoras` da biblioteca — o corpo `corpo`, das chaves, em
+/// [`LEITURA_DAS_ANCORAS`] — recusa, em execução, o caminho de fora da
+/// imagem antes de lê-lo; senão, por que não:
+///
+/// - o parâmetro é o `caminho`, um texto: `(caminho: &str) -> Result<Ancoras,
+///   Falha>`;
+/// - o corpo começa pela guarda ([`GUARDA_DA_LEITURA`]);
+/// - e o `caminho` só aparece de novo uma vez: como o `path` do `fs.read`,
+///   `field_str("path", caminho)`, dentro do `pedir("fs.read", …)`. Outra
+///   ligação com o nome dele, ou um `fs.read` de outro caminho, passaria ao
+///   lado da guarda.
+///
+/// A mutação que tira a guarda reprova aqui, no hospedeiro: o
+/// `os_programas_de_verdade_passam` e o `invariantes` leem a biblioteca de
+/// verdade.
+fn guarda_da_leitura(
+    fonte: &FonteDosProgramas<'_>,
+    corpo: &std::ops::Range<usize>,
+) -> Result<(), String> {
+    let codigo = fonte.codigo;
+    let sem_espacos = |faixa: std::ops::Range<usize>| -> String {
+        codigo[faixa]
+            .iter()
+            .filter(|x| !x.is_whitespace())
+            .collect()
+    };
+    let Some((_, fim_do_nome)) = palavras_no_codigo(codigo, "ancoras")
+        .into_iter()
+        .find(|&(inicio, _)| antes_da_palavra(codigo, inicio) == AntesDoNome::Definicao)
+    else {
+        return Err(String::from("a definição dele não se acha"));
+    };
+    let assinatura = sem_espacos(fim_do_nome..corpo.start);
+    if assinatura != "(caminho:&str)->Result<Ancoras,Falha>" {
+        return Err(format!(
+            "a assinatura é `{assinatura}`, e não `(caminho: &str) -> Result<Ancoras, Falha>`"
+        ));
+    }
+    if !sem_espacos(corpo.start + 1..corpo.end).starts_with(GUARDA_DA_LEITURA) {
+        return Err(String::from(
+            "o corpo não começa pela guarda, `if !::web3::icp::gestor::ancoras_da_imagem(caminho) \
+             { return Err(Falha::AncorasForaDaImagem); }`",
+        ));
+    }
+    let usos: Vec<usize> = palavras_no_codigo(codigo, "caminho")
+        .into_iter()
+        .map(|(inicio, _)| inicio)
+        .filter(|inicio| corpo.contains(inicio))
+        .collect();
+    let &[_, segundo] = usos.as_slice() else {
+        return Err(format!(
+            "o `caminho` aparece {} vezes no corpo, e não duas — a guarda e o `path` do `fs.read`",
+            usos.len()
+        ));
+    };
+    // O segundo: `field_str("path", caminho)`, dentro do `pedir("fs.read", …)`.
+    let texto_em = |de: usize, ate: usize| -> Vec<String> {
+        fonte
+            .textos
+            .iter()
+            .filter(|t| t.start > de && t.end < ate)
+            .map(|t| literal_resolvido(fonte.cru, t.clone()))
+            .collect()
+    };
+    let abre = (corpo.start..segundo).rev().find(|&k| codigo[k] == '(');
+    let do_path = abre.is_some_and(|abre| {
+        sem_espacos(corpo.start..abre).ends_with("field_str")
+            && sem_espacos(abre + 1..segundo) == ","
+            && texto_em(abre, segundo) == ["path"]
+            && proximo_no_codigo(codigo, segundo + "caminho".len()) == Some(')')
+    });
+    let no_fs_read = palavras_no_codigo(codigo, "pedir")
+        .into_iter()
+        .filter(|&(inicio, _)| corpo.contains(&inicio))
+        .filter_map(|(_, fim)| {
+            let abre = (fim..corpo.end).find(|&k| !codigo[k].is_whitespace())?;
+            Some((abre, fecho_do_parentese(codigo, abre)?))
+        })
+        .any(|(abre, fecha)| {
+            abre < segundo
+                && segundo < fecha
+                && texto_em(abre, fecha).first().map(String::as_str) == Some("fs.read")
+        });
+    if !do_path || !no_fs_read {
+        return Err(String::from(
+            "o `caminho` não é o `path` do `fs.read` — `field_str(\"path\", caminho)`, dentro do \
+             `pedir(\"fs.read\", …)`",
+        ));
+    }
+    Ok(())
 }
 
 /// Uma fonte lida para a conferência das âncoras: o código, os textos e a
@@ -6657,6 +6770,7 @@ mod testes_das_ancoras_dos_programas {
         assert_eq!((icp.da_imagem, icp.do_pedido), (2, 0), "{icp:?}");
         let leitura = ancoras_fora_da_imagem("programas/src/tls.rs", &ler("programas/src/tls.rs"));
         assert_eq!(leitura.de_pem_na_leitura, 1, "{leitura:?}");
+        assert_eq!(leitura.guardas_na_leitura, 1, "{leitura:?}");
     }
 
     /// A forma da imagem é a do pedido do `gestor`: um arquivo direto de
@@ -6975,17 +7089,16 @@ mod testes_das_ancoras_dos_programas {
     /// constante da imagem.
     #[test]
     fn a_biblioteca_nao_escolhe_as_ancoras() {
-        let leitura = "pub fn ancoras(caminho: &str) -> Result<Ancoras, Falha> {\n\
-                       \x20   let pem = ler(caminho)?;\n    Ancoras::de_pem(&pem)\n}\n";
+        let leitura = LEITURA_COM_A_GUARDA;
         let visto = ancoras_fora_da_imagem("programas/src/tls.rs", leitura);
         assert!(visto.fora.is_empty(), "{:#?}", visto.fora);
-        assert_eq!(visto.de_pem_na_leitura, 1);
+        assert_eq!((visto.de_pem_na_leitura, visto.guardas_na_leitura), (1, 1));
         let com_outra = format!(
             "{leitura}pub fn de_bytes(pem: &[u8]) -> Result<Ancoras, Falha> {{\n    Ancoras::de_pem(pem)\n}}\n"
         );
         let visto = ancoras_fora_da_imagem("programas/src/tls.rs", &com_outra);
         assert!(
-            recusou(&visto, "programas/src/tls.rs", 6, "fora do `tls::ancoras`"),
+            recusou(&visto, "programas/src/tls.rs", 9, "fora do `tls::ancoras`"),
             "{:#?}",
             visto.fora
         );
@@ -7016,6 +7129,139 @@ mod testes_das_ancoras_dos_programas {
             ),
             "{:#?}",
             visto.fora
+        );
+    }
+
+    /// Um `tls::ancoras` da biblioteca com a guarda da imagem, na forma do
+    /// de verdade: a guarda primeiro, e o `caminho` só como o `path` do
+    /// `fs.read`.
+    const LEITURA_COM_A_GUARDA: &str = "pub fn ancoras(caminho: &str) -> Result<Ancoras, Falha> {\n\
+         \x20   if !::web3::icp::gestor::ancoras_da_imagem(caminho) {\n\
+         \x20       return Err(Falha::AncorasForaDaImagem);\n\
+         \x20   }\n\
+         \x20   let pem = nativo::pedir(\"fs.read\", |w| w.field_str(\"path\", caminho))?;\n\
+         \x20   Ancoras::de_pem(&pem)\n}\n";
+
+    /// A guarda do `tls::ancoras` em execução está conferida (o lote
+    /// HIGIENE-2): o corpo começa por ela, pela regra do pacote `web3`, e o
+    /// `caminho` só aparece de novo como o `path` do `fs.read`. Sem ela, com
+    /// a regra de outro lugar, com o `caminho` ligado de novo, com o
+    /// `fs.read` de outro caminho, com outro parâmetro ou com a guarda
+    /// depois da leitura, a conferência reprova, na linha da função — e,
+    /// numa árvore à parte com os arquivos de verdade, o `tls::ancoras` de
+    /// verdade sem a guarda reprova a conferência do TLS que o `invariantes`
+    /// chama.
+    #[test]
+    fn a_guarda_da_leitura_e_conferida() {
+        const LEITURA: &str = "programas/src/tls.rs";
+        let guarda = "    if !::web3::icp::gestor::ancoras_da_imagem(caminho) {\n\
+                      \x20       return Err(Falha::AncorasForaDaImagem);\n\
+                      \x20   }\n";
+        assert_eq!(LEITURA_COM_A_GUARDA.matches(guarda).count(), 1);
+        let casos: Vec<(&str, String, &str)> = vec![
+            (
+                "sem a guarda",
+                LEITURA_COM_A_GUARDA.replace(guarda, ""),
+                "o corpo não começa pela guarda",
+            ),
+            (
+                "a regra de outro lugar",
+                LEITURA_COM_A_GUARDA.replace("::web3::icp::gestor::ancoras_da_imagem", "imagem"),
+                "o corpo não começa pela guarda",
+            ),
+            (
+                "a regra sem o caminho absoluto",
+                LEITURA_COM_A_GUARDA.replace("!::web3::", "!web3::"),
+                "o corpo não começa pela guarda",
+            ),
+            (
+                "a guarda que nao volta",
+                LEITURA_COM_A_GUARDA.replace("return Err(Falha::AncorasForaDaImagem);", "()"),
+                "o corpo não começa pela guarda",
+            ),
+            (
+                "o caminho ligado de novo",
+                LEITURA_COM_A_GUARDA.replace(
+                    "    let pem",
+                    "    let caminho = \"/armazem/compartilhado/a.pem\";\n    let pem",
+                ),
+                "o `caminho` aparece 3 vezes no corpo",
+            ),
+            (
+                "o fs.read de outro caminho",
+                LEITURA_COM_A_GUARDA.replace(
+                    "w.field_str(\"path\", caminho)",
+                    "w.field_str(\"path\", \"/armazem/compartilhado/a.pem\")",
+                ),
+                "o `caminho` aparece 1 vezes no corpo",
+            ),
+            (
+                "o caminho em outro campo",
+                LEITURA_COM_A_GUARDA.replace("field_str(\"path\"", "field_str(\"outro\""),
+                "o `caminho` não é o `path` do `fs.read`",
+            ),
+            (
+                "o caminho em outro pedido",
+                LEITURA_COM_A_GUARDA.replace("\"fs.read\"", "\"fs.stat\""),
+                "o `caminho` não é o `path` do `fs.read`",
+            ),
+            (
+                "outro parametro",
+                LEITURA_COM_A_GUARDA
+                    .replace("ancoras(caminho: &str)", "ancoras(caminho: &str, _x: u8)"),
+                "a assinatura é",
+            ),
+            (
+                "a guarda depois da leitura",
+                LEITURA_COM_A_GUARDA.replace(guarda, "").replace(
+                    "    Ancoras::de_pem",
+                    &format!("{guarda}    Ancoras::de_pem"),
+                ),
+                "o corpo não começa pela guarda",
+            ),
+        ];
+        let mut abertos = Vec::new();
+        for (oque, fonte, diz) in &casos {
+            let visto = ancoras_fora_da_imagem(LEITURA, fonte);
+            if !recusou(&visto, LEITURA, 1, diz) || visto.guardas_na_leitura != 0 {
+                abertos.push(format!("{oque}: {:?}", visto.fora));
+            }
+        }
+        assert!(abertos.is_empty(), "{abertos:#?}");
+        // A mutação que tira a guarda do `tls::ancoras` de verdade reprova a
+        // conferência do TLS, numa árvore à parte com os arquivos de
+        // verdade.
+        let projeto = raiz_do_projeto();
+        let raiz = Temporario::novo("ancoras-a-guarda");
+        for relativo in [
+            "tls/src/sessao.rs",
+            "kernel/Cargo.toml",
+            LEITURA,
+            "programas/src/bin/livro.rs",
+        ] {
+            let destino = raiz.join(relativo);
+            std::fs::create_dir_all(destino.parent().unwrap()).unwrap();
+            std::fs::copy(projeto.join(relativo), &destino).unwrap();
+        }
+        std::fs::create_dir_all(raiz.join("kernel/src")).unwrap();
+        assert_eq!(
+            conferir_tls_sem_atalho(&raiz).unwrap(),
+            Vec::<String>::new()
+        );
+        let de_verdade = std::fs::read_to_string(projeto.join(LEITURA)).unwrap();
+        assert_eq!(de_verdade.matches(guarda).count(), 1);
+        let linha = de_verdade
+            .lines()
+            .position(|l| l.starts_with("pub fn ancoras("))
+            .unwrap()
+            + 1;
+        std::fs::write(raiz.join(LEITURA), de_verdade.replace(guarda, "")).unwrap();
+        let achados = conferir_tls_sem_atalho(&raiz).unwrap();
+        assert!(
+            achados.len() == 1
+                && achados[0].starts_with(&format!("{LEITURA}:{linha}: "))
+                && achados[0].contains("não recusa o caminho de fora da imagem antes do `fs.read`"),
+            "{achados:#?}"
         );
     }
 

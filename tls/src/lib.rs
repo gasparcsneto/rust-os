@@ -32,9 +32,10 @@
 //!   há conexão: um certificado vencido não se distinguiria de um válido
 //!   ([`Falha::SemRelogio`]);
 //! - as **âncoras** — as raízes em que o programa confia — vêm de quem
-//!   chama, em PEM ([`Ancoras`]): num programa do Duke, de um arquivo lido
-//!   pelo gate. Não há âncora embutida: um programa confia no que lhe
-//!   deram, e em nada mais;
+//!   chama, em PEM ([`Ancoras`]): num programa do Duke, de um arquivo da
+//!   imagem, em `/dados/tls`, lido pelo gate — o de outro lugar é
+//!   [`Falha::AncorasForaDaImagem`], antes de qualquer leitura. Não há
+//!   âncora embutida: um programa confia no que lhe deram, e em nada mais;
 //! - o **transporte** — mandar e receber bytes — é de quem chama: o
 //!   [`Transporte`] de um programa do Duke é a conexão do `net.connect`.
 //!

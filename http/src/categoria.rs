@@ -133,6 +133,7 @@ mod testes {
             ("TLS_HANDSHAKE_FAILED", Categoria::Tls),
             ("TLS_TAMPERED", Categoria::Tls),
             ("TLS_ANCHORS_INVALID", Categoria::Tls),
+            ("TLS_ANCHORS_OUTSIDE_IMAGE", Categoria::Tls),
             ("TLS_INTERRUPTED", Categoria::Fechada),
             ("HTTP_CLOSED", Categoria::Fechada),
             ("HTTP_CONNECTION_SPENT", Categoria::Fechada),

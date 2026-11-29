@@ -502,6 +502,59 @@ fn as_ancoras_sao_as_da_imagem() {
     );
 }
 
+/// A regra das âncoras da imagem, sozinha (o lote HIGIENE-2): é a mesma do
+/// leitor do pedido, do `tls::ancoras` dos programas em execução e da
+/// conferência do `xtask` — uma regra só. Ela mesma recusa o que não é
+/// ASCII visível no nome — o espaço, o controle, a quebra de linha, o
+/// acento —, que no pedido o `caminho` recusa antes: o `tls::ancoras` a
+/// chama sozinha.
+#[test]
+fn a_regra_das_ancoras_da_imagem_e_uma_so() {
+    assert_eq!(DIRETORIO_DAS_ANCORAS, "/dados/tls/");
+    for bom in [
+        "/dados/tls/publicas.pem",
+        "/dados/tls/bancada.pem",
+        "/dados/tls/...",
+        "/dados/tls/a",
+        "/dados/tls/~a-b_c+d.pem",
+    ] {
+        assert!(ancoras_da_imagem(bom), "{bom}");
+    }
+    for mau in [
+        "",
+        "/",
+        "/armazem/compartilhado/a.pem",
+        "/armazem/compartilhado/gestor/publicas.pem",
+        "/dados/tlsx/a.pem",
+        "/dados/tls.pem",
+        "/dados/tlsx",
+        "/dados/tls",
+        "/dados/tls/",
+        "/dados/tls/.",
+        "/dados/tls/..",
+        "/dados/tls/../../armazem/compartilhado/a.pem",
+        "/dados/tls/./a.pem",
+        "/dados//tls/a.pem",
+        "/dados/tls//a.pem",
+        "/dados/tls/a.pem/",
+        "/dados/tls/sub/a.pem",
+        "/dados/icp/redes",
+        "/Dados/tls/a.pem",
+        "dados/tls/a.pem",
+        " /dados/tls/a.pem",
+        "/dados/tls/a b.pem",
+        "/dados/tls/a.pem ",
+        "/dados/tls/a\tb.pem",
+        "/dados/tls/a.pem\n",
+        "/dados/tls/a\0.pem",
+        "/dados/tls/\u{7f}",
+        "/dados/tls/á.pem",
+        "/dados/tls/a\u{2028}b",
+    ] {
+        assert!(!ancoras_da_imagem(mau), "{mau:?}");
+    }
+}
+
 /// O pedido em andamento de antes da CERT-B, com as âncoras fora de
 /// `/dados/tls`: o registro dele se lê, e o plano manda repeti-lo; mas o
 /// texto repetido não passa mais da leitura do pedido, e o mesmo pedido com
