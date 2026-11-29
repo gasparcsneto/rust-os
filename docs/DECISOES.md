@@ -3106,7 +3106,7 @@ pendência #298.
     README ([README](../README.md#as-guardas-de-texto-o-que-elas-cobrem)).
 
   Fica: o que ficava do lote A17; e, de propósito, falhando fechados, os
-  falsos positivos que a rodada 10 confirmou — a expressão do canal na
+  falsos positivos que a rodada 10 achou — a expressão do canal na
   chave e o caminho da publicação do canário fora da forma canônica (sem
   um espaço, com a indexação, sem a `/` do fim), e um filtro legítimo no
   `push` da CI, como o `paths-ignore:` que pularia a CI numa mudança só de

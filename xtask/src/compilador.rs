@@ -3129,7 +3129,7 @@ fn o_comeco_dos_jobs(nome: &str, linhas: &[Linha<'_>]) -> Vec<String> {
 /// O canal do compilador numa chave de cache: a expressão com a saída da
 /// ação, como os workflows a escrevem ([`conferir_os_workflows`]).
 ///
-/// # A expressão, e não o texto, desde o lote A16
+/// # A expressão, desde o lote A16 — até o lote A17, pelo texto dela na linha
 ///
 /// A regra procurava o texto `steps.compilador.outputs.canal` na chave, e
 /// `${{ 'steps.compilador.outputs.canal' }}` — uma expressão que vale o
@@ -3137,9 +3137,10 @@ fn o_comeco_dos_jobs(nome: &str, linhas: &[Linha<'_>]) -> Vec<String> {
 /// um cache de outro compilador se restaurava pelo prefixo (o B2 do
 /// adversário do lote A15). O comentário com o texto já não valia (o lote
 /// A12). Outra grafia da mesma expressão — sem um espaço, com a indexação
-/// (`outputs['canal']`), com um padrão (`|| 'x'`) — reprova, com a forma na
-/// mensagem: a comparação é a do texto, na forma canônica
-/// ([`o_canal_numa_expressao`]).
+/// (`outputs['canal']`) — reprova, com a forma na mensagem: a comparação é
+/// a do texto, na forma canônica ([`o_canal_numa_expressao`]); e a
+/// expressão com um padrão (`|| 'x'`), que sem o canal vale outro texto,
+/// também.
 ///
 /// # O `id` no passo da ação, desde o lote A16
 ///

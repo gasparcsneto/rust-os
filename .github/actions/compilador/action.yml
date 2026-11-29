@@ -57,9 +57,10 @@
 # de uma lista — desde o lote A16, também no canário —, e os dois primeiros
 # passos de cada job são o checkout e esta ação; e, desde o lote A16, o
 # passo desta ação tem o `id: compilador`, e a chave de todo cache tem a
-# expressão com a saída dele, na forma canônica — desde o lote A17, entre as
-# expressões que o leitor de modelos do GitHub acha no valor que o YAML lê
-# —; e, desde o lote A17, o `on:` da CI tem o `push`, sem filtro), em quatro
+# expressão com a saída dele, na forma canônica — até o lote A17, procurada
+# pelo texto na linha; desde ele, entre as expressões que o leitor de
+# modelos do GitHub acha no valor que o YAML lê —; e, desde o lote A17, o
+# `on:` da CI tem o `push`, sem filtro), em quatro
 # passos:
 #
 # 1. `ambiente`, em Python — o do sistema, `/usr/bin/python3`, e não o do

@@ -9254,8 +9254,9 @@ registro de cada uma no ponto em que nasceu.
   (b) a forma canônica (o F1 do adversário, informativo): a expressão do
   canal na chave e o `path:` da publicação do canário se comparam pelo
   texto, na forma canônica — `${{ steps.compilador.outputs.canal }}` e
-  `${{ runner.temp }}/registros/` —, e o texto o diz, nos docs do `xtask`,
-  no inventário, no `docs/SEGURANCA.md` e no cabeçalho da ação. A regra
+  `${{ runner.temp }}/registros/` —, e o texto o diz — nos docs do
+  `xtask`, no inventário e no `docs/SEGURANCA.md`, e, o da chave, no
+  cabeçalho da ação. A regra
   não muda: normalizar a forma alargaria um comparador da guarda pelo
   ganho de conveniência, e a mensagem de cada regra mostra a forma
   exigida;
@@ -9274,7 +9275,7 @@ registro de cada uma no ponto em que nasceu.
   comentário, na regra da proveniência (o P4); e o 404 do `rust-docs` na
   reprodução da corrida (o P5).
   O que fica: o que fica do lote A17; e, de propósito, falhando fechados,
-  os falsos positivos que a rodada 10 confirmou — a expressão do canal na
+  os falsos positivos que a rodada 10 achou — a expressão do canal na
   chave e o caminho da publicação do canário fora da forma canônica, que
   o GitHub avalia igual (sem um espaço, com a indexação
   `outputs['canal']`, sem a `/` do fim), e um filtro legítimo no `push` da
@@ -9286,8 +9287,9 @@ registro de cada uma no ponto em que nasceu.
   `adversario_a16_a_ci_nos_pushes` (o `paths-ignore:`) e
   `a_instalacao_de_antes_da_acao_e_a_do_oficial` (os certificados). Nenhuma
   regra muda, e os ataques e as mutações dos lotes não rodaram de novo;
-  três mutações, uma de cada vez e restauradas, confirmam que os casos da
-  forma canônica e o dos certificados não são vazios.
+  três mutações, uma de cada vez e restauradas, confirmam que o caso da
+  chave sem o espaço, o da publicação sem a `/` do fim e o dos
+  certificados não são vazios.
 - **A margem de memória da compressão concorrente** (de fora da 14.1 e da
   correção da vaga do morto; investigada em 8 de novembro de 2026, sem mudar
   o comportamento): no x86_64 em debug, o caso `compressao: varias ao mesmo
@@ -11191,7 +11193,9 @@ achou seis frases do próprio lote A15 que ainda prometiam mais, que o
 lote A16 corrigiu; e a rodada 9, três do lote A16 — "nenhum arquivo do
 commit num diretório de saída do cargo", "a chave de todo cache leva o
 canal pela expressão" e "as quebras de linha que só o YAML vê" —, que o
-lote A17 corrigiu. Abaixo da
+lote A17 corrigiu; e a rodada 10, uma do lote A17 — o texto entre aspas
+duplas com uma `\` reprovado "no arquivo inteiro" —, que o lote A18
+corrigiu. Abaixo da
 definição da CI, desde o lote A10, a ação do compilador confere o que
 escolhe o primeiro `cargo` que roda o código do repositório — o `cargo
 xtask invariantes`, no job de lints —: o toolchain e o ambiente; e, desde
@@ -14936,7 +14940,7 @@ tem. As vinte e nove reprovaram — a XT264, pela prova da instalação.
 | o `workspace` de um pacote achado e não acusado (XT268) | `adversario_a16_o_target_de_outro_workspace` |
 | a raiz fora da coluna zero não acusada na leitura (XT270) | `adversario_a16_a_raiz_na_coluna_zero` e `adversario_a16_o_canario_com_a_raiz_recuada` |
 | a raiz lida no `---` do começo (XT271), e o canário sem o `on:` na coluna zero aceito (XT272, a MC4) | `adversario_a16_o_canario_com_a_raiz_recuada` |
-| a linha do `on:` da raiz que não conta — nenhum `on:` lido, no canário e na CI (XT273, a MC5) | `adversario_a15_os_gatilhos_do_canario`, `o_canario_nao_roda_nos_pushes`, `adversario_a16_a_ci_nos_pushes` e os outros testes que leem um canário |
+| a linha do `on:` da raiz que não conta — nenhum `on:` lido, no canário e na CI (XT273, a MC5) | `adversario_a15_os_gatilhos_do_canario`, `o_canario_nao_roda_nos_pushes`, `adversario_a16_a_ci_nos_pushes` e outros cinco que leem um canário |
 | o escape entre aspas duplas aceito no valor de uma chave (XT274, a MC6) e num item (XT275, a MC7), e procurado também entre aspas simples (XT276, a MC8) | `adversario_a16_o_escape_num_texto_entre_aspas_duplas` |
 | o canal na chave pelo texto da expressão (XT277, a MC10), as expressões achadas sem as aspas simples (XT278, a MC9), a chave pela linha crua (XT279) e o `''` lido como duas aspas (XT280) | `adversario_a15_o_canal_na_chave_pela_expressao` |
 | a regra do `cache-mode` do canário não chamada (XT281), o de um job aceito (XT282) e o da raiz com qualquer valor (XT283) | `o_canario_sem_cache_nenhum` |
