@@ -5943,7 +5943,10 @@ fn conferir_marca_so_no_system_info(raiz: &Path) -> Result<Vec<String>, String> 
 ///   errada;
 /// - o kernel não depende do pacote `tls`: o TLS é do programa, e o que um
 ///   certificado prova não chega ao gate — o nome não é recurso da
-///   política.
+///   política;
+/// - e as âncoras de cada programa são as da imagem, de `/dados/tls`, com a
+///   exceção do `gestor`, conferida no leitor do pedido dele
+///   ([`ancoras_dos_programas`]).
 fn conferir_tls_sem_atalho(raiz: &Path) -> Result<Vec<String>, String> {
     const PROIBIDOS: [&str; 3] = ["dangerous(", "danger::", "ServerCertVerifier"];
     const LEGITIMA: (&str, &str) = ("tls/src/sessao.rs", ".with_root_certificates(");
@@ -5991,7 +5994,1073 @@ fn conferir_tls_sem_atalho(raiz: &Path) -> Result<Vec<String>, String> {
             ));
         }
     }
+    fora.extend(ancoras_dos_programas(raiz)?);
     Ok(fora)
+}
+
+/// O diretório das âncoras da imagem, com a barra do fim — o mesmo que o
+/// pedido do `gestor` aceita (`web3::icp::gestor`).
+const DIRETORIO_DAS_ANCORAS: &str = "/dados/tls/";
+
+/// O `gestor`, o único programa em que o pedido diz o arquivo das âncoras:
+/// o arquivo dele, a expressão com que ele as lê — o `ancoras` do pedido,
+/// ou o padrão —, e a constante do padrão, conferida como as dos outros.
+const ANCORAS_DO_GESTOR: (&str, &str, &str) = (
+    "programas/src/bin/gestor.rs",
+    "pedido.ancoras.as_deref().unwrap_or(ANCORAS_PADRAO)",
+    "ANCORAS_PADRAO",
+);
+
+/// O arquivo da biblioteca dos programas que lê as âncoras: o
+/// `tls::ancoras`, o único lugar em que o `Ancoras::de_pem` pode aparecer.
+const LEITURA_DAS_ANCORAS: &str = "programas/src/tls.rs";
+
+/// As âncoras de cada programa são as da imagem: devolve o que o contraria
+/// (a I3 do adversário da rodada 12, no lote HIGIENE-1).
+///
+/// Ninguém escreve em `/dados/tls` em execução: as âncoras de lá são as que
+/// a imagem trouxe, no pacote do slot que o kernel confere. O que prende um
+/// programa a elas é o arquivo que ele lê, e o TLS confia no que o arquivo
+/// tiver — num arquivo do armazém compartilhado, outra pessoa escolheria as
+/// raízes. Por isso:
+///
+/// - num programa (`programas/src/bin`), cada `tls::ancoras(…)` lê um
+///   arquivo direto de `/dados/tls`, na forma normal ([`ancoras_da_imagem`]),
+///   escrito no próprio arquivo: o literal, ou o nome de uma constante dele
+///   que não pode ser outra coisa — declarada uma vez, no nível do arquivo,
+///   de um texto só, e usada só na leitura ([`valor_da_constante`]). De um
+///   argumento, de uma variável, de outra expressão ou de uma constante de
+///   fora de `/dados/tls`, recusado, com o arquivo e a linha;
+/// - a exceção é a do `gestor` ([`ANCORAS_DO_GESTOR`]): as âncoras do
+///   pedido, ou o padrão, que é uma constante conferida como as outras. Ela
+///   vale porque o leitor do pedido, `web3::icp::gestor::ler_pedido`, só
+///   aceita `ancoras` de um arquivo direto de `/dados/tls`; a conferência
+///   roda o leitor de verdade para confirmar ([`a_excecao_do_gestor_vale`]),
+///   e, se ele passar a aceitar outro caminho, a exceção deixa de valer;
+/// - nenhum outro caminho até as âncoras: o `tls::ancoras` sem a chamada —
+///   como valor, ou num `use` com outro nome —, uma chamada de outra função
+///   `ancoras`, e o `Ancoras::de_pem`, que as leria de bytes que o programa
+///   escolhe, são recusados num programa. Na biblioteca dos programas, nada
+///   chama o `tls::ancoras` — quem escolhe o arquivo é o programa —, e o
+///   `de_pem` só aparece dentro dele, em [`LEITURA_DAS_ANCORAS`].
+///
+/// A leitura é a do código ([`so_o_codigo_e_os_textos`]): os comentários e
+/// os textos não contam, o caminho e a chamada valem em qualquer
+/// espaçamento, e o valor de uma constante é o do literal, com os escapes
+/// resolvidos ([`literal_resolvido`]). Fica de fora o que a leitura do
+/// texto não vê: o nome montado por uma macro — um recurso instável que
+/// nenhum programa liga — e o código que um programa traria de fora de
+/// `programas/src` (`include!`, `#[path]`), que nenhum traz.
+fn ancoras_dos_programas(raiz: &Path) -> Result<Vec<String>, String> {
+    ancoras_dos_programas_com(raiz, a_excecao_do_gestor_vale)
+}
+
+/// [`ancoras_dos_programas`], com a conferência da razão da exceção do
+/// `gestor` dada — a de verdade é [`a_excecao_do_gestor_vale`] —: ela só
+/// roda quando um programa lê as âncoras do pedido, e o que ela acha entra
+/// no que se devolve.
+fn ancoras_dos_programas_com(
+    raiz: &Path,
+    razao_da_excecao: fn() -> Vec<String>,
+) -> Result<Vec<String>, String> {
+    let mut fora = Vec::new();
+    let mut vistas = AncorasDaFonte::default();
+    percorrer_fontes(&raiz.join("programas/src"), &mut |caminho| {
+        let relativo = caminho
+            .strip_prefix(raiz)
+            .map_err(|_| format!("{} fora do projeto", caminho.display()))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let texto = std::fs::read_to_string(caminho)
+            .map_err(|e| format!("não foi possível ler {}: {e}", caminho.display()))?;
+        let desta = ancoras_fora_da_imagem(&relativo, &texto);
+        fora.extend(desta.fora);
+        vistas.da_imagem += desta.da_imagem;
+        vistas.do_pedido += desta.do_pedido;
+        vistas.de_pem_na_leitura += desta.de_pem_na_leitura;
+        Ok(())
+    })?;
+    if vistas.da_imagem == 0 {
+        fora.push(
+            "nenhum programa lê as âncoras da imagem por `tls::ancoras`: a conferência das \
+             âncoras está cega"
+                .into(),
+        );
+    }
+    if vistas.de_pem_na_leitura != 1 {
+        fora.push(format!(
+            "o `de_pem` aparece {} vezes no `tls::ancoras` de {LEITURA_DAS_ANCORAS}, e não uma: \
+             a conferência das âncoras está cega",
+            vistas.de_pem_na_leitura
+        ));
+    }
+    if vistas.do_pedido > 0 {
+        fora.extend(razao_da_excecao());
+    }
+    Ok(fora)
+}
+
+/// O que [`ancoras_fora_da_imagem`] viu numa fonte dos programas.
+#[derive(Debug, Default)]
+struct AncorasDaFonte {
+    /// O que contraria a regra, cada um com o arquivo e a linha.
+    fora: Vec<String>,
+    /// As leituras por `tls::ancoras` de um arquivo da imagem escrito no
+    /// programa.
+    da_imagem: usize,
+    /// As leituras do pedido do `gestor` — a exceção.
+    do_pedido: usize,
+    /// Os `de_pem` dentro do `tls::ancoras` da biblioteca.
+    de_pem_na_leitura: usize,
+}
+
+/// Um arquivo direto de `/dados/tls`, na forma normal — a mesma regra do
+/// pedido do `gestor` (`web3::icp::gestor`): depois do diretório, um nome
+/// só, de ASCII visível, nem vazio, nem `.` ou `..`, e sem outra barra.
+fn ancoras_da_imagem(caminho: &str) -> bool {
+    caminho
+        .strip_prefix(DIRETORIO_DAS_ANCORAS)
+        .is_some_and(|nome| {
+            !matches!(nome, "" | "." | "..")
+                && !nome.contains('/')
+                && nome.bytes().all(|b| b.is_ascii_graphic())
+        })
+}
+
+/// As âncoras que a fonte `relativo` dos programas lê, de texto `fonte`:
+/// o que contraria a regra de [`ancoras_dos_programas`], com o arquivo e a
+/// linha, e as leituras que ela tem.
+///
+/// Cada ocorrência do nome `ancoras` no código — também cru, `r#ancoras` —
+/// é uma destas: um campo ou um método (depois de um ponto) e a definição
+/// (depois de `fn`), que não leem nada; uma variável, sem a chamada; um
+/// `use`, que daria outro nome à função, recusado; um caminho, `x::ancoras`,
+/// que num programa só passa como `tls::ancoras(…)`, com o argumento
+/// conferido ([`arquivo_da_leitura`]), e na biblioteca nunca; e a chamada
+/// sem caminho, `ancoras(…)`, de outra função, recusada. O `de_pem` só
+/// passa no corpo do `tls::ancoras` de [`LEITURA_DAS_ANCORAS`].
+fn ancoras_fora_da_imagem(relativo: &str, fonte: &str) -> AncorasDaFonte {
+    let cru: Vec<char> = fonte.chars().collect();
+    let (codigo, textos) = so_o_codigo_e_os_textos(fonte);
+    let do_programa = relativo.starts_with("programas/src/bin/");
+    let do_gestor = relativo == ANCORAS_DO_GESTOR.0;
+    let mut vistas = AncorasDaFonte::default();
+    let mut fora = Vec::new();
+    let mut recusar = |em: usize, motivo: &str| {
+        let n = codigo[..em].iter().filter(|&&x| x == '\n').count() + 1;
+        let texto = fonte.lines().nth(n - 1).unwrap_or("").trim();
+        fora.push(format!("{relativo}:{n}: {motivo}: {texto}"));
+    };
+    let usos = itens_use(&codigo);
+    let leitura = if relativo == LEITURA_DAS_ANCORAS {
+        corpo_da_funcao_no_codigo(&codigo, "ancoras")
+    } else {
+        None
+    };
+    // As chamadas de `tls::ancoras(…)` de um programa: onde está o nome, e
+    // o que vai entre os parênteses.
+    let mut chamadas: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
+    for (inicio, fim) in palavras_no_codigo(&codigo, "ancoras") {
+        let chamada = proximo_no_codigo(&codigo, fim) == Some('(');
+        if usos.iter().any(|u| u.contains(&inicio)) {
+            recusar(
+                inicio,
+                "`ancoras` num `use`: as âncoras de um programa saem de `tls::ancoras(…)`, \
+                 pelo caminho, com uma constante de `/dados/tls`",
+            );
+            continue;
+        }
+        let segmento = match antes_da_palavra(&codigo, inicio) {
+            // Um campo, um método, a definição.
+            AntesDoNome::Ponto | AntesDoNome::Definicao => continue,
+            // Uma variável.
+            AntesDoNome::Outro if !chamada => continue,
+            AntesDoNome::Outro => {
+                recusar(
+                    inicio,
+                    "uma chamada de `ancoras` que não é a de `tls::ancoras`: as âncoras de um \
+                     programa saem de `tls::ancoras(…)`, com uma constante de `/dados/tls`",
+                );
+                continue;
+            }
+            AntesDoNome::Caminho(segmento) => segmento,
+        };
+        if !do_programa {
+            recusar(
+                inicio,
+                "a biblioteca dos programas lê âncoras: quem escolhe o arquivo é o programa, \
+                 com uma constante de `/dados/tls`",
+            );
+            continue;
+        }
+        if segmento != "tls" || !chamada {
+            recusar(
+                inicio,
+                &format!(
+                    "`{segmento}::ancoras` sem ser a chamada de `tls::ancoras(…)` — como \
+                     valor, ou por outro caminho —: as âncoras de um programa saem de \
+                     `tls::ancoras(…)`, com uma constante de `/dados/tls`"
+                ),
+            );
+            continue;
+        }
+        let abre = (fim..codigo.len())
+            .find(|&k| !codigo[k].is_whitespace())
+            .unwrap_or(fim);
+        match fecho_do_parentese(&codigo, abre) {
+            Some(fecha) => chamadas.push((inicio, abre + 1..fecha)),
+            None => recusar(inicio, "a chamada de `tls::ancoras` não fecha"),
+        }
+    }
+    let leituras: Vec<std::ops::Range<usize>> =
+        chamadas.iter().map(|(_, dentro)| dentro.clone()).collect();
+    let fonte_lida = FonteDosProgramas {
+        codigo: &codigo,
+        textos: &textos,
+        cru: &cru,
+        leituras: &leituras,
+    };
+    for (inicio, dentro) in &chamadas {
+        let argumento: String = codigo[dentro.clone()]
+            .iter()
+            .filter(|x| !x.is_whitespace())
+            .collect();
+        let argumento = argumento.strip_suffix(',').unwrap_or(&argumento);
+        match arquivo_da_leitura(&fonte_lida, dentro, argumento, do_gestor) {
+            Ok(LeituraDasAncoras::DaImagem) => vistas.da_imagem += 1,
+            Ok(LeituraDasAncoras::DoPedido) => vistas.do_pedido += 1,
+            Err(motivo) => recusar(
+                *inicio,
+                &format!(
+                    "as âncoras de `{argumento}`, e não de um arquivo direto de \
+                     `{DIRETORIO_DAS_ANCORAS}` escrito no programa — {motivo}"
+                ),
+            ),
+        }
+    }
+    for (inicio, _) in palavras_no_codigo(&codigo, "de_pem") {
+        if leitura.as_ref().is_some_and(|c| c.contains(&inicio)) {
+            vistas.de_pem_na_leitura += 1;
+            continue;
+        }
+        recusar(
+            inicio,
+            &format!(
+                "o `Ancoras::de_pem` fora do `tls::ancoras` de {LEITURA_DAS_ANCORAS}: as \
+                 âncoras de bytes que o programa escolhe"
+            ),
+        );
+    }
+    vistas.fora = fora;
+    vistas
+}
+
+/// Uma fonte lida para a conferência das âncoras: o código, os textos e a
+/// fonte em caracteres ([`so_o_codigo_e_os_textos`]), e o que vai entre os
+/// parênteses de cada `tls::ancoras(…)` dela.
+struct FonteDosProgramas<'a> {
+    codigo: &'a [char],
+    textos: &'a [std::ops::Range<usize>],
+    cru: &'a [char],
+    leituras: &'a [std::ops::Range<usize>],
+}
+
+/// De onde uma leitura das âncoras as lê, quando a regra a aceita.
+#[derive(Debug, PartialEq, Eq)]
+enum LeituraDasAncoras {
+    /// Um arquivo direto de `/dados/tls`, escrito no programa.
+    DaImagem,
+    /// O pedido do `gestor`, ou o padrão dele — a exceção.
+    DoPedido,
+}
+
+/// O arquivo que um `tls::ancoras(…)` lê, pelo `argumento` — o que vai
+/// entre os parênteses, em `dentro`, sem os espaços —, se a regra o aceita;
+/// senão, por que não:
+///
+/// - o literal, um texto só, com o caminho;
+/// - o nome de uma constante do arquivo ([`valor_da_constante`]);
+/// - no `gestor`, e só nele, a expressão do pedido ([`ANCORAS_DO_GESTOR`]),
+///   com o padrão conferido como uma constante.
+///
+/// Fora disso — um argumento, uma variável, outra expressão —, recusa.
+fn arquivo_da_leitura(
+    fonte: &FonteDosProgramas<'_>,
+    dentro: &std::ops::Range<usize>,
+    argumento: &str,
+    do_gestor: bool,
+) -> Result<LeituraDasAncoras, String> {
+    let caminho = |valor: String| {
+        if ancoras_da_imagem(&valor) {
+            Ok(LeituraDasAncoras::DaImagem)
+        } else {
+            Err(format!(
+                "o caminho é `{valor}`, fora de `{DIRETORIO_DAS_ANCORAS}` ou fora da forma \
+                 normal"
+            ))
+        }
+    };
+    if argumento.is_empty() {
+        let literais: Vec<std::ops::Range<usize>> = fonte
+            .textos
+            .iter()
+            .filter(|t| t.start > dentro.start && t.end <= dentro.end)
+            .cloned()
+            .collect();
+        return match &literais[..] {
+            [t] => caminho(literal_resolvido(fonte.cru, t.clone())),
+            _ => Err(String::from("a chamada sem um texto só")),
+        };
+    }
+    if let Some(nome) = nome_inteiro(argumento) {
+        return valor_da_constante(fonte, nome).and_then(caminho);
+    }
+    if do_gestor && argumento == ANCORAS_DO_GESTOR.1 {
+        return match valor_da_constante(fonte, ANCORAS_DO_GESTOR.2) {
+            Ok(padrao) if ancoras_da_imagem(&padrao) => Ok(LeituraDasAncoras::DoPedido),
+            Ok(padrao) => Err(format!(
+                "o padrão do gestor, `{}`, é `{padrao}`",
+                ANCORAS_DO_GESTOR.2
+            )),
+            Err(e) => Err(format!("o padrão do gestor: {e}")),
+        };
+    }
+    Err(String::from(
+        "um argumento, uma variável ou outra expressão",
+    ))
+}
+
+/// O que vem antes de uma palavra no código, pulados os espaços.
+#[derive(Debug, PartialEq, Eq)]
+enum AntesDoNome {
+    /// Um caminho: `<segmento>::palavra` — o segmento sem o `r#`.
+    Caminho(String),
+    /// Um ponto: um campo ou um método.
+    Ponto,
+    /// A palavra-chave `fn`: a definição.
+    Definicao,
+    /// Outra coisa.
+    Outro,
+}
+
+/// O que vem antes da palavra que começa em `inicio` — ver [`AntesDoNome`].
+fn antes_da_palavra(codigo: &[char], inicio: usize) -> AntesDoNome {
+    let de_nome = |x: char| x.is_alphanumeric() || x == '_';
+    let mut k = inicio;
+    while k > 0 && codigo[k - 1].is_whitespace() {
+        k -= 1;
+    }
+    if k >= 2 && codigo[k - 1] == ':' && codigo[k - 2] == ':' {
+        let mut fim = k - 2;
+        while fim > 0 && codigo[fim - 1].is_whitespace() {
+            fim -= 1;
+        }
+        let mut de = fim;
+        while de > 0 && de_nome(codigo[de - 1]) {
+            de -= 1;
+        }
+        let segmento: String = codigo[de..fim].iter().collect();
+        return AntesDoNome::Caminho(segmento);
+    }
+    if k >= 1 && codigo[k - 1] == '.' {
+        return AntesDoNome::Ponto;
+    }
+    let mut de = k;
+    while de > 0 && de_nome(codigo[de - 1]) {
+        de -= 1;
+    }
+    if codigo[de..k].iter().collect::<String>() == "fn" {
+        return AntesDoNome::Definicao;
+    }
+    AntesDoNome::Outro
+}
+
+/// O primeiro caractere do código depois de `de` que não é espaço.
+fn proximo_no_codigo(codigo: &[char], de: usize) -> Option<char> {
+    codigo[de.min(codigo.len())..]
+        .iter()
+        .copied()
+        .find(|x| !x.is_whitespace())
+}
+
+/// Onde a palavra `palavra` aparece no código, como um nome inteiro — também
+/// crua, `r#palavra` —: o começo e o fim de cada uma, o começo no `r` da
+/// crua.
+fn palavras_no_codigo(codigo: &[char], palavra: &str) -> Vec<(usize, usize)> {
+    let de_nome = |x: char| x.is_alphanumeric() || x == '_';
+    let alvo: Vec<char> = palavra.chars().collect();
+    let mut achadas = Vec::new();
+    let mut i = 0;
+    while i + alvo.len() <= codigo.len() {
+        let fim = i + alvo.len();
+        if codigo[i..fim] == alvo[..]
+            && !codigo.get(fim).is_some_and(|&x| de_nome(x))
+            && (i == 0 || !de_nome(codigo[i - 1]))
+        {
+            let crua = i >= 2
+                && codigo[i - 1] == '#'
+                && codigo[i - 2] == 'r'
+                && (i == 2 || !de_nome(codigo[i - 3]));
+            achadas.push((if crua { i - 2 } else { i }, fim));
+            i = fim;
+        } else {
+            i += 1;
+        }
+    }
+    achadas
+}
+
+/// Onde fecha o parêntese que abre em `abre` — no código, sem os textos e
+/// os comentários —, se fecha.
+fn fecho_do_parentese(codigo: &[char], abre: usize) -> Option<usize> {
+    if codigo.get(abre) != Some(&'(') {
+        return None;
+    }
+    let mut nivel = 0usize;
+    for (k, &x) in codigo.iter().enumerate().skip(abre) {
+        match x {
+            '(' => nivel += 1,
+            ')' => {
+                nivel -= 1;
+                if nivel == 0 {
+                    return Some(k);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Os itens `use` do código, do `use` ao `;` que o fecha.
+fn itens_use(codigo: &[char]) -> Vec<std::ops::Range<usize>> {
+    palavras_no_codigo(codigo, "use")
+        .into_iter()
+        .filter_map(|(inicio, fim)| {
+            let ponto = (fim..codigo.len()).find(|&k| codigo[k] == ';')?;
+            Some(inicio..ponto + 1)
+        })
+        .collect()
+}
+
+/// O corpo — das chaves — da função `nome` definida no código, se há uma.
+fn corpo_da_funcao_no_codigo(codigo: &[char], nome: &str) -> Option<std::ops::Range<usize>> {
+    let (_, fim) = palavras_no_codigo(codigo, nome)
+        .into_iter()
+        .find(|&(inicio, _)| antes_da_palavra(codigo, inicio) == AntesDoNome::Definicao)?;
+    let abre = (fim..codigo.len()).find(|&k| codigo[k] == '{')?;
+    let mut nivel = 0usize;
+    for (k, &x) in codigo.iter().enumerate().skip(abre) {
+        match x {
+            '{' => nivel += 1,
+            '}' => {
+                nivel -= 1;
+                if nivel == 0 {
+                    return Some(abre..k + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// O identificador que `texto` é, inteiro — sem o `r#` de um cru —, se é um.
+fn nome_inteiro(texto: &str) -> Option<&str> {
+    let nome = texto.strip_prefix("r#").unwrap_or(texto);
+    let mut letras = nome.chars();
+    let primeira = letras.next()?;
+    ((primeira.is_alphabetic() || primeira == '_')
+        && letras.all(|x| x.is_alphanumeric() || x == '_'))
+    .then_some(nome)
+}
+
+/// O valor da constante `nome` da fonte, o texto do literal dela, se o
+/// nome, ali, não pode ser outra coisa:
+///
+/// - uma declaração só, `const nome: &str = "…";`, no nível do arquivo — e
+///   não num bloco, de onde ela não alcançaria a leitura de outro —, e
+///   nenhuma `static` com o nome;
+/// - o nome usado só nas leituras das âncoras: em qualquer outro lugar — um
+///   parâmetro, uma variável, um `use`, uma macro —, ele poderia ser outra
+///   coisa, com o mesmo texto;
+/// - e nenhum `use` com `*` nem `mod` com chaves no arquivo, por onde o
+///   nome da leitura viria de outro módulo.
+///
+/// Sem a declaração, a constante é de outro arquivo, e recusa também.
+fn valor_da_constante(fonte: &FonteDosProgramas<'_>, nome: &str) -> Result<String, String> {
+    let codigo = fonte.codigo;
+    let de_nome = |x: char| x.is_alphanumeric() || x == '_';
+    let palavra_antes = |k: usize| {
+        let mut fim = k;
+        while fim > 0 && codigo[fim - 1].is_whitespace() {
+            fim -= 1;
+        }
+        let mut de = fim;
+        while de > 0 && de_nome(codigo[de - 1]) {
+            de -= 1;
+        }
+        (de, codigo[de..fim].iter().collect::<String>())
+    };
+    if let Some(uso) = itens_use(codigo)
+        .into_iter()
+        .find(|u| codigo[u.clone()].contains(&'*'))
+    {
+        let n = codigo[..uso.start].iter().filter(|&&x| x == '\n').count() + 1;
+        return Err(format!("um `use` com `*`, na linha {n}, resolveria o nome"));
+    }
+    for (inicio, fim) in palavras_no_codigo(codigo, "mod") {
+        let mut k = fim;
+        while codigo.get(k).is_some_and(|x| x.is_whitespace()) {
+            k += 1;
+        }
+        if codigo.get(k) == Some(&'r') && codigo.get(k + 1) == Some(&'#') {
+            k += 2;
+        }
+        while codigo.get(k).is_some_and(|&x| de_nome(x)) {
+            k += 1;
+        }
+        if proximo_no_codigo(codigo, k) == Some('{') {
+            let n = codigo[..inicio].iter().filter(|&&x| x == '\n').count() + 1;
+            return Err(format!(
+                "um `mod` com chaves, na linha {n}, resolveria o nome"
+            ));
+        }
+    }
+    let mut valores: Vec<String> = Vec::new();
+    for (inicio, fim) in palavras_no_codigo(codigo, nome) {
+        let (de, antes) = palavra_antes(inicio);
+        if antes == "static" || (antes == "mut" && palavra_antes(de).1 == "static") {
+            return Err(format!("`{nome}` é uma `static`"));
+        }
+        if antes != "const" {
+            if fonte.leituras.iter().any(|l| l.contains(&inicio)) {
+                continue;
+            }
+            let n = codigo[..inicio].iter().filter(|&&x| x == '\n').count() + 1;
+            return Err(format!(
+                "o nome `{nome}` aparece na linha {n}, fora da declaração e das leituras das \
+                 âncoras"
+            ));
+        }
+        let nivel = codigo[..inicio].iter().fold(0i64, |n, &x| match x {
+            '{' => n + 1,
+            '}' => n - 1,
+            _ => n,
+        });
+        if nivel != 0 {
+            return Err(format!(
+                "a constante `{nome}` está num bloco, e não no nível do arquivo"
+            ));
+        }
+        let ponto = (fim..codigo.len())
+            .find(|&k| codigo[k] == ';')
+            .ok_or_else(|| format!("a constante `{nome}` não fecha"))?;
+        let item: String = codigo[fim..ponto]
+            .iter()
+            .filter(|x| !x.is_whitespace())
+            .collect();
+        let literais: Vec<std::ops::Range<usize>> = fonte
+            .textos
+            .iter()
+            .filter(|t| t.start > fim && t.end <= ponto)
+            .cloned()
+            .collect();
+        match (item.as_str(), &literais[..]) {
+            (":&str=" | ":&'staticstr=", [t]) => {
+                valores.push(literal_resolvido(fonte.cru, t.clone()))
+            }
+            _ => return Err(format!("a constante `{nome}` não é um texto só")),
+        }
+    }
+    match &valores[..] {
+        [] => Err(format!("nenhuma constante `{nome}` neste arquivo")),
+        [valor] => Ok(valor.clone()),
+        _ => Err(format!("a constante `{nome}` se declara mais de uma vez")),
+    }
+}
+
+/// A razão da exceção do `gestor` ([`ANCORAS_DO_GESTOR`]), conferida no
+/// leitor de verdade: o `web3::icp::gestor::ler_pedido` aceita as âncoras
+/// da imagem e recusa as de fora — o armazém compartilhado, onde outra
+/// pessoa grava, e o caminho que sai de `/dados/tls` pelo `..`. Devolve o
+/// que o contraria: se o leitor passasse a aceitar outro caminho, a exceção
+/// deixaria de valer.
+fn a_excecao_do_gestor_vale() -> Vec<String> {
+    let pedido = |ancoras: &str| {
+        web3::icp::gestor::ler_pedido(&format!(
+            "acao saldo\nrede bancada\nchave chave:bancada\nancoras {ancoras}\n"
+        ))
+        .map(|p| p.ancoras)
+    };
+    let mut fora = Vec::new();
+    let da_imagem = "/dados/tls/publicas.pem";
+    match pedido(da_imagem) {
+        Ok(Some(lido)) if lido == da_imagem => {}
+        outro => fora.push(format!(
+            "o leitor do pedido do gestor não aceita `ancoras {da_imagem}` ({outro:?}): a \
+             conferência da exceção do gestor está cega"
+        )),
+    }
+    for de_fora in [
+        "/armazem/compartilhado/gestor/publicas.pem",
+        "/dados/tls/../../armazem/compartilhado/a.pem",
+    ] {
+        match pedido(de_fora) {
+            Err(e) if e.motivo.contains("fora da imagem") => {}
+            outro => fora.push(format!(
+                "o leitor do pedido do gestor não recusa `ancoras {de_fora}` ({outro:?}): a \
+                 exceção do gestor, que lê as âncoras do pedido, não vale"
+            )),
+        }
+    }
+    fora
+}
+
+#[cfg(test)]
+mod testes_das_ancoras_dos_programas {
+    use super::{
+        AncorasDaFonte, a_excecao_do_gestor_vale, ancoras_da_imagem, ancoras_dos_programas,
+        ancoras_dos_programas_com, ancoras_fora_da_imagem, conferir_tls_sem_atalho,
+        raiz_do_projeto,
+    };
+    use crate::temporario::Temporario;
+
+    /// Um programa de mentira.
+    const PROGRAMA: &str = "programas/src/bin/x.rs";
+    /// O `gestor`, o da exceção.
+    const GESTOR: &str = "programas/src/bin/gestor.rs";
+
+    /// Cada recusa é uma, com o arquivo, a linha e o que ela diz.
+    fn recusou(visto: &AncorasDaFonte, arquivo: &str, linha: usize, diz: &str) -> bool {
+        visto.fora.len() == 1
+            && visto.fora[0].starts_with(&format!("{arquivo}:{linha}: "))
+            && visto.fora[0].contains(diz)
+    }
+
+    /// Os programas de verdade passam: cada um lê as âncoras de um arquivo
+    /// de `/dados/tls`, e o `gestor`, do pedido. A conferência do TLS
+    /// inteira, no projeto, não acha nada.
+    #[test]
+    fn os_programas_de_verdade_passam() {
+        let raiz = raiz_do_projeto();
+        assert_eq!(ancoras_dos_programas(&raiz).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            conferir_tls_sem_atalho(&raiz).unwrap(),
+            Vec::<String>::new()
+        );
+        let ler = |relativo: &str| std::fs::read_to_string(raiz.join(relativo)).unwrap();
+        let gestor = ancoras_fora_da_imagem(GESTOR, &ler(GESTOR));
+        assert_eq!((gestor.da_imagem, gestor.do_pedido), (0, 1), "{gestor:?}");
+        let icp =
+            ancoras_fora_da_imagem("programas/src/bin/icp.rs", &ler("programas/src/bin/icp.rs"));
+        assert_eq!((icp.da_imagem, icp.do_pedido), (2, 0), "{icp:?}");
+        let leitura = ancoras_fora_da_imagem("programas/src/tls.rs", &ler("programas/src/tls.rs"));
+        assert_eq!(leitura.de_pem_na_leitura, 1, "{leitura:?}");
+    }
+
+    /// A forma da imagem é a do pedido do `gestor`: um arquivo direto de
+    /// `/dados/tls`, na forma normal.
+    #[test]
+    fn a_forma_da_imagem_e_a_do_pedido_do_gestor() {
+        for bom in [
+            "/dados/tls/publicas.pem",
+            "/dados/tls/bancada.pem",
+            "/dados/tls/...",
+        ] {
+            assert!(ancoras_da_imagem(bom), "{bom}");
+        }
+        for mau in [
+            "/armazem/compartilhado/a.pem",
+            "/dados/tlsx/a.pem",
+            "/dados/tls.pem",
+            "/dados/tls",
+            "/dados/tls/",
+            "/dados/tls/.",
+            "/dados/tls/..",
+            "/dados/tls/../../armazem/compartilhado/a.pem",
+            "/dados/tls/./a.pem",
+            "/dados/tls//a.pem",
+            "/dados//tls/a.pem",
+            "/dados/tls/a.pem/",
+            "/dados/tls/sub/a.pem",
+            "/Dados/tls/a.pem",
+            "dados/tls/a.pem",
+            "/dados/tls/a b.pem",
+            "/dados/tls/á.pem",
+        ] {
+            assert!(!ancoras_da_imagem(mau), "{mau}");
+        }
+    }
+
+    /// A constante e o literal da imagem passam, em qualquer espaçamento,
+    /// pelo caminho inteiro e pelo nome cru; o escape do literal se resolve;
+    /// os comentários e os textos não contam; e o campo, a variável e o
+    /// parâmetro chamados `ancoras` não são leitura.
+    #[test]
+    fn a_constante_e_o_literal_da_imagem_passam() {
+        let fonte = "use programas::tls::{self, Ancoras};\n\
+                     /// As âncoras: [`ANCORAS`], `tls::ancoras(caminho)`.\n\
+                     const ANCORAS: &str = \"/dados/tls/bancada.pem\";\n\
+                     pub const PUBLICAS: &'static str = r\"/dados/tls/publicas.pem\";\n\
+                     fn tudo(ancoras: &Ancoras) {\n    let _ = ancoras;\n}\n\
+                     fn principal() {\n\
+                     \x20   let a = tls::ancoras(ANCORAS);\n\
+                     \x20   let b = programas::tls::ancoras(\"/dados/tls/outra.pem\");\n\
+                     \x20   let c = tls :: ancoras (\n        PUBLICAS,\n    );\n\
+                     \x20   let d = tls::r#ancoras(\"/dados/tls/\\x61.pem\");\n\
+                     \x20   // let e = tls::ancoras(caminho);\n\
+                     \x20   let s = \"tls::ancoras(caminho)\";\n\
+                     \x20   let ancoras = a;\n\
+                     \x20   contexto.ancoras = Some(ancoras);\n\
+                     \x20   tudo(&ancoras);\n}\n";
+        let visto = ancoras_fora_da_imagem(PROGRAMA, fonte);
+        assert!(visto.fora.is_empty(), "{:#?}", visto.fora);
+        assert_eq!((visto.da_imagem, visto.do_pedido), (4, 0));
+    }
+
+    /// Um programa que lê as âncoras de um argumento, de uma variável ou de
+    /// uma constante de fora de `/dados/tls` é recusado, com o arquivo e a
+    /// linha; e cada outro caminho até elas também — a constante que poderia
+    /// ser outra coisa, o `tls::ancoras` sem a chamada ou por outro caminho,
+    /// o `use` que lhe dá outro nome, a macro e o `de_pem`.
+    #[test]
+    fn o_que_nao_e_da_imagem_e_recusado_com_a_linha() {
+        const DA_IMAGEM: &str = "const A: &str = \"/dados/tls/a.pem\";\n";
+        let casos: Vec<(&str, String, usize, &str)> = vec![
+            (
+                "um argumento",
+                "fn ler(caminho: &str) {\n    let _ = tls::ancoras(caminho);\n}\n".into(),
+                2,
+                "o nome `caminho` aparece na linha 1, fora da declaração",
+            ),
+            (
+                "uma variável",
+                "fn f() {\n    let c = \"/dados/tls/a.pem\";\n    let _ = tls::ancoras(c);\n}\n"
+                    .into(),
+                3,
+                "o nome `c` aparece na linha 2, fora da declaração",
+            ),
+            (
+                "outra expressão",
+                "fn f(n: u8) {\n    let _ = tls::ancoras(&format!(\"/dados/tls/{n}\"));\n}\n".into(),
+                2,
+                "um argumento, uma variável ou outra expressão",
+            ),
+            (
+                "a constante do armazém",
+                "const A: &str = \"/armazem/compartilhado/gestor/publicas.pem\";\n\
+                 fn f() {\n    let _ = tls::ancoras(A);\n}\n"
+                    .into(),
+                3,
+                "o caminho é `/armazem/compartilhado/gestor/publicas.pem`",
+            ),
+            (
+                "a constante que sai de /dados/tls",
+                "const A: &str = \"/dados/tls/../../armazem/a.pem\";\n\
+                 fn f() {\n    let _ = tls::ancoras(A);\n}\n"
+                    .into(),
+                3,
+                "o caminho é `/dados/tls/../../armazem/a.pem`",
+            ),
+            (
+                "a constante que sai pelo escape",
+                "const A: &str = \"/dados/tls/\\x2e\\x2e\";\nfn f() {\n    let _ = tls::ancoras(A);\n}\n"
+                    .into(),
+                3,
+                "o caminho é `/dados/tls/..`",
+            ),
+            (
+                "o literal de fora",
+                "fn f() {\n    let _ = tls::ancoras(\"/armazem/a.pem\");\n}\n".into(),
+                2,
+                "o caminho é `/armazem/a.pem`",
+            ),
+            (
+                "a constante de outro arquivo",
+                "use outro::A;\nfn f() {\n    let _ = tls::ancoras(A);\n}\n".into(),
+                3,
+                "o nome `A` aparece na linha 1, fora da declaração",
+            ),
+            (
+                "a constante num bloco",
+                "fn f() {\n    const A: &str = \"/dados/tls/a.pem\";\n    let _ = tls::ancoras(A);\n}\n"
+                    .into(),
+                3,
+                "está num bloco",
+            ),
+            (
+                "o parâmetro com o nome da constante",
+                format!(
+                    "{DA_IMAGEM}#[allow(non_snake_case)]\nfn f(A: &str) {{\n    let _ = tls::ancoras(A);\n}}\n"
+                ),
+                4,
+                "o nome `A` aparece na linha 3",
+            ),
+            (
+                "a constante declarada duas vezes",
+                format!(
+                    "{DA_IMAGEM}fn f() {{\n    let _ = tls::ancoras(A);\n}}\nconst A: &str = \"/dados/tls/a.pem\";\n"
+                ),
+                3,
+                "se declara mais de uma vez",
+            ),
+            (
+                "a static",
+                "static A: &str = \"/dados/tls/a.pem\";\nfn f() {\n    let _ = tls::ancoras(A);\n}\n"
+                    .into(),
+                3,
+                "`A` é uma `static`",
+            ),
+            (
+                "a constante que não é um texto só",
+                "const A: &str = concat!(\"/dados/tls/\", \"a.pem\");\n\
+                 fn f() {\n    let _ = tls::ancoras(A);\n}\n"
+                    .into(),
+                3,
+                "a constante `A` não é um texto só",
+            ),
+            (
+                "um use com *",
+                format!("use outro::*;\n{DA_IMAGEM}fn f() {{\n    let _ = tls::ancoras(A);\n}}\n"),
+                4,
+                "um `use` com `*`, na linha 1",
+            ),
+            (
+                "um mod com chaves",
+                format!("{DA_IMAGEM}fn f() {{\n    let _ = tls::ancoras(A);\n}}\nmod m {{}}\n"),
+                3,
+                "um `mod` com chaves, na linha 5",
+            ),
+            (
+                "tls::ancoras como valor",
+                "fn f() {\n    let ler = tls::ancoras;\n    let _ = ler(\"/dados/tls/a.pem\");\n}\n"
+                    .into(),
+                2,
+                "`tls::ancoras` sem ser a chamada",
+            ),
+            (
+                "tls::ancoras com os sinais de tipo",
+                format!("{DA_IMAGEM}fn f() {{\n    let _ = tls::ancoras::<>(A);\n}}\n"),
+                3,
+                "`tls::ancoras` sem ser a chamada",
+            ),
+            (
+                "outro caminho até a função",
+                format!(
+                    "use programas::tls as t;\n{DA_IMAGEM}fn f() {{\n    let _ = t::ancoras(A);\n}}\n"
+                ),
+                4,
+                "`t::ancoras` sem ser a chamada",
+            ),
+            (
+                "o use que dá outro nome",
+                "use programas::tls::{ancoras as ler};\n".into(),
+                1,
+                "`ancoras` num `use`",
+            ),
+            (
+                "uma chamada de outra ancoras",
+                format!(
+                    "{DA_IMAGEM}fn ancoras(c: &str) -> u8 {{\n    0\n}}\nfn f() {{\n    let _ = ancoras(A);\n}}\n"
+                ),
+                6,
+                "uma chamada de `ancoras` que não é a de `tls::ancoras`",
+            ),
+            (
+                "a macro",
+                "macro_rules! ler {\n    ($c:expr) => {\n        tls::ancoras($c)\n    };\n}\n".into(),
+                3,
+                "um argumento, uma variável ou outra expressão",
+            ),
+            (
+                "o de_pem",
+                "fn f(pem: &[u8]) {\n    let _ = tls::Ancoras::de_pem(pem);\n}\n".into(),
+                2,
+                "o `Ancoras::de_pem` fora do `tls::ancoras`",
+            ),
+        ];
+        // Todos os casos antes de reprovar: uma regra estragada abre mais
+        // de um, e o relatório diz cada um.
+        let mut abertos = Vec::new();
+        for (oque, fonte, linha, diz) in &casos {
+            let visto = ancoras_fora_da_imagem(PROGRAMA, fonte);
+            if !recusou(&visto, PROGRAMA, *linha, diz) || visto.da_imagem != 0 {
+                abertos.push(format!(
+                    "{oque}: {:?} ({} da imagem)",
+                    visto.fora, visto.da_imagem
+                ));
+            }
+        }
+        assert!(abertos.is_empty(), "{abertos:#?}");
+    }
+
+    /// A exceção é só a do `gestor`, só pela expressão do pedido, e só com o
+    /// padrão da imagem — também partida em linhas, como o `rustfmt` a
+    /// partiria —; e a razão dela vale no leitor de verdade.
+    #[test]
+    fn a_excecao_e_so_a_do_gestor() {
+        let do_pedido = "const ANCORAS_PADRAO: &str = \"/dados/tls/publicas.pem\";\n\
+                         fn executar(pedido: &Pedido) {\n\
+                         \x20   let _ = tls::ancoras(pedido.ancoras.as_deref().unwrap_or(ANCORAS_PADRAO));\n}\n";
+        let visto = ancoras_fora_da_imagem(GESTOR, do_pedido);
+        assert!(visto.fora.is_empty(), "{:#?}", visto.fora);
+        assert_eq!((visto.da_imagem, visto.do_pedido), (0, 1));
+        let partida = do_pedido.replace(
+            "tls::ancoras(pedido.ancoras.as_deref().unwrap_or(ANCORAS_PADRAO))",
+            "tls::ancoras(\n        pedido\n            .ancoras\n            .as_deref()\n            .unwrap_or(ANCORAS_PADRAO),\n    )",
+        );
+        assert_ne!(partida, do_pedido);
+        let visto = ancoras_fora_da_imagem(GESTOR, &partida);
+        assert!(visto.fora.is_empty() && visto.do_pedido == 1, "{visto:?}");
+        // Noutro programa, a mesma expressão é um argumento como outro.
+        let visto = ancoras_fora_da_imagem(PROGRAMA, do_pedido);
+        assert!(
+            recusou(&visto, PROGRAMA, 3, "outra expressão"),
+            "{:#?}",
+            visto.fora
+        );
+        // O padrão de fora da imagem, e outra expressão no gestor.
+        let padrao_de_fora = do_pedido.replace(
+            "/dados/tls/publicas.pem",
+            "/armazem/compartilhado/gestor/publicas.pem",
+        );
+        let visto = ancoras_fora_da_imagem(GESTOR, &padrao_de_fora);
+        assert!(
+            recusou(&visto, GESTOR, 3, "o padrão do gestor, `ANCORAS_PADRAO`, é"),
+            "{:#?}",
+            visto.fora
+        );
+        let outra = do_pedido.replace(
+            "unwrap_or(ANCORAS_PADRAO)",
+            "unwrap_or(\"/armazem/compartilhado/a.pem\")",
+        );
+        let visto = ancoras_fora_da_imagem(GESTOR, &outra);
+        assert!(
+            recusou(&visto, GESTOR, 3, "outra expressão"),
+            "{:#?}",
+            visto.fora
+        );
+        assert_eq!(a_excecao_do_gestor_vale(), Vec::<String>::new());
+    }
+
+    /// A razão da exceção se confere quando um programa lê as âncoras do
+    /// pedido — o `gestor` —, e só então; e o que ela acha entra no que a
+    /// conferência devolve: um leitor do pedido que aceitasse outro caminho
+    /// reprovaria o `invariantes`.
+    #[test]
+    fn a_razao_da_excecao_entra_quando_o_gestor_a_usa() {
+        fn reclama() -> Vec<String> {
+            vec![String::from("o leitor do pedido aceitou outro caminho")]
+        }
+        let projeto = raiz_do_projeto();
+        assert_eq!(
+            ancoras_dos_programas_com(&projeto, reclama).unwrap(),
+            reclama()
+        );
+        let raiz = Temporario::novo("ancoras-sem-o-gestor");
+        for relativo in ["programas/src/tls.rs", "programas/src/bin/livro.rs"] {
+            let destino = raiz.join(relativo);
+            std::fs::create_dir_all(destino.parent().unwrap()).unwrap();
+            std::fs::copy(projeto.join(relativo), &destino).unwrap();
+        }
+        assert_eq!(
+            ancoras_dos_programas_com(&raiz, reclama).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    /// Na biblioteca dos programas, nada escolhe as âncoras: o `de_pem` só
+    /// no corpo do `tls::ancoras`, e nenhuma chamada dele — nem com uma
+    /// constante da imagem.
+    #[test]
+    fn a_biblioteca_nao_escolhe_as_ancoras() {
+        let leitura = "pub fn ancoras(caminho: &str) -> Result<Ancoras, Falha> {\n\
+                       \x20   let pem = ler(caminho)?;\n    Ancoras::de_pem(&pem)\n}\n";
+        let visto = ancoras_fora_da_imagem("programas/src/tls.rs", leitura);
+        assert!(visto.fora.is_empty(), "{:#?}", visto.fora);
+        assert_eq!(visto.de_pem_na_leitura, 1);
+        let com_outra = format!(
+            "{leitura}pub fn de_bytes(pem: &[u8]) -> Result<Ancoras, Falha> {{\n    Ancoras::de_pem(pem)\n}}\n"
+        );
+        let visto = ancoras_fora_da_imagem("programas/src/tls.rs", &com_outra);
+        assert!(
+            recusou(&visto, "programas/src/tls.rs", 6, "fora do `tls::ancoras`"),
+            "{:#?}",
+            visto.fora
+        );
+        assert_eq!(visto.de_pem_na_leitura, 1);
+        // Nem com uma constante da imagem: a biblioteca não escolhe arquivo
+        // nenhum. E nem de um argumento.
+        let com_constante = "const A: &str = \"/dados/tls/a.pem\";\n\
+                             pub fn ler() {\n    let _ = crate::tls::ancoras(A);\n}\n";
+        let visto = ancoras_fora_da_imagem("programas/src/icp.rs", com_constante);
+        assert!(
+            recusou(
+                &visto,
+                "programas/src/icp.rs",
+                3,
+                "a biblioteca dos programas lê âncoras"
+            ) && visto.da_imagem == 0,
+            "{visto:?}"
+        );
+        let outra =
+            "pub fn conectar_com(caminho: &str) {\n    let _ = crate::tls::ancoras(caminho);\n}\n";
+        let visto = ancoras_fora_da_imagem("programas/src/icp.rs", outra);
+        assert!(
+            recusou(
+                &visto,
+                "programas/src/icp.rs",
+                2,
+                "a biblioteca dos programas lê âncoras"
+            ),
+            "{:#?}",
+            visto.fora
+        );
+    }
+
+    /// A regra está ligada à conferência do TLS que o `cargo xtask
+    /// invariantes` chama (`conferir_tls_sem_atalho`): numa árvore à parte,
+    /// com os arquivos de verdade, passa; com o `livro` lendo as âncoras de
+    /// um argumento, reprova por ele, com o arquivo e a linha.
+    #[test]
+    fn a_leitura_fora_da_imagem_reprova_pelo_caminho() {
+        let projeto = raiz_do_projeto();
+        let raiz = Temporario::novo("ancoras-dos-programas");
+        for relativo in [
+            "tls/src/sessao.rs",
+            "kernel/Cargo.toml",
+            "programas/src/tls.rs",
+            "programas/src/bin/livro.rs",
+            "programas/src/bin/cifrado.rs",
+            GESTOR,
+        ] {
+            let destino = raiz.join(relativo);
+            std::fs::create_dir_all(destino.parent().unwrap()).unwrap();
+            std::fs::copy(projeto.join(relativo), &destino).unwrap();
+        }
+        std::fs::create_dir_all(raiz.join("kernel/src")).unwrap();
+        assert_eq!(
+            conferir_tls_sem_atalho(&raiz).unwrap(),
+            Vec::<String>::new()
+        );
+        let livro = std::fs::read_to_string(projeto.join("programas/src/bin/livro.rs")).unwrap();
+        let chamada = "tls::ancoras(PUBLICAS)";
+        assert_eq!(livro.matches(chamada).count(), 1);
+        let linha = livro.lines().position(|l| l.contains(chamada)).unwrap() + 1;
+        std::fs::write(
+            raiz.join("programas/src/bin/livro.rs"),
+            livro.replace(chamada, "tls::ancoras(caminho)"),
+        )
+        .unwrap();
+        let achados = conferir_tls_sem_atalho(&raiz).unwrap();
+        assert!(
+            achados.len() == 1
+                && achados[0].starts_with(&format!("programas/src/bin/livro.rs:{linha}: "))
+                && achados[0].contains("as âncoras de `caminho`, e não de um arquivo direto"),
+            "{achados:#?}"
+        );
+    }
 }
 
 /// O HTTP é do programa, e não tem autorização própria: devolve o que o
@@ -15534,7 +16603,9 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
              comandos fs.*, pela gravação dele e pela reposição do boot; quem agiu só se conta \
              na decisão; nenhuma camada sobe acima da barra; as cargas do boot só pelo boot; \
              o tecido de segurança só fala como ele mesmo, pelo gate, sem que o gate o leia; \
-             o TLS, que é do programa, só verifica pelas âncoras, sem atalho que o desligue; \
+             o TLS, que é do programa, só verifica pelas âncoras, sem atalho que o desligue, \
+             e cada programa as lê de um arquivo de `/dados/tls` escrito nele — o `gestor`, \
+             do pedido, que o leitor dele só aceita de lá —; \
              o HTTP, que é do programa, não tem comando, permissão nem caminho até o gate, \
              e a compressão, os cookies e o HTTP/2 dele não chegam ao kernel nem à política; o \
              Internet Computer, que é do programa, também não, e a declaração dele é genérica \
