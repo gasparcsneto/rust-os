@@ -13161,9 +13161,10 @@ suíte, e uma regressão uniforme reprova ali; o de `pessoas: uma sessao por
 console` entra com a senha da suíte e diz o registro do login inteiro; e
 `pessoas: os estados nao se confundem` registra a pessoa com a forma
 escrita da credencial da senha da suíte, que o diagnóstico de
-`admin_espera` levava, pelos parâmetros, até o lote ICACHE-8 (abaixo) —; e,
-por desenho, os ecos do console físico, que escreve na serial o que se
-digita nele como linha de comando.
+`admin_espera` levava, pelos parâmetros, até o lote ICACHE-8, e manda depois
+uma senha em claro no lugar do verificador, que eles levaram até o lote
+ICACHE-9 (abaixo) —; e, por desenho, os ecos do console físico, que escreve
+na serial o que se digita nele como linha de comando.
 
 O adversário da rodada 9 achou o mesmo fora dos 26 (o achado 3 dele):
 `admin_espera`, que confere o desfecho de uma operação administrativa,
@@ -13216,6 +13217,41 @@ o resumo do campo `parametros` da auditoria, o BLAKE2s sem chave do que se
 digitou, que os diagnósticos dizem em `{:?}` e `sem_segredo` não vê, como a
 conferência não vê — a [AUD-CAMPO](docs/DECISOES.md#aud-campo) (o
 informativo 3).
+
+O adversário do kernel da rodada 10 achou a senha em claro pelos parâmetros
+de `admin_espera`, por outro caminho (o achado 3 dele): `pessoas: os estados
+nao se confundem` troca a credencial da pessoa pela de `outra senha`, entra
+com ela e a manda depois no lugar do verificador, esperando a recusa. `outra
+senha` não é uma das senhas da suíte, e, com onze bytes e palavras de cinco,
+não tem pedaço nem palavra que `sem_segredo` procure: com o
+`credential.rotate` que aceitasse a senha no lugar do verificador — a
+regressão de um ramo que o caso existe para pegar —, o caso reprovou, e o
+diagnóstico levou a senha de agora da pessoa à serial e, pelo mesmo
+`_print`, à tela do console físico. O lote ICACHE-9, [B], só na suíte: o
+caso usa `OUTRA_SENHA`, uma das senhas da suíte, no lugar de `outra senha`;
+o que ele confere não muda.
+
+As provas, com quatro núcleos, nas duas arquiteturas, em depuração e em
+release, com a suíte filtrada à lista do lote: com a mesma regressão, o
+caso reprova, e o diagnóstico diz "credential.rotate um texto de 71
+byte(s), que leva um pedaco de OUTRA_SENHA, no byte 50 de 71", com a
+resposta, que não a leva, inteira — nenhuma senha vai à serial —; e
+`senha: so a propria, com a sessao e a permissao`, que vem depois e procura
+`OUTRA_SENHA` na auditoria inteira, passa: a recusa diz "credencial em
+forma desconhecida", e nenhum campo de texto de registro leva a senha.
+
+Ficam: o diagnóstico de `admin_espera`, que nunca diz o desfecho que
+esperava e que, num `person.register` ou num `credential.rotate`, diz dos
+parâmetros só o tamanho e o segredo que eles levam, e onde — a forma
+escrita de uma credencial, ou uma senha da suíte —: os passos de `pessoas:
+os estados nao se confundem` se distinguem na falha só por isso; e o
+`recusada` de `terminal: o agente nao edita nem confirma a linha da senha`,
+que não diz qual das três condições da resposta falhou — o `ok`, o `error`
+ou o `code` (o informativo 3 do adversário). E o `pela_porta`, que diz em
+`{:?}`, cruas, as respostas de um pedido que não teve uma só: com a recusa
+que dissesse a linha da senha, a resposta levaria o começo dela, e chegar
+ao diagnóstico pede uma segunda regressão, a resposta dupla (o informativo
+5).
 
 O que ela não vê, por enquanto: a chave de um objeto JSON que uma pessoa
 entrada digita no console vai como veio ao `detalhe` do registro
@@ -18814,11 +18850,15 @@ o placar dizendo que todos passaram (abaixo). E, desde o lote ICACHE-8, a
 função conta os casos que roda chamada de fora de outro caso e os que
 reprova, e o laço confere as duas contas contra as dele antes do placar: o
 laço que jogasse fora o resultado dela, o que dissesse `FALHOU` sem somar a
-falha e o partido, com a cauda por fora, reprovam ali (abaixo). O resto do
-estado global — as filas, o histórico e os cursores do teclado, entre
-outros — continua com a disciplina de cada caso. As mutações, no ARM, com a
-suíte filtrada aos casos do teclado, do HID, do pareamento e do executor: a
-conferência sem o shift,
+falha e o partido, com a cauda por fora, reprovam ali (abaixo). E, desde o
+lote ICACHE-9, ela tira também a impressão, na ordem, dos casos que roda, e
+o laço a confere com a da lista: o que rodasse outro caso no lugar de um
+reprova ali; e o controle do laço roda por ela um caso que reprova na
+primeira chamada e passa na segunda, e exige a falha da primeira, numa
+chamada só (abaixo). O resto do estado global — as filas, o histórico e os
+cursores do teclado, entre outros — continua com a disciplina de cada caso.
+As mutações, no ARM, com a suíte filtrada aos casos do teclado, do HID, do
+pareamento e do executor: a conferência sem o shift,
 ou o executor sem soltá-lo, reprovam o caso de controle; o HID sem soltar
 reprova o próprio caso do HID, e o do pareamento passa. O holdover da
 bancada de tempo, na parte 3/3: o x86 a -133 ppm (2056 s em 2056) e o ARM
@@ -19152,15 +19192,16 @@ já existe.
 O adversário da rodada 9 achou o que o laço e os controles ainda deixavam
 passar (os achados 1 e 2 dele). O laço que jogava fora o resultado inteiro
 de `rodar_um_caso` — o "Fica de fora" dos lotes ICACHE-5 e ICACHE-7 —, com
-sete casos reprovados de verdade, deu "31 de 31 passaram", o emulador
-saindo com sucesso e o `cargo xtask test` dizendo que todos passaram, nas
-duas arquiteturas: o placar, o código de saída e as linhas de cada caso vêm
-do mesmo laço, e o caso dito `ok` não deixa linha `FALHOU` para o `xtask`
-conferir. E os controles deixavam passar uma comparação reduzida: o da
-política, uma que visse das permissões escritas de cada papel só quantas —
-a lista delas só crescia — e do `remoto` só se há a linha — ele só saía —;
-o estendido do registro, uma impressão que visse das fontes de hora só a
-incerteza e as chaves, na ordem. O lote ICACHE-8, [B], só na suíte:
+sete casos reprovados de verdade, deu "31 de 31 passaram" no ARM e "30 de
+30" no x86, o emulador saindo com sucesso e o `cargo xtask test` dizendo que
+todos passaram, nas duas arquiteturas: o placar, o código de saída e as
+linhas de cada caso vêm do mesmo laço, e o caso dito `ok` não deixa linha
+`FALHOU` para o `xtask` conferir. E os controles deixavam passar uma
+comparação reduzida: o da política, uma que visse das permissões escritas
+de cada papel só quantas — a lista delas só crescia — e do `remoto` só se
+há a linha — ele só saía —; o estendido do registro, uma impressão que
+visse das fontes de hora só a incerteza e as chaves, na ordem. O lote
+ICACHE-8, [B], só na suíte:
 
 - `rodar_um_caso` conta os casos que roda chamada de fora de outro caso —
   com `DENTRO_DE_RODAR_UM_CASO` em zero na entrada; o do controle do laço,
@@ -19172,12 +19213,14 @@ incerteza e as chaves, na ordem. O lote ICACHE-8, [B], só na suíte:
   não soma a falha — no kernel, e não só no `xtask` — e o partido, com a
   cauda por fora. Ela roda no fim de toda suíte — inteira, em cada parte da
   CI, em release, com `--video virtio` e pelo iniciador do ARM —, e as duas
-  contas cobrem os mesmos casos em cada caminho: o laço roda a fatia da
-  parte, ou a da lista numa rodada filtrada, e a cauda, que roda em toda
-  parte, todos por `rodar_um_caso`, e nada mais a chama de fora de um caso.
-  O `--video virtio` só troca o adaptador de vídeo do emulador, com o mesmo
-  ELF; o iniciador do ARM sobe pelo firmware o mesmo kernel da suíte, e
-  reprova também a saída sem o placar;
+  contas cobrem os mesmos caminhos: o laço roda a fatia da parte, ou a da
+  lista numa rodada filtrada, e a cauda, que roda em toda parte, todos por
+  `rodar_um_caso`, e nada mais a chama de fora de um caso. As contas dizem
+  quantos casos, e não quais: o laço que rodasse outro caso no lugar de um
+  casava as duas, até o lote ICACHE-9 (abaixo). O `--video virtio` só troca
+  o adaptador de vídeo do emulador, com o mesmo ELF; o iniciador do ARM sobe
+  pelo firmware o mesmo kernel da suíte, e reprova também a saída sem o
+  placar;
 - o controle da política muda mais duas coisas — uma permissão escrita de um
   papel, trocada por `random.read` com a conta igual, numa linha que termina
   numa permissão, e o papel do `remoto`, trocado por `dispositivo` —, vinte
@@ -19224,20 +19267,136 @@ cada uma restaurada com o SHA-256 conferido: as sete do adversário — o laço
 que joga fora o resultado, o que não conta e o partido; as duas
 comparações reduzidas; o registro sem a conferência do papel; e a recusa da
 troca dizendo as senhas — reprovam como acima; as duas do informativo 4
-reprovam os dois casos que elas alcançam, e também `consoles: login e
+reprovam os dois casos que elas alcançam; e também `consoles: login e
 logout`, que confere a recusa da linha da senha do console físico pelo
-mesmo texto — sem diagnóstico, e sem segredo na serial; e as duas metades
-da conferência, cada uma sozinha, deixam passar o laço que a outra fecha.
+mesmo texto, sem diagnóstico — a linha `ui` do kernel que diz a recusa
+mudada leva à serial a palavra da senha: a regressão simulada, e não um
+diagnóstico —, e, pela conferência, `consoles: sem ninguem, a senha com
+algo na linha e a mesma recusa da senha sozinha`, com o registro do login
+atrasado, que diz onde e qual; e as duas metades da conferência, cada uma
+sozinha, deixam passar o laço que a outra fecha.
 
 Fica de fora: a permissão de uma linha `recurso` — trocada sozinha, a do
-papel fica sem o alcance, e a leitura recusa a política —, o serviço de
-uma linha `servico` e a operação de um `quorum`, que o controle da política
-não troca — a regressão sem fim de sempre —; e a própria conferência das
-duas contas, que nenhum caso vê: desfeita, a suíte volta a ser a de antes
-do lote. O andamento do `cargo xtask test` guarda só os primeiros 1024
-bytes de cada linha (`acompanhar`): uma linha `FALHOU` com mais que isso
-antes do ` FALHOU -- ` escaparia da conferência dele; a maior linha da
-suíte tem 705 bytes, e a conta do kernel não depende da linha.
+papel fica sem o alcance, e a leitura recusa a política; trocada com a de
+outra linha do mesmo papel, se lê: o `operador` passava a escrever em `/bin`
+e em `/programas` — e o serviço de uma linha `servico` — trocado por outro,
+repete um dos três, e a leitura recusa; trocado entre duas linhas, se lê —,
+que o lote ICACHE-9 troca entre duas linhas (abaixo); a operação de um
+`quorum`, que o controle da política não troca — a regressão sem fim de
+sempre —; e a própria conferência das duas contas, que nenhum caso vê:
+desfeita, a suíte volta a ser a de antes do lote. O andamento do `cargo
+xtask test` guarda só os primeiros 1024 bytes de cada linha (`acompanhar`):
+uma linha `FALHOU` com mais que isso antes do ` FALHOU -- ` escaparia da
+conferência dele; a maior linha da suíte tem 705 bytes, e a conta do kernel
+não depende da linha.
+
+O adversário do kernel da rodada 10 achou o que as duas contas e os
+controles ainda deixavam passar (os achados 1 e 2 dele). As contas dizem
+quantos casos `rodar_um_caso` rodou e reprovou, e não quais: o laço que, no
+lugar dos dois casos que o registro sem a conferência do papel reprova,
+rodava outro caso da tabela e dizia `ok` com o nome deles casava as duas —
+"34 de 34 passaram" no ARM e "33 de 33" no x86, o emulador saindo com
+sucesso e o `cargo xtask test` dizendo que todos passaram, sem linha "o laco
+contou". A mesma classe: um caso duas vezes e outro nenhuma, o primeiro em
+toda volta, a ordem trocada. E os controles deixavam passar uma comparação
+que visse das linhas `recurso` e `servico` cada parte, e não qual vai com
+qual — trocadas entre duas linhas, a permissão de um papel e o papel de um
+serviço se leem (acima) —, e uma impressão que visse as fontes de hora em
+ordem de nome, e não na do registro, que é a da rodada: nenhuma das
+mudanças de antes movia a ordem. O lote ICACHE-9, [B], só na suíte:
+
+- `rodar_um_caso` tira, nos casos de fora, uma impressão, na ordem, dos que
+  roda — o FNV-1a dos oito bytes do endereço da função de cada um
+  (`IMPRESSAO_DE_FORA`) —, e o laço tira a esperada antes dele e fora dele,
+  do mesmo iterador da fatia, com a cauda, e confere as duas junto com as
+  contas, antes do placar: se não casam, diz "rodar_um_caso nao rodou os
+  casos da lista, um de cada vez e na ordem: a impressao deles e …, e a da
+  lista, …" e encerra o emulador com falha. A contagem diz quantos casos, e
+  a impressão, quais e em que ordem: ela prova o laço — cada caso da fatia e
+  da cauda, uma vez e na ordem —, e não a fatia, que o laço e a impressão
+  esperada dividem, e que o anúncio e o `xtask` conferem pela conta. A
+  esperada e a feita cobrem os caminhos das contas — a fatia da parte, ou a
+  da lista numa rodada filtrada, e a cauda —, no fim de toda suíte;
+- o controle do laço roda também por `rodar_um_caso` um caso que reprova na
+  primeira chamada e passa na segunda, e exige a falha da primeira, numa
+  chamada só: uma retentativa dentro da função — o caso que falha rodado de
+  novo, e o segundo resultado devolvido, o conserto de costume de um caso
+  instável — as contas e a impressão não veem, porque são dela (o
+  informativo 6 do adversário);
+- o controle da política muda mais duas coisas, cada uma trocada entre duas
+  linhas, com as contas, as listas e os prefixos iguais — a permissão de
+  duas linhas `recurso` de um papel, a de `fs.read` e a de `fs.write`, com
+  prefixos diferentes, e o papel de dois serviços —, vinte e nove ao todo;
+  e o estendido do registro, mais uma — a ordem das fontes de hora, as duas
+  primeiras trocadas de lugar, inteiras —, vinte e três ao todo.
+
+As provas, com quatro núcleos e a suíte filtrada à lista do lote — a do
+lote ICACHE-8: 34 casos no ARM e 33 no x86, com a cauda —, nas duas
+arquiteturas, em depuração e em release. O laço que roda outro caso no
+lugar dos dois que o registro sem a conferência do papel reprova, com as
+duas comparações reduzidas do adversário, casa as duas contas — "o laco
+contou 34 caso(s) e 2 reprovado(s); rodar_um_caso, 34 e 2", e 33 e 2 no x86
+— e reprova pela impressão — "rodar_um_caso nao rodou os casos da lista, um
+de cada vez e na ordem: a impressao deles e 0x7dbce3c87a73df1b, e a da
+lista, 0xd429f301e248d0b0", no ARM em depuração —, com o emulador saindo
+com falha e o `cargo xtask test` dizendo que os testes falharam; e os dois
+controles reprovam só pelas mudanças novas — "o executor nao viu, ou nao
+devolveu: ["as permissoes de duas linhas recurso de um papel, trocadas
+entre si", "os papeis de dois servicos, trocados entre si"]" e "a impressao
+nao viu, ou o executor nao devolveu: ["a ordem das fontes de hora"]" —, e
+nenhuma das vinte e sete e das vinte e duas de antes. A retentativa dentro
+de `rodar_um_caso` reprova o controle do laço — "o caso que reprova na
+primeira chamada saiu do laco com Ok(()), depois de 2 chamada(s)" —, 33 de
+34 no ARM e 32 de 33 no x86, com as contas e a impressão casando. As três
+do laço da rodada 9 reprovam como no lote ICACHE-8: a que joga fora o
+resultado e a que diz `FALHOU` sem somar, com o registro sem a conferência
+do papel, pela conta dos reprovados — "rodar_um_caso, 34 e 2", e 33 e 2 —,
+com a impressão casando; a partida, pela conta dos casos — "28 e 0" no ARM
+e "26 e 0" no x86 — e pela impressão. A conferência só das duas contas
+deixa passar o laço que roda outro caso no lugar de um — "34 de 34
+passaram" e o código 0 —, e a só da impressão, o que joga fora o
+resultado; e o controle do laço sem o caso instável deixa passar a
+retentativa: cada parte fecha um (no ARM, em depuração). Sem as mutações,
+34 de 34 no ARM e 33 de 33 no x86, em depuração e em release, e a conta e a
+impressão casam. E a suíte inteira, nas duas
+arquiteturas, pelas partes da CI em depuração — 360 de 360 em cada parte do
+ARM; 366 de 366, 365 de 365 e 365 de 365 no x86 — e inteira em release —
+1068 de 1068 no ARM e 1082 de 1082 no x86 —, passou com a conferência no
+fim de cada uma — nenhuma linha "o laco contou" nem "rodar_um_caso nao
+rodou" —, com o controle da política na parte 2/3 do ARM e na 3/3 do x86,
+o estendido na 1/3 do ARM e na 2/3 do x86, o controle do laço, com o caso
+instável, na 3/3 do ARM e na 1/3 do x86, e `pessoas: os estados…` e,
+depois dele, `senha: so a propria…` na 1/3 das duas.
+
+As mutações, uma de cada vez ou juntas onde cada uma reprova um caso seu, e
+cada uma restaurada com o SHA-256 conferido: as quatro do adversário da
+rodada 10 — o laço que roda outro caso no lugar de um, as duas comparações
+reduzidas e o `credential.rotate` que aceita a senha (abaixo, em Consoles)
+—, as três do laço da rodada 9 e a retentativa deste lote reprovam como
+acima, e cada parte da conferência — as contas, a impressão e o caso
+instável —, desfeita sozinha, deixa passar o laço que ela fecha.
+
+Fica de fora: o laço que diz o resultado de um caso com o nome de outro —
+uma linha a menos entre os nomes e os resultados —, que casa as contas e a
+impressão, porque `rodar_um_caso` não sabe os nomes: a suíte reprova, pela
+falha somada, e a linha `FALHOU` e o resumo apontam o caso errado (o
+informativo 1 do adversário); a retentativa só dos casos de fora, que o
+controle do laço, rodado por dentro, não vê — ele prova a função, e não
+cada chamada dela —; as entradas cujas funções o compilador junta num
+endereço só, que a impressão toma pelo mesmo caso — no código, as tabelas
+não repetem função nenhuma, e na depuração cada entrada tem o seu endereço;
+na release, as que ficam com o mesmo código dividem um: no ARM, sete
+entradas da tabela, em dois grupos, e no x86 oito e uma da cauda, também em
+dois: funções que, otimizadas, só devolvem `Ok(())`, ou só dizem que o
+leitor de device tree é do ARM —, e que rodam, por isso, o mesmo código:
+trocar uma pela outra não muda o que roda; a operação de um `quorum` — as
+duas operações de quórum têm, na política da imagem, o mesmo `2 3`: trocar
+a de uma linha repete a outra, e a leitura recusa; trocar as duas não muda
+nada —; e as fontes de hora depois da segunda — a imagem tem três —, que
+mudança nenhuma toca sozinha: uma impressão que pulasse a terceira passaria
+nas vinte e três (o informativo 4 do adversário), a mesma regressão sem fim
+da linha de lista. E a própria conferência — as contas e a impressão —, que
+nenhum caso vê: desfeita, a suíte volta a ser a de antes do lote ICACHE-8.
 
 Os casos que conferem um `person.login` — o registro do login, as recusas,
 o limite de tentativas, a pessoa revogada, o login que chega atrasado — o

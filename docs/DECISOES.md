@@ -1413,7 +1413,18 @@ lote EXECUTADO.
   serial por todo diagnóstico que diga o registro em `{:?}` — 32 números —,
   também pelos que passam por `sem_segredo`, que não o vê, como a
   conferência não o vê (o informativo 3 do adversário do kernel da rodada
-  9; ver os riscos).
+  9; ver os riscos). E o canal administrativo, que é de máquina, grava do
+  mesmo jeito a senha que vem no lugar de um verificador: o
+  `credential.rotate` recusado de `pessoas: os estados nao se confundem`,
+  que a manda de propósito, vai à auditoria com o `parametros` igual ao
+  BLAKE2s sem chave dos parâmetros como vieram, com a senha dentro — a
+  recusa grava os `pedido.parametros` pelo `auditar_administracao`
+  (`kernel/src/agent/administracao.rs`) —, em toda rodada do caso, sem
+  regressão nenhuma; o resumo se adivinha por dicionário, dado o
+  identificador da pessoa, que os outros registros dão. Não é o console de
+  uma Pessoa entrada, o desta decisão, mas é o princípio que os riscos da
+  (a) já dizem; desde o lote ICACHE-9, a senha do caso é uma das da suíte,
+  `OUTRA_SENHA` (o informativo 2 do adversário do kernel da rodada 10).
   Sem ninguém entrado, nada disso vai à auditoria. O comportamento é
   anterior ao lote EXECUTADO, que só o deixou à vista.
 - **A área de 5.3.** A semântica da auditoria: o que o registro de uma
@@ -2884,9 +2895,11 @@ pendência #298.
   suíte; o de `pessoas: uma sessao por console` entra com a da suíte; e
   `pessoas: os estados nao se confundem` registra a pessoa com a forma
   escrita da credencial dela, que o diagnóstico de `admin_espera` levava
-  pelos parâmetros, até o lote ICACHE-8 —; e a ordem dos `tlbi` num
-  processador de verdade, que só ele mostra. Três testes novos no
-  hospedeiro, e as mutações do lote ([README](../README.md#testes)).
+  pelos parâmetros, até o lote ICACHE-8, e manda depois uma senha em claro
+  no lugar do verificador, que eles levaram até o lote ICACHE-9 —; e a
+  ordem dos `tlbi` num processador de verdade, que só ele mostra. Três
+  testes novos no hospedeiro, e as mutações do lote
+  ([README](../README.md#testes)).
 
   Depois do lote ICACHE-7, o lote A16, [B], fez os achados do adversário da
   rodada 8 sobre o lote A15 — a lista dos arquivos que a guarda lê, o
@@ -2984,19 +2997,21 @@ pendência #298.
     segredos"; e [Testes](../README.md#testes)).
 
   Fica: a permissão de uma linha `recurso` — trocada sozinha, a do papel
-  fica sem o alcance, e a leitura recusa a política —, o serviço de uma
-  linha `servico` e a operação de um `quorum`, que o controle da política
-  não troca — a regressão sem fim de sempre —; o diagnóstico que leva um
-  segredo, que sai inteiro — diz o tamanho, o segredo e o byte, e nada mais
-  do texto —; os sete diagnósticos dos três casos que dizem a resposta de
-  um `ui.act` de quando o kernel não tem a senha — passam por `sem_segredo`
-  pela mesma regra, e mutação nenhuma de um ramo os alcança —; o andamento
-  do `cargo xtask test`, que guarda só os primeiros 1024 bytes de cada
-  linha — uma linha `FALHOU` com mais que isso antes do ` FALHOU -- `
-  escaparia da conferência dele; a maior da suíte tem 705 bytes, e a
-  conta do kernel não depende da linha —; e a ordem dos `tlbi` num
-  processador de verdade. Nenhum teste novo no hospedeiro; as mutações do
-  lote ([README](../README.md#testes)).
+  fica sem o alcance, e a leitura recusa a política; trocada com a de outra
+  linha do mesmo papel, se lê — e o serviço de uma linha `servico` —
+  trocado por outro, repete um dos três; trocado entre duas linhas, se lê
+  —, que o lote ICACHE-9 troca entre duas linhas; a operação de um
+  `quorum`, que o controle da política não troca — a regressão sem fim de
+  sempre —; o diagnóstico que leva um segredo, que sai inteiro — diz o
+  tamanho, o segredo e o byte, e nada mais do texto —; os sete diagnósticos
+  dos três casos que dizem a resposta de um `ui.act` de quando o kernel não
+  tem a senha — passam por `sem_segredo` pela mesma regra, e mutação
+  nenhuma de um ramo os alcança —; o andamento do `cargo xtask test`, que
+  guarda só os primeiros 1024 bytes de cada linha — uma linha `FALHOU` com
+  mais que isso antes do ` FALHOU -- ` escaparia da conferência dele; a
+  maior da suíte tem 705 bytes, e a conta do kernel não depende da linha
+  —; e a ordem dos `tlbi` num processador de verdade. Nenhum teste novo no
+  hospedeiro; as mutações do lote ([README](../README.md#testes)).
 
   Depois do lote ICACHE-8, o lote A17, [B], fez os achados do adversário da
   rodada 9 sobre o lote A16 — o `target` de outro workspace, alto; a raiz
@@ -3100,6 +3115,58 @@ pendência #298.
   canônica, o `paths-ignore:` e os certificados da instalação de antes (o
   lote, no item *A soma das cotas de processos e a cota por sessão*, em
   [Decisões pendentes](../README.md#decisões-pendentes)).
+
+  Depois do lote A18, o lote ICACHE-9, [B], fez os achados do adversário do
+  kernel da rodada 10 sobre o lote ICACHE-8 e os itens do revisor da rodada
+  10 sobre o texto dele, sem autoridade, regra, registro, identidade,
+  persistência ou semântica de auditoria novos, e só na suíte:
+  - as duas contas do laço diziam quantos casos `rodar_um_caso` rodou e
+    reprovou, e não quais: o laço que rodava outro caso no lugar de dois que
+    reprovam, e os dizia `ok`, casava as duas e passava, com o `cargo xtask
+    test` dizendo que todos passaram. A função tira agora, na ordem, uma
+    impressão dos casos que roda, e o laço a confere com a da lista, tirada
+    antes dele e do mesmo iterador, junto com as contas, antes do placar,
+    no fim de toda suíte; e o controle do laço roda por ela um caso que
+    reprova na primeira chamada e passa na segunda, e exige a falha da
+    primeira, numa chamada só — uma retentativa dentro dela as contas e a
+    impressão não veem;
+  - os controles deixavam passar uma comparação que visse das linhas
+    `recurso` e `servico` cada parte, e não qual vai com qual, e uma
+    impressão que visse as fontes de hora em ordem de nome: o da política
+    muda também a permissão de duas linhas `recurso` de um papel e o papel
+    de dois serviços, trocados entre si — vinte e nove mudanças —, e o
+    estendido do registro, a ordem das fontes de hora — vinte e três;
+  - `pessoas: os estados nao se confundem` mandava no lugar do verificador
+    uma senha que não é da suíte, curta, que `sem_segredo` não via: com o
+    `credential.rotate` que a aceitasse, o diagnóstico de `admin_espera` a
+    levou à serial e à tela do console físico; o caso usa uma das senhas da
+    suíte;
+  - o texto: o que os achados desmentem no do lote ICACHE-8 — as contas que
+    cobririam "os mesmos casos", o motivo do "Fica" da linha `recurso` e o
+    diagnóstico de `admin_espera`, que levava a senha em claro depois dele
+    —, aqui e no README; os itens do revisor da rodada 10 sobre ele — os
+    dois casos dos consoles que as mutações do informativo 4 do lote
+    reprovam também, um com a palavra da senha que a linha `ui` mudada leva
+    à serial, e o placar do x86, "30 de 30" —; e o informativo 2 do
+    adversário na [AUD-CAMPO](#aud-campo), sem mudar a recomendação
+    ([Consoles](../README.md#consoles), "A conferência dos segredos"; e
+    [Testes](../README.md#testes)).
+
+  Fica: o que ficava do lote ICACHE-8, menos a linha `recurso` e a
+  `servico`, que este troca entre duas linhas; o laço que diz o resultado
+  de um caso com o nome de outro, que casa as contas e a impressão — a
+  suíte reprova pela falha somada, e aponta o caso errado —; a retentativa
+  só dos casos de fora, que o controle do laço, rodado por dentro, não vê;
+  as entradas cujas funções o compilador junta num endereço só, na release
+  — as que ficam com o mesmo código: sete no ARM, nove no x86 —, que a
+  impressão toma pelo mesmo caso, e que rodam o mesmo código; as fontes de
+  hora depois da segunda, que mudança nenhuma toca sozinha — a regressão
+  sem fim de sempre —; o diagnóstico de `admin_espera`, que nunca diz o
+  desfecho que esperava, e o de um caso do Terminal, que não diz qual
+  condição da resposta falhou; o `pela_porta`, que diz cruas as respostas
+  de um pedido que não teve uma só; e a própria conferência — as contas e
+  a impressão —, que nenhum caso vê. Nenhum teste novo no hospedeiro; as
+  mutações do lote ([README](../README.md#testes)).
 
 ### I7
 
