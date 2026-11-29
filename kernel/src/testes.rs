@@ -64412,7 +64412,8 @@ const PARTE_DA_SUITE: Option<&str> = option_env!("DUKE_PARTE_DA_SUITE");
 /// fim conta os que rodaram: o `xtask` confere os dois contra a parte que
 /// pediu, e um ELF de outra compilação não passa por ali. E, antes do
 /// placar, a conta do laço — os casos e os que reprovaram — casa com a de
-/// [`rodar_um_caso`] ([`CASOS_DE_FORA`]), ou a suíte reprova.
+/// [`rodar_um_caso`] ([`CASOS_DE_FORA`]), e a impressão dos casos que ela
+/// rodou com a da lista ([`IMPRESSAO_DE_FORA`]), ou a suíte reprova.
 pub fn executar_todos() -> ! {
     let parte = match PARTE_DA_SUITE.map(protocolo::partes::Parte::ler) {
         None => None,
@@ -64486,6 +64487,14 @@ pub fn executar_todos() -> ! {
         .enumerate()
         .filter(|&(i, _)| protocolo::partes::na_parte(i, parte))
         .map(|(_, caso)| caso);
+    // A impressão dos casos que o laço tem de rodar — a fatia e a cauda, na
+    // ordem —, tirada antes dele e fora dele: `rodar_um_caso` tira a dos
+    // que rodou, e o laço confere as duas antes do placar — ver
+    // [`IMPRESSAO_DE_FORA`].
+    let esperada = fatia
+        .clone()
+        .chain(CAUDA)
+        .fold(IMPRESSAO_VAZIA, |h, caso| com_o_caso(h, caso.f));
     // Os que rodaram de fato, contados um a um, e não pela conta do anúncio:
     // o placar que os diz é o que o `xtask` confere contra o anúncio.
     let mut rodou = 0usize;
@@ -64523,15 +64532,20 @@ pub fn executar_todos() -> ! {
         }
     }
 
-    // A conta de `rodar_um_caso`, e não a do laço: cada caso que o laço
-    // contou passou por ela, e ela reprovou os mesmos que o laço — ver
-    // [`CASOS_DE_FORA`]. O placar, o código de saída e as linhas de cada
-    // caso vêm todos do laço: um que jogasse fora o resultado dela, não
-    // somasse a falha ou rodasse um caso por fora dela daria o placar
-    // cheio e o código do sucesso.
+    // A conta de `rodar_um_caso`, e não a do laço: ela rodou tantos casos
+    // quantos o laço contou e reprovou tantos quantos ele — ver
+    // [`CASOS_DE_FORA`] —, e rodou os da lista, um de cada vez e na ordem —
+    // ver [`IMPRESSAO_DE_FORA`]. O placar, o código de saída e as linhas de
+    // cada caso vêm todos do laço: um que jogasse fora o resultado dela,
+    // não somasse a falha, rodasse um caso por fora dela ou rodasse outro
+    // caso no lugar de um daria o placar cheio e o código do sucesso.
     let de_fora = CASOS_DE_FORA.load(SeqCst);
     let reprovados_de_fora = REPROVADOS_DE_FORA.load(SeqCst);
-    if de_fora != rodou as u64 || reprovados_de_fora != falhas as u64 {
+    let impressao_de_fora = IMPRESSAO_DE_FORA.load(SeqCst);
+    if de_fora != rodou as u64
+        || reprovados_de_fora != falhas as u64
+        || impressao_de_fora != esperada
+    {
         crate::serial_println!("-----------------------------------------------------");
         crate::serial_println!(
             "  o laco contou {} caso(s) e {} reprovado(s); rodar_um_caso, {} e {}",
@@ -64540,6 +64554,13 @@ pub fn executar_todos() -> ! {
             de_fora,
             reprovados_de_fora
         );
+        if impressao_de_fora != esperada {
+            crate::serial_println!(
+                "  rodar_um_caso nao rodou os casos da lista, um de cada vez e na ordem: a impressao deles e {:#018x}, e a da lista, {:#018x}",
+                impressao_de_fora,
+                esperada
+            );
+        }
         crate::serial_println!("=====================================================");
         crate::serial_println!();
         crate::qemu::encerrar(crate::qemu::Resultado::Falha);
@@ -65354,8 +65375,8 @@ fn conferir_depois_do_caso() -> Resultado {
 /// usa o que a conferência diz, e [`DENTRO_DE_RODAR_UM_CASO`], que o laço
 /// roda o caso por aqui
 /// ([`suite_o_laco_reprova_o_caso_que_a_conferencia_reprova`]). E conta o
-/// caso de fora e o veredito dela ([`CASOS_DE_FORA`]), que o laço confere
-/// contra a conta dele.
+/// caso de fora e o veredito dela ([`CASOS_DE_FORA`]), e tira a impressão
+/// dele ([`IMPRESSAO_DE_FORA`]), que o laço confere contra as dele.
 fn rodar_um_caso(f: fn() -> Resultado) -> Resultado {
     CASOS_COMECADOS.fetch_add(1, SeqCst);
     let de_fora = DENTRO_DE_RODAR_UM_CASO.fetch_add(1, SeqCst) == 0;
@@ -65365,6 +65386,8 @@ fn rodar_um_caso(f: fn() -> Resultado) -> Resultado {
     let resultado = resultado.and(devolvido);
     if de_fora {
         CASOS_DE_FORA.fetch_add(1, SeqCst);
+        let antes = IMPRESSAO_DE_FORA.load(SeqCst);
+        IMPRESSAO_DE_FORA.store(com_o_caso(antes, f), SeqCst);
         if resultado.is_err() {
             REPROVADOS_DE_FORA.fetch_add(1, SeqCst);
         }
@@ -65385,11 +65408,38 @@ fn rodar_um_caso(f: fn() -> Resultado) -> Resultado {
 /// xtask test` (o que o lote ICACHE-7 deixou de fora; o adversário do
 /// kernel da rodada 9 o confirmou). Com as duas contas ele reprova, e
 /// também o que diz `FALHOU` e não soma a falha, e o laço partido que roda
-/// um caso — a cauda — por fora de `rodar_um_caso`.
+/// um caso — a cauda — por fora de `rodar_um_caso`. As contas dizem quantos
+/// casos ela rodou e reprovou, e não quais: ver [`IMPRESSAO_DE_FORA`].
 static CASOS_DE_FORA: AtomicU64 = AtomicU64::new(0);
 
 /// Ver [`CASOS_DE_FORA`].
 static REPROVADOS_DE_FORA: AtomicU64 = AtomicU64::new(0);
+
+/// A impressão, na ordem, dos casos que [`rodar_um_caso`] rodou chamada de
+/// fora de outro caso ([`com_o_caso`]), que o laço confere contra a da
+/// lista dele, tirada antes e fora do laço, antes do placar
+/// ([`executar_todos`]). As duas contas dizem quantos casos ela rodou e
+/// reprovou, e não quais: um laço que rodasse outro caso no lugar de um —
+/// um caso duas vezes e outro nenhuma, ou o primeiro em toda volta —
+/// casava as duas, e passava com o caso que falha sem rodar, dito `ok`
+/// (o adversário do kernel da rodada 10). A impressão esperada sai do
+/// mesmo iterador da fatia que o laço anda: ela prova o laço — cada caso
+/// da fatia e da cauda, uma vez e na ordem —, e não a fatia, que o anúncio
+/// e o `xtask` conferem pela conta.
+static IMPRESSAO_DE_FORA: AtomicU64 = AtomicU64::new(IMPRESSAO_VAZIA);
+
+/// A impressão de nenhum caso: a base do FNV-1a de 64 bits.
+const IMPRESSAO_VAZIA: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// A impressão `h` com mais um caso, pelo endereço da função dele: o
+/// FNV-1a dos oito bytes. A ordem conta — o mesmo caso duas vezes, ou dois
+/// trocados de lugar, dão outra —; duas entradas da tabela com a mesma
+/// função são, para ela, o mesmo caso.
+fn com_o_caso(h: u64, f: fn() -> Resultado) -> u64 {
+    (f as usize as u64).to_le_bytes().iter().fold(h, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
 
 /// Quantas chamadas de [`rodar_um_caso`] estão com um caso rodando agora:
 /// uma enquanto o laço do executor roda um caso por ela, e duas no caso que
