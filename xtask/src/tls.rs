@@ -120,8 +120,8 @@ pub(crate) fn publicas() -> Result<Vec<u8>, String> {
 
 /// [`publicas`] com as raízes `fixadas` — o caminho de cada uma, relativo a
 /// `raiz`, e a impressão do DER dela —: cada arquivo tem um bloco só, um
-/// `CERTIFICATE`, com a impressão fixada; qualquer outra coisa recusa tudo.
-/// Os testes lhe dão outra raiz e outras fixadas.
+/// `CERTIFICATE` sem cabeçalhos, com a impressão fixada; qualquer outra
+/// coisa recusa tudo. Os testes lhe dão outra raiz e outras fixadas.
 fn publicas_de(raiz: &Path, fixadas: &[(&str, &str)]) -> Result<Vec<u8>, String> {
     use sha2::{Digest, Sha256};
     let mut saida = Vec::new();
@@ -137,6 +137,12 @@ fn publicas_de(raiz: &Path, fixadas: &[(&str, &str)]) -> Result<Vec<u8>, String>
         };
         if bloco.tag() != "CERTIFICATE" {
             return Err(format!("{caminho} nao e um certificado"));
+        }
+        // Os cabeçalhos do RFC 1421 (`Proc-Type:`): o `pem` os lê, e o
+        // `encode` os escreveria de volta no arquivo da imagem, que o
+        // leitor do programa recusaria inteiro (`Ancoras::de_pem`).
+        if bloco.headers().iter().next().is_some() {
+            return Err(format!("{caminho} tem cabecalhos; so o certificado"));
         }
         let tem = sigilo::hex(&Sha256::digest(bloco.contents()).into());
         if tem != impressao {
@@ -510,10 +516,12 @@ mod testes {
 
     /// As recusas da fixação: a outra raiz no lugar da X1, com a impressão
     /// da X1 — o PEM trocado no repositório —; dois blocos num arquivo; uma
-    /// chave no lugar do certificado; o arquivo que falta; e o texto sem
-    /// bloco nenhum. Cada uma recusa tudo, dizendo o arquivo. Nas três
-    /// primeiras, a impressão fixada é a do primeiro bloco do arquivo: só a
-    /// conferência que recusa separa o arquivo errado de uma âncora.
+    /// chave no lugar do certificado; o certificado com cabeçalhos; o
+    /// arquivo que falta; e o texto sem bloco nenhum. Cada uma recusa tudo,
+    /// dizendo o arquivo. Na segunda, na terceira e na quarta, a impressão
+    /// fixada é a do primeiro bloco do arquivo; nas quatro primeiras, só a
+    /// conferência que recusa — a da impressão, a dos blocos, a da etiqueta,
+    /// a dos cabeçalhos — separa o arquivo errado de uma âncora.
     #[test]
     fn a_fixacao_recusa_o_que_nao_e_a_raiz_fixada() {
         let dir = vazio("recusas");
@@ -548,6 +556,18 @@ mod testes {
         std::fs::write(dir.join("chave.pem"), &privada).unwrap();
         let e = recusa(&[("chave.pem", &impressao(&privada))]);
         assert!(e.contains("chave.pem nao e um certificado"), "{e}");
+
+        // A raiz com os cabeçalhos do RFC 1421 dentro do bloco, e a
+        // impressão dela fixada: o `pem` os lê, e o programa não.
+        let abertura = a.find('\n').unwrap() + 1;
+        let com_cabecalho = format!("{}Proc-Type: 4,CRL\n\n{}", &a[..abertura], &a[abertura..]);
+        assert_eq!(
+            pem::parse(&com_cabecalho).unwrap().contents(),
+            pem::parse(&a).unwrap().contents()
+        );
+        std::fs::write(dir.join("cabecalho.pem"), &com_cabecalho).unwrap();
+        let e = recusa(&[("cabecalho.pem", &impressao(&a))]);
+        assert!(e.contains("cabecalho.pem tem cabecalhos"), "{e}");
 
         // O arquivo que falta, e o texto sem bloco.
         let e = recusa(&[("falta.pem", impressao_x1)]);

@@ -945,8 +945,10 @@ e a fumaça real, que é à mão e fora da CI.
   têm caso no hospedeiro, desde a CERT-B
   (`a_fixacao_recusa_o_que_nao_e_a_raiz_fixada`): a outra raiz com a
   impressão da X1, dois blocos num arquivo, uma chave no lugar do
-  certificado, o arquivo que falta e o que não tem bloco — cada uma recusa
-  tudo, e a imagem nem é gerada. As três mutações da fixação — a
+  certificado, o certificado com os cabeçalhos do RFC 1421 — que o `pem`
+  lê e escreveria de volta, e o leitor do programa recusaria —, o arquivo
+  que falta e o que não tem bloco — cada uma recusa tudo, e a imagem nem
+  é gerada. As três mutações da fixação — a
   impressão sem comparar, só o primeiro bloco, a etiqueta sem conferir —
   reprovam nele, e passam pelos outros testes do `xtask`. São as
   âncoras do `livro`, do passo da rede principal do `icp` e do `gestor` sem

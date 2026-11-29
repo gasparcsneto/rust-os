@@ -720,13 +720,17 @@ mod testes {
     }
 
     /// As âncoras públicas da imagem: as duas raízes fixadas, nada mais, e o
-    /// arquivo se lê como as âncoras do programa.
+    /// arquivo se lê como as âncoras do programa: uma abertura por bloco,
+    /// como o `tls::Ancoras::de_pem` as conta, e nenhum cabeçalho.
     #[test]
     fn as_ancoras_publicas_da_imagem() {
         let pem = super::super::tls::publicas().expect("as ancoras publicas");
         let blocos = pem::parse_many(&pem).unwrap();
         assert_eq!(blocos.len(), 2);
         assert!(blocos.iter().all(|b| b.tag() == "CERTIFICATE"));
+        assert!(blocos.iter().all(|b| b.headers().iter().next().is_none()));
+        let texto = std::str::from_utf8(&pem).unwrap();
+        assert_eq!(texto.matches("-----BEGIN ").count(), blocos.len());
         // Cabe no teto do programa, que lê 16 KiB.
         assert!(pem.len() <= 16 * 1024);
     }
