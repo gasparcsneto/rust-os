@@ -264,7 +264,12 @@ fn raiz_de(assinante: Assinante, nome: &str) -> Raiz {
 
 /// Uma raiz válida de `de` a `ate` (anos).
 fn raiz_valida(assinante: Assinante, nome: &str, de: i32, ate: i32) -> Raiz {
-    let p = params_de_autoridade(nome, de, ate);
+    raiz_dos(assinante, params_de_autoridade(nome, de, ate))
+}
+
+/// A raiz de `p`, que se assina com `assinante`: as restrições dela são as
+/// que `p` disser.
+fn raiz_dos(assinante: Assinante, p: CertificateParams) -> Raiz {
     Raiz {
         certificado: p.self_signed(&assinante).unwrap(),
         emissor: Issuer::new(p, assinante),
@@ -288,7 +293,12 @@ impl Raiz {
     /// Um intermediário assinado por esta autoridade, válido de `de` a
     /// `ate`.
     fn intermediario_de(&self, assinante: Assinante, nome: &str, de: i32, ate: i32) -> Raiz {
-        let p = params_de_autoridade(nome, de, ate);
+        self.intermediario_dos(assinante, params_de_autoridade(nome, de, ate))
+    }
+
+    /// O intermediário de `p`, assinado por esta autoridade: as restrições
+    /// dele são as que `p` disser.
+    fn intermediario_dos(&self, assinante: Assinante, p: CertificateParams) -> Raiz {
         let certificado = p.signed_by(&assinante, &self.emissor).unwrap();
         let mut acima = vec![certificado.der().clone()];
         acima.extend(self.acima.iter().cloned());
@@ -325,9 +335,13 @@ fn params_de_folha(nomes: &[&str], de: i32, ate: i32) -> CertificateParams {
 
 /// A folha com a chave `chave` — a do certificado e a do servidor.
 fn folha_de(raiz: &Raiz, chave: KeyPair, nomes: &[&str], de: i32, ate: i32) -> Folha {
-    let certificado = params_de_folha(nomes, de, ate)
-        .signed_by(&chave, &raiz.emissor)
-        .unwrap();
+    folha_dos(raiz, chave, params_de_folha(nomes, de, ate))
+}
+
+/// A folha de `p`, com a chave `chave`: os usos e as restrições dela são os
+/// que `p` disser.
+fn folha_dos(raiz: &Raiz, chave: KeyPair, p: CertificateParams) -> Folha {
+    let certificado = p.signed_by(&chave, &raiz.emissor).unwrap();
     let mut cadeia = vec![certificado.der().clone()];
     cadeia.extend(raiz.acima.iter().cloned());
     Folha {
@@ -1468,6 +1482,128 @@ fn a_cadeia_longa_demais_e_recusada() {
     };
     assert_eq!(com(6), Ok(()));
     assert_eq!(com(7), Err(Falha::NaoConfiavel));
+}
+
+/// Os usos da folha: o `serverAuth` só se exige quando a folha declara os
+/// usos — o `KeyUsage::server_auth` do `webpki` é "exigido se presente"
+/// (`src/verify_cert.rs`). A folha só de `clientAuth` é recusada; a que não
+/// declara uso nenhum é aceita, e a que declara os dois também. O
+/// comportamento é da dependência, e o caso o prende contra uma troca de
+/// versão.
+#[test]
+fn o_uso_da_folha_e_o_de_servidor() {
+    use rcgen::ExtendedKeyUsagePurpose::{ClientAuth, ServerAuth};
+    let raiz = raiz();
+    let com_usos = |usos: Vec<rcgen::ExtendedKeyUsagePurpose>| {
+        let mut p = params_de_folha(&[NOME], 2025, 2030);
+        p.extended_key_usages = usos;
+        let f = folha_dos(&raiz, par(&rcgen::PKCS_ECDSA_P256_SHA256, 30), p);
+        conectar(Bancada::nova(config(f)), &ancoras(&raiz)).map(|_| ())
+    };
+    assert_eq!(com_usos(vec![ClientAuth]), Err(Falha::NaoConfiavel));
+    assert_eq!(com_usos(vec![]), Ok(()));
+    assert_eq!(com_usos(vec![ServerAuth]), Ok(()));
+    assert_eq!(com_usos(vec![ClientAuth, ServerAuth]), Ok(()));
+}
+
+/// As restrições de base: o emissor tem de ser autoridade, a folha não pode
+/// ser, e o `pathLen` vale. O certificado do meio fecha a cadeia com o
+/// `cA`, e não sem ele — uma folha que assina outra —, nem com o `cA` falso
+/// escrito; a folha que se diz autoridade é recusada; e o `pathLen` 0 deixa
+/// o intermediário assinar a folha, e não outro intermediário, que o
+/// `pathLen` 1 deixa. Como os usos, é o `webpki`, preso contra uma troca de
+/// versão.
+#[test]
+fn as_restricoes_de_base_valem() {
+    let raiz = raiz();
+    let pela =
+        |acima: &Raiz| conectar(Bancada::nova(config(folha(acima))), &ancoras(&raiz)).map(|_| ());
+    let meio = |acima: &Raiz, nome: &str, is_ca: IsCa| {
+        let mut p = params_de_autoridade(nome, 2024, 2040);
+        p.is_ca = is_ca;
+        acima.intermediario_dos(Assinante::de(&rcgen::PKCS_ECDSA_P256_SHA256, 0), p)
+    };
+    let autoridade = IsCa::Ca(BasicConstraints::Unconstrained);
+    assert_eq!(pela(&meio(&raiz, "Intermediario", autoridade)), Ok(()));
+    for sem in [IsCa::NoCa, IsCa::ExplicitNoCa] {
+        assert_eq!(
+            pela(&meio(&raiz, "Intermediario", sem)),
+            Err(Falha::NaoConfiavel),
+            "{sem:?}"
+        );
+    }
+
+    // A folha que se diz autoridade.
+    let mut p = params_de_folha(&[NOME], 2025, 2030);
+    p.is_ca = autoridade;
+    let f = folha_dos(&raiz, par(&rcgen::PKCS_ECDSA_P256_SHA256, 30), p);
+    assert_eq!(
+        conectar(Bancada::nova(config(f)), &ancoras(&raiz)).map(|_| ()),
+        Err(Falha::NaoConfiavel)
+    );
+
+    // O `pathLen` do de cima conta os intermediários abaixo dele.
+    for (limite, cabe_outro) in [(0, false), (1, true)] {
+        let de_cima = meio(
+            &raiz,
+            "Intermediario de cima",
+            IsCa::Ca(BasicConstraints::Constrained(limite)),
+        );
+        assert_eq!(pela(&de_cima), Ok(()), "pathLen {limite}, so a folha");
+        let de_baixo = meio(&de_cima, "Intermediario de baixo", autoridade);
+        let esperado = if cabe_outro {
+            Ok(())
+        } else {
+            Err(Falha::NaoConfiavel)
+        };
+        assert_eq!(pela(&de_baixo), esperado, "pathLen {limite}, outro abaixo");
+    }
+}
+
+/// As restrições de nome — as de um intermediário, e as da âncora, que o
+/// verificador guarda dela junto com o nome e a chave —: a que exclui o
+/// nome da folha, ou só permite outro, recusa a cadeia; a que o permite,
+/// não. Também do `webpki`, preso contra uma troca de versão.
+#[test]
+fn as_restricoes_de_nome_valem() {
+    use rcgen::{GeneralSubtree, NameConstraints};
+    let dns = |nome: &str| vec![GeneralSubtree::DnsName(nome.to_string())];
+    for (restricao, esperado) in [
+        (
+            NameConstraints {
+                permitted_subtrees: vec![],
+                excluded_subtrees: dns(NOME),
+            },
+            Err(Falha::NaoConfiavel),
+        ),
+        (
+            NameConstraints {
+                permitted_subtrees: dns("outro.duke"),
+                excluded_subtrees: vec![],
+            },
+            Err(Falha::NaoConfiavel),
+        ),
+        (
+            NameConstraints {
+                permitted_subtrees: dns("duke"),
+                excluded_subtrees: vec![],
+            },
+            Ok(()),
+        ),
+    ] {
+        let raiz = raiz();
+        let mut p = params_de_autoridade("Intermediario restrito", 2024, 2040);
+        p.name_constraints = Some(restricao.clone());
+        let meio = raiz.intermediario_dos(Assinante::de(&rcgen::PKCS_ECDSA_P256_SHA256, 0), p);
+        let r = conectar(Bancada::nova(config(folha(&meio))), &ancoras(&raiz)).map(|_| ());
+        assert_eq!(r, esperado, "no intermediario: {restricao:?}");
+
+        let mut p = params_de_autoridade("Raiz restrita", 2024, 2040);
+        p.name_constraints = Some(restricao.clone());
+        let raiz = raiz_dos(Assinante::de(&rcgen::PKCS_ECDSA_P256_SHA256, 10), p);
+        let r = conectar(Bancada::nova(config(folha(&raiz))), &ancoras(&raiz)).map(|_| ());
+        assert_eq!(r, esperado, "na ancora: {restricao:?}");
+    }
 }
 
 /// A recusa do transporte no meio da sessão — a do gate — passa adiante
