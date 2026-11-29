@@ -46,8 +46,10 @@ const MAIOR_REGISTRO_QUE_SAI: usize = 16 * 1024;
 const ENTRADA: usize = MAIOR_REGISTRO + 16 * 1024;
 
 /// Quanto texto claro vai em cada registro que sai: o registro cifrado
-/// inteiro tem [`MAIOR_REGISTRO_QUE_SAI`] bytes. Cabe no maior texto de um
-/// registro, 2^14 bytes (RFC 8446, 5.1).
+/// inteiro tem 16 KiB — o maior `net.send` do Duke, o buffer de uma
+/// conexão —, e o texto é ele menos a [`SOBRA_DO_REGISTRO`]: o cabeçalho,
+/// o tipo e a etiqueta. Cabe no maior texto de um registro, 2^14 bytes
+/// (RFC 8446, 5.1).
 pub const CLARO_POR_REGISTRO: usize = MAIOR_REGISTRO_QUE_SAI - SOBRA_DO_REGISTRO;
 
 const _: () = assert!(CLARO_POR_REGISTRO <= 1 << 14);
