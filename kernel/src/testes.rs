@@ -44254,6 +44254,10 @@ static CASOS: &[Caso] = &[
         f: icp_o_gestor_carrega_e_recarrega,
     },
     Caso {
+        nome: "icp: o gestor sem as ancoras do pedido nao vai ao ic",
+        f: icp_o_gestor_sem_as_ancoras_do_pedido,
+    },
+    Caso {
         nome: "canal tcp: o aperto pela rede",
         f: canal_tcp_o_aperto_pela_rede,
     },
@@ -78197,6 +78201,83 @@ fn icp_o_gestor_carrega_e_recarrega() -> Resultado {
                 o_valor_so_na_alegacao(*fio)?;
             }
             Ok(())
+        })();
+        let fim = c.carteira.encerrar();
+        crate::chaves::esquecer_de_teste();
+        r.and(fim)
+    })
+}
+
+/// O gestor sem as âncoras do pedido — o desfecho `failed_anchors`, que a
+/// suíte não exercitava (do "O que fica" da CERT-B; no lote HIGIENE-1). O
+/// pedido de parar o canister aponta um arquivo de `/dados/tls` que não
+/// existe: a forma é a da imagem, e o leitor do pedido o aceita. O gestor o
+/// lê pelo gate, não acha, e para ali:
+///
+/// - recusado, `failed_anchors`, com a falha das âncoras na resposta
+///   (`ancoras: TLS_ANCHORS_INVALID`);
+/// - a leitura foi pelo gate: o `fs.read` do arquivo do pedido, `ALLOW` —
+///   quem não acha é o sistema de arquivos;
+/// - nada foi ao IC: o processo não tem registro de rede nenhum — nem o DNS,
+///   nem a conexão —, não assinou e não declarou chamada: as âncoras vêm
+///   antes da rede e da chave;
+/// - o registro da titular não muda — a versão, o dono e o texto —, e o
+///   pedido não fica em andamento nele.
+fn icp_o_gestor_sem_as_ancoras_do_pedido() -> Resultado {
+    com_a_bancada_icp(|| {
+        crate::chaves::esquecer_de_teste();
+        let c = com_canister_do_gestor(266, "gestor-ancoras")?;
+        let r = (|| -> Resultado {
+            let canister = c.canister.as_str();
+            let (v_registro, dono, registro) = registro_do_gestor(&c.principal);
+            let pedido = pedido_ao_gestor(
+                "parar",
+                "chave:bancada",
+                &[&alloc::format!("canister {canister}")],
+            )
+            .replace(
+                "ancoras /dados/tls/bancada.pem\n",
+                "ancoras /dados/tls/nao-existe.pem\n",
+            );
+            if !pedido.contains("\nancoras /dados/tls/nao-existe.pem\n") {
+                return Err("o pedido nao aponta as ancoras que faltam");
+            }
+            let (g, v) = gerir(c.sessao, &pedido)?;
+            g.conferir(GESTOR_RECUSADO, "failed_anchors", Some(v))?;
+            if !g.tem("ancoras: TLS_ANCHORS_INVALID") {
+                crate::log_error!("teste", "{:?}", g);
+                return Err("a resposta do gestor nao diz a falha das ancoras");
+            }
+            let registros = registros_do_processo(g.fio, g.antes);
+            let pelo_gate = registros.iter().any(|(metodo, recurso, codigo, _)| {
+                metodo == "fs.read"
+                    && recurso == "/dados/tls/nao-existe.pem"
+                    && *codigo == politica::Codigo::Allow
+            });
+            if !pelo_gate {
+                crate::log_error!("teste", "{:?}", registros);
+                return Err("o gestor nao leu as ancoras do pedido pelo gate");
+            }
+            if let Some(na_rede) = registros
+                .iter()
+                .find(|(metodo, ..)| metodo.starts_with("net."))
+            {
+                crate::log_error!("teste", "{:?}", na_rede);
+                return Err("o gestor sem as ancoras foi a rede");
+            }
+            if !assinaturas_do_processo(g.fio, g.antes).is_empty() {
+                return Err("o gestor sem as ancoras assinou");
+            }
+            conferir_chamadas(&g, &c.impressao, &[])?;
+            let (v_depois, dono_depois, registro_depois) = registro_do_gestor(&c.principal);
+            if v_depois != v_registro || dono_depois != dono || registro_depois != registro {
+                crate::log_error!("teste", "{} / {}", registro, registro_depois);
+                return Err("o pedido sem as ancoras mudou o registro da titular");
+            }
+            if em_andamento_no_registro(&registro_depois) {
+                return Err("o pedido sem as ancoras ficou em andamento no registro");
+            }
+            o_gestor_so_na_alegacao(g.fio, &[canister])
         })();
         let fim = c.carteira.encerrar();
         crate::chaves::esquecer_de_teste();
