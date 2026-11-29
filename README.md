@@ -19709,6 +19709,19 @@ O holdover da bancada de tempo, na parte 3/3: o x86 a -133 ppm (2057 s em
 que esperou 44,3 minutos na fila e rodou 23,2; o maior, a persistência do
 x86, parte 2/3, com 53,9.
 
+A CI 553 (`dffc363`, o lote ICACHE-9) passou verde, 48 de 48, na primeira
+tentativa, em 71,4 minutos e 1090 de máquina. A impressão do laço, nova no
+lote, vem antes do placar e, reprovada, encerra a suíte sem ele: as
+catorze suítes deram o placar cheio — as seis partes, os dois release, os
+quatro do virtio-gpu e os dois do iniciador do ARM —, e os controles novos
+do lote passaram com elas. O ARM em release, 1068 de 1068. No job de
+lints, a ação com as invariantes levou 75 s, e nos outros 47 jobs, de 14
+a 21 s. O holdover da bancada de tempo, na parte 3/3: o x86 a -59 ppm
+(2056 s em 2056) e o ARM a -4 ppm (2056 s em 2056), os dois dentro da
+guarda. O último job foi o dos fluxos entre dispositivos (x86_64 e
+aarch64), que esperou 34,1 minutos na fila e rodou 30,6; o maior, a
+bancada de tempo do ARM, parte 3/3, com 45,9.
+
 Os runners variam — o mesmo trabalho levou de 0,6 a 1,6 vez entre as CI
 505 e 506, e a mesma parte 2/3 da persistência do x86 levou 44 minutos na
 508 e 58 na 509 —, e o que sobra até o piso é a ordem da fila, que não se
