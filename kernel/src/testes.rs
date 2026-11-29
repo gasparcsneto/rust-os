@@ -65548,10 +65548,21 @@ static DENTRO_DE_RODAR_UM_CASO: AtomicU64 = AtomicU64::new(0);
 /// de um caso instável — as contas e a impressão que o laço confere não
 /// veem, porque são dela: uma chamada, um caso, nenhum reprovado (o
 /// informativo 6 do adversário do kernel da rodada 10).
+///
+/// E o caso que deixa o shift também sai dela chamado uma vez só. A
+/// retentativa do caso que a conferência reprovou — o que deixou o estado
+/// mudado rodado de novo sobre o estado devolvido, e valendo a segunda
+/// conferência — o caso instável não vê, porque não deixa nada, e o que
+/// deixa o shift reprovava de novo, deixando-o de novo: com ela, um caso
+/// que deixasse o estado mudado só na primeira chamada passava, dito `ok`
+/// (o adversário do kernel da rodada 11).
 fn suite_o_laco_reprova_o_caso_que_a_conferencia_reprova() -> Resultado {
-    // Quantas vezes o caso instável, abaixo, foi chamado.
+    // Quantas vezes o caso instável e o que deixa o shift, abaixo, foram
+    // chamados.
     static CHAMADAS_DO_INSTAVEL: AtomicU64 = AtomicU64::new(0);
+    static CHAMADAS_DO_SHIFT: AtomicU64 = AtomicU64::new(0);
     fn passa_e_deixa_o_shift() -> Resultado {
+        CHAMADAS_DO_SHIFT.fetch_add(1, SeqCst);
         crate::teclado::esvaziar();
         crate::teclado::evento(42, true);
         Ok(())
@@ -65573,14 +65584,18 @@ fn suite_o_laco_reprova_o_caso_que_a_conferencia_reprova() -> Resultado {
         );
         return Err("o laco do executor nao rodou este caso por rodar_um_caso");
     }
+    // O caso que deixa o shift: a falha da conferência, numa chamada só.
+    CHAMADAS_DO_SHIFT.store(0, SeqCst);
     let rodado = rodar_um_caso(passa_e_deixa_o_shift);
+    let chamadas_do_shift = CHAMADAS_DO_SHIFT.load(SeqCst);
     let solto = !crate::teclado::shift_apertado_de_teste();
     crate::teclado::esvaziar();
-    if rodado != Err("o caso deixou o shift do teclado apertado") {
+    if rodado != Err("o caso deixou o shift do teclado apertado") || chamadas_do_shift != 1 {
         crate::log_error!(
             "teste",
-            "o caso que deixou o shift saiu do laco com {:?}",
-            rodado
+            "o caso que deixou o shift saiu do laco com {:?}, depois de {} chamada(s)",
+            rodado,
+            chamadas_do_shift
         );
         return Err("o laco nao reprovou o caso que a conferencia reprovou");
     }
