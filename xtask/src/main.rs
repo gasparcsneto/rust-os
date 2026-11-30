@@ -12385,6 +12385,20 @@ const NOMES_PROTEGIDOS: &[(&str, &[&str])] = &[
         "reconhecer_servico_essencial",
         &["kernel/src/fios/mod.rs", "kernel/src/usuario/mod.rs"],
     ),
+    // A marca dos fios do kernel por demanda, que ocupam a reserva do
+    // kernel e não a dos serviços (a COTA-SOMA, o B1 do adversário): fora
+    // de `fios/mod.rs`, só os que nascem depois do boot — a cerimônia de
+    // pareamento e as sessões de fluxo, no `enlace.rs`, e o travamento de
+    // diagnóstico de um núcleo, no `nucleos.rs`; e a suíte. Outro chamador
+    // tomaria a reserva do kernel sem ser dele.
+    (
+        "criar_por_demanda_como",
+        &["kernel/src/fios/mod.rs", "kernel/src/enlace.rs"],
+    ),
+    (
+        "criar_no_nucleo_por_demanda",
+        &["kernel/src/fios/mod.rs", "kernel/src/nucleos.rs"],
+    ),
     // O embrulho com que a suíte grava o desfecho de um lançamento — o
     // código e o detalhe que quiser, em nome do comando do fio, a única
     // execução gravada fora do fio do comando —, como os outros embrulhos

@@ -13668,7 +13668,10 @@ não foram adotadas — ver [`docs/DECISOES.md`](docs/DECISOES.md#cota-soma-fech
   do sistema, o mesmo nome com outro resumo e a imagem selada por um editor
   não são o serviço. O `xtask` protege o nome que guarda o resumo
   (`reconhecer_servico_essencial`): fora do `fios` e do lançamento, só a
-  suíte.
+  suíte. E protege a marca dos fios do kernel por demanda
+  (`criar_por_demanda_como` e `criar_no_nucleo_por_demanda`): fora do
+  `fios`, só o `enlace` (o pareamento e os fluxos), o `nucleos` (o
+  travamento de diagnóstico) e a suíte.
 - **O que sobra sob saturação.** Com a tabela cheia de processos de vários
   titulares, cada um dentro da cota, nascem ainda os fios do kernel — a
   cerimônia de pareamento, as sessões de fluxo —, e o servidor abre o
