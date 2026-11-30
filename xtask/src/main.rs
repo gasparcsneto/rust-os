@@ -12103,6 +12103,75 @@ fn conferir_a_ordem_do_boot(raiz: &Path) -> Result<Vec<String>, String> {
     Ok(fora)
 }
 
+/// As gravações de uma mudança decidida pelo gate, no journal de estado:
+/// cada uma leva o registro da **execução**, feito com a ordem das
+/// gravações na mão e citando a decisão — ver `persistencia::gravar_sozinho`
+/// (a decisão AUD-JUNTO, b3).
+const GRAVACOES_DE_MUDANCA: [&str; 4] = [
+    "concluir",
+    "gravar_operacao",
+    "gravar_atualizacao",
+    "confirmar_armazem",
+];
+
+/// AUD-JUNTO (b3): nenhuma gravação de uma mudança — as de
+/// [`GRAVACOES_DE_MUDANCA`] — leva nos argumentos a decisão do gate,
+/// `decisao_atual()`, no lugar da execução. A decisão é registrada antes de
+/// o handler tomar a ordem das gravações, e o coletor pode levá-la ao
+/// journal nessa janela (a CI 509): passada como execução, a gravação a
+/// recusaria só quando o coletor chegasse primeiro. Devolve as chamadas que
+/// a passam, no código sem os comentários de `texto`.
+///
+/// É uma conferência de forma, e não a garantia: a garantia é a recusa de
+/// `gravar_sozinho` à execução que já foi ao journal, e o caso da suíte que
+/// leva a decisão antes da ordem. Um nome no meio — `let d =
+/// decisao_atual();` — passa por aqui; o caso o pega.
+fn mudanca_com_a_decisao_do_gate(relativo: &str, texto: &str) -> Vec<String> {
+    let codigo: String = so_o_codigo(texto).into_iter().collect();
+    let mut fora = Vec::new();
+    for nome in GRAVACOES_DE_MUDANCA {
+        let chamada = format!("{nome}(");
+        let mut desde = 0;
+        while let Some(p) = codigo[desde..].find(&chamada) {
+            let inicio = desde + p;
+            desde = inicio + chamada.len();
+            // O nome inteiro: `concluir_a_proxima(` não é `concluir(`, e
+            // `xconcluir(` também não.
+            if codigo[..inicio]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            {
+                continue;
+            }
+            let mut nivel = 1usize;
+            let mut fim = codigo.len();
+            for (i, c) in codigo[desde..].char_indices() {
+                match c {
+                    '(' => nivel += 1,
+                    ')' => {
+                        nivel -= 1;
+                        if nivel == 0 {
+                            fim = desde + i;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if codigo[desde..fim].contains("decisao_atual") {
+                let linha = codigo[..inicio].matches('\n').count() + 1;
+                fora.push(format!(
+                    "{relativo}:{linha}: `{nome}` com `decisao_atual()`: a gravação de uma \
+                     mudança leva a execução feita com a ordem na mão, que cita a decisão, e não \
+                     a decisão do gate (AUD-JUNTO)"
+                ));
+            }
+        }
+    }
+    fora
+}
+
 /// O trinco do boot no `main.rs` — `texto` —, uma vez, e depois dos dois
 /// lançamentos do kernel por conta própria, o servidor de janelas e o
 /// Terminal: antes deles, os dois seriam recusados; sem ele, o kernel
@@ -15933,10 +16002,41 @@ fn fechamento(c: &[char], abre: usize) -> usize {
 mod testes_dos_nomes_protegidos {
     use super::{
         NOMES_PROTEGIDOS, carregadores_alargados, carregadores_nos_irmaos,
-        fonte_traz_outro_arquivo, nomes_protegidos_fora, onde_traz_outro_arquivo,
-        onde_um_nome_protegido_se_renomeia, tem_a_palavra, trinco_fora_de_ordem,
+        fonte_traz_outro_arquivo, mudanca_com_a_decisao_do_gate, nomes_protegidos_fora,
+        onde_traz_outro_arquivo, onde_um_nome_protegido_se_renomeia, tem_a_palavra,
+        trinco_fora_de_ordem,
     };
     use crate::temporario::Temporario;
+
+    /// AUD-JUNTO: a gravação de uma mudança com a decisão do gate no lugar
+    /// da execução reprova, em qualquer das quatro e em qualquer linha dos
+    /// argumentos; com a execução, num comentário, ou noutra chamada que só
+    /// começa igual, passa.
+    #[test]
+    fn a_mudanca_leva_a_execucao_e_nao_a_decisao() {
+        let bom = "fn f() {\n    let e = auditar_execucao(r, c, d);\n    \
+                   crate::persistencia::concluir(&foto, n, r, false, e);\n    \
+                   // concluir(&foto, n, r, false, decisao_atual())\n    \
+                   concluir_a_proxima(decisao_atual());\n}\n";
+        assert_eq!(
+            mudanca_com_a_decisao_do_gate("k.rs", bom),
+            Vec::<String>::new()
+        );
+        for nome in [
+            "concluir",
+            "gravar_operacao",
+            "gravar_atualizacao",
+            "confirmar_armazem",
+        ] {
+            let errado = format!(
+                "fn f() {{\n    crate::persistencia::{nome}(\n        &foto,\n        \
+                 crate::autorizacao::decisao_atual().unwrap_or(0),\n    );\n}}\n"
+            );
+            let fora = mudanca_com_a_decisao_do_gate("k.rs", &errado);
+            assert_eq!(fora.len(), 1, "{nome}: {fora:?}");
+            assert!(fora[0].starts_with("k.rs:2: "), "{fora:?}");
+        }
+    }
 
     /// Os números das linhas de uma lista de achados de `arquivo` —
     /// `arquivo:N: …` —, na ordem, sem repetir.
@@ -20690,6 +20790,9 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
                 }
             }
         }
+        // A gravação de uma mudança leva a execução, e não a decisão do
+        // gate (AUD-JUNTO) — ver [`mudanca_com_a_decisao_do_gate`].
+        fora.extend(mudanca_com_a_decisao_do_gate(&relativo, &texto));
         // Os nomes protegidos, pela palavra, na linha crua e na só de
         // código, e nenhum com outro nome — ver [`nomes_protegidos_fora`].
         let (de_nomes, nos_donos) = nomes_protegidos_fora(&relativo, &texto);

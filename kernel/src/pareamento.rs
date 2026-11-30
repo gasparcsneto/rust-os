@@ -2163,9 +2163,15 @@ pub struct Esquecida {
 /// `device.forget dispositivo:<nome>`: a relação **da Pessoa de quem pede**
 /// com o dispositivo de nome `<nome>` sai — e só ela. O nome se resolve no
 /// espaço dela: a de outra Pessoa responde o mesmo que a que não existe.
-/// Com a ordem das gravações na mão: a decisão de novo, o registro, e o
-/// journal (o registro 44, com a decisão). Depois, o que andava por ela —
-/// as entregas, os pedidos, os enlaces, se era a última.
+/// Com a ordem das gravações na mão: a decisão de novo, o registro, a
+/// execução que cita a decisão, e o journal (o registro 44, com a
+/// execução). Depois, o que andava por ela — as entregas, os pedidos, os
+/// enlaces, se era a última.
+///
+/// A decisão do gate foi registrada antes de a ordem ser tomada, e o
+/// coletor pode tê-la levado num registro só de auditoria (a CI 509): é a
+/// execução, feita aqui com a ordem na mão, que vai no registro da desfeita
+/// — ver `persistencia::gravar_sozinho`.
 pub fn esquecer_pelo_comando(alvo: &str) -> Result<Esquecida, (Codigo, &'static str)> {
     let nome = politica::arquivo::nome_de_dispositivo(alvo).ok_or((
         Codigo::InvalidArgument,
@@ -2190,12 +2196,17 @@ pub fn esquecer_pelo_comando(alvo: &str) -> Result<Esquecida, (Codigo, &'static 
         let foto = crate::persistencia::Foto::tirar();
         let (_, saiu) =
             crate::dispositivos::esquecer(&chave, &rel.id).map_err(|r| (r.codigo(), r.motivo()))?;
+        let execucao = crate::autorizacao::auditar_execucao(
+            alvo,
+            Codigo::Allow,
+            &format!("relacao {} desfeita: a gravar", id8(&rel.id)),
+        );
         let gravada = crate::persistencia::concluir(
             &foto,
             crate::autorizacao::ESQUECIMENTO,
             alvo,
             false,
-            crate::autorizacao::decisao_atual().unwrap_or(0),
+            execucao,
         )
         .is_ok();
         Ok::<_, (Codigo, &'static str)>((chave, rel.id, saiu, gravada))

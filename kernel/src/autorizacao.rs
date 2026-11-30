@@ -1946,12 +1946,37 @@ impl Autorizado {
             Some(decidido),
             permitir,
             || {
+                #[cfg(feature = "modo-teste")]
+                gancho_antes_do_handler();
                 if !anexo.is_empty() {
                     por_anexo(anexo);
                 }
                 (comando.handler)(params, w)
             },
         )
+    }
+}
+
+/// Só para a suíte: o que roda uma vez entre a decisão do gate — já na
+/// cadeia da auditoria — e o handler do comando, no fio do comando, com a
+/// decisão em curso ([`decisao_atual`]). É a janela da CI 509: a decisão
+/// registrada antes de o handler tomar a ordem das gravações, que o coletor
+/// pode levar num registro só de auditoria. Uma vez: quem passa a toma.
+#[cfg(feature = "modo-teste")]
+static ANTES_DO_HANDLER: Mutex<Option<fn()>> = Mutex::new(None);
+
+/// Só para a suíte: põe (ou tira) o que roda antes do próximo handler —
+/// ver [`ANTES_DO_HANDLER`].
+#[cfg(feature = "modo-teste")]
+pub fn antes_do_handler_de_teste(f: Option<fn()>) {
+    crate::arch::sem_interrupcoes(|| *ANTES_DO_HANDLER.lock() = f);
+}
+
+/// Só para a suíte: roda, uma vez, o que [`antes_do_handler_de_teste`] pôs.
+#[cfg(feature = "modo-teste")]
+fn gancho_antes_do_handler() {
+    if let Some(f) = crate::arch::sem_interrupcoes(|| ANTES_DO_HANDLER.lock().take()) {
+        f();
     }
 }
 

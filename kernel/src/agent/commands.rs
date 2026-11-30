@@ -2289,8 +2289,8 @@ pub static COMANDOS: &[Command] = &[
                  dele: nenhum comando a devolve, nem a recebe. O nome, `chave:<nome>`, e do \
                  espaco da identidade de quem pede; um nome ja usado - por uma chave viva ou \
                  por uma destruida - nao se cria de novo. A chave vai para o journal cifrado \
-                 antes da resposta, com a decisao no mesmo registro, e volta a cada boot; sem \
-                 persistencia, nenhuma nasce. Devolve a chave publica.",
+                 antes da resposta, com a execucao que cita a decisao no mesmo registro, e \
+                 volta a cada boot; sem persistencia, nenhuma nasce. Devolve a chave publica.",
         params: &[
             ParamSpec {
                 nome: "key",
@@ -2895,20 +2895,26 @@ fn key_create(params: Json, w: &mut JsonWriter) -> fmt::Result {
             return Err(como_recusa(Falha::DominioNaoUsado));
         }
         let v = chaves::criar(&dono, nome, dominio).map_err(como_recusa)?;
-        // No journal antes de responder, com a decisão no mesmo registro: a
-        // semente selada no TPM, e o objeto selado no registro. Sem a
+        // No journal antes de responder, com a execução no mesmo registro:
+        // a semente selada no TPM, e o objeto selado no registro. Sem a
         // selagem ou sem a gravação, a chave sai da tabela inteira — sem
         // lápide: o nome não foi de chave nenhuma.
+        //
+        // A execução, com a ordem na mão, citando a decisão do gate — que
+        // foi registrada antes da ordem, e pode já estar no journal: é a
+        // execução que vai no registro da criação. Registrada logo antes
+        // da gravação, com a entrada pronta.
+        let mut registro = 0;
         let gravada = chaves::gravavel(&dono, nome)
             .ok_or("a chave criada nao esta na tabela")
             .and_then(|g| crate::persistencia::entrada_da_criacao(&g))
             .and_then(|e| {
-                crate::persistencia::gravar_operacao(
-                    "key.create",
-                    recurso,
-                    &mut [e],
-                    crate::autorizacao::decisao_atual().unwrap_or(0),
-                )
+                registro = crate::autorizacao::auditar_execucao(
+                    &alloc::format!("{recurso} {dominio}"),
+                    Codigo::Allow,
+                    &alloc::format!("criada {} {}", chaves::ALGORITMO, v.impressao()),
+                );
+                crate::persistencia::gravar_operacao("key.create", recurso, &mut [e], registro)
             });
         if let Err(m) = gravada {
             crate::log_error!(
@@ -2925,11 +2931,6 @@ fn key_create(params: Json, w: &mut JsonWriter) -> fmt::Result {
         }
         // A vista de agora, com a semente já selada.
         let v = chaves::ler(&dono, nome).unwrap_or(v);
-        let registro = crate::autorizacao::auditar_execucao(
-            &alloc::format!("{recurso} {dominio}"),
-            Codigo::Allow,
-            &alloc::format!("criada {} {}", chaves::ALGORITMO, v.impressao()),
-        );
         Ok((v, registro))
     });
     match feito {
@@ -3068,20 +3069,22 @@ fn key_destroy(params: Json, w: &mut JsonWriter) -> fmt::Result {
         crate::autorizacao::gancho_da_reconfirmacao();
         crate::autorizacao::reconfirmar()?;
         let v = crate::chaves::destruir(&dono, nome).map_err(como_recusa)?;
-        // A lápide no journal, com a decisão. Sem a gravação, a destruição
-        // fica — a privada já foi apagada — até o boot, como toda revogação
-        // que não ficou gravada; e a persistência, indisponível, não deixa
-        // nada assinar até lá.
+        // A lápide no journal, com a execução — feita com a ordem na mão,
+        // citando a decisão, logo antes da gravação. Sem a gravação, a
+        // destruição fica — a privada já foi apagada — até o boot, como toda
+        // revogação que não ficou gravada; e a persistência, indisponível,
+        // não deixa nada assinar até lá.
+        let mut registro = 0;
         let gravada = crate::chaves::gravavel(&dono, nome)
             .ok_or("a chave destruida nao esta na tabela")
             .and_then(|g| crate::persistencia::entrada_da_chave_morta(&g))
             .and_then(|e| {
-                crate::persistencia::gravar_operacao(
-                    "key.destroy",
+                registro = crate::autorizacao::auditar_execucao(
                     recurso,
-                    &mut [e],
-                    crate::autorizacao::decisao_atual().unwrap_or(0),
-                )
+                    Codigo::Allow,
+                    &alloc::format!("destruida {} {}", crate::chaves::ALGORITMO, v.impressao()),
+                );
+                crate::persistencia::gravar_operacao("key.destroy", recurso, &mut [e], registro)
             });
         if gravada.is_err() {
             return Err((
@@ -3089,11 +3092,6 @@ fn key_destroy(params: Json, w: &mut JsonWriter) -> fmt::Result {
                 "a destruicao nao ficou gravada no journal: a chave fica destruida ate o boot",
             ));
         }
-        let registro = crate::autorizacao::auditar_execucao(
-            recurso,
-            Codigo::Allow,
-            &alloc::format!("destruida {} {}", crate::chaves::ALGORITMO, v.impressao()),
-        );
         Ok((v, registro))
     });
     match feito {

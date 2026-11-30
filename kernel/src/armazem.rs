@@ -13,7 +13,7 @@
 //! | versão | o armazém: a versão do nó, de um contador do armazém inteiro |
 //! | cota | o armazém, com a cota que a política dá ao papel de quem pede, contada por dono |
 //! | persistência | o volume e o journal de estado: o ponto de commit é o registro de estado que confirma o do armazém |
-//! | auditoria | a decisão do gate, e o que o comando fez, no mesmo registro do journal de estado que a confirmação |
+//! | auditoria | o que o comando fez — a execução, que cita a decisão do gate —, no mesmo registro do journal de estado que a confirmação; a decisão, junto ou antes, nunca depois |
 //!
 //! Este módulo não decide quem pode: chega aqui só o que o gate já
 //! autorizou, e ele não tem exceção para ninguém — nem para o `sistema`,
@@ -535,9 +535,10 @@ fn mudar_em_ordem(
             return Err(falhou(i, f));
         }
     };
-    // O que o comando vai fazer, em nome de quem o gate autorizou: este
-    // registro vai no mesmo registro do journal de estado que a
-    // confirmação, e a decisão, antes dele na cadeia, nunca depois.
+    // O que o comando vai fazer, em nome de quem o gate autorizou: a
+    // execução, feita com a ordem na mão, vai no mesmo registro do journal
+    // de estado que a confirmação — `persistencia::gravar_sozinho` recusa a
+    // que já foi —, e a decisão, antes dela na cadeia, nunca depois.
     let primeira = com_o_armazem(|a| a.proxima());
     let execucao = crate::autorizacao::auditar_execucao(
         recurso_do_lote,

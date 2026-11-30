@@ -24756,6 +24756,32 @@ fn auditoria_do_registro(
     Ok(v)
 }
 
+/// O registro de execução de uma mudança que o caso grava sem comando —
+/// como o desfecho do kernel, com o método da operação e o recurso —, o
+/// que `persistencia::gravar_sozinho` exige no registro da mudança
+/// (AUD-JUNTO, b3). Com a ordem das gravações na mão, como o de um handler:
+/// sem ela, outro escritor poderia levá-lo antes, e a gravação o recusaria.
+fn execucao_do_caso(operacao: &str, recurso: &str) -> u64 {
+    crate::persistencia::em_ordem(|| {
+        crate::autorizacao::auditar_do_kernel(
+            operacao,
+            recurso,
+            politica::Codigo::Allow,
+            "execucao do caso",
+        )
+    })
+}
+
+/// Grava `dados` num registro de operação, como o kernel de antes o
+/// gravava, com a execução do caso ([`execucao_do_caso`]) — feita e levada
+/// com a mesma ordem das gravações na mão.
+fn gravar_operacao_do_caso(dados: &[u8], operacao: &str, recurso: &str) -> Resultado {
+    crate::persistencia::em_ordem(|| {
+        let execucao = execucao_do_caso(operacao, recurso);
+        crate::persistencia::gravar_de_teste(diario::estado::tipo::OPERACAO, dados, execucao)
+    })
+}
+
 /// O registro da auditoria de número `seq`, se ainda está no anel.
 fn registro_da_auditoria(seq: u64) -> Option<politica::auditoria::Registro> {
     crate::autorizacao::com_auditoria(|c| {
@@ -25103,6 +25129,395 @@ fn auditoria_a_decisao_nunca_vai_antes() -> Resultado {
     })();
     crate::persistencia::forcar_estado_de_teste(anterior);
     resultado
+}
+
+/// AUD-JUNTO (b3): só na suíte, a decisão do gate que o gancho antes do
+/// handler levou ao journal — ver [`levar_a_decisao_antes`] e
+/// [`esperar_o_coletor_levar`] —, ou zero.
+static DECISAO_LEVADA: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Antes do handler, com a decisão do gate na cadeia e a ordem das
+/// gravações ainda livre: a auditoria pendente — a decisão junto — vai ao
+/// journal num registro só dela, como o coletor a levaria nessa janela
+/// (a CI 509). Guarda a decisão levada em [`DECISAO_LEVADA`].
+fn levar_a_decisao_antes() {
+    let Some(d) = crate::autorizacao::decisao_atual() else {
+        return;
+    };
+    if crate::persistencia::gravar_auditoria().is_ok()
+        && crate::persistencia::auditoria_gravada() >= d
+    {
+        DECISAO_LEVADA.store(d, core::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Como [`levar_a_decisao_antes`], e então a próxima gravação falha — o
+/// disco de uma queda entre a decisão e a mudança: a decisão nele, e nada
+/// do que a execução gravaria.
+fn levar_a_decisao_e_cair() {
+    levar_a_decisao_antes();
+    crate::persistencia::falhar_a_proxima_gravacao_de_teste(true);
+}
+
+/// Antes do handler: espera, cedendo, o **coletor de verdade** — solto
+/// pelo caso — levar a decisão do gate ao journal, num registro só de
+/// auditoria, na janela entre ela e a ordem das gravações (a CI 509). Até
+/// dez segundos: o coletor grava a cada [`crate::persistencia::INTERVALO_DA_AUDITORIA_MS`].
+fn esperar_o_coletor_levar() {
+    let Some(d) = crate::autorizacao::decisao_atual() else {
+        return;
+    };
+    let ate = crate::tempo::uptime_ms() + 10_000;
+    while crate::persistencia::auditoria_gravada() < d && crate::tempo::uptime_ms() < ate {
+        crate::fios::ceder();
+    }
+    if crate::persistencia::auditoria_gravada() >= d {
+        DECISAO_LEVADA.store(d, core::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A decisão `d` foi a um registro só de auditoria, e não ao registro `x`
+/// da mudança: o coletor a levou antes.
+fn decisao_levada_antes(x: &diario::Registro, d: u64) -> Resultado {
+    if auditoria_do_registro(x)?.iter().any(|(s, _)| *s == d) {
+        return Err("a decisao foi no registro da mudanca: ninguem a levou antes");
+    }
+    let mut so_dela = false;
+    for r in todos_do_journal()? {
+        if r.tipo == diario::estado::tipo::AUDITORIA
+            && auditoria_do_registro(&r)?.iter().any(|(s, _)| *s == d)
+        {
+            so_dela = true;
+        }
+    }
+    if !so_dela {
+        return Err("a decisao levada nao esta num registro so de auditoria");
+    }
+    Ok(())
+}
+
+/// AUD-JUNTO (b3): a gravação exige a execução, e não a decisão. Uma
+/// operação sem execução, uma atualização sem execução, e uma operação cuja
+/// execução já foi ao journal antes dela — o que a decisão do gate levada
+/// pelo coletor seria — são recusadas, com erro: nada vai ao journal, e a
+/// persistência fica indisponível, como depois de toda gravação que falha.
+/// O caminho feito — a execução com a ordem na mão — grava a mudança e a
+/// execução num registro só. E o disco de antes — a operação sem execução
+/// nenhuma, ou com a decisão dentro, sem quem a cite — se repõe sem erro.
+fn auditoria_a_mudanca_sem_a_execucao_e_recusada() -> Resultado {
+    use crate::persistencia::Estado;
+    use diario::estado::tipo;
+    let anterior = crate::persistencia::estado();
+    let resultado = (|| -> Resultado {
+        let operacao = |recurso: &str| {
+            diario::estado::campos(&[&crate::persistencia::entrada_de_teste(
+                tipo::OPERACAO,
+                &[b"teste.junto", recurso.as_bytes()],
+            )])
+        };
+        // Uma gravação recusada: nada no journal, e a persistência
+        // indisponível — e de volta, para o passo seguinte.
+        let recusada =
+            |gravar: &dyn Fn() -> Result<(), &'static str>, erro: &'static str| -> Resultado {
+                crate::persistencia::gravar_auditoria()?;
+                let antes = todos_do_journal()?.len();
+                if gravar().is_ok() {
+                    return Err(erro);
+                }
+                if todos_do_journal()?.len() != antes {
+                    return Err("a mudanca recusada deixou um registro no journal");
+                }
+                if crate::persistencia::estado() == Estado::Disponivel {
+                    return Err("a gravacao recusada nao deixou a persistencia indisponivel");
+                }
+                crate::persistencia::forcar_estado_de_teste(Estado::Disponivel);
+                Ok(())
+            };
+        let dados = operacao("recusada")?;
+        recusada(
+            &|| crate::persistencia::gravar_de_teste(tipo::OPERACAO, &dados, 0),
+            "uma operacao sem a execucao foi gravada",
+        )?;
+        recusada(
+            &|| crate::persistencia::gravar_de_teste(tipo::ATUALIZACAO, &dados, 0),
+            "uma atualizacao sem a execucao foi gravada",
+        )?;
+        recusada(
+            &|| {
+                let foto = crate::persistencia::Foto::tirar();
+                crate::persistencia::concluir(&foto, "teste.junto", "recusada", false, 0)
+            },
+            "concluir gravou uma operacao sem a execucao",
+        )?;
+        // A execução que já foi ao journal antes do registro da mudança: a
+        // decisão do gate, que o coletor levou na janela antes da ordem.
+        let levada = execucao_do_caso("teste.junto", "levada");
+        crate::persistencia::gravar_auditoria()?;
+        if crate::persistencia::auditoria_gravada() < levada {
+            return Err("o caso nao levou a execucao ao journal");
+        }
+        recusada(
+            &|| crate::persistencia::gravar_de_teste(tipo::OPERACAO, &dados, levada),
+            "uma operacao foi gravada com a execucao ja no journal",
+        )?;
+        recusada(
+            &|| {
+                let foto = crate::persistencia::Foto::tirar();
+                crate::persistencia::concluir(&foto, "teste.junto", "levada", false, levada)
+            },
+            "concluir gravou uma operacao com a execucao ja no journal",
+        )?;
+        // O caminho feito: com a ordem na mão, a execução e a mudança juntas,
+        // num registro só.
+        crate::persistencia::gravar_auditoria()?;
+        let antes = todos_do_journal()?.len();
+        gravar_operacao_do_caso(&operacao("feita")?, "teste.junto", "feita")?;
+        let novos = todos_do_journal()?.split_off(antes);
+        let [feita] = novos.as_slice() else {
+            return Err("a operacao feita nao foi exatamente um registro");
+        };
+        if feita.tipo != tipo::OPERACAO
+            || !auditoria_do_registro(feita)?.iter().any(|(_, e)| {
+                e.metodo == "teste.junto" && e.recurso == "feita" && e.detalhe == "execucao do caso"
+            })
+        {
+            return Err("a execucao nao foi no registro da operacao feita");
+        }
+        // O disco de antes: uma operação sem execução nenhuma — como o kernel
+        // de antes gravava a de um comando sem decisão —, e a operação feita,
+        // cuja execução é o que um registro de decisão era. A reposição as lê
+        // sem erro.
+        let mut sem_nada = feita.clone();
+        sem_nada.conteudo = operacao("antiga")?;
+        crate::persistencia::em_ordem(|| -> Resultado {
+            crate::persistencia::reaplicar_de_teste(&sem_nada)?;
+            crate::persistencia::reaplicar_de_teste(feita)
+        })?;
+        Ok(())
+    })();
+    crate::persistencia::forcar_estado_de_teste(anterior);
+    resultado
+}
+
+/// AUD-JUNTO (b3), a CI 509 nas chaves: a decisão de `key.create` e a de
+/// `key.destroy` vão ao journal antes da ordem, num registro só de
+/// auditoria, como o coletor as levaria; a criação e a lápide vão assim
+/// mesmo, cada uma com a execução que cita a decisão no registro dela — a
+/// execução que a resposta dá em `record`.
+fn chaves_a_execucao_vai_no_registro_com_a_decisao_antes() -> Resultado {
+    use crate::autorizacao::Chamador;
+    use crate::pessoas::Console;
+    use core::sync::atomic::Ordering::SeqCst;
+    use diario::estado::tipo;
+    com_chaves(|| {
+        let sessao =
+            crate::pessoas::sessao_de_teste(Console::Terminal(191), "chave-junto", "operador");
+        let quem = Chamador::Pessoa(sessao);
+        let resultado = (|| -> Resultado {
+            for (metodo, pedir) in [
+                (
+                    "key.create",
+                    &(|| criar_chave(quem, "chave:bancada")) as &dyn Fn() -> alloc::string::String,
+                ),
+                ("key.destroy", &|| {
+                    chave_so(quem, "key.destroy", "chave:bancada")
+                }),
+            ] {
+                DECISAO_LEVADA.store(0, SeqCst);
+                crate::persistencia::gravar_auditoria()?;
+                let antes = todos_do_journal()?.len();
+                crate::autorizacao::antes_do_handler_de_teste(Some(levar_a_decisao_antes));
+                let r = pedir();
+                crate::autorizacao::antes_do_handler_de_teste(None);
+                let campo = if metodo == "key.create" {
+                    "created"
+                } else {
+                    "destroyed"
+                };
+                if !fs_verdade(&r, campo) {
+                    crate::log_error!("teste", "{}", r);
+                    return Err("a operacao da chave com a decisao levada antes nao foi feita");
+                }
+                let execucao = fs_numero(&r, "record").ok_or("a operacao nao disse a execucao")?;
+                // A decisão que o gancho levou — a da resposta, quando ela a
+                // diz (`key.create`).
+                let decisao = DECISAO_LEVADA.load(SeqCst);
+                if decisao == 0 || fs_numero(&r, "decision").is_some_and(|d| d != decisao) {
+                    crate::log_error!("teste", "{} / {}", decisao, r);
+                    return Err("o caso nao levou a decisao antes da ordem");
+                }
+                let marcador = crate::persistencia::entrada_de_teste(
+                    tipo::OPERACAO,
+                    &[metodo.as_bytes(), b"chave:bancada"],
+                );
+                let mut com_ela = alloc::vec::Vec::new();
+                for x in todos_do_journal()?.into_iter().skip(antes) {
+                    if crate::persistencia::entradas_de_teste(&x)?.contains(&marcador.as_slice()) {
+                        com_ela.push(x);
+                    }
+                }
+                let [x] = com_ela.as_slice() else {
+                    return Err("a operacao da chave nao foi exatamente um registro");
+                };
+                if pareamento::execucao_no_registro(x, metodo, decisao)? != execucao {
+                    return Err("a execucao no registro nao e a que a resposta deu");
+                }
+                decisao_levada_antes(x, decisao)?;
+            }
+            Ok(())
+        })();
+        crate::autorizacao::antes_do_handler_de_teste(None);
+        resultado
+    })
+}
+
+/// AUD-JUNTO (b3), com vários núcleos: escritores em núcleos diferentes
+/// registram, cada um, uma decisão fora da ordem — a janela do gate —,
+/// cedem, e então, com a ordem na mão, a execução que a cita e a operação;
+/// ao mesmo tempo o coletor, solto, e um fio de ruído registram e gravam a
+/// auditoria. Nenhuma operação é recusada à toa, e cada uma vai ao journal
+/// num registro só, com a execução que cita a decisão dela; a decisão,
+/// nele ou antes.
+fn auditoria_a_execucao_com_varios_nucleos() -> Resultado {
+    use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    use diario::estado::tipo;
+    const ESCRITORES: u64 = 3;
+    const VEZES: u64 = 8;
+    static PRONTOS: AtomicU64 = AtomicU64::new(0);
+    static RECUSADAS: AtomicU64 = AtomicU64::new(0);
+    static PARAR: AtomicU64 = AtomicU64::new(0);
+    static RUIDO_PAROU: AtomicU64 = AtomicU64::new(0);
+    extern "C" fn escritor(i: u64) -> ! {
+        for k in 0..VEZES {
+            let recurso = alloc::format!("junto-{i}-{k}");
+            let decisao = crate::autorizacao::auditar_do_kernel(
+                "teste.junto",
+                &recurso,
+                politica::Codigo::Allow,
+                "decisao do caso",
+            );
+            crate::fios::ceder();
+            let r = crate::persistencia::em_ordem(|| {
+                let foto = crate::persistencia::Foto::tirar();
+                let execucao = crate::autorizacao::auditar_do_kernel(
+                    "teste.junto",
+                    &recurso,
+                    politica::Codigo::Allow,
+                    &alloc::format!("execucao do caso; decisao {decisao}"),
+                );
+                crate::persistencia::concluir(&foto, "teste.junto", &recurso, false, execucao)
+            });
+            if r.is_err() {
+                RECUSADAS.fetch_add(1, SeqCst);
+            }
+        }
+        PRONTOS.fetch_add(1, SeqCst);
+        crate::fios::terminar()
+    }
+    extern "C" fn ruido(_: u64) -> ! {
+        let mut j = 0u64;
+        while PARAR.load(SeqCst) == 0 {
+            for _ in 0..4 {
+                crate::autorizacao::auditar_enchimento_de_teste(
+                    "teste.ruido",
+                    &j.to_le_bytes(),
+                    "ruido",
+                );
+                j += 1;
+            }
+            let _ = crate::persistencia::gravar_auditoria();
+            crate::fios::ceder();
+        }
+        RUIDO_PAROU.store(1, SeqCst);
+        crate::fios::terminar()
+    }
+    let anterior = crate::persistencia::estado();
+    PRONTOS.store(0, SeqCst);
+    RECUSADAS.store(0, SeqCst);
+    PARAR.store(0, SeqCst);
+    RUIDO_PAROU.store(0, SeqCst);
+    crate::persistencia::gravar_auditoria()?;
+    let antes = todos_do_journal()?.len();
+    let nucleos = (crate::nucleos::ligados() as u64).max(1);
+    crate::persistencia::pausar_a_auditoria_de_teste(false);
+    let corrida = (|| -> Resultado {
+        crate::fios::criar_no_nucleo("teste-junto-ruido", ruido, 0, 0)?;
+        for i in 0..ESCRITORES {
+            crate::fios::criar_no_nucleo("teste-junto", escritor, i, ((i + 1) % nucleos) as usize)?;
+        }
+        esperar_ate(|| PRONTOS.load(SeqCst) == ESCRITORES, 6_000)
+            .map_err(|_| "os escritores nao acabaram")
+    })();
+    PARAR.store(1, SeqCst);
+    let parou = esperar_ate(|| RUIDO_PAROU.load(SeqCst) == 1, 6_000);
+    crate::persistencia::pausar_a_auditoria_de_teste(true);
+    corrida?;
+    parou.map_err(|_| "o fio de ruido nao parou")?;
+    if RECUSADAS.load(SeqCst) != 0 || crate::persistencia::estado() != anterior {
+        crate::persistencia::forcar_estado_de_teste(anterior);
+        return Err("uma operacao com a execucao feita com a ordem foi recusada");
+    }
+    // O journal inteiro, num passo — `todos_do_journal` só devolve o
+    // conteúdo dos últimos registros, e o ruído grava muitos: a auditoria
+    // vista até cada registro, e, em cada operação do caso, a execução que
+    // cita a decisão e a decisão já vista.
+    let marcadores: alloc::vec::Vec<(alloc::string::String, alloc::vec::Vec<u8>)> = (0..ESCRITORES)
+        .flat_map(|i| (0..VEZES).map(move |k| alloc::format!("junto-{i}-{k}")))
+        .map(|recurso| {
+            let m = crate::persistencia::entrada_de_teste(
+                tipo::OPERACAO,
+                &[b"teste.junto", recurso.as_bytes()],
+            );
+            (recurso, m)
+        })
+        .collect();
+    let mut achadas = alloc::vec![0u32; marcadores.len()];
+    let mut vistas = alloc::collections::BTreeSet::new();
+    let mut erro: Option<&'static str> = None;
+    let mut n = 0usize;
+    crate::persistencia::algum_registro_de_teste(|r| {
+        n += 1;
+        if n <= antes || erro.is_some() {
+            return false;
+        }
+        let (Ok(levados), Ok(entradas)) = (
+            auditoria_do_registro(r),
+            crate::persistencia::entradas_de_teste(r),
+        ) else {
+            erro = Some("um registro do journal nao se le");
+            return false;
+        };
+        vistas.extend(levados.iter().map(|(s, _)| *s));
+        for (j, (recurso, marcador)) in marcadores.iter().enumerate() {
+            if r.tipo != tipo::OPERACAO || !entradas.contains(&marcador.as_slice()) {
+                continue;
+            }
+            achadas[j] += 1;
+            let decisao = levados
+                .iter()
+                .find(|(_, e)| {
+                    e.recurso == *recurso && e.detalhe.starts_with("execucao do caso; decisao ")
+                })
+                .and_then(|(_, e)| e.detalhe.rsplit("; decisao ").next()?.parse::<u64>().ok());
+            match decisao {
+                None => erro = Some("a execucao nao foi no registro da operacao"),
+                // A decisão, neste registro ou num anterior: nunca depois.
+                Some(d) if !vistas.contains(&d) => {
+                    erro = Some("a decisao nao foi no registro da operacao, nem antes")
+                }
+                Some(_) => {}
+            }
+        }
+        false
+    })?;
+    if let Some(e) = erro {
+        return Err(e);
+    }
+    if achadas.iter().any(|&a| a != 1) {
+        crate::log_error!("teste", "{:?}", achadas);
+        return Err("uma operacao nao foi ao journal exatamente uma vez");
+    }
+    Ok(())
 }
 
 /// A execução que cita a decisão, com um detalhe acima do teto: o texto
@@ -42471,6 +42886,14 @@ static CASOS: &[Caso] = &[
         f: auditoria_a_decisao_nunca_vai_antes,
     },
     Caso {
+        nome: "auditoria: a mudanca sem a execucao no registro dela e recusada",
+        f: auditoria_a_mudanca_sem_a_execucao_e_recusada,
+    },
+    Caso {
+        nome: "auditoria: a execucao vai no registro da mudanca com varios nucleos",
+        f: auditoria_a_execucao_com_varios_nucleos,
+    },
+    Caso {
         nome: "auditoria: o que sai do anel antes do disco e uma lacuna",
         f: auditoria_a_lacuna,
     },
@@ -44057,6 +44480,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "chaves: criar, ler, assinar e destruir, pelo gate e pela auditoria",
         f: chaves_o_caminho_inteiro,
+    },
+    Caso {
+        nome: "chaves: a execucao vai no registro da operacao, com a decisao antes",
+        f: chaves_a_execucao_vai_no_registro_com_a_decisao_antes,
     },
     Caso {
         nome: "chaves: o nome e do dono, pessoa ou agente",
@@ -45871,6 +46298,14 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "pareamento: esquecer e parear de novo",
         f: pareamento::pareamento_esquecer_e_parear_de_novo,
+    },
+    Caso {
+        nome: "pareamento: esquecer com o coletor solto, a execucao junto",
+        f: pareamento::pareamento_esquecer_com_o_coletor_solto,
+    },
+    Caso {
+        nome: "pareamento: a queda entre a decisao e a desfeita",
+        f: pareamento::pareamento_a_queda_entre_a_decisao_e_a_desfeita,
     },
     Caso {
         nome: "pareamento: a senha errada conta na janela",
@@ -53111,7 +53546,7 @@ fn persistencia_a_migracao_das_chaves_antigas() -> Resultado {
             );
             let dados = diario::estado::campos(&[&marcador, &e])
                 .map_err(|_| "o registro antigo nao se monta")?;
-            crate::persistencia::gravar_de_teste(tipo::OPERACAO, &dados, 0)?;
+            gravar_operacao_do_caso(&dados, operacao, recurso)?;
         }
         // O boot: reposta, a antiga é viva, com a privada e sem objeto
         // selado, e as duas sementes estão na região.
@@ -53238,7 +53673,7 @@ fn persistencia_a_antiga_cujo_selado_nao_abre_fica_fechada() -> Resultado {
         );
         let dados = diario::estado::campos(&[&marcador, &antiga])
             .map_err(|_| "o registro antigo nao se monta")?;
-        crate::persistencia::gravar_de_teste(tipo::OPERACAO, &dados, 0)?;
+        gravar_operacao_do_caso(&dados, "key.create", "chave:antiga")?;
         let migracao = |privado: &[u8]| -> Resultado {
             let e = crate::persistencia::entrada_de_teste(
                 tipo::CHAVE_SELADA,
@@ -53362,7 +53797,8 @@ fn chaves_sessenta_e_quatro_vivas_e_a_morte_de_uma() -> Resultado {
             crate::persistencia::em_ordem(|| {
                 let foto = crate::persistencia::Foto::tirar();
                 crate::chaves::identidade_revogada(&quem[1].1);
-                crate::persistencia::concluir(&foto, "person.revoke", &quem[1].1, false, 0)
+                let execucao = execucao_do_caso("person.revoke", &quem[1].1);
+                crate::persistencia::concluir(&foto, "person.revoke", &quem[1].1, false, execucao)
             })?;
             let revogar_ms = crate::tempo::uptime_ms() - inicio;
             if crate::persistencia::geracao_da_selagem_de_teste()? != g + 2
@@ -53629,7 +54065,8 @@ fn chaves_a_revogacao_enquanto_o_boot_abre() -> Resultado {
         let gravada = crate::persistencia::em_ordem(|| {
             let foto = crate::persistencia::Foto::tirar();
             crate::chaves::identidade_revogada(&dono);
-            crate::persistencia::concluir(&foto, "person.revoke", &dono, false, 0)
+            let execucao = execucao_do_caso("person.revoke", &dono);
+            crate::persistencia::concluir(&foto, "person.revoke", &dono, false, execucao)
         });
         GRAVADA.store(u64::from(gravada.is_ok()), SeqCst);
         PRONTOS.fetch_add(1, SeqCst);

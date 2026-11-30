@@ -3341,15 +3341,53 @@ fn fs_bool(envelope: &str, campo: &str) -> Option<bool> {
         .as_bool()
 }
 
-/// O registro do journal que desfez a relação `r` do dispositivo `chave`:
-/// um só, com o marcador de `device.forget`, a desfeita pela chave e pelo
-/// identificador — sem lápide — e a decisão `decisao` dentro.
+/// O registro do journal que desfez a relação `r` do dispositivo `chave`
+/// pelo comando `device.forget`: um só, com o marcador, a desfeita pela
+/// chave e pelo identificador — sem lápide — e a execução que cita a
+/// decisão `decisao` dentro ([`execucao_no_registro`]).
 fn desfeita_no_journal(
     antes: usize,
     chave: &[u8; 32],
     r: &[u8; 16],
     nome: &str,
     decisao: u64,
+) -> Result<diario::Registro, &'static str> {
+    let x = registro_da_desfeita(antes, chave, r, nome)?;
+    execucao_no_registro(&x, crate::autorizacao::ESQUECIMENTO, decisao)?;
+    Ok(x)
+}
+
+/// O registro do journal que desfez a relação `r` pela cerimônia — o
+/// outro desistiu depois da gravação —, como [`desfeita_no_journal`], mas
+/// com o desfecho `desfecho` dentro: a cerimônia decide de novo com a
+/// ordem das gravações na mão, e o desfecho executado é o registro que vai
+/// junto (AUD-JUNTO, b3), sem uma decisão anterior a citar.
+fn desfeita_com_o_desfecho(
+    antes: usize,
+    chave: &[u8; 32],
+    r: &[u8; 16],
+    nome: &str,
+    desfecho: u64,
+) -> Result<diario::Registro, &'static str> {
+    let x = registro_da_desfeita(antes, chave, r, nome)?;
+    if !super::auditoria_do_registro(&x)?.iter().any(|(seq, e)| {
+        *seq == desfecho
+            && e.metodo == crate::autorizacao::ESQUECIMENTO
+            && e.codigo == Codigo::Allow
+    }) {
+        return Err("o desfecho da desfeita nao foi no registro dela");
+    }
+    Ok(x)
+}
+
+/// O único registro do journal, depois de `antes`, com a desfeita da
+/// relação `r` do dispositivo `chave` e o marcador de `device.forget`, sem
+/// lápide.
+fn registro_da_desfeita(
+    antes: usize,
+    chave: &[u8; 32],
+    r: &[u8; 16],
+    nome: &str,
 ) -> Result<diario::Registro, &'static str> {
     use diario::estado::tipo;
     let esperada = crate::persistencia::entrada_de_teste(tipo::RELACAO_DESFEITA, &[chave, r]);
@@ -3378,12 +3416,47 @@ fn desfeita_no_journal(
     let [x] = com_ela.as_slice() else {
         return Err("a desfeita nao foi exatamente um registro do journal");
     };
-    if !super::auditoria_do_registro(x)?.iter().any(|(seq, e)| {
-        *seq == decisao && e.metodo == crate::autorizacao::ESQUECIMENTO && e.codigo == Codigo::Allow
-    }) {
-        return Err("a decisao da desfeita nao foi no registro dela");
-    }
     Ok(x.clone())
+}
+
+/// A execução da decisão `decisao` — do método `metodo`, `ALLOW`, depois
+/// dela na cadeia e citando-a no fim do detalhe — no registro `x` do
+/// journal, o da mudança; e a decisão no journal, nele ou antes, nunca
+/// depois (AUD-JUNTO, b3). Devolve o número da execução.
+pub(super) fn execucao_no_registro(
+    x: &diario::Registro,
+    metodo: &str,
+    decisao: u64,
+) -> Result<u64, &'static str> {
+    let citacao = format!("; decisao {decisao}");
+    let levados = super::auditoria_do_registro(x)?;
+    let Some((execucao, _)) = levados.iter().find(|(seq, e)| {
+        *seq > decisao
+            && e.metodo == metodo
+            && e.codigo == Codigo::Allow
+            && e.detalhe.ends_with(&citacao)
+    }) else {
+        for (seq, e) in &levados {
+            crate::log_error!("teste", "{} {} {}", seq, e.metodo, e.detalhe);
+        }
+        return Err("a execucao que cita a decisao nao foi no registro da mudanca");
+    };
+    // A decisão: neste registro ou num anterior — a cadeia vai em ordem, e a
+    // execução, depois dela, está aqui.
+    let mut achada = false;
+    for r in super::todos_do_journal()? {
+        if super::auditoria_do_registro(&r)?
+            .iter()
+            .any(|(s, _)| *s == decisao)
+        {
+            achada = true;
+            break;
+        }
+    }
+    if !achada {
+        return Err("a decisao da mudanca nao esta no journal");
+    }
+    Ok(*execucao)
 }
 
 /// A Pessoa esquece a relação dela com um dispositivo que tem outra, de
@@ -3578,6 +3651,142 @@ pub(super) fn pareamento_esquecer_a_de_outra_pessoa() -> Resultado {
             return Err("as duas recusas nao foram gravadas iguais");
         }
         Ok(())
+    })
+}
+
+/// AUD-JUNTO (b3), a CI 509 com o coletor solto: a decisão do
+/// `device.forget` é registrada pelo gate antes de o handler tomar a ordem
+/// das gravações, e o **coletor de verdade** a leva nessa janela, num
+/// registro só de auditoria. A desfeita vai ao journal assim mesmo, com a
+/// execução que cita a decisão no registro dela — e a reposição desse
+/// registro tira a relação de novo.
+pub(super) fn pareamento_esquecer_com_o_coletor_solto() -> Resultado {
+    use core::sync::atomic::Ordering::SeqCst;
+    com_a_cerimonia(|| {
+        let (sessao, bia) = entrar(CONSOLE, "bia")?;
+        super::enlace::relacionar(bia, NOME, 1, PAPEL, RELACAO_DE_BIA)?;
+        let de_bia = politica::dispositivos::ler_id(RELACAO_DE_BIA).ok_or("id")?;
+        let antes = super::registros_do_journal()?.len();
+        super::DECISAO_LEVADA.store(0, SeqCst);
+        crate::autorizacao::antes_do_handler_de_teste(Some(super::esperar_o_coletor_levar));
+        crate::persistencia::pausar_a_auditoria_de_teste(false);
+        let r = esquecer(sessao, NOME);
+        crate::persistencia::pausar_a_auditoria_de_teste(true);
+        crate::autorizacao::antes_do_handler_de_teste(None);
+        if fs_bool(&r, "forgotten") != Some(true) {
+            crate::log_error!("teste", "{}", r);
+            return Err("a desfeita com a decisao levada pelo coletor nao foi feita");
+        }
+        let decisao = super::fs_numero(&r, "decision").ok_or("device.forget sem a decisao")?;
+        if super::DECISAO_LEVADA.load(SeqCst) != decisao {
+            return Err("o coletor nao levou a decisao na janela antes da ordem");
+        }
+        let x = desfeita_no_journal(antes, &chave_de_dispositivo(1), &de_bia, NOME, decisao)?;
+        super::decisao_levada_antes(&x, decisao)?;
+        // A reposição do registro da desfeita, sobre a relação de volta.
+        let linha = politica::dispositivos::linha(
+            &chave_de_dispositivo(1),
+            NOME,
+            &crate::dispositivos::Relacao {
+                id: de_bia,
+                pessoa: bia.0,
+                papel: String::from(PAPEL),
+                endereco: Some(String::from(ENDERECO)),
+            },
+        );
+        crate::dispositivos::restaurar_linha(&linha)?;
+        crate::persistencia::em_ordem(|| crate::persistencia::reaplicar_de_teste(&x))?;
+        if crate::dispositivos::da_pessoa(NOME, &bia.0).is_some() {
+            return Err("a reposicao da desfeita nao tirou a relacao");
+        }
+        Ok(())
+    })
+}
+
+/// AUD-JUNTO (b3), a queda entre a decisão e a desfeita: a decisão do
+/// `device.forget` vai ao journal antes da ordem, e a gravação da desfeita
+/// falha — o disco de uma queda ali. O disco tem a decisão, e nem a
+/// execução que a citaria nem a desfeita: autorizada, não executada. A
+/// reposição do que o disco tem lê a decisão sem a execução sem erro, e a
+/// relação continua — como o boot depois da queda a teria.
+pub(super) fn pareamento_a_queda_entre_a_decisao_e_a_desfeita() -> Resultado {
+    use crate::persistencia::Estado;
+    use core::sync::atomic::Ordering::SeqCst;
+    com_a_cerimonia(|| {
+        let (sessao, bia) = entrar(CONSOLE, "bia")?;
+        super::enlace::relacionar(bia, NOME, 1, PAPEL, RELACAO_DE_BIA)?;
+        let de_bia = politica::dispositivos::ler_id(RELACAO_DE_BIA).ok_or("id")?;
+        let linha = politica::dispositivos::linha(
+            &chave_de_dispositivo(1),
+            NOME,
+            &crate::dispositivos::Relacao {
+                id: de_bia,
+                pessoa: bia.0,
+                papel: String::from(PAPEL),
+                endereco: Some(String::from(ENDERECO)),
+            },
+        );
+        let antes = super::todos_do_journal()?.len();
+        let anterior = crate::persistencia::estado();
+        super::DECISAO_LEVADA.store(0, SeqCst);
+        crate::autorizacao::antes_do_handler_de_teste(Some(super::levar_a_decisao_e_cair));
+        let r = esquecer(sessao, NOME);
+        crate::autorizacao::antes_do_handler_de_teste(None);
+        crate::persistencia::falhar_a_proxima_gravacao_de_teste(false);
+        let resultado = (|| -> Resultado {
+            if fs_bool(&r, "forgotten") != Some(false) {
+                crate::log_error!("teste", "{}", r);
+                return Err("a desfeita que nao foi ao journal respondeu feita");
+            }
+            let decisao = super::DECISAO_LEVADA.load(SeqCst);
+            if decisao == 0 {
+                return Err("o caso nao levou a decisao antes da ordem");
+            }
+            // O disco, como a queda o deixou.
+            let citacao = format!("; decisao {decisao}");
+            let desfeita = crate::persistencia::entrada_de_teste(
+                diario::estado::tipo::RELACAO_DESFEITA,
+                &[&chave_de_dispositivo(1), &de_bia],
+            );
+            let novos = super::todos_do_journal()?.split_off(antes);
+            let mut com_a_decisao = false;
+            for x in &novos {
+                if crate::persistencia::entradas_de_teste(x)?.contains(&desfeita.as_slice()) {
+                    return Err("a desfeita foi ao disco sem a gravacao dela");
+                }
+                for (seq, e) in super::auditoria_do_registro(x)? {
+                    com_a_decisao |= seq == decisao;
+                    if e.detalhe.ends_with(&citacao) {
+                        return Err("a execucao foi ao disco sem a desfeita");
+                    }
+                }
+            }
+            if !com_a_decisao {
+                return Err("a decisao levada antes nao esta no disco");
+            }
+            // O boot depois da queda: a relação de antes, e o que o disco tem
+            // depois dela reposto por cima — sem erro, e ela continua.
+            crate::dispositivos::restaurar_linha(&linha)?;
+            crate::persistencia::em_ordem(|| -> Resultado {
+                for x in &novos {
+                    crate::persistencia::reaplicar_de_teste(x)?;
+                }
+                Ok(())
+            })?;
+            if crate::dispositivos::da_pessoa(NOME, &bia.0).is_none() {
+                return Err("a relacao da desfeita nao executada saiu na reposicao");
+            }
+            // Memória e disco de acordo de novo: a desfeita, agora gravada.
+            crate::persistencia::forcar_estado_de_teste(Estado::Disponivel);
+            let r = esquecer(sessao, NOME);
+            if fs_bool(&r, "forgotten") != Some(true) {
+                crate::log_error!("teste", "{}", r);
+                return Err("a desfeita depois da queda nao foi feita");
+            }
+            Ok(())
+        })();
+        crate::persistencia::forcar_estado_de_teste(anterior);
+        resultado
     })
 }
 
@@ -3949,7 +4158,7 @@ pub(super) fn pareamento_o_outro_desiste_depois_de_gravar() -> Resultado {
         let [(decisao, _)] = desfeita.as_slice() else {
             return Err("a desfeita do que se gravou nao foi gravada uma vez");
         };
-        desfeita_no_journal(antes, &ini.chave(), &k.r, NOME, *decisao)?;
+        desfeita_com_o_desfecho(antes, &ini.chave(), &k.r, NOME, *decisao)?;
         if crate::pareamento::deve_ao_console() {
             return Err("o console ficou devendo depois da desfeita");
         }

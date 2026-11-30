@@ -573,8 +573,14 @@ fn descrever(i: &Imagem) -> String {
 }
 
 /// Registra `novo` no journal — num registro próprio, que avança a
-/// âncora —, com a decisão da auditoria no mesmo registro: o recurso é o
-/// manifesto de `imagem`, a de que se trata; o detalhe, o motivo e ela.
+/// âncora —, com o desfecho do kernel na auditoria no mesmo registro: o
+/// recurso é o manifesto de `imagem`, a de que se trata; o detalhe, o
+/// motivo e ela.
+///
+/// O desfecho é registrado com a ordem das gravações na mão, como a
+/// execução de um comando: sem ela, o coletor podia levá-lo num registro
+/// só de auditoria antes do da mudança, e a gravação o recusaria — ver
+/// `persistencia::gravar_sozinho`.
 fn registrar_no_journal(
     novo: &Estado,
     imagem: &Imagem,
@@ -582,16 +588,18 @@ fn registrar_no_journal(
     motivo: &str,
 ) -> Result<(), &'static str> {
     let detalhe = format!("{}; {}", motivo, descrever(imagem));
-    let decisao = crate::autorizacao::auditar_do_kernel(
-        metodo,
-        &hex(&imagem.manifesto),
-        Codigo::Allow,
-        &detalhe,
-    );
-    let (ativo, candidato) = campos(novo);
-    crate::persistencia::gravar_atualizacao(&ativo, &candidato, motivo, decisao)?;
-    com(|s| s.estado = Some(*novo));
-    Ok(())
+    crate::persistencia::em_ordem(|| {
+        let execucao = crate::autorizacao::auditar_do_kernel(
+            metodo,
+            &hex(&imagem.manifesto),
+            Codigo::Allow,
+            &detalhe,
+        );
+        let (ativo, candidato) = campos(novo);
+        crate::persistencia::gravar_atualizacao(&ativo, &candidato, motivo, execucao)?;
+        com(|s| s.estado = Some(*novo));
+        Ok(())
+    })
 }
 
 /// Fixa a janela de escrita do slot inativo — uma vez por boot.

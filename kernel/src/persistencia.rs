@@ -36,10 +36,22 @@
 //!
 //! Todo registro gravado leva, no fim, os registros da cadeia da auditoria
 //! que ainda não estão no disco, na ordem da cadeia — ver
-//! [`politica::auditoria`]. A decisão que autorizou uma operação de
-//! autoridade é registrada **antes** da gravação, e a gravação exige que
-//! ela vá junto ([`concluir`]): a operação e a auditoria dela entram no
-//! journal no mesmo registro, ou nenhuma das duas. O que não muda estado —
+//! [`politica::auditoria`].
+//!
+//! Uma mudança decidida pelo gate grava, com a ordem das gravações na mão
+//! ([`em_ordem`]), a **execução** que cita a decisão — o registro que diz o
+//! que foi feito dela, com `; decisao <n>` no detalhe
+//! ([`crate::autorizacao::auditar_execucao`]) —, e a gravação exige que a
+//! execução vá **neste** registro, e nunca num anterior ([`concluir`],
+//! [`gravar_sozinho`]): a mudança e a execução entram juntas no journal, ou
+//! nenhuma das duas. A decisão do gate é a autorização, e pode ir antes,
+//! num registro só de auditoria que o coletor gravou na janela entre ela e
+//! a ordem; nunca depois da mudança. Assim o disco distingue a autorização
+//! da execução persistida: depois de uma queda, uma decisão sem a execução
+//! que a cita é uma mudança autorizada e não executada. Os caminhos que
+//! decidem com a ordem na mão — as operações administrativas, a troca da
+//! própria senha, a cerimônia de pareamento — gravam o desfecho executado,
+//! com a ordem, e é ele que vai junto. O que não muda estado —
 //! uma leitura, uma recusa — vai no próximo registro de qualquer tipo, ou
 //! num registro só de auditoria que o coletor grava de tempos em tempos
 //! ([`gravar_auditoria_se_preciso`]).
@@ -722,7 +734,7 @@ pub fn confirmar_armazem(c: &crate::volume::Confirmado, execucao: u64) -> Result
         for e in &mut entradas {
             politica::sigiloso::zerar_bloco(e);
         }
-        let gravado = gravar_com_a_decisao(tipo::ARMAZEM, &conteudo, execucao);
+        let gravado = gravar_com_a_execucao(tipo::ARMAZEM, &conteudo, execucao);
         politica::sigiloso::zerar_bloco(&mut conteudo);
         gravado
     })
@@ -1473,17 +1485,28 @@ fn abrir_de_fato() -> Result<Estado, &'static str> {
 /// está no disco e o que o TPM diz podem ter ficado a um passo um do outro,
 /// e só o próximo boot, pelo julgamento, sabe resolver isso com segurança.
 fn gravar(tipo_do_registro: u16, dados: &[u8]) -> Result<(), &'static str> {
-    gravar_com_a_decisao(tipo_do_registro, dados, 0)
+    gravar_com_a_execucao(tipo_do_registro, dados, 0)
 }
 
-/// [`gravar`], exigindo que o registro `decisao` da auditoria vá junto —
-/// ou antes, num registro só de auditoria. Zero não exige nada.
-fn gravar_com_a_decisao(
+/// Os tipos de registro de uma mudança decidida pelo gate — a operação de
+/// autoridade e o desfecho da atualização A/B —, que não vão ao journal sem
+/// a execução: [`gravar_sozinho`] recusa zero neles. O registro do armazém
+/// fica de fora: a criação do volume e a compactação dele são do kernel, e
+/// o lote e a restauração, que são de um comando, recusam zero antes
+/// (`armazem::mudar_em_ordem`, [`crate::volume::substituir`]).
+fn exige_a_execucao(tipo_do_registro: u16) -> bool {
+    matches!(tipo_do_registro, tipo::OPERACAO | tipo::ATUALIZACAO)
+}
+
+/// [`gravar`], exigindo que o registro `execucao` da auditoria vá **neste**
+/// registro — ver [`gravar_sozinho`]. Zero não exige nada, e é recusado
+/// nos tipos de mudança decidida pelo gate ([`exige_a_execucao`]).
+fn gravar_com_a_execucao(
     tipo_do_registro: u16,
     dados: &[u8],
-    decisao: u64,
+    execucao: u64,
 ) -> Result<(), &'static str> {
-    let resultado = em_ordem(|| gravar_sozinho(tipo_do_registro, dados, decisao));
+    let resultado = em_ordem(|| gravar_sozinho(tipo_do_registro, dados, execucao));
     if let Err(motivo) = resultado {
         com(|p| p.estado = Estado::Indisponivel("uma gravacao no journal falhou"));
         crate::log_error!("persistencia", "a gravacao falhou: {}", motivo);
@@ -1582,7 +1605,7 @@ fn entrada_do_registro(
 /// gravado.
 ///
 /// Só quem tem a ordem das gravações chega aqui — [`gravar_sozinho`], por
-/// [`gravar_com_a_decisao`] —, e só ela anda a gravada
+/// [`gravar_com_a_execucao`] —, e só ela anda a gravada
 /// ([`auditoria_foi_gravada`]), e só depois de o registro estar escrito e
 /// descarregado: nenhum outro escritor copia a mesma faixa entre esta
 /// cópia e a gravação dela, e a gravada não anda no meio. O formato não
@@ -1895,22 +1918,45 @@ pub const MAIOR_AUDITORIA_POR_REGISTRO: usize = 16 * 1024;
 /// auditoria na ordem da cadeia, e a decisão de uma operação nunca fica
 /// para depois dela.
 ///
-/// A `decisao`, se há uma, vai **neste** registro, e nunca num anterior:
-/// a mudança e a decisão entram juntas, ou nenhuma entra. A gravação falha
-/// se ela não cabe junto com o conteúdo, ou se saiu do anel antes de
-/// chegar aqui — mais de um anel inteiro de registros entre ela e a
-/// gravação.
-fn gravar_sozinho(tipo_do_registro: u16, dados: &[u8], decisao: u64) -> Result<(), &'static str> {
-    // Sem decisão, tudo o que veio antes da gravação; com ela, até ela — o
-    // que outro fio registrou depois dela pode ir no registro seguinte.
-    let exigir = if decisao == 0 {
+/// # A execução, neste registro
+///
+/// A `execucao`, se há uma, vai **neste** registro, e nunca num anterior:
+/// a mudança e a execução entram juntas, ou nenhuma entra. É o registro que
+/// quem muda faz com a ordem das gravações na mão — o que foi feito da
+/// decisão, citando-a ([`crate::autorizacao::auditar_execucao`]), ou o
+/// desfecho de quem decide com a ordem na mão —, e por isso nenhum outro
+/// escritor o leva antes: nem o coletor, nem a gravação de outro fio, que
+/// tomam a mesma ordem. A decisão do gate não serve aqui: ela é registrada
+/// antes de a ordem ser tomada, e o coletor pode levá-la num registro
+/// anterior (a CI 509).
+///
+/// A gravação recusa, com erro, e nunca grava a mudança calada:
+/// - zero num tipo de mudança decidida pelo gate ([`exige_a_execucao`]);
+/// - a execução que já está no journal — ou na lacuna que ele leva —
+///   antes deste registro: quem a registrou o fez sem a ordem;
+/// - a execução que não cabe junto com o conteúdo, ou que saiu do anel
+///   antes de chegar aqui — mais de um anel inteiro de registros entre ela
+///   e a gravação.
+///
+/// A assinatura e o reinício pedem o registro deles no disco por aqui
+/// também ([`gravar_auditoria_ate`]), e só quando ele ainda não está lá.
+fn gravar_sozinho(tipo_do_registro: u16, dados: &[u8], execucao: u64) -> Result<(), &'static str> {
+    if execucao == 0 && exige_a_execucao(tipo_do_registro) {
+        return Err("a mudanca nao tem a execucao que cita a decisao");
+    }
+    if execucao != 0 && execucao <= auditoria_gravada() {
+        return Err("a execucao da mudanca ja foi ao journal antes do registro dela");
+    }
+    // Sem execução, tudo o que veio antes da gravação; com ela, até ela —
+    // o que outro fio registrou depois dela pode ir no registro seguinte.
+    let exigir = if execucao == 0 {
         crate::autorizacao::com_auditoria(|c| c.ultima_seq()).unwrap_or(0)
     } else {
-        decisao
+        execucao
     };
     let perdida = |a: &DaAuditoria| {
         a.perdidas
-            .is_some_and(|(primeira, ultima)| (primeira..=ultima).contains(&decisao))
+            .is_some_and(|(primeira, ultima)| (primeira..=ultima).contains(&execucao))
     };
     loop {
         let junto = diario::MAIOR_CONTEUDO
@@ -1918,7 +1964,7 @@ fn gravar_sozinho(tipo_do_registro: u16, dados: &[u8], decisao: u64) -> Result<(
             .min(MAIOR_AUDITORIA_POR_REGISTRO);
         let a = auditoria_que_cabe(junto, u64::MAX)?;
         if perdida(&a) {
-            return Err("a decisao da operacao saiu da auditoria antes de chegar ao journal");
+            return Err("a execucao da mudanca saiu da auditoria antes de chegar ao journal");
         }
         if a.ate >= exigir {
             // Só auditoria, e nada dela pendente: não há o que gravar.
@@ -1937,14 +1983,14 @@ fn gravar_sozinho(tipo_do_registro: u16, dados: &[u8], decisao: u64) -> Result<(
             return Ok(());
         }
         // Não cabe junto: os mais antigos vão antes, num registro só deles,
-        // com o teto inteiro — e sem a decisão, que é deste registro.
-        let limite = if decisao == 0 { u64::MAX } else { decisao };
+        // com o teto inteiro — e sem a execução, que é deste registro.
+        let limite = if execucao == 0 { u64::MAX } else { execucao };
         let antes = auditoria_que_cabe(MAIOR_AUDITORIA_POR_REGISTRO, limite)?;
         if perdida(&antes) {
-            return Err("a decisao da operacao saiu da auditoria antes de chegar ao journal");
+            return Err("a execucao da mudanca saiu da auditoria antes de chegar ao journal");
         }
         if antes.campos.is_empty() {
-            return Err("a decisao da operacao nao cabe no registro dela");
+            return Err("a execucao da mudanca nao cabe no registro dela");
         }
         gravar_um(tipo::AUDITORIA, &antes.campos)?;
         contar_a_lacuna(&antes);
@@ -2050,7 +2096,7 @@ pub fn gravar_auditoria_ate(seq: u64) -> Result<(), &'static str> {
     em_ordem(|| {
         exigir_o_journal()?;
         if auditoria_gravada() < seq {
-            gravar_com_a_decisao(tipo::AUDITORIA, &[], seq)?;
+            gravar_com_a_execucao(tipo::AUDITORIA, &[], seq)?;
         }
         if auditoria_gravada() < seq {
             return Err("o registro da auditoria nao chegou ao journal");
@@ -2454,10 +2500,11 @@ fn e_de_autoridade(t: u16) -> bool {
 /// O que a base leva de um registro da região velha, como um grupo — que
 /// vai inteiro numa parte só.
 ///
-/// - De uma operação: as mudanças de autoridade, o marcador, e a decisão
-///   que a autorizou — os registros da auditoria com o método da operação,
-///   como [`tipo::AUDITORIA_HISTORICA`]. A mudança não fica no journal sem
-///   a decisão dela, nem depois de compactada.
+/// - De uma operação: as mudanças de autoridade, o marcador, e a execução
+///   que cita a decisão — com a decisão, se ela foi junto —: os registros
+///   da auditoria com o método da operação, como
+///   [`tipo::AUDITORIA_HISTORICA`]. A mudança não fica no journal sem a
+///   execução dela, nem depois de compactada.
 /// - De uma parte de uma base anterior: o que ela já carregava — as
 ///   mudanças e as decisões delas, juntas como estavam.
 /// - Do resto — boots, auditoria, mensagens —, nada: o estado das
@@ -3783,22 +3830,27 @@ impl Foto {
 /// uma revogação que não ficou gravada continua valendo até o boot, e a
 /// persistência indisponível impede que qualquer outra coisa mude até lá.
 ///
-/// `decisao` é o registro da auditoria que autorizou a operação — feito
-/// antes desta chamada —, e vai no mesmo registro do journal: uma mudança
-/// de autoridade nunca fica no disco sem a decisão que a autorizou.
+/// `execucao` é o registro da auditoria da execução — o que foi feito da
+/// decisão, citando-a ([`crate::autorizacao::auditar_execucao`]), ou o
+/// desfecho de quem decide com a ordem na mão —, feito **com a ordem das
+/// gravações na mão**, antes desta chamada, e vai no mesmo registro do
+/// journal que a mudança ([`gravar_sozinho`]): uma mudança de autoridade
+/// nunca fica no disco sem a execução que cita a decisão. A decisão do gate
+/// vai junto ou antes, nunca depois. Zero, ou uma execução que já foi ao
+/// journal, é recusado: a gravação falha, e a mudança não vai calada.
 pub fn concluir(
     foto: &Foto,
     nome: &str,
     recurso: &str,
     desfazer: bool,
-    decisao: u64,
+    execucao: u64,
 ) -> Result<(), &'static str> {
     em_ordem(|| {
         let mut entradas = diferenca(foto, nome, recurso)?;
         // O que a operação fez às mensagens — a revogação de um titular
         // anula as dele — vai no mesmo registro: uma operação, um registro.
         entradas.extend(tirar_pendentes());
-        let gravado = gravar_com_as_mortes(&mut entradas, decisao);
+        let gravado = gravar_com_as_mortes(&mut entradas, execucao);
         if gravado.is_err() && desfazer {
             foto.restaurar_concessoes();
         }
@@ -3806,7 +3858,7 @@ pub fn concluir(
     })
 }
 
-/// Grava as entradas de uma operação num registro, com a decisão — e, se
+/// Grava as entradas de uma operação num registro, com a execução — e, se
 /// elas matam alguma chave, os três passos da geração: os selados das vivas
 /// para a geração seguinte no mesmo registro, o avanço do índice, e a
 /// confirmação. As entradas são zeradas depois.
@@ -3814,7 +3866,7 @@ pub fn concluir(
 /// Uma selagem que falha antes do registro é uma gravação que falhou: a
 /// persistência fica indisponível, e a morte fica até o boot, como toda
 /// revogação que não ficou gravada.
-fn gravar_com_as_mortes(entradas: &mut Vec<Vec<u8>>, decisao: u64) -> Result<(), &'static str> {
+fn gravar_com_as_mortes(entradas: &mut Vec<Vec<u8>>, execucao: u64) -> Result<(), &'static str> {
     let proxima = match selar_para_a_proxima(entradas) {
         Ok(p) => p,
         Err(m) => {
@@ -3833,7 +3885,7 @@ fn gravar_com_as_mortes(entradas: &mut Vec<Vec<u8>>, decisao: u64) -> Result<(),
     };
     let conteudo = estado::campos(&entradas.iter().map(Vec::as_slice).collect::<Vec<_>>());
     let resultado = conteudo.and_then(|mut c| {
-        let r = gravar_com_a_decisao(tipo::OPERACAO, &c, decisao);
+        let r = gravar_com_a_execucao(tipo::OPERACAO, &c, execucao);
         politica::sigiloso::zerar_bloco(&mut c);
         r
     });
@@ -3864,22 +3916,23 @@ pub fn entrada_da_chave_morta(g: &crate::chaves::Gravavel) -> Result<Vec<u8>, &'
 }
 
 /// Grava uma operação que não passa pela foto — a de uma chave, pelo dono
-/// dela —: o marcador `[operação, recurso]`, as `entradas`, e a decisão
-/// `decisao` no mesmo registro, como [`concluir`] — com os três passos da
-/// geração, se uma delas é uma lápide. As entradas são tiradas de quem
-/// chama, e zeradas depois.
+/// dela —: o marcador `[operação, recurso]`, as `entradas`, e a execução
+/// `execucao` no mesmo registro, com as mesmas regras de [`concluir`] —
+/// feita com a ordem na mão, citando a decisão; zero, ou já no journal, é
+/// recusado — e com os três passos da geração, se uma delas é uma lápide.
+/// As entradas são tiradas de quem chama, e zeradas depois.
 pub fn gravar_operacao(
     nome: &str,
     recurso: &str,
     entradas: &mut [Vec<u8>],
-    decisao: u64,
+    execucao: u64,
 ) -> Result<(), &'static str> {
     em_ordem(|| {
         let marcador = entrada(tipo::OPERACAO, &[nome.as_bytes(), recurso.as_bytes()])?;
         let mut todas = Vec::with_capacity(entradas.len() + 1);
         todas.push(marcador);
         todas.extend(entradas.iter_mut().map(core::mem::take));
-        gravar_com_as_mortes(&mut todas, decisao)
+        gravar_com_as_mortes(&mut todas, execucao)
     })
 }
 
@@ -3898,18 +3951,20 @@ pub fn entrada_da_atualizacao(
 
 /// Grava um desfecho da atualização A/B que não é uma operação — a linha de
 /// base, a confirmação, o desfazimento —, num registro próprio, que avança
-/// a âncora e não a geração administrativa, com a decisão `decisao` da
-/// auditoria no mesmo registro.
+/// a âncora e não a geração administrativa, com o registro `execucao` da
+/// auditoria no mesmo registro — o desfecho que o kernel registrou com a
+/// ordem das gravações na mão (`slots::registrar_no_journal`), com as
+/// mesmas regras de [`concluir`]: zero, ou já no journal, é recusado.
 pub fn gravar_atualizacao(
     ativo: &[u8],
     candidato: &[u8],
     motivo: &str,
-    decisao: u64,
+    execucao: u64,
 ) -> Result<(), &'static str> {
     em_ordem(|| {
         let e = entrada_da_atualizacao(ativo, candidato, motivo)?;
         let dados = estado::campos(&[&e])?;
-        gravar_com_a_decisao(tipo::ATUALIZACAO, &dados, decisao)
+        gravar_com_a_execucao(tipo::ATUALIZACAO, &dados, execucao)
     })
 }
 
@@ -4867,10 +4922,10 @@ pub fn esquecer_o_que_nao_coube_de_teste() {
 }
 
 /// Só para a suíte: grava um registro de `tipo` com `dados`, exigindo a
-/// `decisao` nele, pelo caminho de toda gravação.
+/// `execucao` nele, pelo caminho de toda gravação — com as recusas dele.
 #[cfg(feature = "modo-teste")]
-pub fn gravar_de_teste(tipo: u16, dados: &[u8], decisao: u64) -> Result<(), &'static str> {
-    gravar_com_a_decisao(tipo, dados, decisao)
+pub fn gravar_de_teste(tipo: u16, dados: &[u8], execucao: u64) -> Result<(), &'static str> {
+    gravar_com_a_execucao(tipo, dados, execucao)
 }
 
 /// Só para a suíte: as entradas de um registro, como o boot as lê.
