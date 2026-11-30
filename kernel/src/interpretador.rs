@@ -3357,8 +3357,10 @@ fn redesenhar_em(console: Console, e: &Estado) {
 /// sem ninguém entrado, a linha que não é comando vai com o marcador
 /// [`autorizacao::COMANDO_DESCONHECIDO`], como na auditoria; e o campo que
 /// o comando não declara, com [`CAMPO_NAO_DECLARADO`] — ver
-/// [`campo_para_o_log`]. O comando desconhecido, com alguém entrado, não
-/// deixa linha: não há decisão, e o nome dele é só o que se digitou.
+/// [`campo_para_o_log`] — e é o que o `detalhe` do registro
+/// `INVALID_ARGUMENT` da auditoria diz também (a AUD-CAMPO). O comando
+/// desconhecido, com alguém entrado, não deixa linha: não há decisão, e o
+/// nome dele é só o que se digitou.
 fn despachar(
     console: Console,
     nome: &str,
@@ -3415,14 +3417,17 @@ fn despachar(
     // Terminal não é um atalho para o que o canal recusaria.
     let params = Json(params.as_bytes());
     if let Err(campo) = registry::validar(comando, params) {
-        autorizacao::auditar_invalido(chamador, comando.nome, params.0, campo);
+        // O campo que o log diz, e a auditoria também: a chave que o comando
+        // não declara é texto de quem digitou (AUD-CAMPO).
+        let campo_dito = campo_para_o_log(comando, campo);
+        autorizacao::auditar_invalido(chamador, comando.nome, params.0, campo_dito);
         crate::log_info!(
             "console",
             "parametro invalido: {} ({}) em {}: {}",
             comando.nome,
             origem,
             console.texto(),
-            campo_para_o_log(comando, campo)
+            campo_dito
         );
         saidaln!(console, "parametro invalido: {}", campo);
         return None;
@@ -3505,8 +3510,10 @@ pub const CAMPO_NAO_DECLARADO: &str = "(campo nao declarado)";
 /// o comando declara — texto do registro de comandos —, ou
 /// [`CAMPO_NAO_DECLARADO`] para o que ele não declara. Esse é texto de quem
 /// digitou — a chave de um objeto JSON qualquer —, e pode ser uma senha no
-/// lugar errado: o log, que todo papel com `log.read` lê, não o leva. A
-/// tela leva, como sempre: é a resposta a quem digitou.
+/// lugar errado: nem o log, que todo papel com `log.read` lê, nem o
+/// `detalhe` da auditoria — o journal, que não se reescreve, e quem tem
+/// `audit.read` — o levam (a AUD-CAMPO). A tela leva, como sempre: é a
+/// resposta a quem digitou.
 fn campo_para_o_log(comando: &registry::Command, campo: &str) -> &'static str {
     comando
         .params
