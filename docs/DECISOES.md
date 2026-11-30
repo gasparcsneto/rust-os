@@ -83,6 +83,9 @@ continuidade.
 
 | Id | Decisão | Área de 5.3 | Destrava | Exposição de hoje | Fonte |
 |---|---|---|---|---|---|
+| [POL-RAIZ](#pol-raiz) | A política gravada na raiz diante de uma versão que exerce permissões novas — achada no sub-lote (b) da DT-1 (30/11/2026) | Policy (como uma permissão nova chega à política de uma máquina); persistência (a raiz) | o Terminal e as janelas depois de uma atualização A/B numa máquina provisionada antes da DT-1 | média: a regressão é silenciosa e fechada — o Terminal e o servidor ficam sem os nomes e sem o foco; o console físico continua | [DT-1](#dt-1-fechada), o sub-lote (b) |
+| [COTA-ORFAO](#cota-soma-fechada) | O processo da pessoa que saiu: ninguém o encerra, e ele segura a cota dela até sair sozinho ou até o reboot — o M1 do adversário da COTA-SOMA (30/11/2026) | o Gate e a autorização (o alcance do `process.terminate`) | a recuperação sob saturação da COTA-SOMA | média: a cota de uma pessoa fica presa por um processo dela que ninguém alcança | [COTA-SOMA](#cota-soma-fechada) |
+| [AUD-CAMPO-RESUMO](#aud-campo-fechada) | O resumo sem chave dos parâmetros de uma recusa do console, que confirma um palpite por dicionário a quem lê a auditoria — a investigação da AUD-CAMPO (30/11/2026) | a semântica da auditoria; custódia (um resumo com chave) | — | baixa: só quem tem `audit.read` ou o journal decifrado | [AUD-CAMPO](#aud-campo-fechada) |
 | [P-HISTORIA](#p-historia) | A história da autoridade que cresce sem fim — **não aprovada** (30/11/2026): a investigação, as medições e uma nova proposta [C] estão autorizadas, comparando manter, aumentar a capacidade, checkpoints verificáveis, histórico segmentado e consolidação com as lápides inteiras; nada muda a semântica da persistência | persistência (o formato da base) | — | baixa: depois de dezenas de milhares de operações, a persistência para, fechada | [PERSISTENCIA](PERSISTENCIA.md#como-ficou-76) |
 | [R13-CONSENT](#r13-consent) | O consentimento — a Pessoa perguntada, e o registro que ela lê | Policy e autorização; quem lê a auditoria | o título da fase 13 | baixa: um agente edita o campo que a Pessoa largou, sem perguntar; ela não lê o registro | [Roteiro](../README.md#roteiro), fase 13 |
 | [ALC-TEMP](#alc-temp) (DX-1) | A expansão temporária de alcance, por titular | Policy; autoridade dada por tempo | parte do consentimento | indireta: o acesso de uma hora vira linha da política até alguém tirá-la | [USABILIDADE](USABILIDADE.md#decisões-novas--para-quem-decide) |
@@ -128,6 +131,13 @@ item é o da recomendação de antes, mantido como registro. O dono pediu a
 ordem de execução por risco, prioridade e dependência, com a DT-1, a
 COTA-SOMA e a AUD-CAMPO à frente. Abertos ficam a P-HISTORIA e a REVOGA da
 R12-CERT, e os itens 7 a 12.
+
+Três [C] nasceram, no mesmo dia, do desenvolvimento das decididas, e vêm
+antes do item 7 — são exposições reais, e pequenas: a
+[POL-RAIZ](#pol-raiz) (do sub-lote (b) da DT-1), a COTA-ORFAO (o M1 da
+[COTA-SOMA](#cota-soma-fechada)) e a AUD-CAMPO-RESUMO (da
+[AUD-CAMPO](#aud-campo-fechada)). Nenhuma bloqueia o resto: o que depende
+delas está isolado.
 
 A DE-1 vem antes de tudo: é pequena, o dono já a viu apresentada assim —
 "decidir primeiro" —, e decidi-la não atrasa nenhuma outra. Depois, três
@@ -1584,6 +1594,58 @@ lote EXECUTADO.
   junta palavras de duas senhas da suíte, e fica no fim da tabela, depois
   dos casos que conferem essas senhas; até a decisão, um caso novo que as
   confira, na mesma parte e depois dele, reprova por este caminho.
+
+### POL-RAIZ
+
+**A política gravada na raiz diante de uma versão que exerce permissões
+novas.** Achada no sub-lote (b) da [DT-1](#dt-1-fechada), em 30/11/2026 (o
+achado G do adversário do sub-lote (a)); nada implementado além do texto.
+
+- **O problema.** A política vigente é lida de `/etc/duke/politica` no boot,
+  tal como está: sem versão, sem migração, sem mescla com a embutida (a
+  embutida, a de emergência, só vale quando o arquivo falta).
+  `/etc/duke` mora na partição raiz, fora dos slots, e a atualização A/B não
+  a toca ([ATUALIZACAO](ATUALIZACAO.md#o-que-fica-de-fora)). O
+  `policy.write` muda a política só na memória, e o teto do administrador
+  numa política dessas também não tem a permissão nova. Uma versão cujos
+  programas do produto exercem uma permissão que a política da raiz não
+  enumera regride em silêncio, e o operador não tem caminho em execução
+  para corrigir. Com o `system.listen` da DT-1, o Terminal e o servidor de
+  janelas ficam sem os nomes e sem o foco na abertura (falha fechada; o
+  console físico continua).
+- **As evidências.** As permissões que entraram depois da A/B — o
+  `fs.restore`, o `device.suspend`, o `fabric.stream` e o `system.listen` —
+  entraram só na política padrão e nos manifestos, sem migração nem nota de
+  operação. Para as três primeiras, o efeito é uma função nova que não
+  funciona; para o `system.listen`, é a regressão de uma função que já
+  existia.
+- **As alternativas.**
+  1. **Conferir na instalação**: a instalação (e o `cargo xtask provisionar
+     --imagem`) confere que as permissões declaradas pelos manifestos dos
+     serviços do sistema estão no papel `sistema` da política da raiz, e
+     recusa armar a versão, com o motivo. Não muda a semântica da política;
+     acopla a instalação à política vigente, que o quórum já consulta.
+  2. **A atualização traz a política**: o slot leva uma política, e a
+     confirmação a grava na raiz. Muda a persistência (a raiz escrita por
+     uma atualização) e a autoridade (quem publica a imagem passa a
+     reescrever a política da máquina).
+  3. **Uma operação administrativa persistente**: um `policy.write` que
+     grava na raiz, com prova e quórum. É o caminho geral para qualquer
+     permissão nova, mas abre a escrita da política em produção.
+  4. **Aceitar**: a falha fechada documentada; o operador refaz a raiz.
+- **Os riscos.** (1): baixo; a recusa chega antes da regressão. (2): o
+  publicador da imagem vira administrador da política de toda máquina. (3):
+  um vetor novo de escrita da política, que pede o seu próprio modelo de
+  quórum e de auditoria. (4): a regressão silenciosa continua.
+- **O impacto.** (1): `slots.rs`, o `xtask` e a bancada da atualização. (2)
+  e (3): a persistência e a autoridade da política.
+- **A recomendação.** (1) agora — a menor, não reabre nada e troca uma
+  regressão silenciosa por uma recusa na instalação —; (3) como trabalho
+  futuro, se o dono quiser políticas mantidas em campo. Não a (2).
+- **O plano de validação de (1).** Um caso da bancada da atualização: a raiz
+  com a política de antes da DT-1 e uma imagem com o Terminal que declara
+  `system.listen` — a instalação recusa, com o motivo, nada armado; com a
+  política certa, arma. A mutação que tira a conferência reprova o caso.
 
 ### R13-CONSENT
 
@@ -4275,7 +4337,8 @@ teclado.** Decidida em 30/11/2026.
       `system.listen` no `sistema`, deixa o Terminal e o servidor sem os
       nomes e sem o foco na abertura — falha fechada —, e uma atualização
       A/B não a muda (a raiz fica fora dos slots). Ver
-      [ATUALIZACAO](ATUALIZACAO.md#o-que-fica-de-fora).
+      [ATUALIZACAO](ATUALIZACAO.md#o-que-fica-de-fora). O que fazer é a
+      [C] [POL-RAIZ](#pol-raiz), com o dono.
 - **O registro.** A proposta completa, com as evidências, está em
   [DT-1](#dt-1).
 

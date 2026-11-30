@@ -6878,7 +6878,8 @@ condicionada), os registros do boot que saem do anel (AUD-ANEL), a decisão
 no mesmo registro da mudança (AUD-JUNTO), a morte por falha na auditoria
 (AUD-FALHA, na (c)) e a chave digitada no detalhe da auditoria (AUD-CAMPO) —
 e a raiz de certificado (R12-CERT-RAIZ), com as condições de cada uma como
-requisitos de aceitação. Elas **entram em desenvolvimento**, e estão nas
+requisitos de aceitação. Elas **entraram em desenvolvimento** (o estado de
+cada uma está no [Roteiro](#roteiro)), e estão nas
 [fechadas](docs/DECISOES.md#as-decididas-em-30112026) do dossiê, com a
 alternativa e as condições; os itens abaixo que cada uma cita são o registro
 do ponto em que nasceram, e valem como o problema, não como a solução.
@@ -21094,19 +21095,22 @@ padronizado.
 Os incrementos que pedem uma decisão estão reunidos, com a ordem
 recomendada, em [`docs/DECISOES.md`](docs/DECISOES.md).
 
-**O estado das decisões, em 30/11/2026.** Aprovadas e em desenvolvimento,
-por risco, prioridade e dependência — a DT-1 (o caminho seguro da Pessoa;
-feitos os sub-lotes (a), os nomes e as linhas de credencial, e (b), o
-controle do foco), a COTA-SOMA e a AUD-CAMPO primeiro, e o resto do que é independente em
-paralelo: o M-EXEC; a DT-1; a COTA-SOMA; o handoff (R15-HANDOFF), que
-depende do M-EXEC e da DT-1; a cadeia de boot medida (R13-BOOT), só depois
-das demonstrações que o dono exigiu — o Secure Boot fica no roteiro como
-proteção complementar —; e, da auditoria, a AUD-ANEL, a AUD-JUNTO, a
-AUD-FALHA e a AUD-CAMPO. Da gestão de certificados, a regra das raízes
-(R12-CERT-RAIZ). Abertas: a P-HISTORIA, não aprovada — investigação e nova
-proposta [C] autorizadas —, e a revogação de certificados, aprovada só
-provisoriamente e a reavaliar antes do mTLS. A decisão [C] que uma condição
-descobrir volta ao dono, isolada, sem parar o resto. Os detalhes estão em
+**O estado das decisões, em 30/11/2026.** Aprovadas, por risco,
+prioridade e dependência. **Feitas:** a AUD-CAMPO; a COTA-SOMA (com o lote
+COTA-2); a M-EXEC; e, da DT-1 (o caminho seguro da Pessoa), os sub-lotes
+(a), os nomes e as linhas de credencial, e (b), o controle do foco.
+**A seguir:** o resto da DT-1 — a
+sequência de atenção segura (2d) e os rastros indiretos do teclado (3c e
+3d); da auditoria, a AUD-JUNTO, a AUD-FALHA e a AUD-ANEL; da gestão de
+certificados, a regra das raízes (R12-CERT-RAIZ); a cadeia de boot medida
+(R13-BOOT), só depois das demonstrações que o dono exigiu — o Secure Boot
+fica no roteiro como proteção complementar —; e o handoff (R15-HANDOFF),
+que depende da M-EXEC e da DT-1. Abertas: a P-HISTORIA, não aprovada —
+investigação e nova proposta [C] autorizadas —, e a revogação de
+certificados, aprovada só provisoriamente e a reavaliar antes do mTLS. Com
+o dono, três [C] que o desenvolvimento descobriu: a
+[POL-RAIZ](docs/DECISOES.md#pol-raiz), a COTA-ORFAO e a AUD-CAMPO-RESUMO —
+isoladas, sem parar o resto. Os detalhes estão em
 [`docs/DECISOES.md`](docs/DECISOES.md#as-decididas-em-30112026).
 
 - [x] **Fase 0 — Base.** Boot bare-metal em x86_64 e aarch64, serial,
