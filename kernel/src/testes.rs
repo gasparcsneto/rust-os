@@ -23745,6 +23745,21 @@ fn registros_no_disco() -> Result<u64, &'static str> {
     Ok(crate::persistencia::percorrida_de_teste(crate::persistencia::regiao().0)?.quantos)
 }
 
+/// Quantos registros a região atual tem no disco, **depois** de a auditoria
+/// que os casos anteriores deixaram pendente ir para o journal.
+///
+/// Uma gravação leva junto a auditoria que falta, até o teto de um registro;
+/// o que passa do teto vai antes, em registros só de auditoria — esses são
+/// legítimos, ficam no disco e não avançam o contador. Quem conta registros
+/// para conferir o que **uma** operação deixou (ou não deixou) no disco tem
+/// de partir sem essa dívida: o caso que roda sozinho, ou depois de casos
+/// que só auditam (os consoles, a coordenação), herdaria centenas de
+/// entradas pendentes, e a conta de registros somaria as descargas delas.
+fn registros_no_disco_sem_auditoria_pendente() -> Result<u64, &'static str> {
+    crate::persistencia::gravar_auditoria()?;
+    registros_no_disco()
+}
+
 /// A credencial inválida não grava estado administrativo: o incremento do
 /// contador vai com o HMAC estragado — para o TPM, uma senha que não é a
 /// do índice —, o TPM recusa, e uma leitura autenticada confere que o
@@ -23761,7 +23776,7 @@ fn tpm_a_credencial_invalida_nao_grava() -> Resultado {
             "administrador",
         );
         let contador = crate::persistencia::ancora_no_tpm_de_teste()?;
-        let antes = registros_no_disco()?;
+        let antes = registros_no_disco_sem_auditoria_pendente()?;
         let r = registrar_com_o_tpm_falhando(
             &[0x7E; 32],
             "credencial-invalida",
@@ -23825,7 +23840,7 @@ fn tpm_a_resposta_que_nao_confere_nao_vira_valor() -> Resultado {
         ];
         for (codigo, falha, k) in casos {
             let contador = crate::persistencia::ancora_no_tpm_de_teste()?;
-            let antes = registros_no_disco()?;
+            let antes = registros_no_disco_sem_auditoria_pendente()?;
             let r = registrar_com_o_tpm_falhando(
                 &[k; 32],
                 &alloc::format!("resposta-{k}"),
@@ -24049,7 +24064,7 @@ fn tpm_a_auditoria_nao_carrega_estado() -> Resultado {
     let chave = sigilo::publica_de(&[0x8B; 32]);
     let resultado = (|| -> Resultado {
         let contador = crate::persistencia::ancora_no_tpm_de_teste()?;
-        let registros = registros_no_disco()?;
+        let registros = registros_no_disco_sem_auditoria_pendente()?;
         let linha = sigilo::registro::linha(&chave, "na-auditoria", Some("observador"));
         let agente =
             crate::persistencia::entrada_de_teste(tipo::AGENTE_REGISTRADO, &[linha.as_bytes()]);
