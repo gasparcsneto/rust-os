@@ -150,6 +150,22 @@
 //!   `device.revoke`.
 //!
 //! Sem curinga: não há `dispositivo:*`, nem `device.*`, nem `fabric.*`.
+//!
+//! # Os nomes do sistema
+//!
+//! `system.listen` autoriza um processo a **escutar um nome do sistema** —
+//! `terminal` e `janelas`, os canais de eventos por onde a barra entrega o
+//! `ABRIR` e o kernel a entrada das janelas e o pedido de vir para a frente.
+//! Quem escuta um deles recebe o que a Pessoa pede ao Terminal ou ao
+//! servidor de janelas, e pode desenhar uma janela que se passa por eles:
+//! por isso o `escutar` de um desses nomes passa pelo gate, como o
+//! `terminal.attach` passa para o pseudo-terminal, e a política o enumera
+//! papel a papel — a DT-1, a 1(b). Os outros nomes continuam livres, do
+//! primeiro que os escuta. Sem alcance: o recurso gravado é o nome, e o
+//! que a política diz é quem escuta qualquer um dos dois. Sensível — o
+//! papel que a tem a escreve —, e não administrativa: o Terminal e o
+//! servidor a exercem pelo gate, com o manifesto que a declara. Não
+//! autoriza mais nada: o pseudo-terminal continua sendo `terminal.attach`.
 
 /// Uma permissão.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -380,11 +396,16 @@ pub enum Permissao {
     /// `fabric.stream`. Ver o cabeçalho do módulo. O recurso é a intenção,
     /// com o alcance enumerado; sensível, e não administrativa.
     FabricStream,
+    /// `system.listen`: escutar um nome do sistema — `terminal` e `janelas`,
+    /// os canais por onde a barra entrega o `ABRIR` e o kernel a entrada das
+    /// janelas. Ver o cabeçalho do módulo. Sem alcance; sensível, e não
+    /// administrativa.
+    SystemListen,
 }
 
 /// Todas, na ordem do relatório. As novas entram no fim: a posição é o bit
 /// do manifesto — ver [`crate::manifesto::Permissoes`].
-pub const TODAS: [Permissao; 60] = [
+pub const TODAS: [Permissao; 61] = [
     Permissao::AgentRead,
     Permissao::SystemRead,
     Permissao::LogRead,
@@ -445,6 +466,7 @@ pub const TODAS: [Permissao; 60] = [
     Permissao::DevicePair,
     Permissao::DeviceForget,
     Permissao::FabricStream,
+    Permissao::SystemListen,
 ];
 
 impl Permissao {
@@ -511,6 +533,7 @@ impl Permissao {
             Permissao::DevicePair => "device.pair",
             Permissao::DeviceForget => "device.forget",
             Permissao::FabricStream => "fabric.stream",
+            Permissao::SystemListen => "system.listen",
         }
     }
 
@@ -574,6 +597,7 @@ impl Permissao {
                 | Permissao::DevicePair
                 | Permissao::DeviceForget
                 | Permissao::FabricStream
+                | Permissao::SystemListen
         )
     }
 
@@ -801,7 +825,8 @@ impl Permissao {
             | Permissao::DeviceSuspend
             | Permissao::DevicePair
             | Permissao::DeviceForget
-            | Permissao::FabricStream => true,
+            | Permissao::FabricStream
+            | Permissao::SystemListen => true,
         }
     }
 
@@ -879,6 +904,7 @@ mod testes {
             "fs.restore",
             "debug.trigger",
             "terminal.attach",
+            "system.listen",
             "agent.register",
             "agent.revoke",
             "policy.read",
@@ -1193,8 +1219,8 @@ mod testes {
         }
     }
 
-    /// O fluxo: abrir, aceitar, escrever e ler, a sexagésima, no fim da
-    /// lista — as de antes não mudam de bit. Sensível, **não**
+    /// O fluxo: abrir, aceitar, escrever e ler, a sexagésima — as de antes
+    /// não mudam de bit. Sensível, **não**
     /// administrativa, muda o estado, e a intenção como recurso, com o
     /// alcance enumerado, como as outras duas da malha. Nenhum outro tipo
     /// de alcance, e não é contenção.
@@ -1202,9 +1228,7 @@ mod testes {
     fn fluxo() {
         let fluxo = Permissao::de_nome("fabric.stream").unwrap();
         assert_eq!(fluxo, Permissao::FabricStream);
-        assert_eq!(TODAS.len(), 60);
         assert_eq!(TODAS[59], fluxo);
-        assert_eq!(TODAS.last(), Some(&fluxo));
         for (i, p) in TODAS.into_iter().enumerate() {
             assert_eq!(p as usize, i, "{}", p.nome());
         }
@@ -1216,6 +1240,25 @@ mod testes {
         assert!(!fluxo.contencao());
         assert_eq!(Permissao::de_nome("fabric.streams"), None);
         assert_eq!(Permissao::de_nome("stream.open"), None);
+    }
+
+    /// Os nomes do sistema: escutar `terminal` e `janelas`, a sexagésima
+    /// primeira, no fim da lista — as de antes não mudam de bit. Sensível,
+    /// **não** administrativa, muda o estado — quem escuta recebe o que a
+    /// Pessoa pede ao Terminal e ao servidor —, e sem alcance: o recurso
+    /// gravado é o nome, e a política diz quem escuta os dois.
+    #[test]
+    fn os_nomes_do_sistema() {
+        let escutar = Permissao::de_nome("system.listen").unwrap();
+        assert_eq!(escutar, Permissao::SystemListen);
+        assert_eq!(TODAS.len(), 61);
+        assert_eq!(TODAS[60], escutar);
+        assert_eq!(TODAS.last(), Some(&escutar));
+        assert!(escutar.sensivel() && !escutar.administrativa() && escutar.muda_estado());
+        assert!(!escutar.tem_alcance() && !escutar.contencao());
+        for curinga in ["system.*", "system.listen.*", "terminal.listen", "ui.serve"] {
+            assert_eq!(Permissao::de_nome(curinga), None, "{curinga}");
+        }
     }
 
     /// Conectar é sensível — não vem por inclusão: cada papel que disca

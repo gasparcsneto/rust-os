@@ -65,6 +65,12 @@ pub mod numero {
     /// enquanto a fila estiver vazia: o fio sai do escalonador e volta quando
     /// o kernel publicar no canal. Um canal tem um ouvinte só; o segundo
     /// ouve [`erro::OCUPADO`](super::erro::OCUPADO).
+    ///
+    /// Os nomes do sistema —
+    /// [`CANAL_DO_TERMINAL`](super::evento::CANAL_DO_TERMINAL) e
+    /// [`CANAL_DAS_JANELAS`](super::evento::CANAL_DAS_JANELAS) — são de quem
+    /// a política deixa: o kernel decide `system.listen` pelo gate, e grava;
+    /// sem ela, [`erro::NEGADO`](super::erro::NEGADO).
     pub const ESCUTAR: u64 = 11;
     /// `superficie(tamanho, endereco)`: cria uma superfície do compositor e
     /// a mapeia no processo, em `endereco`. Devolve um descritor.

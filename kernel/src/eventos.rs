@@ -20,11 +20,11 @@
 //! escalonador comporta — ver [`CANAIS`]. Nenhum conjunto de processos a
 //! enche, e o laço de um processo não ouve `OCUPADO` porque outros
 //! escutaram antes. Ela não usa o heap: quem publica pode ser um handler de
-//! interrupção, onde não se pede nem se devolve memória, e `escutar`, que
-//! não passa pelo gate, não pode fazer da falta de memória um pânico do
-//! kernel. A vaga livre é toda em zero ([`Canal::LIVRE`]), e a tabela
-//! inteira vai para o `.bss`: pesa na memória, uns 400 KiB fixos, e não na
-//! imagem.
+//! interrupção, onde não se pede nem se devolve memória, e `escutar` — que
+//! só passa pelo gate nos [nomes do sistema](NOMES_DO_SISTEMA), antes de
+//! chegar aqui — não pode fazer da falta de memória um pânico do kernel. A
+//! vaga livre é toda em zero ([`Canal::LIVRE`]), e a tabela inteira vai para
+//! o `.bss`: pesa na memória, uns 400 KiB fixos, e não na imagem.
 //!
 //! # O que não cabe
 //!
@@ -99,6 +99,30 @@ pub const CAPACIDADE: usize = 64;
 
 /// O maior nome de canal, em bytes.
 pub const NOME_MAX: usize = 32;
+
+/// Os nomes do sistema: o do Terminal e o do servidor de janelas. Quem
+/// escuta um deles recebe o `ABRIR` da barra — o "Sobre", o Terminal —, a
+/// entrada das janelas sem canal próprio e o pedido de vir para a frente:
+/// pode desenhar uma janela que se passa por eles. Por isso o `escutar` de
+/// um processo num deles passa pelo gate, como `system.listen` — ver
+/// `usuario::escutar` e a DT-1, a 1(b) —, e não é do primeiro que chega.
+///
+/// A regra é da chamada de sistema, e não desta tabela: os fios do kernel,
+/// que não passam pelo gate, abrem por [`escutar`] como sempre — só a
+/// suíte o faz com estes nomes, no lugar do servidor que ela não lança.
+pub const NOMES_DO_SISTEMA: [&str; 2] = [
+    protocolo::usuario::evento::CANAL_DO_TERMINAL,
+    protocolo::usuario::evento::CANAL_DAS_JANELAS,
+];
+
+/// O nome do sistema que `nome` é, se é um — ver [`NOMES_DO_SISTEMA`]. Pelo
+/// texto inteiro, byte a byte: `terminal` é, `terminal2` e `Terminal` não.
+pub fn nome_do_sistema(nome: &[u8]) -> Option<&'static str> {
+    NOMES_DO_SISTEMA
+        .iter()
+        .copied()
+        .find(|n| n.as_bytes() == nome)
+}
 
 /// O que um descritor guarda para achar o seu canal: a vaga, e qual dos
 /// canais que já passaram por ela.

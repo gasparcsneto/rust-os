@@ -55,11 +55,16 @@
 //! campo da janela e pela fila do canal. A janela de teste, que só a suíte
 //! abre — a barra publica só o "Sobre" e o Terminal —, ainda grava o texto
 //! do campo dela no Enter (`janelas: escrito <id> [<texto>]`).
+//!
+//! O canal [`CANAL_DAS_JANELAS`] é um nome do sistema: o manifesto declara
+//! `system.listen`, e o kernel decide o `escutar` dele pelo gate — só quem a
+//! política e o manifesto deixam é o servidor (a DT-1, a 1(b)). Sem ela, o
+//! programa sai na hora, como sai com o canal ocupado.
 
 #![no_std]
 #![no_main]
 
-programas::manifesto!("janelas", "process.run");
+programas::manifesto!("janelas", "process.run", "system.listen");
 
 extern crate alloc;
 

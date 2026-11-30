@@ -182,7 +182,7 @@ macro_rules! papeis_de_sistema {
     ($chaves_do_administrador:literal, $alcance_das_chaves_do_administrador:literal) => {
         concat!(
             "\
-papel sistema agent.read system.read log.read ui.read ui.act process.run net.send net.connect fs.read fs.write fs.restore fs.raw_read keyboard.read debug.trigger terminal.attach audit.read policy.read message.send message.read security.read net.observe net.block process.isolate agent.suspend credential.suspend random.read time.sync audit.declare process.terminate system.power system.update fabric.offer fabric.send fabric.stream device.suspend
+papel sistema agent.read system.read log.read ui.read ui.act process.run net.send net.connect fs.read fs.write fs.restore fs.raw_read keyboard.read debug.trigger terminal.attach system.listen audit.read policy.read message.send message.read security.read net.observe net.block process.isolate agent.suspend credential.suspend random.read time.sync audit.declare process.terminate system.power system.update fabric.offer fabric.send fabric.stream device.suspend
 recurso sistema fs.read /
 recurso sistema fs.write /armazem
 recurso sistema fs.restore /armazem
@@ -300,7 +300,7 @@ pub const PADRAO: &str = concat!(
 # A politica do Duke: papeis, permissoes, recursos e taxas.
 #
 # Uma permissao sensivel (fs.*, net.connect, keyboard.read, debug.trigger,
-# terminal.attach, policy.*, agent.register, agent.revoke, person.*,
+# terminal.attach, system.listen, policy.*, agent.register, agent.revoke, person.*,
 # credential.rotate, session.revoke, lease.revoke, message.*, as contencoes
 # process.isolate, agent.suspend e credential.suspend, process.terminate,
 # system.power, system.update, time.*, audit.declare, key.*,
@@ -525,7 +525,13 @@ mod testes {
             Codigo::DenyPermission
         );
         // As de sistema, só o sistema.
-        for perm in [FsRawRead, DebugTrigger, KeyboardRead, TerminalAttach] {
+        for perm in [
+            FsRawRead,
+            DebugTrigger,
+            KeyboardRead,
+            TerminalAttach,
+            SystemListen,
+        ] {
             assert_eq!(d("sistema", perm, None), Codigo::Allow);
             for papel in ["observador", "operador", "administrador"] {
                 assert_eq!(d(papel, perm, None), Codigo::DenyPermission, "{papel}");
@@ -1087,6 +1093,12 @@ mod testes {
         }
         assert_eq!(
             e.decidir(Some("sistema"), Permissao::TerminalAttach, None),
+            Codigo::Allow
+        );
+        // E os nomes do sistema: sem política no disco, o Terminal e o
+        // servidor de janelas continuam escutando os deles.
+        assert_eq!(
+            e.decidir(Some("sistema"), Permissao::SystemListen, Some("terminal")),
             Codigo::Allow
         );
         let _ = "x".to_string();

@@ -66,7 +66,7 @@ recurso operador fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar
 taxa operador 50 100
 processos operador 8
 
-papel sistema agent.read system.read log.read ui.read ui.act process.run net.send net.connect fs.read fs.write fs.restore fs.raw_read keyboard.read debug.trigger terminal.attach audit.read policy.read message.send message.read security.read net.observe net.block process.isolate agent.suspend credential.suspend random.read audit.declare process.terminate system.power system.update fabric.offer fabric.send fabric.stream
+papel sistema agent.read system.read log.read ui.read ui.act process.run net.send net.connect fs.read fs.write fs.restore fs.raw_read keyboard.read debug.trigger terminal.attach system.listen audit.read policy.read message.send message.read security.read net.observe net.block process.isolate agent.suspend credential.suspend random.read audit.declare process.terminate system.power system.update fabric.offer fabric.send fabric.stream
 recurso sistema fs.read /
 recurso sistema fs.write /armazem
 recurso sistema fs.restore /armazem

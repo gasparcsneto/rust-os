@@ -63,11 +63,15 @@
 //!
 //! Cada coisa que o programa faz de notável vira uma linha no log,
 //! `terminal: ...`: é por elas que a suíte acompanha o que aconteceu.
+//!
+//! O manifesto declara o que o kernel decide pelo gate: `terminal.attach`, o
+//! pseudo-terminal, e `system.listen`, o [`CANAL_DO_TERMINAL`] — um nome do
+//! sistema, de quem a política e o manifesto deixam (a DT-1, a 1(b)).
 
 #![no_std]
 #![no_main]
 
-programas::manifesto!("terminal", "terminal.attach");
+programas::manifesto!("terminal", "terminal.attach", "system.listen");
 
 extern crate alloc;
 
@@ -320,6 +324,12 @@ fn principal() -> i64 {
     }
 
     let canal = sistema::escutar(CANAL_DO_TERMINAL);
+    if canal == sistema::erro::NEGADO {
+        // Sem `system.listen` — a política, ou o manifesto —, este processo
+        // não é o Terminal: o gate recusou, e gravou.
+        escreverln!("terminal: o canal do terminal foi negado ({})", canal);
+        return 1;
+    }
     if canal < 0 {
         // `OCUPADO`: já há um Terminal, e é ele que atende.
         escreverln!("terminal: ja ha um terminal no ar ({})", canal);

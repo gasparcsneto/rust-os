@@ -713,6 +713,10 @@ const EVENTOS_POR_LEITURA: usize = 16;
 
 /// `escutar(ptr, tamanho)`: torna o processo o ouvinte do canal de eventos
 /// com o nome dado, e devolve um descritor para ler dele.
+///
+/// Num [nome do sistema](crate::eventos::NOMES_DO_SISTEMA), só com
+/// `system.listen`: a recusa é `NEGADO`, e a decisão vai à auditoria — ver
+/// [`protocolo::usuario::numero::ESCUTAR`].
 fn escutar(ponteiro: u64, tamanho: u64) -> i64 {
     if tamanho == 0 || tamanho as usize > crate::eventos::NOME_MAX {
         RECUSADAS.fetch_add(1, Ordering::Relaxed);
@@ -728,6 +732,23 @@ fn escutar(ponteiro: u64, tamanho: u64) -> i64 {
     // buffer pela conferência acima.
     unsafe {
         core::ptr::copy_nonoverlapping(ponteiro as *const u8, nome.as_mut_ptr(), tamanho as usize);
+    }
+    // Um nome do sistema — `terminal`, `janelas` — é de quem a política
+    // deixa: o `escutar` dele é `system.listen`, decidido pelo gate e
+    // gravado, permitido ou não, com o nome no recurso — como o
+    // `terminal.attach` do pseudo-terminal. Quem o escuta recebe o que a
+    // Pessoa pede ao Terminal e ao servidor de janelas (a DT-1, a 1(b)). Os
+    // outros nomes continuam do primeiro que os escuta, sem decisão.
+    if let Some(sistema) = crate::eventos::nome_do_sistema(&nome[..tamanho as usize])
+        && !crate::autorizacao::autorizar_processo(
+            Permissao::SystemListen,
+            sistema,
+            "system.listen",
+        )
+        .permite()
+    {
+        RECUSADAS.fetch_add(1, Ordering::Relaxed);
+        return erro::NEGADO;
     }
     let ouvinte = crate::fios::id_atual();
     // O teto por processo — um canal para o laço dele e um de folga — é
