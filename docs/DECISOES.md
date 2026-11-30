@@ -140,7 +140,7 @@ executa](#as-que-o-coordenador-executa)).
 
 1. **M-EXEC (DE-1)** — **decidida** ([fechada](#m-exec-fechada)) —, com a **F6** dentro — pequena, e sobre o `exec`; a
    F4, do mesmo `exec`, é [B]. A DE-1 destrava, fraco, o handoff.
-2. **DT-1** — **decidida** ([fechada](#dt-1-fechada); o sub-lote (a), a 1(b) e a 3(a), feito) — a maior exposição real que espera uma decisão: a credencial
+2. **DT-1** — **decidida** ([fechada](#dt-1-fechada); o sub-lote (a), a 1(b) e a 3(a), e o (b), a 2(a), a 2(b) e a 2(f), feitos) — a maior exposição real que espera uma decisão: a credencial
    da Pessoa capturada por outro principal, sem registro. E é a base do
    consentimento e do aceite do handoff (a DH-2, "aceite só pela entrada
    dela") — em parte: a recomendação fecha o nome e o foco tomados, a
@@ -4152,6 +4152,85 @@ teclado.** Decidida em 30/11/2026.
       arrendamento do campo é exatamente o que a sequência delas deixou;
       fora disso — outra mudança no meio, uma conta ainda não anotada —, a
       coordenação de sempre decide, e a tecla pode ser `CONFLICT`.
+- **Feito, no sub-lote (b)** — a 2(a), a 2(b) e a 2(f): o controle do foco.
+  - **Um motivo, uma vez (2a).** O pedido de foco de um processo
+    (`controlar` com `FOCO`) só vale para a superfície que acaba de abrir —
+    o primeiro pedido dela, sem um clique da Pessoa desde que nasceu — ou
+    para o serviço que a barra chamou pela Pessoa, no primeiro pedido dele,
+    sem um clique desde o aperto (`superficies::motivo_do_foco`). Gasta-se
+    no pedido, dado o foco ou não. Sem motivo, `NEGADO`, sem decisão. O
+    clique da Pessoa conta antes de trocar o foco, e a troca confere que
+    ela não clicou depois do motivo: o pedido atrasado — também o que o
+    gate decidia enquanto ela clicava — não desfaz o clique. Toda escrita do
+    foco e do clique anda com uma versão (`superficies::TROCA`), e a troca
+    do pedido só vale se nada escreveu desde a conferência: o foco que sai
+    e **volta** à mesma janela no meio — o fio do pedido parado pelo tique
+    — não passa pela conferência velha (achado no sub-lote pelo caso dos
+    três núcleos, que falhava às vezes; corrigido, e com um caso que o
+    provoca sempre).
+  - **A permissão (2f).** Com um motivo, decide o gate: `system.listen`, a
+    permissão da 1(b), gravada permitida ou não — `surface.focus`, com o
+    motivo no recurso (`abertura` ou `barra`) —; a janela de outro
+    principal, e a do sistema sem ela no manifesto, só ganham o foco pelo
+    clique. O kernel sabe quem apertou a barra (a origem do `ui.act`): o
+    botão ou a F3 da Pessoa dão ao serviço que ouvia o canal do pedido uma
+    licença de foco; o `press` de um agente a tira, e o Terminal vem para a
+    frente sem o foco. O Terminal que o servidor lança ganha o foco na
+    abertura, pela permissão dele.
+  - **A linha de credencial (2b).** Nenhum pedido de processo — nem o de
+    devolver o foco — o tira do console que o tem enquanto a linha dele pede
+    o nome, uma senha ou um passo da cerimônia, ou engole o resto de uma
+    senha, ou enquanto o que a Pessoa digitou ainda está a caminho dele
+    (`interpretador::segura_o_foco`): `OCUPADO`, antes do gate, e de novo
+    junto da troca. O console é o físico, com o foco no kernel, ou o de um
+    Terminal, com o foco na janela dele. O clique da Pessoa o tira; a janela
+    que fecha, ou cujo dono morre, também — o foco não fica preso num
+    console nem numa janela mortos.
+  - **Os programas.** O Terminal, o servidor, o `formulario` e a
+    `conversa` acendem a barra de título só com o foco dado; o Terminal e o
+    `formulario` não saem mais quando o foco é recusado.
+  - **Os testes.** Seis casos `caminho:` novos — a barra pela Pessoa e pelo
+    agente, uma vez, com o clique e o `press` do agente no meio; a linha do
+    nome no Terminal; a do nome e o `login` a caminho no físico; a janela de
+    um agente e a do sistema sem a permissão; o Terminal e o servidor que
+    caem com o foco; e o foco que sai e volta no meio do pedido, e três fios
+    do kernel pedindo o foco contra o clique e contra a senha que a Pessoa
+    digita —, e os casos do `formulario` e da `superficie`, que passam a dar
+    o foco pelo clique e a esperar a recusa. Catorze mutações, uma de cada
+    vez, todas reprovadas (no relatório do sub-lote).
+  - **Os riscos residuais** — o que o sub-lote (b) não fecha, e não alega:
+    - A janela que se passa pelo Terminal ganha o foco pelo clique; e o que
+      a Pessoa digita antes de a linha pedir a credencial vai a quem tem o
+      foco. Fecha com a 2(d).
+    - O `press` de um agente no "Sobre", com o servidor no ar e a janela
+      fechada, ou no botão Terminal sem um Terminal no ar, faz o servidor
+      abrir uma janela que ganha o foco na abertura, pela permissão do
+      servidor — a menos que uma linha de credencial o segure. A Pessoa
+      digitando um comando no físico continua no "Sobre"; no Terminal novo,
+      a linha de comando dele. Não é captura por outro principal; é o A4 (a
+      senha no lugar errado), se ela digitar a senha adiantada. Fecha com a
+      2(d).
+    - O botão Terminal sem um Terminal no ar não dá licença ao servidor (o
+      Terminal novo ganha o foco pela abertura); o "Sobre" dá, e ela fica
+      até o primeiro pedido do servidor, ou até um clique ou outro aperto
+      da barra.
+    - Uma superfície criada e guardada sem pedir o foco, por quem tem
+      `system.listen`, pode pedi-lo depois, uma vez, se a Pessoa não clicou
+      desde então — quem tem a permissão é o Terminal e o servidor.
+    - O Enter que faz a linha pedir a credencial, já tirado da fila e
+      ainda não tratado, corre com a troca do foco: microssegundos.
+    - O clique da Pessoa tira o foco de uma linha de credencial — o clique é
+      dela; a 2(b) segura o foco contra o pedido de um processo.
+    - O Terminal que cai, ou que um administrador encerra, no meio de uma
+      senha devolve o foco ao físico, e o resto do que a Pessoa digita vai
+      à linha de comando dele: ecoa, entra no histórico e na árvore (o A4;
+      o achado E do adversário do sub-lote (a)). A 2(b) não segura o foco
+      num console que não existe mais. Fecha com a 2(d).
+    - A política gravada na raiz antes do sub-lote (a), sem
+      `system.listen` no `sistema`, deixa o Terminal e o servidor sem os
+      nomes e sem o foco na abertura — falha fechada —, e uma atualização
+      A/B não a muda (a raiz fica fora dos slots). Ver
+      [ATUALIZACAO](ATUALIZACAO.md#o-que-fica-de-fora).
 - **O registro.** A proposta completa, com as evidências, está em
   [DT-1](#dt-1).
 

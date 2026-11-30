@@ -464,6 +464,16 @@ de 1 MiB do executável também não.
 
 ## O que fica de fora
 
+- **A política da raiz não se atualiza**: ela mora em `/etc/duke`, fora
+  dos slots, e uma versão nova não a toca. Uma versão cujos programas
+  exercem uma permissão que a política da raiz não enumera falha fechada
+  nela: a política gravada antes da DT-1 (o sub-lote (a)), sem
+  `system.listen` no `sistema`, deixa o Terminal e o servidor de janelas
+  com `NEGADO` nos nomes do sistema e no foco da abertura — a barra diz que
+  o servidor não está no ar —, e o console físico continua. O `policy.write`
+  muda a política só em memória, e o teto do administrador numa política
+  dessas também não tem a permissão. Quem mantém uma política própria a
+  acrescenta na raiz antes de instalar a versão.
 - **O iniciador não se atualiza**: ele mora na ESP, e uma versão nova dele
   vai por um provisionamento novo da ESP. Ele é pequeno e muda pouco; um
   iniciador A/B pediria um segundo carregador antes dele.

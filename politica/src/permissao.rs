@@ -164,8 +164,14 @@
 //! primeiro que os escuta. Sem alcance: o recurso gravado é o nome, e o
 //! que a política diz é quem escuta qualquer um dos dois. Sensível — o
 //! papel que a tem a escreve —, e não administrativa: o Terminal e o
-//! servidor a exercem pelo gate, com o manifesto que a declara. Não
-//! autoriza mais nada: o pseudo-terminal continua sendo `terminal.attach`.
+//! servidor a exercem pelo gate, com o manifesto que a declara.
+//!
+//! E o foco pedido: a janela que acaba de abrir, ou a do serviço que a
+//! barra chamou pela Pessoa, só ganha o foco do teclado com ela — a DT-1, a
+//! 2(f): o kernel decide `surface.focus` por esta permissão, com o motivo
+//! no recurso (`abertura` ou `barra`), e a janela de outro principal só o
+//! ganha pelo clique. Não autoriza mais nada: o pseudo-terminal continua
+//! sendo `terminal.attach`.
 
 /// Uma permissão.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -398,8 +404,9 @@ pub enum Permissao {
     FabricStream,
     /// `system.listen`: escutar um nome do sistema — `terminal` e `janelas`,
     /// os canais por onde a barra entrega o `ABRIR` e o kernel a entrada das
-    /// janelas. Ver o cabeçalho do módulo. Sem alcance; sensível, e não
-    /// administrativa.
+    /// janelas —, e ganhar o foco pedido na abertura de uma janela ou pela
+    /// barra chamada pela Pessoa. Ver o cabeçalho do módulo. Sem alcance;
+    /// sensível, e não administrativa.
     SystemListen,
 }
 
