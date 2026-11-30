@@ -148,7 +148,7 @@ executa](#as-que-o-coordenador-executa)).
    quem aperta a sequência de atenção, a que imita o console; mas o aceite
    e a confirmação não são linhas de credencial, e uma janela que os imita
    a DT-1 não impede — a DH-2 e o R13-CONSENT decidem isso.
-3. **COTA-SOMA** — **decidida** ([fechada](#cota-soma-fechada)) — a outra exposição real: a pessoa que entra muitas
+3. **COTA-SOMA** — **decidida** ([fechada](#cota-soma-fechada)) e **feita**, no lote COTA-SOMA — a outra exposição real: a pessoa que entra muitas
    vezes, a mesma chave em várias sessões, ou alguns titulares juntos
    param a criação de fios da máquina. A decisão é estreita, e as
    correções [B] em volta não esperam.
@@ -4106,6 +4106,52 @@ teclado.** Decidida em 30/11/2026.
     com limites de memória.
 - **O registro.** A proposta completa, com as evidências, está em
   [COTA-SOMA](#cota-soma).
+- **O estado.** Feito, no lote COTA-SOMA.
+  - **A medida, antes do código.** O caso `cota: a medida das vagas`, nas
+    duas arquiteturas, com 1, 4, 8, 16 e 64 núcleos (8 no ARM, o teto do
+    GICv2): na suíte, 95 − 4 − (núcleos − 1) vagas vazias depois do boot;
+    fora dela, mais quatro fios do kernel e os dois processos do sistema
+    (82 vazias com 4 núcleos, 22 com 64); o Terminal aberto pela barra toma
+    2 vagas no pico. Os números estão em *A cota pela identidade e a reserva
+    das vagas*, na [Coordenação](../README.md#coordenação).
+  - **(a)** A cota é da identidade (`fios::IdentidadeDaCota`): o agente pela
+    chave, a pessoa pelo identificador, o outro dispositivo pela relação, e
+    quem não tem outra — o sistema, a serial, um serviço — pela autoridade,
+    a divisão do dono no armazém. Resolvida no nascimento de um lançamento,
+    fora da trava do escalonador, e herdada na bifurcação; a conta, sob a
+    trava de sempre, na seção crítica que reserva a vaga. A linha
+    `processos <papel> <n>` não mudou de gramática.
+  - **(c)** 6 vagas só dos fios do kernel (`fios::RESERVA_DO_KERNEL`): a
+    cerimônia, as sessões de fluxo que chegam e saem, um de diagnóstico.
+  - **(d)** 4 vagas, acima delas, só do filho de um serviço essencial
+    reconhecido (`fios::RESERVA_DOS_SERVICOS`, `fios::ServicoEssencial`):
+    o servidor de janelas e o Terminal, pela identidade do programa que o
+    kernel carregou — o nome do manifesto e o resumo que o próprio kernel
+    guardou ao lançá-lo no boot, sem editor, com a autoridade do sistema.
+    Outro processo do `sistema`, o mesmo nome com outro resumo e a imagem
+    selada não a tomam; o serviço não toma a do kernel; o `xtask` protege
+    quem guarda o resumo.
+  - **As condições.** A reserva é vaga, e não permissão: nenhuma permissão
+    nova, o `fork` e o `exec` pelo gate; a recusa é falta de vaga
+    (`so restam as vagas reservadas da tabela de fios`). Sob saturação, o
+    fio do kernel nasce, o Terminal abre, e o login, o `process.terminate`
+    e o `system.reboot` não pedem vaga.
+  - **Os casos** `cota:` e as mutações, uma por regra, cada uma reprovada
+    por um caso (ver [As mutações da
+    COTA-SOMA](../README.md#as-mutações-da-cota-soma)).
+  - **Os riscos que ficam.** A soma de muitos titulares registrados, cada
+    um dentro da cota, ainda enche as vagas de todos; com muitos núcleos as
+    vagas de todos são poucas; a reserva dos serviços se gasta se o
+    servidor de janelas bifurcar sem parar — fica a do kernel.
+  - **A tabela escalável**, investigada sem implementar: a vaga custa 1 232
+    bytes no x86_64 e 1 504 no aarch64 (o escalonador inteiro, 117 e 143
+    KiB), e o fio vivo, 60 KiB de pilha de kernel; `MAX_FIOS` dimensiona
+    também os canais do `eventos`, a fila do `nativo`, as vagas do `aviso` e
+    o `EM_EXECUCAO` do gate, e o escalonador não pede memória sob a trava.
+    As alternativas — subir a constante; uma tabela dimensionada no boot
+    pela memória, com teto; uma tabela que cresce em blocos alocados fora da
+    trava; ficar como está — e a recomendação, a tabela dimensionada no
+    boot, vão ao dono como uma [C] à parte, que esta decisão não aprova.
 
 #### R15-HANDOFF (fechada)
 **O handoff, o próximo marco da fase 15 (DH-1 a DH-3).** Decidida em
