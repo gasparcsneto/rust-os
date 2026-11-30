@@ -65365,18 +65365,27 @@ fn suite_o_executor_ve_e_devolve_a_politica_em_vigor() -> Resultado {
 
 /// O executor confere o registro de pessoas que cada caso devolve
 /// ([`estado_da_suite_devolvido`]): cada mudança, uma de cada vez — uma
-/// pessoa a mais; o papel, o estado, a credencial e o identificador de uma
-/// pessoa da imagem; a credencial da pessoa padrão da suíte; e a ordem —,
-/// reprova, e o executor põe de volta o da imagem. E o identificador novo da
-/// pessoa padrão, que ela ganha a cada devolução, não conta. O controle
-/// positivo da conferência que o adversário do lote ICACHE-3 pediu (o achado
-/// 2). As mudanças que não mudam quantas pessoas há são a guarda de uma
-/// comparação reduzida às contas, que passaria pela primeira. E a última
-/// troca as credenciais da pessoa da imagem e da pessoa padrão entre elas,
-/// com o resto igual: uma comparação que visse as credenciais à parte —
-/// cada uma, e não de quem é — passava nas sete de antes, com a pessoa da
-/// imagem entrando com a senha da de teste (o adversário do kernel da
-/// rodada 13).
+/// pessoa a mais; o nome, o papel, o estado, a credencial e o identificador
+/// de uma pessoa da imagem; a credencial da pessoa padrão da suíte; e a
+/// ordem —, reprova, e o executor põe de volta o da imagem. E o
+/// identificador novo da pessoa padrão, que ela ganha a cada devolução, não
+/// conta. O controle positivo da conferência que o adversário do lote
+/// ICACHE-3 pediu (o achado 2). As mudanças que não mudam quantas pessoas há
+/// são a guarda de uma comparação reduzida às contas, que passaria pela
+/// primeira. E a oitava troca as credenciais da pessoa da imagem e da pessoa
+/// padrão entre elas, com o resto igual: uma comparação que visse as
+/// credenciais à parte — cada uma, e não de quem é — passava nas sete de
+/// antes, com a pessoa da imagem entrando com a senha da de teste (o
+/// adversário do kernel da rodada 13). E nenhuma das oito mudava só o nome
+/// — a ordem e a troca saem também pelas credenciais —: uma comparação sem
+/// o nome passava nelas, e a pessoa da imagem renomeada também; e uma que
+/// visse os nomes à parte, como um conjunto, com o identificador da padrão
+/// pulado pelo nome do começo, não via os nomes das duas trocados — quem
+/// entra como a pessoa da imagem passa a ser a padrão. A nona e a décima —
+/// dez ao todo — mudam o nome da pessoa da imagem e trocam os nomes das
+/// duas entre elas, com o resto igual (o adversário do kernel da rodada 15).
+/// O papel e o estado das duas, trocados entre elas, não mudariam nada: na
+/// suíte, as duas têm o mesmo papel e o mesmo estado.
 ///
 /// O controle chama a conferência ele mesmo: prova a função, e não que o
 /// laço do executor a chama depois de cada caso — isso é
@@ -65453,6 +65462,18 @@ fn suite_o_executor_ve_e_devolve_o_registro_de_pessoas() -> Resultado {
                 let credencial = l[da_imagem].credencial.clone();
                 l[da_imagem].credencial = l[padrao].credencial.clone();
                 l[padrao].credencial = credencial;
+            }),
+        ),
+        (
+            "o nome de uma pessoa da imagem",
+            mudada(&|l| l[da_imagem].nome = alloc::string::String::from("pessoa-de-controle")),
+        ),
+        (
+            "os nomes de duas pessoas, trocados entre si",
+            mudada(&|l| {
+                let nome = l[da_imagem].nome.clone();
+                l[da_imagem].nome = l[padrao].nome.clone();
+                l[padrao].nome = nome;
             }),
         ),
     ];
