@@ -160,8 +160,13 @@ todo comando.
   imagem nova não o alcança: a entrega fica largada — a marca da troca, e
   não o programa —, e o `fabric.status` e o `fabric.cancel` dela respondem
   como para uma entrega que não existe; o mesmo nonce, com o mesmo
-  conteúdo, cria outra entrega, em nome dela; as largadas não contam na
-  cota do canal. Dos fluxos, a lápide do que a troca acabou e o que a
+  conteúdo, cria outra entrega, em nome dela; as largadas **contam** na
+  cota do canal (32) até saírem — confirmadas, anuladas ou vencidas —: o
+  processo, e não a imagem, responde pelo que ocupa a malha, a troca não
+  devolve a cota, e a imagem nova ouve a recusa da cota enquanto as da
+  anterior não saem (o B1 do lote M-EXEC-2). A janela de nonces das
+  **mensagens** não zera na troca: a mensagem é do titular, e quem recomeça
+  os nonces ouve `DENY_REPLAY`. Dos fluxos, a lápide do que a troca acabou e o que a
   anterior fechou e a outra ponta ainda lê deixam de ser dela (a F6): o
   `stream.status` da nova responde como para um fluxo que não existe, e a
   outra ponta segue com o dela. A imagem nova oferece de novo — com outro

@@ -4139,8 +4139,10 @@ arquiteturas e a CI.
     `stream.status` da imagem nova respondem ao que a anterior mandou como
     ao que não existe — também na troca para o mesmo programa, que o
     programa não separaria —, e o que ela mandou segue para o destino com o
-    programa que o mandou: a proveniência não muda. As largadas não contam
-    nas cotas do canal nem do processo: a imagem nova tem as dela.
+    programa que o mandou: a proveniência não muda. As largadas **contam**
+    na cota de entregas do canal até saírem (o B1, em "Feito depois, no
+    lote M-EXEC-2", abaixo); as pontas de fluxo largadas não contam na cota
+    do processo: a imagem nova tem as dela.
   - **A ordem.** O dono de endpoint toma a ordem das gravações na troca,
     sem esperar, como quem é ponta de fluxo: o fecho de um endpoint acaba
     os pedidos de fluxo que esperavam nele, e isso se grava (o DN-2). A
@@ -4152,7 +4154,9 @@ arquiteturas e a CI.
     nova, como antes. A F4 (a decisão de novo no ponto sem volta) já estava
     feita, no `869dc08`, e continua.
   - **Os testes.** Na `politica`, `a_troca_de_imagem_larga_o_que_o_canal_mandou`,
-    `as_largadas_nao_contam_na_cota_do_canal`,
+    `as_largadas_contam_na_cota_do_canal_ate_sairem` e
+    `a_troca_repetida_nao_ocupa_a_malha_dos_outros` (a primeira versão
+    dizia o contrário: ver o B1),
     `a_troca_de_imagem_larga_os_fluxos_da_anterior` e
     `a_ponta_largada_nao_conta_na_cota_do_processo`. Na suíte, os casos
     `exec:` — a troca para o mesmo programa duas vezes seguidas e para outro
@@ -4164,6 +4168,78 @@ arquiteturas e a CI.
     malha, e a janela de nonces delas continua na troca, como antes: o
     remetente de uma mensagem é o titular, e não o programa. As conexões de
     rede do processo também continuam (a proposta já as deixava).
+- **Feito depois, no lote M-EXEC-2.** O que o adversário da M-EXEC deixou
+  sem correção ou sem teste, tudo [B] dentro da (a) aprovada.
+  - **O M1 do adversário** (média; corrigido antes, no `ea128b3`). O pedido
+    de fluxo que ainda esperava num endpoint da imagem anterior escapava da
+    largada: a imagem nova, no mesmo fio, via a lápide dele no
+    `stream.status` (`closed`, o motivo e a intenção) e ouvia o motivo do
+    fim no `stream.close`, enquanto um id que nunca existiu dava
+    `DENY_RESOURCE`. `Fluxos::largar_o_processo` marca o aceitante em
+    qualquer estado, o pedido e a lápide dele herdam a marca, e
+    `primeiro_pedido` e `aceitar` não dão à imagem nova o pedido do
+    aceitante largado. Casos: `o_pedido_no_endpoint_da_anterior_nao_e_da_imagem_nova`
+    e `a_imagem_nova_nao_aceita_o_pedido_da_anterior`, na `politica`;
+    `exec: o pedido que esperava no endpoint da anterior`, na suíte.
+  - **O B1 (baixo): a cota de entregas.** As largadas saíam de
+    `VIVAS_POR_CANAL`, e um processo que trocasse de imagem três vezes,
+    mandando a um auxiliar dele que não lê, ocupava as 128 entregas da
+    malha: o `fabric.send` dos outros titulares ouvia `Cota` por até 10
+    minutos, e o ciclo recomeçava. **Agora as largadas contam na cota do
+    canal até saírem** — confirmadas, anuladas ou vencidas —: o processo, e
+    não a imagem, responde pelo que ocupa a malha, e o teto de um processo
+    vivo volta a ser o de antes da M-EXEC, 32. A entrega continua largada
+    para o `fabric.status`, o `fabric.cancel` e a `intencao_mandada` — só a
+    conta muda. **O custo:** a imagem nova ouve `Cota` (`DENY_POLICY`, "quem
+    manda ja tem 32 entregas vivas") enquanto as largadas da anterior não
+    saem — até o prazo delas, 60 s por padrão e 10 min no máximo. É a
+    escolha do coordenador, e nenhuma razão nova a desfez: o fio de um
+    processo morto não volta, e a conta dele não pesa em ninguém. A outra
+    forma — uma cota de entregas por titular, como a dos fluxos — não foi
+    implementada: seria um teto novo, e não a volta ao de antes. Casos:
+    `as_largadas_contam_na_cota_do_canal_ate_sairem` e
+    `a_troca_repetida_nao_ocupa_a_malha_dos_outros` (a malha não passa de
+    32 depois de três trocas, o outro titular ainda manda), e, na suíte,
+    `exec: as largadas contam na cota do canal`, com a mutação que as tira
+    da conta de volta.
+  - **A lacuna do enlace.** Nenhum caso `exec:` passava pelo enlace: uma
+    mutação que pulasse `enlace::canal_acabou` só na troca sobrevivia. O
+    caso `exec: o enlace da imagem anterior`: o `fluxos` (que tem
+    `fabric.remote` no manifesto) manda um `fabric.send` ao par de teste,
+    que responde e deixa a entrega lembrada; um segundo vai a caminho e um
+    terceiro espera na fila; o processo troca de imagem. Depois da troca, a
+    tabela do enlace não tem pedido dele, quem esperava acorda, o
+    `fabric.status` da nova sobre a entrega remota da anterior é
+    `DENY_RESOURCE` (como sobre um id que nunca existiu), a resposta tardia
+    do par ao pedido que ia a caminho não cria nem satisfaz nada, e o
+    reenvio do segundo com o mesmo nonce é um pedido novo — o nonce seguinte
+    do enlace, e o corpo dele —, e não o da anterior nem o terceiro.
+  - **I2: as mensagens não zeram na troca.** A janela de nonces das
+    mensagens (`mensagens::canal_acabou`) não sai, como já estava dito em
+    "O que fica": a mensagem é do titular, e não da imagem. Sem alcance
+    novo; o efeito é que um programa que recomeça os nonces depois de
+    trocar de imagem ouve `DENY_REPLAY` — inclusive ao trocar para si mesmo.
+    Decisão do lote: **não mudar**, e documentar (é o que o implementador
+    recomendou). "Zera as janelas" da M-EXEC é lido como as da malha e do
+    enlace.
+  - **Os riscos residuais, I1 a I5** (informativos do adversário; nenhum
+    muda a decisão, nenhum dá autoridade):
+    - **I1.** As lápides são globais e FIFO (32 nos fluxos, 64 na malha):
+      um titular empurra para fora a lápide de outro abrindo e acabando
+      fluxos, ou mandando e deixando sair entregas, e a vítima ouve
+      `NaoExiste` onde ouviria `Encerrado`. Anterior à M-EXEC; a troca só
+      acrescenta lápides que a ponta largada nunca consome, como a morte.
+      Se valer, a conta das lápides por titular ([B]).
+    - **I2.** Ver acima.
+    - **I3.** O exec adiado do dono de endpoint não tem teto de voltas sob
+      contenção sustentada da ordem das gravações: cada volta perdida no
+      ponto sem volta grava a decisão e a execução "adiada". Nada espera no
+      handler, e nada prende para sempre.
+    - **I4.** As conexões de rede atravessam a troca, sem desvio do gate: a
+      imagem nova herda os bytes não lidos e a sessão.
+    - **I5.** Os pedidos ao enlace somem na troca sem registro, como na
+      morte: a auditoria tem "na fila do enlace: pedido N" e mais nada desse
+      pedido. Anterior à M-EXEC (o mesmo `enlace::canal_acabou`).
 
 #### DT-1 (fechada)
 **O caminho seguro da Pessoa: o Terminal, o servidor de janelas e o
