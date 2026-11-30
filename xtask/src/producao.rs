@@ -723,11 +723,13 @@ fn o_que_entrou(slot: &[u8], arquivos: &[(String, Vec<u8>)]) -> Result<String, S
 /// parágrafo do Unicode, que forjariam linhas do registro antes das de
 /// verdade, como um `pacote dados/tls/publicas.pem <sha256>` falso (a I2 do
 /// adversário da rodada 14, no lote HIGIENE-2). E, desde o lote HIGIENE-3,
-/// sem as marcas e os embutimentos de direção do Unicode (a U+061C, a
-/// U+200E e a U+200F, da U+202A à U+202E e da U+2066 à U+2069): não quebram
-/// a linha, mas a mostram noutra ordem — o resumo da imagem, que fica na
-/// linha `slot-a` depois do caminho, apareceria invertido na tela (o
-/// informativo do adversário da rodada 15). O `campo` diz qual, na
+/// sem os caracteres de controle de direção do Unicode — as marcas (a
+/// U+061C, a U+200E e a U+200F), os embutimentos e as sobreposições (da
+/// U+202A à U+202E) e os isolados (da U+2066 à U+2069): não quebram a
+/// linha, mas a mostram noutra ordem — o resumo da imagem, que fica na
+/// linha `slot-a` depois do caminho, apareceria invertido na tela, o que a
+/// sobreposição (a U+202E) faz, e uma marca sozinha não (o informativo do
+/// adversário da rodada 15). O `campo` diz qual, na
 /// recusa. O caminho é o único texto livre; os nomes — o da máquina e o de
 /// quem assinou (`sigilo::registro::nome_valido`) — e a versão
 /// (`atualizacao::manifesto::versao_valida`) já são de forma fechada, e se
@@ -745,7 +747,7 @@ fn numa_linha_do_registro(campo: &str, texto: &str) -> Result<(), String> {
     {
         None => Ok(()),
         Some(c) => Err(format!(
-            "{campo} tem um caractere de controle, uma quebra de linha ou uma marca de direção \
+            "{campo} tem um caractere de controle, uma quebra de linha ou um caractere de direção \
              (`{}`): ele forjaria uma linha do registro.txt, ou a mostraria noutra ordem — dê ao \
              arquivo um nome sem ele",
             c.escape_unicode()
@@ -1990,9 +1992,9 @@ mod testes {
     /// (a I2 do adversário da rodada 14, no lote HIGIENE-2): com uma quebra
     /// de linha, um retorno, a U+0085, a separadora de linha ou de parágrafo
     /// do Unicode, um NUL, um ESC ou uma tabulação, recusado, com o campo; e,
-    /// desde o lote HIGIENE-3, com uma marca ou um embutimento de direção — a
-    /// U+202E, a U+2067, a U+200F, a U+061C —, que mostraria a linha noutra
-    /// ordem; um caminho com espaço, acento e `..`, aceito. E pelo `provisionar`:
+    /// desde o lote HIGIENE-3, com um caractere de direção do Unicode — a
+    /// sobreposição U+202E, o isolado U+2067, as marcas U+200F e U+061C —, que
+    /// mostraria a linha noutra ordem; um caminho com espaço, acento e `..`, aceito. E pelo `provisionar`:
     /// o caminho que forjaria a linha das âncoras é recusado antes de ler o
     /// operador e a imagem — nenhum dos dois existe aqui —, e nada se cria.
     #[test]

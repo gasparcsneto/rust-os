@@ -5959,7 +5959,8 @@ fn conferir_marca_so_no_system_info(raiz: &Path) -> Result<Vec<String>, String> 
 /// - as âncoras de cada programa são as da imagem, de `/dados/tls`, com a
 ///   exceção do `gestor`, conferida no leitor do pedido dele
 ///   ([`ancoras_dos_programas`]);
-/// - e, no pacote `tls`, as âncoras só se montam pelo `Ancoras::de_pem`
+/// - e, no pacote `tls`, as âncoras só se montam pelo `Ancoras::de_pem`,
+///   com o campo privado e nada que as mude depois dele
 ///   ([`construtores_das_ancoras`]), o caminho que a conferência dos
 ///   programas prende, que os outros pacotes de que os programas dependem
 ///   não chamam ([`pacotes_dos_programas_fora`]).
@@ -6576,9 +6577,11 @@ const LEITURA_DAS_ANCORAS: &str = "programas/src/tls.rs";
 ///
 /// # O que a leitura ainda não via, desde o lote HIGIENE-3
 ///
-/// O adversário da rodada 15 achou outras formas, todas escritas de
-/// propósito, e cada uma se fecha pela forma — a leitura passa a ler como o
-/// `rustc`, ou a forma é recusada:
+/// O adversário da rodada 15 achou outras formas — o `use x as $n;` é da
+/// revisão do lote, e os pacotes do fim da lista, do H-E1 do revisor, que o
+/// adversário confirmou —, todas escritas de propósito, e cada uma se fecha
+/// pela forma — a leitura passa a ler como o `rustc`, ou a forma é
+/// recusada:
 ///
 /// - o frontmatter ([`frontmatter`], o F2), que a leitura agora tira como o
 ///   `rustc`, e que a fonte dos programas não tem;
@@ -9932,12 +9935,14 @@ mod testes_das_ancoras_dos_programas {
         );
     }
 
-    /// O `invariantes` liga as duas conferências do grafo dos programas — a
-    /// dos alvos e a dos pacotes — ao `cargo metadata` de `programas/`
-    /// (`alvos_dos_programas_conferidos`): com os metadata dados, o alvo do
-    /// `livro` num `.txt` e um pacote novo no grafo reprovam, cada um pela
-    /// conferência dele; e o metadata do grafo que não responde é um achado
-    /// (falha fechada).
+    /// O `alvos_dos_programas_com` — o que o `invariantes` chama, pelo
+    /// `alvos_dos_programas_conferidos` — liga as duas conferências do grafo
+    /// dos programas — a dos alvos e a dos pacotes — ao `cargo metadata` de
+    /// `programas/`: com os metadata dados, o alvo do `livro` num `.txt` e
+    /// um pacote novo no grafo reprovam, cada um pela conferência dele; e o
+    /// metadata do grafo que não responde é um achado (falha fechada). A
+    /// chamada do `invariantes` e a lista dos dois alvos têm o caso delas
+    /// (`o_invariantes_chama_o_grafo_dos_programas_com_os_dois_alvos`).
     #[test]
     fn o_grafo_dos_programas_e_conferido_pelo_invariantes() {
         fn sem_dependencias(_: &std::path::Path) -> Result<String, String> {
@@ -15150,9 +15155,9 @@ fn metadata_do_kernel(dir: &Path) -> Result<String, String> {
     metadata_com_o_lock(dir, "do kernel", &[])
 }
 
-/// [`metadata_do_kernel`] em `dir`, que é o `de_quem` do aviso de que vai
-/// com a rede — o do kernel, ou, desde o lote HIGIENE-3, o dos programas
-/// ([`grafo_dos_programas_fora`]) —, e, com `plataformas`, só o grafo delas
+/// [`metadata_do_kernel`] em `dir`, com `de_quem` — o do kernel, ou, desde
+/// o lote HIGIENE-3, o dos programas ([`grafo_dos_programas_fora`]) — no
+/// aviso de que vai com a rede; e, com `plataformas`, só o grafo delas
 /// (`--filter-platform`): o dos programas é o dos alvos deles, e o grafo de
 /// todas as plataformas pediria o código de pacotes que nenhum build deles
 /// baixa — o `windows-sys`, o `wasi` —, que não entram num programa. O do
@@ -20694,7 +20699,9 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
     // certificado, e o kernel não o tem.
     fora.extend(conferir_tls_sem_atalho(&raiz)?);
     // E o código de cada programa é o arquivo que a conferência das âncoras
-    // leu: pelo grafo do cargo, nenhum alvo com outro `path`.
+    // leu: pelo grafo do cargo, nenhum alvo com outro `path` nem de outra
+    // edição, e os pacotes de que os programas dependem, os da lista e os do
+    // crates.io.
     fora.extend(alvos_dos_programas_conferidos(&raiz));
     // E o HTTP também é do programa: o kernel não o tem, ele não alcança o
     // gate, e não há comando nem permissão dele.
@@ -20742,16 +20749,17 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
              na decisão; nenhuma camada sobe acima da barra; as cargas do boot só pelo boot; \
              o tecido de segurança só fala como ele mesmo, pelo gate, sem que o gate o leia; \
              o TLS, que é do programa, só verifica pelas âncoras, sem atalho que o desligue \
-             nem outra configuração das raízes, com o `Ancoras` montado só pelo `de_pem`, e \
-             cada programa as lê de um arquivo de `/dados/tls` escrito nele, nas formas que a \
-             leitura do texto alcança — o `gestor`, do pedido que o leitor dele leu, que só \
-             as aceita de lá —, sem as formas que escondiam do texto o que o `rustc` compila \
-             — o shebang, o frontmatter, o sufixo de um literal, o código de outro arquivo, \
-             a raiz de outro programa como módulo — e com o código de cada programa no \
-             arquivo lido, da edição dele; os pacotes de que eles dependem, pelo grafo do \
-             cargo, do crates.io e, do repositório, os da lista, com a biblioteca no \
-             `src/lib.rs`, sem o `Ancoras::de_pem`, macro exportada, recurso instável nem \
-             outro arquivo; e, em execução, o \
+             nem outra configuração das raízes, com o `Ancoras` montado só pelo `de_pem` — de \
+             campo privado, e sem nada que o mude depois dele —, e cada programa as lê de um \
+             arquivo de `/dados/tls` escrito nele, nas formas que a leitura do texto alcança \
+             — o `gestor`, do pedido que o leitor dele leu, que só as aceita de lá —, sem as \
+             formas que escondiam do texto o que o `rustc` compila — o shebang, o \
+             frontmatter, o código de outro arquivo, a raiz de outro programa como módulo —, \
+             com as fontes lidas como ele as lê — o sufixo de cada literal também — e com o \
+             código de cada programa no arquivo lido, da edição 2024; os pacotes de que eles \
+             dependem, pelo grafo do cargo, do crates.io e, do repositório, os da lista, com \
+             a biblioteca no `src/lib.rs`, sem chamar o `Ancoras::de_pem`, sem macro \
+             exportada, recurso instável nem outro arquivo; e, em execução, o \
              `tls::ancoras` só as lê de `/dados/tls` — uma guarda contra o engano, e não \
              contra o código escrito para se esconder dela: o que um programa lê, o gate \
              decide; \

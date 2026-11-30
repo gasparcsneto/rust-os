@@ -209,13 +209,14 @@ manifesto assinado os cobre pelo resumo do pacote. Cada campo do registro
 fica numa linha só: o caminho da imagem que o operador dá é recusado, antes
 de tudo, com uma quebra de linha ou outro controle — ele forjaria uma linha
 antes das de verdade, como um `pacote dados/tls/publicas.pem …` falso — ou
-com uma marca de direção do Unicode — ela mostraria a linha noutra ordem, o
-resumo da imagem invertido —, e os nomes e a versão também se conferem. A
-imagem não leva identidade nenhuma: uma cópia dela não é uma cópia de
-máquina nenhuma. Ela leva os verificadores das senhas das pessoas: por isso
-sai só para o dono (0600), e a montagem — a árvore da raiz — fica num
-diretório só do dono, apagado ao fim, e também quando o provisionamento
-falha no meio.
+com um caractere de direção do Unicode — uma marca, um embutimento, uma
+sobreposição ou um isolado: ele mostraria a linha noutra ordem, o resumo
+da imagem invertido —, e os nomes e a versão também se conferem. A imagem
+não leva identidade nenhuma: uma cópia dela não é uma cópia de máquina
+nenhuma. Ela leva os verificadores das senhas das pessoas: por isso sai só
+para o dono (0600), e a montagem — a árvore da raiz — fica num diretório
+só do dono, apagado ao fim, e também quando o provisionamento falha no
+meio.
 
 O `system.info` diz de onde veio o disco (`image`: `kind`, `name`, `id`),
 e o boot de uma imagem de desenvolvimento avisa no log. A marca não dá nem

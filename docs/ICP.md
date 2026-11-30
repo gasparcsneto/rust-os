@@ -860,6 +860,17 @@ outros pacotes do grafo vêm só do crates.io, travados pelo `Cargo.lock`;
 e nenhum código monta outro verificador nem outra configuração das
 raízes.
 
+O lote HIGIENE-4 (o adversário e o revisor da rodada 16) fechou o que
+ficava aberto na conferência, [B]: o `Ancoras` com o campo privado e nada
+que o mude depois do `de_pem` — um programa não monta nem troca as
+âncoras fora do pacote `tls`, e a raiz lida do armazém ao lado das da
+imagem deixa de compilar —; a biblioteca de cada pacote do repositório de
+que o kernel depende em `src/lib.rs`; o `[patch]` e o `[replace]` no
+`programas/Cargo.toml`, recusados; e os falsos positivos que reprovavam a
+manutenção normal — o comentário que cita a API do `rustls`, os idiomas
+comuns de macro e o `de_pem` de outra coisa nos pacotes dos programas, a
+captura precisa `use<>`. O que o programa e o gate fazem não muda.
+
 ### O tamanho
 
 O P-384 e o RSA puseram uns 100 KB em cada programa com TLS — a maior

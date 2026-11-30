@@ -2251,7 +2251,7 @@ como [C].
 | [DN-4](#dn-4) | o handoff como o próximo marco da fase 15 | decidido pelo roteiro |
 | [SDK-CANAL](#sdk-canal) (DC-1′) | o canal sem nome | documentado, até um consumidor pedir |
 | [R12-IC-NOS](#r12-ic-nos) | os nós da rede principal achados pela árvore de estado, e escritos na política pelo administrador | no roteiro da fase 12, quando houver um consumidor |
-| [CERT-B](#cert-b) | a gestão das âncoras conferida: as recusas da fixação, a raiz vencida, os usos e as restrições presos por testes; as âncoras que se leem pela metade ou com um bloco de outro tipo recusadas; as âncoras do `gestor` só da imagem; e o texto | feito, no lote CERT-B; a CERT-B7, o caso da suíte do `failed_anchors` e a conferência das âncoras dos programas, no lote HIGIENE-1; a regra das âncoras também em execução, no `tls::ancoras`, e as fugas da conferência que o adversário da rodada 14 achou, no lote HIGIENE-2; as que o adversário da rodada 15 achou, e o que a conferência promete, no lote HIGIENE-3; fica o teto de 16 KiB das âncoras, sem caso, e, da conferência, o que ela não promete — o código escrito para se esconder dela: o `Ancoras::de_pem` chamado por fora do `tls::ancoras`, uma macro de um pacote de fora do repositório, o `unsafe` —; a regra em execução cobre o que chega ao `tls::ancoras`, e o limite de verdade é o do processo |
+| [CERT-B](#cert-b) | a gestão das âncoras conferida: as recusas da fixação, a raiz vencida, os usos e as restrições presos por testes; as âncoras que se leem pela metade ou com um bloco de outro tipo recusadas; as âncoras do `gestor` só da imagem; e o texto | feito, no lote CERT-B; a CERT-B7, o caso da suíte do `failed_anchors` e a conferência das âncoras dos programas, no lote HIGIENE-1; a regra das âncoras também em execução, no `tls::ancoras`, e as fugas da conferência que o adversário da rodada 14 achou, no lote HIGIENE-2; as que o adversário e o revisor da rodada 15 acharam, e o que a conferência promete, no lote HIGIENE-3; as da rodada 16 — os falsos positivos, o campo privado do `Ancoras` e o resto —, no lote HIGIENE-4; fica o teto de 16 KiB das âncoras, sem caso, e, da conferência, o que ela não promete — o código escrito para se esconder dela: o `Ancoras::de_pem` chamado por fora do `tls::ancoras` numa forma que a leitura não vê, uma macro de um pacote de fora do repositório, o `unsafe` —; a regra em execução cobre o que chega ao `tls::ancoras`, e o limite de verdade é o do processo |
 
 ### A1-4
 
@@ -3832,8 +3832,9 @@ fora](ICP.md#o-que-fica-de-fora)).
   para o que passa pelo `tls::ancoras` (`TLS_ANCHORS_OUTSIDE_IMAGE`; no
   `gestor`, `failed_anchors`): a constante lida que uma macro de outro
   pacote definisse, ou a chamada que ela montasse, ela cobre; um
-  `Ancoras::de_pem` — público no pacote `tls` — chamado por fora dele, de
-  propósito, por um programa ou por uma macro de um pacote de fora do
+  `Ancoras::de_pem` — público no pacote `tls` — chamado por fora dele numa
+  forma que a leitura do texto não alcança — escrito para se esconder dela
+  —, por um programa, ou por uma macro de um pacote de fora do
   repositório, e o que o `unsafe` montasse na memória, nem a leitura nem a
   regra veem. O limite de verdade é o do processo: o que um programa lê, o
   gate decide.
@@ -3865,12 +3866,13 @@ fora](ICP.md#o-que-fica-de-fora)).
     dele (a A1, em execução);
   - a exceção do `gestor` só para o pedido que o leitor devolveu, sem
     mudança até a leitura (a A1, no texto), e as fugas da leitura do texto
-    nas fontes dos programas — o shebang, o `include!`, o recurso instável,
-    o caractere fora do ASCII, a palavra `ancoras` numa macro que não é de
-    formatação, o método `ancoras` e a constante definida noutra fonte (as
-    M1 a M7) —, sem recusar o que um programa comum escreve: o número de
-    raízes e o caminho no log, numa macro de formatação (o B1); e o alvo
-    dos programas com o `path` de outro arquivo, pelo grafo do cargo (a M8);
+    nas fontes dos programas — o shebang, o `include!`, o recurso
+    instável, o caractere fora do ASCII no código, a palavra `ancoras`
+    numa macro que não é de formatação, o método `ancoras` e a constante
+    definida noutra fonte (as M1 a M7) —, sem recusar o que um programa
+    comum escreve: o número de raízes e o caminho no log, numa macro de
+    formatação (o B1); e o alvo dos programas com o `path` de outro
+    arquivo, pelo grafo do cargo (a M8);
   - o leitor que as conferências compartilham tira o shebang como o `rustc`
     (a I1), e o `Ancoras` do pacote `tls` só se monta pelo `de_pem` (a I4);
   - e, fora das âncoras: a guarda dos temporários dos testes recusa o nome
@@ -3894,14 +3896,58 @@ fora](ICP.md#o-que-fica-de-fora)).
     (o F4) e a raiz de outro programa trazida como módulo, recusados; e a
     variável `ancoras` num `matches!` e num `vec!`, aceita (o B2);
   - os pacotes do repositório de que os programas dependem — a lista,
-    conferida pelo grafo do cargo — sem o `Ancoras::de_pem`, macro
-    exportada, recurso instável nem outro arquivo, cada um com a biblioteca
-    no `src/lib.rs`, da edição 2024 e sem `build.rs`, e os outros pacotes
-    do grafo só do crates.io, travados pelo `Cargo.lock` (o H-E1); e nenhum
-    outro verificador nem outra configuração das raízes do TLS, também
-    neles (o F6);
+    conferida pelo grafo do cargo — sem chamar o `Ancoras::de_pem`, sem
+    macro exportada, recurso instável nem outro arquivo, cada um com a
+    biblioteca no `src/lib.rs`, da edição 2024 e sem `build.rs`, e os
+    outros pacotes do grafo só do crates.io, travados pelo `Cargo.lock` (o
+    H-E1); e nenhum outro verificador nem outra configuração das raízes do
+    TLS, também neles (o F6);
   - e, fora das âncoras: o `registro.txt` recusa o caminho da imagem com
-    uma marca de direção do Unicode, que mostraria a linha noutra ordem.
+    um caractere de direção do Unicode, que mostraria a linha noutra
+    ordem.
+- **Feito depois, no lote HIGIENE-4.** O que o adversário e o revisor da
+  rodada 16 acharam no lote HIGIENE-3, [B] — só o `xtask` e o texto; nada
+  no kernel, na política, no gate, na identidade, na persistência nem na
+  auditoria:
+  - o `Ancoras` com o campo privado, e nada que o mude depois do `de_pem`
+    (a M5): a conferência dos construtores recusa um `pub` nos campos da
+    definição — a tupla, a tupla com o tipo entre parênteses, as chaves; o
+    `pub(crate)` passa — e, no `tls`, o `&mut` do `Ancoras`, também por um
+    caminho, e o `&mut self`, o `mut self` e o `&mut Self` de um `impl
+    Ancoras`. Com o campo privado, é o `rustc` que recusa o
+    `tls::Ancoras(…)` e o `ancoras.0` fora do pacote — a raiz lida do
+    armazém ao lado das da imagem, que o `invariantes` não via, deixa de
+    compilar —, e nenhum método que acrescente uma raiz depois do `de_pem`
+    passa. Fica de fora, escrito, o código escrito para se esconder dentro
+    do pacote `tls`, que é o guardado;
+  - a biblioteca de cada pacote do repositório de que o kernel depende em
+    `src/lib.rs`, e não em qualquer arquivo sob o `src/` (a M1): um `[lib]
+    path = "src/lib.txt"` levava uma biblioteca inteira, com uma macro
+    exportada, para um arquivo que as guardas não leem;
+  - os falsos positivos da manutenção normal, fechados: o comentário e o
+    texto que citam a API do `rustls` não são um atalho (a M2); nos
+    pacotes de que os programas dependem, os idiomas comuns de macro — o
+    `#[$doc:meta]` que repassa o doc de cada item, o `mod $nome { … }` com
+    corpo — passam, e o `include!`, o `#[path]` e o `mod` sem corpo numa
+    macro continuam recusados (a M3); o `de_pem` de outra coisa passa nos
+    pacotes que não nomeiam o `Ancoras`, e o outro nome dele — `as`,
+    `type` — é recusado neles (a M4); a captura precisa `use<>` não é um
+    item `use` (a B1);
+  - as conferências que ficavam sem caso: o `--locked` do grafo (a B2), a
+    configuração legítima contada por ocorrência, e não por linha (o
+    H3-P2), e a chamada do grafo dos programas pelo `invariantes`, com a
+    lista dos dois alvos (o H3-P11); e o `[patch]` e o `[replace]` no
+    `programas/Cargo.toml`, recusados (o B4);
+  - o texto: os erros de fato do revisor — o sufixo de um literal, que a
+    leitura come, e não recusa; o que fica de fora do `Ancoras::de_pem`,
+    que é a chamada escondida da leitura, e não toda chamada de propósito;
+    o caractere fora do ASCII no código, neste dossiê — e as melhorias de
+    precisão (os caracteres de direção do Unicode, quem achou o quê, o
+    grafo dos dois alvos);
+  - e a linha HIGIENE se encerra aqui (6.2 do `CLAUDE.md`): as rodadas 14
+    e 15 acharam formas escritas de propósito, e a 16, falsos positivos da
+    manutenção normal e dois fechos de visibilidade, nenhum alto. O que a
+    conferência promete está escrito; o limite de verdade é o do processo.
 
 ## As fechadas que não se reabrem
 

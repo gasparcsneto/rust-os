@@ -661,17 +661,20 @@ Um certificado não autoriza nada, e o nome do servidor não é recurso:
   `system.info` — o civil autenticado, ou o tempo lógico sem ele, e nunca o
   RTC cru —, os dois pelo gate. A verificação não tem atalho: o `xtask`
   confere que nenhum código chama a API `dangerous()` do `rustls` nem
-  escreve um verificador próprio, e que cada programa lê as âncoras de um
-  arquivo de `/dados/tls` escrito nele — o `gestor`, as do pedido que o
-  leitor dele leu, que só as aceita de lá —; e, em execução, o
-  `tls::ancoras` recusa, antes de qualquer `fs.read`, o caminho que não é
-  um arquivo direto de `/dados/tls` (`TLS_ANCHORS_OUTSIDE_IMAGE`), pela
-  mesma regra do leitor do pedido: a leitura pelo `tls::ancoras` que o
-  texto não mostrasse para ali. A conferência é uma guarda contra o engano,
-  e não contra o código escrito para se esconder dela — o
-  `Ancoras::de_pem`, público no pacote `tls`, chamado por fora de
-  propósito, não passa pela guarda —; o limite de verdade é o do processo:
-  o que um programa lê, o gate decide.
+  escreve um verificador próprio, nem monta à mão o do `rustls` ou outra
+  configuração das raízes, que o `Ancoras` do pacote `tls` só se monta
+  pelo `de_pem` — com o campo privado, e sem nada que o mude depois dele
+  —, e que cada programa lê as âncoras de um arquivo de `/dados/tls`
+  escrito nele — o `gestor`, as do pedido que o leitor dele leu, que só as
+  aceita de lá —; e, em execução, o `tls::ancoras` recusa, antes de
+  qualquer `fs.read`, o caminho que não é um arquivo direto de
+  `/dados/tls` (`TLS_ANCHORS_OUTSIDE_IMAGE`), pela mesma regra do leitor
+  do pedido: a leitura pelo `tls::ancoras` que o texto não mostrasse para
+  ali. A conferência é uma guarda contra o engano, e não contra o código
+  escrito para se esconder dela — o `Ancoras::de_pem`, público no pacote
+  `tls`, chamado por fora de propósito, não passa pela guarda em execução,
+  e a leitura do texto só o vê nas formas que ela lê —; o limite de
+  verdade é o do processo: o que um programa lê, o gate decide.
 - **A sessão não autoriza o que vem depois do aperto.** Cada `net.send` e
   cada `net.recv` é decidido de novo: a política que tira o destino, o
   processo isolado e a regra do firewall valem no pedido seguinte, no meio
