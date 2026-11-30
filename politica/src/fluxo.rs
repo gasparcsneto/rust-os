@@ -972,7 +972,8 @@ impl Fluxos {
     }
 
     /// O pedido mais antigo no endpoint `endpoint` do processo `fio`, de
-    /// `titular` — o que o aceite pega.
+    /// `titular` — o que o aceite pega. O que esperava numa imagem que o
+    /// processo largou não é da nova ([`Fluxos::largar_o_processo`]).
     pub fn primeiro_pedido(&self, titular: Titular, fio: u64, endpoint: u64) -> Option<u64> {
         self.vivos
             .iter()
@@ -981,6 +982,7 @@ impl Fluxos {
                     && f.estado == Estado::Pedido
                     && f.endpoint == Endpoint::Daqui(endpoint)
                     && f.aceitante.quem() == Quem::Processo(fio)
+                    && !f.largou[Lado::Aceitante.indice()]
             })
             .map(|f| f.id)
             .min()
@@ -1014,6 +1016,7 @@ impl Fluxos {
             if f.titular != titular
                 || f.estado != Estado::Pedido
                 || f.aceitante.quem() != Quem::Processo(fio)
+                || f.largou[Lado::Aceitante.indice()]
             {
                 return Err(Recusa::NaoExiste);
             }
@@ -1754,19 +1757,25 @@ impl Fluxos {
     /// O processo `fio` acabou ou trocou de imagem, e os fluxos de que ele
     /// ainda era ponta já acabaram ([`processo_acabou`](Self::processo_acabou)):
     /// o que ele ainda alcançava deixa de ser dele — a ponta de que ele saiu
-    /// e a outra ainda lê, e as lápides. A imagem nova, no mesmo fio, não vê
-    /// nada disso: o `stream.status` dela responde como para um fluxo que não
-    /// existe (a F6, na M-EXEC). Nada acaba aqui, e nada muda para a outra
-    /// ponta — ela ainda lê o que ficou, vê o fim e consulta a lápide como
-    /// antes, que fica até sair pelo teto, como a de um processo que acabou
-    /// —; a ponta largada não conta mais na cota do processo.
+    /// e a outra ainda lê, o pedido que esperava num endpoint dele, e as
+    /// lápides. A imagem nova, no mesmo fio, não vê nada disso: o
+    /// `stream.status` dela responde como para um fluxo que não existe (a
+    /// F6, na M-EXEC). Nada acaba aqui, e nada muda para a outra ponta — ela
+    /// ainda lê o que ficou, vê o fim e consulta a lápide como antes, que
+    /// fica até sair pelo teto, como a de um processo que acabou —; a ponta
+    /// largada não conta mais na cota do processo.
+    ///
+    /// O aceitante é largado também no pedido, que ainda não é dele: o
+    /// pedido esperava num endpoint da imagem que acabou, e acaba quando o
+    /// endpoint fecha — depois daqui, no kernel —; a lápide que ele deixa
+    /// herda a marca, e a imagem nova não a vê nem o aceita.
     pub fn largar_o_processo(&mut self, fio: u64) {
         let q = Quem::Processo(fio);
         for f in &mut self.vivos {
             if f.abridor.quem() == q {
                 f.largou[Lado::Abridor.indice()] = true;
             }
-            if f.estado == Estado::Aberto && f.aceitante.quem() == q {
+            if f.aceitante.quem() == q {
                 f.largou[Lado::Aceitante.indice()] = true;
             }
         }
@@ -2907,6 +2916,61 @@ mod testes {
         ));
         t.largar_o_processo(20);
         assert!(t.abrir(P1, processo(20), 7, processo(10), "a.b", 1).is_ok());
+        assert!(t.coerente());
+    }
+
+    /// A F6, na M-EXEC, do lado de quem recebe: o pedido que esperava no
+    /// endpoint da imagem anterior. O kernel larga o processo e só depois
+    /// fecha o endpoint, e o fecho acaba o pedido — a lápide nasce depois
+    /// da largada. A imagem nova, no mesmo fio, não a vê: o `stream.status`
+    /// responde como para um fluxo que não existe, e ela não aceita o pedido
+    /// que esperava na anterior. Quem pediu vê o motivo do fim.
+    #[test]
+    fn o_pedido_no_endpoint_da_anterior_nao_e_da_imagem_nova() {
+        let mut t = Fluxos::nova();
+        let id = t
+            .abrir(P1, processo(10), 7, processo(20), "a.b", 0)
+            .unwrap();
+        // A troca, na ordem do kernel: os fluxos de que 20 é ponta acabam —
+        // nenhum: o aceitante de um pedido ainda não é ponta —, ele larga o
+        // resto, e o endpoint fecha.
+        assert!(t.processo_acabou(20, motivo::PROGRAMA).is_empty());
+        t.largar_o_processo(20);
+        let e = t.endpoint_acabou(7);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].motivo, motivo::ENDPOINT);
+        assert_eq!(t.estado(P1, q(20), id), Err(Recusa::NaoExiste));
+        assert_eq!(t.intencao_para(P1, q(20), id), None);
+        assert_eq!(
+            t.ler(P1, q(20), id, 10, 1).map(|_| ()),
+            Err(Recusa::NaoExiste)
+        );
+        assert!(matches!(
+            t.prontidao(q(20), id),
+            Prontidao::Acabou { ja_sabe: true }
+        ));
+        assert_eq!(
+            t.estado(P1, q(10), id).unwrap().motivo.as_deref(),
+            Some(motivo::ENDPOINT)
+        );
+        assert!(t.coerente());
+    }
+
+    /// Entre a largada e o fecho do endpoint, o pedido ainda espera nele: a
+    /// tabela não o dá à imagem nova — nem como o primeiro do endpoint, nem
+    /// no aceite —, como não dá a ponta largada de um fluxo aberto.
+    #[test]
+    fn a_imagem_nova_nao_aceita_o_pedido_da_anterior() {
+        let mut t = Fluxos::nova();
+        let id = t
+            .abrir(P1, processo(10), 7, processo(20), "a.b", 0)
+            .unwrap();
+        t.largar_o_processo(20);
+        assert_eq!(t.primeiro_pedido(P1, 20, 7), None);
+        assert_eq!(t.aceitar(P1, 20, id, 0).map(|_| ()), Err(Recusa::NaoExiste));
+        // O pedido segue esperando, para acabar com o fecho do endpoint.
+        assert!(t.tem_pedido(7));
+        assert_eq!(t.endpoint_acabou(7).len(), 1);
         assert!(t.coerente());
     }
 }

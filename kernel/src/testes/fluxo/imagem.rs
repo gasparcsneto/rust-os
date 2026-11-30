@@ -942,3 +942,45 @@ pub(in crate::testes) fn exec_o_dono_de_endpoint_troca_com_a_ordem() -> Resultad
         encerrar_todas(r, &[&c])
     })
 }
+
+/// O pedido de fluxo que esperava no endpoint da imagem anterior quando ela
+/// trocou: a troca fecha o endpoint e o pedido acaba — depois de o processo
+/// largar o que alcançava. A imagem nova, no mesmo fio, não vê o pedido: o
+/// `stream.status` e o `stream.close` dela respondem como para um fluxo que
+/// nunca existiu. Quem pediu vê o endpoint fechar.
+pub(in crate::testes) fn exec_o_pedido_que_esperava_no_endpoint_da_anterior() -> Resultado {
+    com_os_fluxos(|| {
+        let (_, bia) = pessoa("bia", 347);
+        let b = Ponta::lancar(bia)?;
+        let c = match Ponta::lancar(bia) {
+            Ok(c) => c,
+            Err(e) => return encerrar_todas(Err(e), &[&b]),
+        };
+        let r = (|| -> Resultado {
+            let pendente = pedido(b.quem(), &c)?;
+            let antes = crate::autorizacao::ultimo_registro();
+            let desde = c.ditar(TROCAR, PARA_SI)?;
+            dito_na_malha(desde, "fluxos: pronto ")?;
+            fim_gravado_com(antes, &pendente, politica::fluxo::motivo::ENDPOINT)?;
+            let nova = chamador_de(c.fio()).ok_or("a imagem nova nao esta viva")?;
+            let nunca = que_nunca_existiu(&pendente);
+            // Antes de quem pediu saber do fim: depois, a lápide sai.
+            for metodo in ["stream.status", "stream.close"] {
+                let da_anterior = desfecho_na_malha(&sobre(nova, metodo, &pendente));
+                let inexistente = desfecho_na_malha(&sobre(nova, metodo, &nunca));
+                if da_anterior != "DENY_RESOURCE" || inexistente != da_anterior {
+                    crate::log_error!("teste", "{}: {} e {}", metodo, da_anterior, inexistente);
+                    return Err("a imagem nova viu o pedido que esperava na anterior");
+                }
+            }
+            if estado(b.quem(), &pendente).1.as_deref() != Some(politica::fluxo::motivo::ENDPOINT) {
+                return Err("quem pediu nao viu o endpoint da imagem anterior fechar");
+            }
+            if !crate::fluxo::coerente() {
+                return Err("os fluxos ficaram incoerentes depois da troca");
+            }
+            Ok(())
+        })();
+        encerrar_todas(r, &[&c, &b])
+    })
+}

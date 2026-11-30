@@ -1403,8 +1403,10 @@ pub fn programa_mudou(fio: u64) {
 
 /// O processo `fio` acabou ou trocou de imagem, e os fluxos de que ele era
 /// ponta já acabaram ([`canal_acabou`], [`programa_mudou`]): o que ele ainda
-/// alcançava — a ponta de que saiu e a outra ainda lê, as lápides — deixa
-/// de ser dele, e a imagem nova não vê nada disso (a F6, na M-EXEC; ver
+/// alcançava — a ponta de que saiu e a outra ainda lê, o pedido que esperava
+/// num endpoint dele (e que acaba depois daqui, com o fecho do endpoint), as
+/// lápides — deixa de ser dele, e a imagem nova não vê nada disso (a F6, na
+/// M-EXEC; ver
 /// [`politica::fluxo::Fluxos::largar_o_processo`]). Nenhum fluxo acaba
 /// aqui, e nada se grava: não precisa da ordem das gravações. Chamada pela
 /// malha, no fim do canal ([`crate::malha::imagem_trocada`]).

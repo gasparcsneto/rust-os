@@ -45311,6 +45311,10 @@ static CASOS: &[Caso] = &[
         f: fluxo::imagem::exec_o_dono_de_endpoint_troca_com_a_ordem,
     },
     Caso {
+        nome: "exec: o pedido que esperava no endpoint da anterior",
+        f: fluxo::imagem::exec_o_pedido_que_esperava_no_endpoint_da_anterior,
+    },
+    Caso {
         nome: "fluxo: a revogacao e a politica nova encerram",
         f: fluxo::fluxo_a_revogacao_e_a_politica_nova,
     },

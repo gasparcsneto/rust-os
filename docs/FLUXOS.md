@@ -147,7 +147,9 @@ mesmo fio, responde como para um fluxo que não existe, a outra ponta segue
 com o dela, e a ponta largada não conta na cota do processo. A morte faz o
 mesmo, pelo mesmo caminho. O dono de endpoint também toma a ordem na
 troca, como quem é ponta: o endpoint fecha, e os pedidos de fluxo que
-esperavam nele acabam (`o endpoint fechou`), gravados dentro dela.
+esperavam nele acabam (`o endpoint fechou`), gravados dentro dela. A lápide
+de um desses pedidos é de quem pediu, e não da imagem nova: o aceitante é
+largado também no pedido, antes de o endpoint fechar.
 
 O `exec` de quem é ponta encerra os fluxos dentro da ordem das gravações,
 logo depois do ponto sem volta e antes de a imagem nova rodar — sem
