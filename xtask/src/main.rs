@@ -7994,13 +7994,13 @@ fn a_excecao_do_gestor_vale() -> Vec<String> {
 #[cfg(test)]
 mod testes_das_ancoras_dos_programas {
     use super::{
-        AncorasDaFonte, PACOTES_DOS_PROGRAMAS, a_excecao_do_gestor_vale, alvos_dos_programas_com,
-        alvos_dos_programas_fora, ancoras_da_imagem, ancoras_dos_programas,
-        ancoras_dos_programas_com, ancoras_fora_da_imagem, conferir_tls_sem_atalho,
-        construtores_das_ancoras, grafo_dos_programas_fora, macros_de_formatacao_fora,
-        metadata_com_o_lock, nomes_de_outra_fonte, o_que_a_leitura_nao_ve,
-        pacotes_dos_programas_fora, raiz_de_programa, raiz_do_projeto, sem_a_guarda_da_leitura,
-        so_o_codigo, trocas_de_pacote_no_manifesto,
+        AncorasDaFonte, Arquitetura, PACOTES_DOS_PROGRAMAS, a_excecao_do_gestor_vale,
+        alvos_do_grafo_dos_programas, alvos_dos_programas_com, alvos_dos_programas_fora,
+        ancoras_da_imagem, ancoras_dos_programas, ancoras_dos_programas_com,
+        ancoras_fora_da_imagem, conferir_tls_sem_atalho, construtores_das_ancoras,
+        grafo_dos_programas_fora, macros_de_formatacao_fora, metadata_com_o_lock,
+        nomes_de_outra_fonte, o_que_a_leitura_nao_ve, pacotes_dos_programas_fora, raiz_de_programa,
+        raiz_do_projeto, sem_a_guarda_da_leitura, so_o_codigo, trocas_de_pacote_no_manifesto,
     };
     use crate::temporario::Temporario;
 
@@ -10099,6 +10099,59 @@ mod testes_das_ancoras_dos_programas {
         assert!(
             sem_ler.len() == 1 && sem_ler[0].contains("não foi possível ler o manifesto"),
             "{sem_ler:#?}"
+        );
+    }
+
+    /// O `invariantes` chama o grafo dos programas, e com os dois alvos (o
+    /// H3-P11 do revisor da rodada 16): o caso de cima liga as conferências
+    /// às saídas dadas do `cargo metadata`, e nenhum liga a chamada do
+    /// `conferir_ponto_unico_de_decisao` — que o `conferir_invariantes`
+    /// chama — nem a lista das plataformas do `alvos_dos_programas_conferidos`:
+    /// tirar uma ou outra passaria nos testes do hospedeiro. Pela fonte do
+    /// próprio `xtask`, só no código (sem os comentários): a chamada, na
+    /// função que a lista das conferências do projeto chama; e a lista dos
+    /// alvos — o do x86 e o do ARM — no `--filter-platform` do grafo.
+    #[test]
+    fn o_invariantes_chama_o_grafo_dos_programas_com_os_dois_alvos() {
+        let fonte = std::fs::read_to_string(raiz_do_projeto().join("xtask/src/main.rs")).unwrap();
+        let corpo = |nome: &str| -> String {
+            let comeco = format!("\nfn {nome}(");
+            let inicio = fonte
+                .find(&comeco)
+                .unwrap_or_else(|| panic!("sem a fn {nome}"));
+            assert_eq!(fonte.matches(&comeco).count(), 1, "{nome} mais de uma vez");
+            let resto = &fonte[inicio + 1..];
+            let fim = resto
+                .find("\n}\n")
+                .unwrap_or_else(|| panic!("sem o fim de {nome}"));
+            so_o_codigo(&resto[..fim]).into_iter().collect()
+        };
+        let sem_espacos =
+            |texto: String| -> String { texto.chars().filter(|c| !c.is_whitespace()).collect() };
+        let invariantes = sem_espacos(corpo("conferir_invariantes"));
+        assert!(
+            invariantes.contains("conferir_ponto_unico_de_decisao()?"),
+            "o `conferir_invariantes` não chama o `conferir_ponto_unico_de_decisao`"
+        );
+        let ponto = sem_espacos(corpo("conferir_ponto_unico_de_decisao"));
+        assert!(
+            ponto.contains("fora.extend(alvos_dos_programas_conferidos(&raiz));"),
+            "o `invariantes` não chama o `alvos_dos_programas_conferidos`"
+        );
+        let conferidos = sem_espacos(corpo("alvos_dos_programas_conferidos"));
+        assert!(
+            conferidos.contains("alvos_dos_programas_com(raiz,metadata_sem_dependencias,")
+                && conferidos.contains("metadata_com_o_lock(dir,")
+                && conferidos.contains("&alvos_do_grafo_dos_programas())"),
+            "o `alvos_dos_programas_conferidos` não liga o grafo com a lista dos alvos: {conferidos}"
+        );
+        assert_eq!(
+            alvos_do_grafo_dos_programas(),
+            [Arquitetura::X86_64.alvo(), Arquitetura::Aarch64.alvo()]
+        );
+        assert_eq!(
+            alvos_do_grafo_dos_programas(),
+            ["x86_64-unknown-none", "aarch64-unknown-none-softfloat"]
         );
     }
 
@@ -15521,12 +15574,16 @@ fn grafo_dos_programas_fora(metadata: &str, raiz: &Path) -> Vec<String> {
 /// ([`metadata_com_o_lock`]). O que não responde é um achado: falha fechada.
 fn alvos_dos_programas_conferidos(raiz: &Path) -> Vec<String> {
     alvos_dos_programas_com(raiz, metadata_sem_dependencias, |dir| {
-        metadata_com_o_lock(
-            dir,
-            "dos programas",
-            &[Arquitetura::X86_64.alvo(), Arquitetura::Aarch64.alvo()],
-        )
+        metadata_com_o_lock(dir, "dos programas", &alvos_do_grafo_dos_programas())
     })
+}
+
+/// Os alvos do grafo dos programas ([`alvos_dos_programas_conferidos`]): os
+/// dois em que eles compilam, o do x86 e o do ARM — o `--filter-platform` do
+/// `cargo metadata` de cada um. Uma lista a menos deixaria o grafo de uma
+/// arquitetura sem conferir.
+fn alvos_do_grafo_dos_programas() -> [&'static str; 2] {
+    [Arquitetura::X86_64.alvo(), Arquitetura::Aarch64.alvo()]
 }
 
 /// As linhas do `programas/Cargo.toml` que trocam o código de um pacote do
