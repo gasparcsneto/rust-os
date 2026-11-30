@@ -30,6 +30,7 @@ use crate::rede::placa::PlacaDeRede;
 
 mod adocao;
 mod aviso;
+mod caminho;
 mod coleta;
 mod contador;
 mod cota;
@@ -41957,6 +41958,30 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "interface: o definir do fisico confere a linha da pessoa onde edita",
         f: interface_o_definir_do_fisico_confere_a_linha_da_pessoa,
+    },
+    Caso {
+        nome: "caminho: o processo de outro principal nao escuta os nomes do sistema",
+        f: caminho::caminho_o_outro_principal_nao_escuta_os_nomes_do_sistema,
+    },
+    Caso {
+        nome: "caminho: o servico que cai e volta, e quem retoma o nome",
+        f: caminho::caminho_o_servico_que_cai_e_quem_retoma_o_nome,
+    },
+    Caso {
+        nome: "caminho: o ui.claim na linha de credencial e recusado, e a tecla da pessoa solta o de outro",
+        f: caminho::caminho_o_ui_claim_na_linha_de_credencial,
+    },
+    Caso {
+        nome: "caminho: o press do agente no terminal da pessoa e recusado e gravado",
+        f: caminho::caminho_o_press_do_agente_no_terminal_da_pessoa,
+    },
+    Caso {
+        nome: "caminho: a senha digitada adiantado num terminal nao entra no historico",
+        f: caminho::caminho_a_senha_adiantada_no_terminal_fora_do_historico,
+    },
+    Caso {
+        nome: "caminho: a tecla do terminal antes da edicao a caminho nao e CONFLICT",
+        f: caminho::caminho_a_tecla_do_terminal_antes_da_edicao_a_caminho,
     },
     Caso {
         nome: "terminal: so se solta o arrendamento que as edicoes recusadas deixaram",
