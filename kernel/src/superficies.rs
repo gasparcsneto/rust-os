@@ -727,7 +727,21 @@ fn focar(destino: Destino) -> bool {
     // Quem tinha é o que a troca tirou, e não o que se leu antes dela: um
     // aperto do ponteiro no meio de um pedido de foco avisaria o dono
     // errado.
-    let anterior = escrever_o_foco(destino.geracao);
+    //
+    // E a troca só vale com a superfície viva, conferida com a tabela na
+    // mão — a ordem das duas: [`VAGAS`] e então [`TROCA`]. O ponteiro lê a
+    // janela debaixo do clique e escreve o foco depois, e ela pode fechar no
+    // meio: o `largar` tira a vaga e solta o foco que for dela — e o dela
+    // ainda não era. Escrito assim mesmo, o foco ficava numa geração morta:
+    // as teclas iam ao físico pela fila das janelas, e a 2(b) não achava
+    // console nenhum para segurar.
+    let anterior = com_vagas(|vagas| {
+        let viva = vagas.iter().flatten().any(|v| v.geracao == destino.geracao);
+        viva.then(|| escrever_o_foco(destino.geracao))
+    });
+    let Some(anterior) = anterior else {
+        return false;
+    };
     avisar_perda(destino_da_geracao(anterior), Some(destino))
 }
 
@@ -746,7 +760,8 @@ pub fn clique_da_pessoa() {
 /// o clique ([`clique_da_pessoa`]). O clique é dela: muda o foco também de
 /// um console com a linha pedindo uma credencial (a 2(b) segura o foco
 /// contra o pedido de um processo, e não contra a Pessoa). Devolve se o
-/// foco mudou de mãos.
+/// foco mudou de mãos. A janela que fechou entre o ponteiro a ler e o foco
+/// ser escrito não o ganha: o foco não fica numa janela morta.
 pub fn focar_pelo_clique(destino: Destino) -> bool {
     focar(destino)
 }

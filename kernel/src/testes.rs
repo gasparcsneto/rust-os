@@ -42029,6 +42029,10 @@ static CASOS: &[Caso] = &[
         f: caminho::caminho_o_foco_nao_fica_preso_num_servico_que_cai,
     },
     Caso {
+        nome: "caminho: o clique numa janela que fechou nao deixa o foco nela",
+        f: caminho::caminho_o_clique_numa_janela_que_fechou_nao_deixa_o_foco_nela,
+    },
+    Caso {
         nome: "caminho: o foco pedido em varios nucleos, contra o clique e a linha da senha",
         f: caminho::caminho_o_foco_pedido_em_varios_nucleos,
     },

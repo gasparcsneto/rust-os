@@ -1549,6 +1549,92 @@ pub(super) fn caminho_o_foco_nao_fica_preso_num_servico_que_cai() -> Resultado {
     })
 }
 
+/// O clique da Pessoa em `(x, y)`, pelo ponteiro. O clique que o ponteiro
+/// põe na fila do interpretador sai dela: aqui ninguém o atende.
+fn clicar_em(x: u32, y: u32) -> Resultado {
+    let tela = crate::tela::tela_fisica().ok_or("sem tela")?;
+    crate::ponteiro::absoluto(x, y, tela.largura - 1, tela.altura - 1);
+    crate::ponteiro::sincronizar();
+    crate::ponteiro::botao(true);
+    crate::ponteiro::botao(false);
+    while crate::teclado::ler().is_some() {}
+    Ok(())
+}
+
+/// O canto e a largura da camada `camada`, se ela está na tela.
+fn canto_e_largura(camada: u32) -> Option<(i32, i32, u32)> {
+    let mut onde = None;
+    crate::grafico::camadas(|c| {
+        if c.id == camada {
+            onde = Some((c.x, c.y, c.largura));
+        }
+    });
+    onde
+}
+
+/// O clique numa janela que fecha no meio não deixa o foco nela: o
+/// ponteiro lê a janela debaixo do clique e escreve o foco depois, e ela
+/// pode fechar entre os dois — o `largar` solta o foco que for dela, e o
+/// dela ainda não era. A suíte põe a sequência em ordem: o "Sobre" fecha
+/// pela caixa, e o clique chega com o destino lido antes.
+///
+/// No código de antes, o foco ficava na geração da janela morta, sem
+/// ninguém a devolvê-lo: as teclas iam ao físico pela fila das janelas, e a
+/// 2(b) não achava console a segurar — o pedido do Terminal levava o foco
+/// do físico com a linha pedindo o nome.
+pub(super) fn caminho_o_clique_numa_janela_que_fechou_nao_deixa_o_foco_nela() -> Resultado {
+    use crate::interpretador::Modo;
+    use crate::ui::{Acao, ID_DO_BOTAO_SOBRE, Origem};
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    let r = super::pareamento::com_o_terminal_de_verdade(|_, camada_t, _| {
+        let desde = crate::log::total_emitidos();
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: foco 1") == 1, 600)
+            .map_err(|_| "o sobre nao abriu com o foco")?;
+        let sobre = camada_de("Sobre o Duke").ok_or("o sobre nao esta na tela")?;
+        let destino =
+            crate::superficies::destino_da_camada(sobre).ok_or("o sobre nao e de processo")?;
+        let (x, y, largura) = canto_e_largura(sobre).ok_or("o sobre nao esta na tela")?;
+        clicar_em((x + largura as i32 - 12) as u32, (y + 11) as u32)?;
+        super::esperar_ate(|| disse(desde, "janelas: fechada 1"), 600)
+            .map_err(|_| "a caixa de fechar nao fechou o sobre")?;
+        super::esperar_ate(|| !crate::superficies::foco_ativo(), 200)
+            .map_err(|_| "o foco nao voltou ao kernel com o sobre fechado")?;
+        // O clique cujo destino o ponteiro leu antes de o "Sobre" fechar.
+        crate::superficies::clique_da_pessoa();
+        crate::superficies::focar_pelo_clique(destino);
+        if crate::superficies::foco_ativo() {
+            return Err("o clique numa janela que fechou deixou o foco numa janela morta");
+        }
+        // E o físico, com o foco, segura a linha do nome contra o pedido do
+        // Terminal.
+        crate::interpretador::abrir_console(Console::Fisico);
+        super::digitar_no_console(Console::Fisico, "login\n");
+        if crate::interpretador::linha_de_teste(Console::Fisico) != Some((Modo::Nome, 0)) {
+            return Err("o fisico nao pediu o nome");
+        }
+        let (chave, dono) = crate::superficies::chave_da_camada_de_teste(camada_t)
+            .ok_or("o terminal nao e de processo")?;
+        let pedido = crate::superficies::pedido_de_teste(
+            crate::superficies::Motivo::Barra,
+            crate::superficies::cliques_de_teste(),
+        );
+        if crate::superficies::pedir_o_foco(chave, dono, pedido)
+            != Err(crate::superficies::Recusa::Segurado)
+        {
+            return Err("um pedido levou o foco do fisico com a linha pedindo o nome");
+        }
+        super::digitar_no_console(Console::Fisico, "\n");
+        Ok(())
+    });
+    crate::interpretador::desativar_para_teste();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    r
+}
+
 /// A corrida do foco pedido — a troca da `superficies`, direto, sem a
 /// chamada de sistema e sem o gate —, em três fios do kernel, nos outros
 /// núcleos.
