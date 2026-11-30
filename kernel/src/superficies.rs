@@ -917,6 +917,8 @@ pub fn pedir_o_foco(chave: Chave, dono: u64, pedido: PedidoDeFoco) -> Result<(),
             FOCOS_RECUSADOS.fetch_add(1, Ordering::Relaxed);
             return Err(Recusa::Segurado);
         }
+        #[cfg(feature = "modo-teste")]
+        no_meio_do_pedido();
         let anterior = destino_da_geracao(atual);
         let trocou = com_a_troca(|v| {
             if *v != versao {
@@ -971,6 +973,13 @@ pub fn soltar_o_foco_pedido(chave: Chave, dono: u64) -> Result<(), Recusa> {
 /// Um pedido de foco que o gate recusou: contado com os outros.
 pub fn foco_negado() {
     FOCOS_RECUSADOS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Quantos pedidos de foco foram recusados desde o boot — sem motivo, pela
+/// linha de credencial ou pelo gate. Para a suíte.
+#[cfg(feature = "modo-teste")]
+pub fn focos_recusados() -> u64 {
+    FOCOS_RECUSADOS.load(Ordering::Relaxed)
 }
 
 /// Devolve o foco ao kernel, e avisa quem o tinha. Devolve se alguma
@@ -1120,6 +1129,70 @@ fn soltar_o_foco(geracao: u64) {
 /// que decide e entrega — ver [`crate::teclado`].
 pub fn foco_ativo() -> bool {
     FOCO.load(Ordering::Relaxed) != 0
+}
+
+/// A chave e o dono da superfície cuja camada é `camada`. Só para a suíte,
+/// que pede o foco por uma janela de verdade sem passar pela chamada de
+/// sistema — a concorrência da troca, e o clique no meio do pedido.
+#[cfg(feature = "modo-teste")]
+pub fn chave_da_camada_de_teste(camada: u32) -> Option<(Chave, u64)> {
+    com_vagas(|vagas| {
+        vagas.iter().enumerate().find_map(|(i, v)| {
+            let v = v.as_ref()?;
+            (v.camada.id() == camada).then_some((
+                Chave {
+                    vaga: i,
+                    geracao: v.geracao,
+                },
+                v.dono,
+            ))
+        })
+    })
+}
+
+/// Um pedido de foco com `motivo`, valendo a partir do clique de agora. Só
+/// para a suíte, que pede o foco direto pela troca ([`pedir_o_foco`]), sem
+/// a chamada de sistema e sem o gate: a concorrência dela com o clique e com
+/// a linha de credencial.
+#[cfg(feature = "modo-teste")]
+pub fn pedido_de_teste(motivo: Motivo, cliques: u64) -> PedidoDeFoco {
+    PedidoDeFoco { motivo, cliques }
+}
+
+/// Só para a suíte: o que roda em [`pedir_o_foco`] depois das
+/// conferências e antes da troca — uma vez —, como o fio de outro núcleo, ou
+/// o tique que pára o do pedido, o poria ali.
+#[cfg(feature = "modo-teste")]
+static NO_MEIO_DO_PEDIDO: Mutex<Option<fn()>> = Mutex::new(None);
+
+/// Só para a suíte: põe (ou tira) o que roda no meio do pedido de foco.
+#[cfg(feature = "modo-teste")]
+pub fn no_meio_do_pedido_de_teste(gancho: Option<fn()>) {
+    crate::arch::sem_interrupcoes(|| *NO_MEIO_DO_PEDIDO.lock() = gancho);
+}
+
+/// Roda o gancho do meio do pedido, se há um — e o tira.
+#[cfg(feature = "modo-teste")]
+fn no_meio_do_pedido() {
+    if let Some(f) = crate::arch::sem_interrupcoes(|| NO_MEIO_DO_PEDIDO.lock().take()) {
+        f();
+    }
+}
+
+/// Só para a suíte: dá o foco à superfície de geração `geracao`, como o
+/// kernel o dá — sem contar um clique.
+#[cfg(feature = "modo-teste")]
+pub fn focar_a_geracao_de_teste(geracao: u64) {
+    if let Some(destino) = destino_da_geracao(geracao) {
+        focar(destino);
+    }
+}
+
+/// Quantos cliques da Pessoa já contaram — ver [`clique_da_pessoa`]. Para a
+/// suíte, que monta um pedido de antes de um clique.
+#[cfg(feature = "modo-teste")]
+pub fn cliques_de_teste() -> u64 {
+    CLIQUES.load(Ordering::Relaxed)
 }
 
 /// `(vivas, criadas, recolhidas de donos mortos)`.

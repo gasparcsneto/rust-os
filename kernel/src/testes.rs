@@ -42009,6 +42009,30 @@ static CASOS: &[Caso] = &[
         f: caminho::caminho_a_tecla_do_terminal_antes_da_edicao_a_caminho,
     },
     Caso {
+        nome: "caminho: a barra traz o terminal com o foco so pela pessoa, uma vez",
+        f: caminho::caminho_a_barra_traz_o_terminal_com_o_foco_so_pela_pessoa,
+    },
+    Caso {
+        nome: "caminho: o foco nao sai da linha de credencial do terminal",
+        f: caminho::caminho_o_foco_nao_sai_da_linha_de_credencial_do_terminal,
+    },
+    Caso {
+        nome: "caminho: o foco nao sai da linha de credencial do fisico, nem com o login a caminho",
+        f: caminho::caminho_o_foco_nao_sai_da_linha_de_credencial_do_fisico,
+    },
+    Caso {
+        nome: "caminho: a janela de outro principal nao ganha o foco ao abrir",
+        f: caminho::caminho_a_janela_de_outro_principal_nao_ganha_o_foco_ao_abrir,
+    },
+    Caso {
+        nome: "caminho: o foco nao fica preso num servico que cai",
+        f: caminho::caminho_o_foco_nao_fica_preso_num_servico_que_cai,
+    },
+    Caso {
+        nome: "caminho: o foco pedido em varios nucleos, contra o clique e a linha da senha",
+        f: caminho::caminho_o_foco_pedido_em_varios_nucleos,
+    },
+    Caso {
         nome: "terminal: so se solta o arrendamento que as edicoes recusadas deixaram",
         f: terminal_so_se_solta_o_das_recusadas,
     },

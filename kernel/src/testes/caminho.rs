@@ -18,6 +18,21 @@
 //!   Terminal é coordenada, e entra no histórico, onde o console a consome:
 //!   a senha digitada adiantado na janela não entra, e a tecla que chegou
 //!   antes da edição a caminho não é `CONFLICT`.
+//!
+//! E o sub-lote (b), o controle do foco (a 2(a), a 2(b) e a 2(f)):
+//!
+//! - **A barra.** O Terminal que a Pessoa chama vem com o foco, uma vez; o
+//!   que o `press` de um agente chama vem sem ele; o clique dela no meio
+//!   gasta a licença.
+//! - **A linha de credencial.** O foco não sai, por pedido de processo, do
+//!   Terminal nem do físico com a linha pedindo o nome ou a senha, nem com o
+//!   `login` a caminho; e não fica preso no Terminal nem no servidor que
+//!   caem.
+//! - **A abertura.** A janela de outro principal — o `formulario` de um
+//!   agente, ou o do sistema sem a permissão no manifesto — abre sem o foco,
+//!   pelo gate, gravado; a Pessoa clica nela.
+//! - **A concorrência.** O pedido em vários núcleos contra o clique e contra
+//!   a linha da senha.
 
 use super::Resultado;
 use crate::autorizacao::Autoridade;
@@ -1083,4 +1098,675 @@ pub(super) fn caminho_a_tecla_do_terminal_antes_da_edicao_a_caminho() -> Resulta
     crate::teclado::esvaziar();
     crate::pessoas::esquecer_registradas();
     r
+}
+
+// ---------------------------------------------------------------------------
+// O controle do foco — a DT-1, o sub-lote (b): a 2(a), a 2(b) e a 2(f)
+// ---------------------------------------------------------------------------
+
+/// As decisões do foco pedido gravadas depois de `seq`: o recurso — o
+/// motivo, `abertura` ou `barra` —, o código e o titular.
+fn focos_depois(seq: u64) -> Vec<(String, Codigo, politica::auditoria::Titular)> {
+    super::registros_depois(seq, |e| e.metodo == "surface.focus")
+        .into_iter()
+        .map(|(_, e)| (e.recurso, e.codigo, e.titular))
+        .collect()
+}
+
+/// O foco está na janela do Terminal do console `console`.
+fn foco_no_terminal(console: Console) -> bool {
+    crate::superficies::janela_com_foco()
+        .and_then(|j| crate::pseudoterminal::console_do_dono(j.dono))
+        == Some(console)
+}
+
+/// O clique da Pessoa fora de toda janela, pelo ponteiro: o clique conta, e
+/// o foco volta ao kernel. O clique que o ponteiro põe na fila do
+/// interpretador sai dela: aqui ninguém o atende.
+fn clicar_fora() -> Resultado {
+    let tela = crate::tela::tela_fisica().ok_or("sem tela")?;
+    crate::ponteiro::absoluto(1, tela.altura - 2, tela.largura - 1, tela.altura - 1);
+    crate::ponteiro::sincronizar();
+    crate::ponteiro::botao(true);
+    crate::ponteiro::botao(false);
+    while crate::teclado::ler().is_some() {}
+    Ok(())
+}
+
+/// O clique da Pessoa na camada `camada`, pelo ponteiro — a borda de cima
+/// dela, a barra de título —: o foco vai à janela.
+fn clicar_na(camada: u32) -> Resultado {
+    let tela = crate::tela::tela_fisica().ok_or("sem tela")?;
+    let mut onde = None;
+    crate::grafico::camadas(|c| {
+        if c.id == camada {
+            onde = Some((c.x as u32 + 8, c.y as u32 + 4));
+        }
+    });
+    let (x, y) = onde.ok_or("a camada nao esta na tela")?;
+    crate::ponteiro::absoluto(x, y, tela.largura - 1, tela.altura - 1);
+    crate::ponteiro::sincronizar();
+    crate::ponteiro::botao(true);
+    crate::ponteiro::botao(false);
+    while crate::teclado::ler().is_some() {}
+    Ok(())
+}
+
+/// A camada da janela de título `titulo`, se ela está na tela.
+fn camada_de(titulo: &str) -> Option<u32> {
+    let mut camada = None;
+    crate::grafico::camadas(|c| {
+        if c.nome == crate::superficies::NOME_DA_CAMADA
+            && crate::superficies::com_descricao(c.id, |d| d.titulo == titulo) == Some(true)
+        {
+            camada = Some(c.id);
+        }
+    });
+    camada
+}
+
+/// O fio do Terminal no ar: o dono vivo de um pseudo-terminal.
+fn o_terminal() -> Result<u64, &'static str> {
+    crate::pseudoterminal::donos()
+        .into_iter()
+        .flatten()
+        .find(|f| crate::fios::vivo(*f))
+        .ok_or("o terminal no ar nao tem pseudo-terminal")
+}
+
+/// Espera o Terminal parado no canal dele, com a fila vazia: preso ao
+/// núcleo da suíte depois disto, ele não anda enquanto as interrupções
+/// daqui estão mascaradas.
+fn terminal_parado() -> Resultado {
+    super::esperar_ate(
+        || crate::eventos::estado(CANAL_DO_TERMINAL).is_some_and(|e| e.na_fila == 0 && e.esperando),
+        600,
+    )
+    .map_err(|_| "o terminal nao voltou a esperar o canal")
+}
+
+/// A barra traz o Terminal com o foco só pela Pessoa (a 2(a) e a 2(f)).
+///
+/// - O foco sai do Terminal sem clique — o kernel o devolve —, e o `press`
+///   de um agente no botão da barra o traz para a frente **sem** o foco: a
+///   abertura dele já se gastou, e o agente não dá licença. Recusado sem
+///   decisão: o pedido sem motivo não chega ao gate.
+/// - A Pessoa — o botão, como a F3 o aperta —: o Terminal vem com o foco, e
+///   a decisão é gravada: `surface.focus`, `barra`, permitida, do sistema.
+/// - Uma vez: o pedido seguinte do Terminal, sem a barra no meio, não traz
+///   o foco de volta.
+/// - O clique da Pessoa noutro lugar entre o aperto dela e o pedido do
+///   Terminal — preso ao núcleo da suíte — gasta a licença.
+/// - O `press` do agente logo depois do da Pessoa, antes de o Terminal
+///   atender, também.
+///
+/// No código de antes, o `press` do agente trazia o Terminal com o foco
+/// (`ui.rs:727-728`, `terminal.rs:278-283`): a senha que a Pessoa digitava
+/// no físico ia à linha de comando dele.
+pub(super) fn caminho_a_barra_traz_o_terminal_com_o_foco_so_pela_pessoa() -> Resultado {
+    use crate::ui::{Acao, ID_DO_BOTAO_TERMINAL, Origem};
+    use politica::auditoria::Titular;
+    let pessoa = || crate::ui::agir(ID_DO_BOTAO_TERMINAL, Acao::Pressionar, None, Origem::Pessoa);
+    let agente = || {
+        crate::ui::agir(
+            ID_DO_BOTAO_TERMINAL,
+            Acao::Pressionar,
+            None,
+            Origem::Agente(1),
+        )
+    };
+    super::pareamento::com_o_terminal_de_verdade(|console, _, _| {
+        let terminal = o_terminal()?;
+        let desde = crate::log::total_emitidos();
+        let com = |n: usize| {
+            super::esperar_ate(|| vezes(desde, "terminal: frente") >= n, 600)
+                .map_err(|_| "o terminal nao veio para a frente com o foco")
+        };
+        let sem = |n: usize| {
+            super::esperar_ate(|| vezes(desde, "terminal: frente sem foco") >= n, 600)
+                .map_err(|_| "o terminal nao veio para a frente sem o foco")
+        };
+
+        // O agente, com o foco fora sem clique.
+        crate::superficies::devolver_foco();
+        let seq = super::seq_da_auditoria();
+        let recusados = crate::superficies::focos_recusados();
+        agente()?;
+        sem(1)?;
+        if crate::superficies::foco_ativo()
+            || vezes(desde, "terminal: frente") != 0
+            || crate::superficies::focos_recusados() != recusados + 1
+        {
+            return Err("o press do agente na barra trouxe o terminal com o foco");
+        }
+        if !focos_depois(seq).is_empty() {
+            return Err("o pedido de foco sem motivo pediu uma decisao ao gate");
+        }
+
+        // A Pessoa.
+        let seq = super::seq_da_auditoria();
+        pessoa()?;
+        com(1)?;
+        if !foco_no_terminal(console) {
+            return Err("o terminal chamado pela pessoa nao ganhou o foco");
+        }
+        if focos_depois(seq) != [(String::from("barra"), Codigo::Allow, Titular::Sistema)] {
+            crate::log_error!("teste", "{:?}", focos_depois(seq));
+            return Err("o foco pela barra nao foi uma decisao do gate gravada");
+        }
+
+        // Uma vez: o pedido seguinte, sem a barra.
+        crate::superficies::devolver_foco();
+        crate::eventos::publicar(
+            CANAL_DO_TERMINAL,
+            Evento {
+                tipo: tipo::ABRIR,
+                a: protocolo::usuario::evento::janela::TERMINAL,
+                ..Default::default()
+            },
+        )
+        .map_err(|_| "o terminal nao escuta o canal dele")?;
+        sem(2)?;
+        if crate::superficies::foco_ativo() {
+            return Err("a licenca da barra valeu duas vezes");
+        }
+
+        // O clique da Pessoa entre o aperto e o pedido.
+        terminal_parado()?;
+        super::prender_no_nucleo_da_suite(terminal)?;
+        let r = crate::arch::sem_interrupcoes(|| -> Resultado {
+            pessoa()?;
+            clicar_fora()
+        });
+        super::soltar_da_suite(terminal);
+        r?;
+        sem(3)?;
+        if crate::superficies::foco_ativo() {
+            return Err("o pedido atrasado do terminal desfez o clique da pessoa");
+        }
+
+        // O agente logo depois da Pessoa.
+        terminal_parado()?;
+        super::prender_no_nucleo_da_suite(terminal)?;
+        let r = crate::arch::sem_interrupcoes(|| -> Resultado {
+            pessoa()?;
+            agente()?;
+            Ok(())
+        });
+        super::soltar_da_suite(terminal);
+        r?;
+        sem(5)?;
+        if crate::superficies::foco_ativo() || vezes(desde, "terminal: frente") != 1 {
+            return Err("o press do agente depois do da pessoa deixou a licenca");
+        }
+        Ok(())
+    })
+}
+
+/// O foco não sai da linha de credencial do Terminal (a 2(b)): com a linha
+/// pedindo o nome, o "Sobre" que o servidor abre — com a permissão dele —
+/// abre sem o foco, sem decisão: o pedido que a linha recusa não chega ao
+/// gate. Nem a Pessoa pelo botão "Sobre", com a janela já aberta: a licença
+/// da barra é um pedido de processo, e não o clique. Com a linha de volta a
+/// um comando, o mesmo botão dá o foco ao "Sobre".
+///
+/// No código de antes, a janela que abria ganhava o foco no meio do login:
+/// o nome e a senha iam a ela.
+pub(super) fn caminho_o_foco_nao_sai_da_linha_de_credencial_do_terminal() -> Resultado {
+    use crate::interpretador::Modo;
+    use crate::ui::{Acao, ID_DO_BOTAO_SOBRE, Origem};
+    use politica::auditoria::Titular;
+    super::pareamento::com_o_terminal_de_verdade(|console, _, _| {
+        let desde = crate::log::total_emitidos();
+        let linha = || crate::interpretador::linha_de_teste(console);
+        super::digitar_no_console(console, "login\n");
+        if linha() != Some((Modo::Nome, 0)) {
+            return Err("o terminal nao pediu o nome");
+        }
+        let seq = super::seq_da_auditoria();
+        crate::barra::pressionar_sobre()?;
+        super::esperar_ate(|| vezes(desde, "janelas: sem foco 1") == 1, 600)
+            .map_err(|_| "o servidor nao abriu o sobre sem o foco")?;
+        if !foco_no_terminal(console) {
+            return Err("a janela que abriu tirou o foco da linha do nome");
+        }
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: sem foco 1") == 2, 600)
+            .map_err(|_| "o sobre ja aberto nao foi recusado")?;
+        if !foco_no_terminal(console) {
+            return Err("a licenca da barra tirou o foco da linha do nome");
+        }
+        if !focos_depois(seq).is_empty() {
+            return Err("o pedido que a linha de credencial recusa pediu uma decisao");
+        }
+        super::digitar_no_console(console, "\n");
+        if linha() != Some((Modo::Comando, 0)) {
+            return Err("o nome vazio nao desistiu do login");
+        }
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: foco 1") == 1, 600)
+            .map_err(|_| "com a linha de um comando, o sobre nao ganhou o foco")?;
+        if foco_no_terminal(console)
+            || focos_depois(seq) != [(String::from("barra"), Codigo::Allow, Titular::Sistema)]
+        {
+            return Err("o sobre pela pessoa nao ganhou o foco pelo gate");
+        }
+        Ok(())
+    })
+}
+
+/// O foco não sai da linha de credencial do console físico (a 2(b)), nem
+/// com o que a Pessoa digitou a caminho dele.
+///
+/// - Com a linha pedindo o nome, o "Sobre" abre sem o foco.
+/// - Com a linha pedindo um comando e o `login` e o Enter na fila do
+///   teclado, ainda não consumidos, a Pessoa pelo botão "Sobre" também não o
+///   tira: consumida a fila, a linha pede o nome — o que seguiria iria à
+///   janela.
+/// - Com a linha pedindo um comando e nada a caminho, o botão dá o foco.
+///
+/// No código de antes, a janela que abria tomava o foco do físico no meio
+/// do login.
+pub(super) fn caminho_o_foco_nao_sai_da_linha_de_credencial_do_fisico() -> Resultado {
+    use crate::interpretador::Modo;
+    use crate::ui::{Acao, ID_DO_BOTAO_SOBRE, Origem};
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    super::esperar_sem_servidor_de_janelas()?;
+    crate::teclado::esvaziar();
+    let desde = crate::log::total_emitidos();
+    let r = (|| -> Resultado {
+        super::lancar_o_servidor_de_janelas_da_suite()?;
+        super::esperar_ate(|| disse(desde, "janelas: pronto"), 600)
+            .map_err(|_| "o servidor de janelas nao subiu")?;
+        crate::interpretador::abrir_console(Console::Fisico);
+        let linha = || crate::interpretador::linha_de_teste(Console::Fisico);
+        super::digitar_no_console(Console::Fisico, "login\n");
+        if linha() != Some((Modo::Nome, 0)) {
+            return Err("o fisico nao pediu o nome");
+        }
+        let seq = super::seq_da_auditoria();
+        crate::barra::pressionar_sobre()?;
+        super::esperar_ate(|| vezes(desde, "janelas: sem foco 1") == 1, 600)
+            .map_err(|_| "o servidor nao abriu o sobre sem o foco")?;
+        if crate::superficies::foco_ativo() || !focos_depois(seq).is_empty() {
+            return Err("a janela que abriu tirou o foco da linha do nome do fisico");
+        }
+        super::digitar_no_console(Console::Fisico, "\n");
+        // O `login` e o Enter na fila do teclado.
+        super::digitar_pelo_teclado("login\n")?;
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: sem foco 1") == 2, 600)
+            .map_err(|_| "com o login a caminho, o sobre nao foi recusado")?;
+        if crate::superficies::foco_ativo() {
+            return Err("o foco saiu do fisico com o login a caminho");
+        }
+        super::atender_consoles();
+        if linha() != Some((Modo::Nome, 0)) {
+            return Err("o login a caminho nao fez a linha pedir o nome");
+        }
+        super::digitar_no_console(Console::Fisico, "\n");
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: foco 1") == 1, 600)
+            .map_err(|_| "com nada a caminho, o sobre nao ganhou o foco")?;
+        if !crate::superficies::foco_ativo() {
+            return Err("o servidor disse o foco que o kernel nao deu");
+        }
+        Ok(())
+    })();
+    largar_os_nomes();
+    crate::interpretador::desativar_para_teste();
+    r
+}
+
+/// A janela de outro principal não ganha o foco ao abrir (a 2(f)): o
+/// `formulario` de um agente pede o foco na abertura, e o gate o recusa —
+/// `surface.focus`, `abertura`, negado, do agente —; e o "senha" e o Enter
+/// que a Pessoa digita em seguida vão ao console físico, que pede a senha
+/// atual. Lançado pelo sistema, sem a permissão no manifesto, também não.
+/// O clique da Pessoa na janela dá o foco a ela.
+///
+/// No código de antes, a janela do agente tomava o foco ao abrir, e o Enter
+/// e a senha atual iam a ela.
+pub(super) fn caminho_a_janela_de_outro_principal_nao_ganha_o_foco_ao_abrir() -> Resultado {
+    use crate::interpretador::Modo;
+    use politica::auditoria::Titular;
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    let encerrar = || {
+        let _ = crate::eventos::publicar(
+            "teste-formulario",
+            Evento {
+                tipo: tipo::ENCERRAR,
+                ..Default::default()
+            },
+        );
+        super::esperar_ate(|| crate::eventos::estado("teste-formulario").is_none(), 600)
+            .map_err(|_| "o formulario nao saiu")
+    };
+    crate::teclado::esvaziar();
+    let agente = agente_de_teste();
+    let r = (|| -> Resultado {
+        crate::interpretador::ativar_para_teste();
+        let linha = || crate::interpretador::linha_de_teste(Console::Fisico);
+        super::digitar_pelo_teclado("senha")?;
+        super::atender_consoles();
+        let desde = crate::log::total_emitidos();
+        let seq = super::seq_da_auditoria();
+        crate::usuario::lancar_como(Some(&programa("formulario")), agente)?;
+        super::esperar_ate(|| disse(desde, "formulario: foco negado"), 600)
+            .map_err(|_| "o formulario do agente nao ouviu a recusa do foco")?;
+        if crate::superficies::foco_ativo() {
+            return Err("a janela do agente ganhou o foco ao abrir");
+        }
+        if focos_depois(seq)
+            != [(
+                String::from("abertura"),
+                Codigo::DenyPermission,
+                Titular::Agente,
+            )]
+        {
+            crate::log_error!("teste", "{:?}", focos_depois(seq));
+            return Err("o foco na abertura do agente nao foi uma decisao gravada");
+        }
+        super::digitar_pelo_teclado("\n")?;
+        super::atender_consoles();
+        if linha() != Some((Modo::SenhaAtual, 0)) {
+            crate::log_error!("teste", "a linha: {:?}", linha());
+            return Err("o senha e o enter da pessoa nao chegaram ao console fisico");
+        }
+        encerrar()?;
+        crate::interpretador::desativar_para_teste();
+
+        let desde = crate::log::total_emitidos();
+        let seq = super::seq_da_auditoria();
+        crate::usuario::lancar_como_sistema(Some(&programa("formulario")))?;
+        super::esperar_ate(|| disse(desde, "formulario: foco negado"), 600)
+            .map_err(|_| "o formulario do sistema sem a permissao ganhou o foco")?;
+        if crate::superficies::foco_ativo()
+            || focos_depois(seq)
+                != [(
+                    String::from("abertura"),
+                    Codigo::DenyPermission,
+                    Titular::Sistema,
+                )]
+        {
+            return Err("o foco na abertura sem a permissao no manifesto nao foi negado");
+        }
+        let camada = camada_de("Formulário").ok_or("a janela do formulario nao esta na tela")?;
+        clicar_na(camada)?;
+        if crate::superficies::janela_com_foco().is_none_or(|j| j.camada != camada) {
+            return Err("o clique da pessoa nao deu o foco a janela");
+        }
+        encerrar()
+    })();
+    let _ = encerrar();
+    crate::interpretador::desativar_para_teste();
+    let _ = super::esperar_ate(|| !crate::superficies::foco_ativo(), 200);
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    crate::identidade::esquecer_registrados();
+    r
+}
+
+/// O foco não fica preso numa janela morta: o Terminal cai com a linha
+/// pedindo a senha — o foco segurado nele pela 2(b) —, e o foco volta ao
+/// kernel quando o coletor tira a janela; o "Sobre" que a Pessoa chama em
+/// seguida ganha o foco — nada ficou segurado por um console morto —, e o
+/// servidor que cai com o foco no "Sobre" também o devolve.
+pub(super) fn caminho_o_foco_nao_fica_preso_num_servico_que_cai() -> Resultado {
+    use crate::interpretador::Modo;
+    use crate::ui::{Acao, ID_DO_BOTAO_SOBRE, Origem};
+    super::pareamento::com_o_terminal_de_verdade(|console, _, _| {
+        let terminal = o_terminal()?;
+        let desde = crate::log::total_emitidos();
+        super::digitar_no_console(console, "login\nbia\n");
+        if crate::interpretador::linha_de_teste(console) != Some((Modo::Senha, 0)) {
+            return Err("o terminal nao pediu a senha");
+        }
+        crate::barra::pressionar_sobre()?;
+        super::esperar_ate(|| vezes(desde, "janelas: sem foco 1") == 1, 600)
+            .map_err(|_| "o sobre nao abriu sem o foco com a linha da senha")?;
+        if !foco_no_terminal(console) {
+            return Err("a janela que abriu tirou o foco da linha da senha");
+        }
+        crate::contencao::encerrar_processo(terminal)?;
+        super::esperar_ate(|| !crate::fios::vivo(terminal), 600)
+            .map_err(|_| "o terminal encerrado nao morreu")?;
+        super::esperar_ate(|| !crate::superficies::foco_ativo(), 600)
+            .map_err(|_| "o foco ficou preso na janela do terminal morto")?;
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: foco 1") == 1, 600)
+            .map_err(|_| "o console morto continuou segurando o foco")?;
+        let servidor = super::ULTIMO_SERVIDOR.load(core::sync::atomic::Ordering::SeqCst);
+        crate::contencao::encerrar_processo(servidor)?;
+        super::esperar_ate(|| !crate::fios::vivo(servidor), 600)
+            .map_err(|_| "o servidor encerrado nao morreu")?;
+        super::esperar_ate(|| !crate::superficies::foco_ativo(), 600)
+            .map_err(|_| "o foco ficou preso na janela do servidor morto")
+    })
+}
+
+/// A corrida do foco pedido — a troca da `superficies`, direto, sem a
+/// chamada de sistema e sem o gate —, em três fios do kernel, nos outros
+/// núcleos.
+mod corrida {
+    use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+
+    pub static PARAR: AtomicBool = AtomicBool::new(false);
+    pub static VAGA: AtomicU64 = AtomicU64::new(0);
+    pub static GERACAO: AtomicU64 = AtomicU64::new(0);
+    pub static DONO: AtomicU64 = AtomicU64::new(0);
+    pub static CLIQUES: AtomicU64 = AtomicU64::new(0);
+    pub static DADOS: AtomicU64 = AtomicU64::new(0);
+    pub static SEGURADOS: AtomicU64 = AtomicU64::new(0);
+    pub static SEM_MOTIVO: AtomicU64 = AtomicU64::new(0);
+    pub static OUTROS: AtomicU64 = AtomicU64::new(0);
+    pub static FEITOS: AtomicU64 = AtomicU64::new(0);
+    /// A volta do foco no meio de um pedido: a janela para onde ele sai, a
+    /// de onde sai e para onde volta, e o console dela.
+    pub static VOLTA_PARA: AtomicU64 = AtomicU64::new(0);
+    pub static VOLTA_DE: AtomicU64 = AtomicU64::new(0);
+    pub static VOLTA_CONSOLE: AtomicU64 = AtomicU64::new(0);
+
+    /// No meio do pedido de foco: o foco sai para outra janela, a linha do
+    /// Terminal passa a pedir o nome, e o foco volta a ele — sem clique.
+    pub fn volta_no_meio() {
+        crate::superficies::focar_a_geracao_de_teste(VOLTA_PARA.load(SeqCst));
+        super::super::digitar_no_console(
+            crate::pessoas::Console::Terminal(VOLTA_CONSOLE.load(SeqCst) as u16),
+            "login\n",
+        );
+        crate::superficies::focar_a_geracao_de_teste(VOLTA_DE.load(SeqCst));
+    }
+
+    /// Quantos fios pedem ao mesmo tempo.
+    pub const FIOS: u64 = 3;
+
+    /// Pede o foco para a janela de [`VAGA`] e [`GERACAO`], com o clique de
+    /// [`CLIQUES`], até [`PARAR`].
+    pub extern "C" fn pedinte(_: u64) -> ! {
+        use crate::superficies::{Chave, Motivo, Recusa};
+        let chave = Chave {
+            vaga: VAGA.load(SeqCst) as usize,
+            geracao: GERACAO.load(SeqCst),
+        };
+        let dono = DONO.load(SeqCst);
+        let pedido = crate::superficies::pedido_de_teste(Motivo::Barra, CLIQUES.load(SeqCst));
+        while !PARAR.load(SeqCst) {
+            let contador = match crate::superficies::pedir_o_foco(chave, dono, pedido) {
+                Ok(()) => &DADOS,
+                Err(Recusa::Segurado) => &SEGURADOS,
+                Err(Recusa::SemMotivo) => &SEM_MOTIVO,
+                Err(_) => &OUTROS,
+            };
+            contador.fetch_add(1, SeqCst);
+            for _ in 0..64 {
+                core::hint::spin_loop();
+            }
+        }
+        FEITOS.fetch_add(1, SeqCst);
+        crate::fios::terminar()
+    }
+
+    /// Zera as contas e solta os fios, pedindo para a janela da `chave`, de
+    /// `dono`, com o clique de agora.
+    pub fn soltar(chave: crate::superficies::Chave, dono: u64) -> super::Resultado {
+        for c in [&DADOS, &SEGURADOS, &SEM_MOTIVO, &OUTROS, &FEITOS] {
+            c.store(0, SeqCst);
+        }
+        PARAR.store(false, SeqCst);
+        VAGA.store(chave.vaga as u64, SeqCst);
+        GERACAO.store(chave.geracao, SeqCst);
+        DONO.store(dono, SeqCst);
+        CLIQUES.store(crate::superficies::cliques_de_teste(), SeqCst);
+        for _ in 0..FIOS {
+            crate::fios::criar("teste-foco", pedinte, 0)?;
+        }
+        Ok(())
+    }
+
+    /// Para os fios, e espera os três.
+    pub fn parar() -> super::Resultado {
+        PARAR.store(true, SeqCst);
+        super::super::esperar_ate(|| FEITOS.load(SeqCst) == FIOS, 600)
+            .map_err(|_| "um fio da corrida do foco nao parou")
+    }
+}
+
+/// O foco pedido em vários núcleos ao mesmo tempo, contra o clique da
+/// Pessoa e contra a linha de credencial.
+///
+/// - **A volta no meio do pedido.** O foco lido no Terminal sai e volta a
+///   ele entre a conferência e a troca, com a linha agora pedindo o nome:
+///   a troca confere a versão do foco, e não só a geração, e a linha o
+///   segura.
+/// - **O clique e o pedido.** Três fios pedem o foco para o "Sobre" com um
+///   pedido de antes do clique, sem parar; o foco vai a ele. A Pessoa clica
+///   no Terminal: daí em diante nenhum pedido vale — nem o que leu o foco
+///   antes do clique e troca depois —, e o foco fica no Terminal.
+/// - **A Pessoa digitando a senha.** Com a linha do Terminal pedindo o
+///   nome, os três fios pedem o foco sem parar enquanto a Pessoa digita o
+///   nome e a senha pelo teclado: nenhum o ganha, e a senha inteira chega à
+///   linha do Terminal. E o pedido de devolver o foco, do próprio Terminal,
+///   também é recusado com a linha da senha.
+pub(super) fn caminho_o_foco_pedido_em_varios_nucleos() -> Resultado {
+    use crate::interpretador::Modo;
+    use crate::ui::{Acao, ID_DO_BOTAO_SOBRE, Origem};
+    use core::sync::atomic::Ordering::SeqCst;
+    super::pareamento::com_o_terminal_de_verdade(|console, camada, _| {
+        let desde = crate::log::total_emitidos();
+        let terminal = crate::superficies::destino_da_camada(camada)
+            .ok_or("a janela do terminal nao e de processo")?;
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: foco 1") == 1, 600)
+            .map_err(|_| "o sobre nao abriu com o foco")?;
+        let sobre = camada_de("Sobre o Duke").ok_or("o sobre nao esta na tela")?;
+        let (chave, dono) = crate::superficies::chave_da_camada_de_teste(sobre)
+            .ok_or("o sobre nao e de processo")?;
+        // O clique da Pessoa no Terminal, como o ponteiro o faz.
+        let clicar_no_terminal = || {
+            crate::superficies::clique_da_pessoa();
+            crate::superficies::focar_pelo_clique(terminal);
+        };
+        clicar_no_terminal();
+
+        // A volta no meio do pedido: lido o foco no Terminal, com a linha
+        // pedindo um comando, ele sai para o "Sobre", a linha passa a pedir
+        // o nome, e ele volta — o mesmo foco, outra linha. A troca confere
+        // a versão, e não só a geração: confere de novo, e a linha segura.
+        let Console::Terminal(indice) = console else {
+            return Err("o console do terminal nao e de terminal");
+        };
+        corrida::VOLTA_PARA.store(chave.geracao, SeqCst);
+        corrida::VOLTA_DE.store(terminal.geracao, SeqCst);
+        corrida::VOLTA_CONSOLE.store(u64::from(indice), SeqCst);
+        crate::superficies::no_meio_do_pedido_de_teste(Some(corrida::volta_no_meio));
+        let pedido = crate::superficies::pedido_de_teste(
+            crate::superficies::Motivo::Barra,
+            crate::superficies::cliques_de_teste(),
+        );
+        let r = crate::superficies::pedir_o_foco(chave, dono, pedido);
+        crate::superficies::no_meio_do_pedido_de_teste(None);
+        if r != Err(crate::superficies::Recusa::Segurado)
+            || !foco_no_terminal(console)
+            || crate::interpretador::linha_de_teste(console) != Some((Modo::Nome, 0))
+        {
+            crate::log_error!("teste", "o pedido: {:?}", r);
+            return Err("o foco que saiu e voltou no meio do pedido o deixou trocar");
+        }
+        super::digitar_no_console(console, "\n");
+
+        // O clique e o pedido.
+        corrida::soltar(chave, dono)?;
+        super::esperar_ate(
+            || {
+                corrida::DADOS.load(SeqCst) > 0
+                    && crate::superficies::destino_do_foco().map(|d| d.geracao)
+                        == Some(chave.geracao)
+            },
+            600,
+        )
+        .map_err(|_| "os fios nao levaram o foco ao sobre")?;
+        clicar_no_terminal();
+        let _ = super::esperar_ate(|| corrida::SEM_MOTIVO.load(SeqCst) > 1000, 200);
+        corrida::parar()?;
+        if !foco_no_terminal(console) || corrida::SEM_MOTIVO.load(SeqCst) == 0 {
+            crate::log_error!(
+                "teste",
+                "dados {} sem motivo {} outros {}",
+                corrida::DADOS.load(SeqCst),
+                corrida::SEM_MOTIVO.load(SeqCst),
+                corrida::OUTROS.load(SeqCst)
+            );
+            return Err("um pedido de antes do clique levou o foco depois dele");
+        }
+
+        // A Pessoa digitando a senha.
+        super::digitar_no_console(console, "login\n");
+        corrida::soltar(chave, dono)?;
+        let senha = "segredo-do-foco";
+        let r = (|| -> Resultado {
+            super::digitar_pelo_teclado("bia\n")?;
+            super::digitar_pelo_teclado(senha)?;
+            super::esperar_ate(
+                || {
+                    super::atender_consoles();
+                    crate::interpretador::linha_de_teste(console)
+                        == Some((Modo::Senha, senha.len()))
+                },
+                600,
+            )
+            .map_err(|_| "a senha nao chegou inteira a linha do terminal")
+        })();
+        corrida::parar()?;
+        r?;
+        if corrida::DADOS.load(SeqCst) != 0
+            || corrida::SEGURADOS.load(SeqCst) == 0
+            || corrida::OUTROS.load(SeqCst) != 0
+            || !foco_no_terminal(console)
+        {
+            crate::log_error!(
+                "teste",
+                "dados {} segurados {} outros {}",
+                corrida::DADOS.load(SeqCst),
+                corrida::SEGURADOS.load(SeqCst),
+                corrida::OUTROS.load(SeqCst)
+            );
+            return Err("um pedido em outro nucleo tirou o foco da linha da senha");
+        }
+        // Nem o Terminal devolve o foco com a linha da senha: o pedido de
+        // devolver também é um pedido de processo.
+        let (do_terminal, dono_do_terminal) = crate::superficies::chave_da_camada_de_teste(camada)
+            .ok_or("o terminal nao e de processo")?;
+        if crate::superficies::soltar_o_foco_pedido(do_terminal, dono_do_terminal)
+            != Err(crate::superficies::Recusa::Segurado)
+            || !foco_no_terminal(console)
+        {
+            return Err("o pedido de devolver o foco o tirou da linha da senha");
+        }
+        Ok(())
+    })
 }
