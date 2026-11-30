@@ -43168,8 +43168,16 @@ static CASOS: &[Caso] = &[
         f: cota::cota_os_nascimentos_de_todos_os_nucleos_nao_passam_da_reserva_nem_da_cota,
     },
     Caso {
+        nome: "cota: a sessao que acaba no meio do lancamento nao escapa da cota",
+        f: cota::cota_a_sessao_que_acaba_no_meio_do_lancamento_nao_escapa,
+    },
+    Caso {
         nome: "cota: com sete vazias, o servidor diz se o terminal abriu",
         f: cota::cota_com_sete_vazias_o_servidor_diz_se_o_terminal_abriu,
+    },
+    Caso {
+        nome: "cota: a imagem do servidor com a autoridade de uma pessoa nao toma a reserva",
+        f: cota::cota_a_imagem_do_servidor_com_a_autoridade_de_uma_pessoa_nao_toma_a_reserva,
     },
     Caso {
         nome: "zumbis: um titular nao esgota a tabela de fios",

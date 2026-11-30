@@ -904,6 +904,66 @@ pub(super) fn cota_os_nascimentos_de_todos_os_nucleos_nao_passam_da_reserva_nem_
 }
 
 // ---------------------------------------------------------------------------
+// cota: a sessao que acaba no meio do lancamento
+// ---------------------------------------------------------------------------
+
+/// A sessão que o gancho encerra, em bytes.
+static SESSAO_DA_CORRIDA: AtomicU64 = AtomicU64::new(0);
+
+/// O gancho de antes do nascimento: a pessoa sai.
+fn sair_no_meio_do_lancamento() {
+    let s = crate::pessoas::IdSessao(SESSAO_DA_CORRIDA.load(SeqCst).to_le_bytes());
+    crate::pessoas::sair(s);
+}
+
+/// A sessão que acaba entre o gate e o nascimento: a identidade da cota,
+/// resolvida no nascimento, já não acha a pessoa e cairia na conta vazia da
+/// autoridade da sessão; a última palavra recusa, e nada nasce fora da
+/// cota da pessoa.
+pub(super) fn cota_a_sessao_que_acaba_no_meio_do_lancamento_nao_escapa() -> Resultado {
+    use super::zumbis::{operador, politica_com_a_cota};
+    use crate::autorizacao::{Autoridade, Chamador};
+    politica_com_a_cota(1)?;
+    let resultado = (|| -> Resultado {
+        let s1 = crate::pessoas::sessao_de_teste(
+            crate::pessoas::Console::Terminal(0),
+            "pessoa-da-corrida",
+            "operador",
+        );
+        SESSAO_DA_CORRIDA.store(u64::from_le_bytes(s1.0), SeqCst);
+        crate::autorizacao::antes_do_nascimento_do_lancamento_de_teste(Some(
+            sair_no_meio_do_lancamento,
+        ));
+        let r = super::fs_pedir(
+            Chamador::Pessoa(s1),
+            "user.run",
+            &alloc::format!(r#"{{"path":"{}"}}"#, encerravel()),
+        );
+        crate::autorizacao::antes_do_nascimento_do_lancamento_de_teste(None);
+        crate::log_info!(
+            "teste",
+            "cota: o lancamento da sessao que acabou no meio: {}",
+            r
+        );
+        if super::fs_numero(&r, "thread_id").is_some() {
+            return Err("nasceu um processo da sessao que acabou no meio do lancamento");
+        }
+        if crate::fios::contas_da_cota_de_teste(Autoridade::Pessoa { sessao: s1 }) != (0, 0) {
+            return Err("a conta da sessao que acabou ficou com um processo");
+        }
+        let s2 = operador(1, "pessoa-da-corrida");
+        crate::usuario::lancar_como(Some(&encerravel()), s2)
+            .map_err(|_| "a pessoa perdeu a cota depois da corrida")?;
+        Ok(())
+    })();
+    crate::autorizacao::antes_do_nascimento_do_lancamento_de_teste(None);
+    super::encerrar_os_encerraveis();
+    crate::autorizacao::carregar();
+    crate::pessoas::esquecer_registradas();
+    resultado
+}
+
+// ---------------------------------------------------------------------------
 // cota: o terminal com sete vazias
 // ---------------------------------------------------------------------------
 
@@ -960,6 +1020,94 @@ pub(super) fn cota_com_sete_vazias_o_servidor_diz_se_o_terminal_abriu() -> Resul
     })();
     let janelas = fechar_as_janelas();
     let soltas = rolhas.sairam();
+    resultado?;
+    janelas?;
+    soltas
+}
+
+// ---------------------------------------------------------------------------
+// cota: a imagem do servidor com a autoridade de uma pessoa
+// ---------------------------------------------------------------------------
+
+/// A imagem do servidor de janelas — o mesmo nome e o mesmo resumo, sem
+/// editor — lançada por uma pessoa operadora, que pode lançar de
+/// `/programas`: o servidor dela escuta o canal das janelas quando o do
+/// sistema não está no ar, e bifurca pelo botão do Terminal. Com a tabela
+/// em `RESERVADAS` vazias, o filho dela é comum: não toma a reserva dos
+/// serviços, que é só do serviço com a autoridade do sistema.
+///
+/// Desde a DT-1 (a), o `escutar` é o `system.listen`, e a política padrão só
+/// o dá ao sistema: o servidor da pessoa nem chega a escutar. O caso dá o
+/// `system.listen` ao papel operador, na política dele, para o servidor
+/// escutar — o que um dono poderia escrever —, e prova que, mesmo assim, a
+/// reserva não é dele: a conferência da autoridade do sistema, no
+/// reconhecimento do serviço, é a que segura.
+pub(super) fn cota_a_imagem_do_servidor_com_a_autoridade_de_uma_pessoa_nao_toma_a_reserva()
+-> Resultado {
+    use super::zumbis::operador;
+    use crate::fios::ServicoEssencial;
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    super::esperar_sem_servidor_de_janelas()?;
+    let desde = crate::log::total_emitidos();
+    let mut rolhas = Rolhas::novas();
+    let resultado = (|| -> Resultado {
+        // O resumo da imagem guardado pelo lançamento do kernel, como no
+        // boot; e o servidor do sistema fora do ar.
+        servidor_no_ar(desde)?;
+        fechar_as_janelas()?;
+        if crate::fios::servico_essencial_de_teste(ServicoEssencial::Janelas).is_none() {
+            return Err("o resumo do servidor nao ficou guardado");
+        }
+        let janelas = alloc::format!("{}/janelas", crate::usuario::DIRETORIO_DOS_COMPILADOS);
+        let texto = politica::PADRAO.replace(
+            "papel operador @observador ",
+            "papel operador @observador system.listen ",
+        );
+        if texto == politica::PADRAO {
+            return Err("a politica padrao nao tem a linha do papel operador");
+        }
+        let p = politica::Politica::ler(&texto).map_err(|_| "a politica do caso nao vale")?;
+        crate::autorizacao::trocar_politica(p);
+        let pessoa = operador(0, "pessoa-do-servidor");
+        let antes = linhas_do_programa(desde, "janelas: pronto");
+        crate::usuario::lancar_como(Some(&janelas), pessoa)
+            .map_err(|_| "a pessoa nao lancou a imagem do servidor")?;
+        esperar_ate(|| linhas_do_programa(desde, "janelas: pronto") > antes, 600)
+            .map_err(|_| "o servidor da pessoa nao ficou pronto")?;
+        super::sem_mortos_por_recolher();
+        rolhas.ate_sobrarem(RESERVADAS)?;
+        let lancados = linhas_do_programa(desde, "janelas: terminal lancado");
+        let falhas = super::linhas_que_comecam(desde, "janelas: o terminal nao foi lancado");
+        crate::barra::pressionar_terminal()?;
+        esperar_ate(
+            || {
+                linhas_do_programa(desde, "janelas: terminal lancado") > lancados
+                    || super::linhas_que_comecam(desde, "janelas: o terminal nao foi lancado")
+                        > falhas
+            },
+            600,
+        )
+        .map_err(|_| "o servidor da pessoa nao disse se lancou o terminal")?;
+        // O servidor diz `terminal lancado` só com o filho e o neto nascidos
+        // — as duas bifurcações na reserva dos serviços.
+        let lancou = linhas_do_programa(desde, "janelas: terminal lancado") > lancados;
+        crate::log_info!(
+            "teste",
+            "cota: o servidor com a autoridade de uma pessoa, com {} vazias: lancou o terminal? {}",
+            RESERVADAS,
+            lancou
+        );
+        if lancou {
+            return Err("a imagem do servidor com a autoridade de uma pessoa tomou a reserva");
+        }
+        Ok(())
+    })();
+    let janelas = fechar_as_janelas();
+    let soltas = rolhas.sairam();
+    crate::autorizacao::carregar();
+    crate::pessoas::esquecer_registradas();
     resultado?;
     janelas?;
     soltas
