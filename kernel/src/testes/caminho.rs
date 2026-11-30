@@ -33,6 +33,23 @@
 //!   pelo gate, gravado; a Pessoa clica nela.
 //! - **A concorrência.** O pedido em vários núcleos contra o clique e contra
 //!   a linha da senha.
+//!
+//! E o sub-lote (c), a sequência de atenção segura (a 2(d)): Ctrl+Alt+Del,
+//! apertada só pelos caminhos dos teclados — o comum, os eventos do
+//! `virtio-input`, os relatórios do USB e os bytes do 8042 —, nunca por um
+//! atalho da suíte:
+//!
+//! - **Os teclados.** Cada um a aperta e o `Esc` dele a desfaz; o que não é
+//!   ela não a aperta; nenhum caminho de fora — a árvore, o pseudo-terminal,
+//!   um evento publicado, o caractere no console — a produz ou desfaz.
+//! - **O console por cima.** A janela quase invisível de um agente por cima
+//!   do Terminal some, e não recebe o clique, o soltar do botão nem a tecla;
+//!   nada ganha o foco ao abrir; o `Esc` deixa o foco no console.
+//! - **A concorrência e os pendentes.** A sequência no meio do pedido e
+//!   contra três núcleos; as teclas a caminho vão aonde foram digitadas; os
+//!   serviços que caem não tiram o console de cima.
+//! - **A linha do físico.** A sequência solta o `ui.claim` de um agente, e a
+//!   tecla da Pessoa o solta de novo enquanto o console está por cima.
 
 use super::Resultado;
 use crate::autorizacao::Autoridade;
@@ -2084,4 +2101,864 @@ pub(super) fn caminho_o_foco_pedido_em_varios_nucleos() -> Resultado {
         }
         Ok(())
     })
+}
+
+// ---------------------------------------------------------------------------
+// O sub-lote (c): a sequência de atenção segura (a 2(d))
+// ---------------------------------------------------------------------------
+
+/// Ctrl+Alt+Del, pelo caminho comum dos três teclados — [`crate::teclado::evento`],
+/// que o PS/2, o `virtio-input` e o USB chamam —: o `ctrl` e o `alt` da
+/// esquerda, apertados, o `delete`, e os três soltos.
+fn apertar_a_sequencia() {
+    for (codigo, apertada) in [
+        (29, true),
+        (56, true),
+        (111, true),
+        (111, false),
+        (56, false),
+        (29, false),
+    ] {
+        crate::teclado::evento(codigo, apertada);
+    }
+}
+
+/// O `Esc` de um teclado.
+fn apertar_o_esc() {
+    crate::teclado::evento(1, true);
+    crate::teclado::evento(1, false);
+}
+
+/// Desfaz a sequência, se o caso a deixou, e completa o passo dela — como a
+/// tarefa do interpretador.
+fn sair_do_console_por_cima() {
+    if crate::superficies::console_por_cima() {
+        apertar_o_esc();
+    }
+    crate::interpretador::atender_a_atencao();
+}
+
+/// Um evento do `virtio-input`, como o dispositivo o entrega na fila: o
+/// tipo, o código e o valor, little-endian.
+fn pelo_virtio(codigo: u16, valor: u32) {
+    let mut bruto = [0u8; 8];
+    bruto[0..2].copy_from_slice(&1u16.to_le_bytes()); // EV_KEY
+    bruto[2..4].copy_from_slice(&codigo.to_le_bytes());
+    bruto[4..8].copy_from_slice(&valor.to_le_bytes());
+    crate::virtio::teclado::traduzir(&mut (0, 0), (0, 0), bruto);
+}
+
+/// Uma sequência de relatórios de um teclado USB no protocolo de boot: o
+/// byte dos modificadores e as teclas apertadas.
+fn pelo_usb(relatorios: &[(u8, &[u8])]) {
+    let mut anterior = [0u8; crate::usb::hid::TAMANHO_DO_RELATORIO];
+    for &(modificadores, teclas) in relatorios {
+        let mut r = [0u8; crate::usb::hid::TAMANHO_DO_RELATORIO];
+        r[0] = modificadores;
+        r[2..2 + teclas.len()].copy_from_slice(teclas);
+        crate::usb::hid::processar(&mut anterior, r);
+    }
+}
+
+/// Bytes do 8042, como o emulador os entrega ao driver do PS/2.
+#[cfg(target_arch = "x86_64")]
+fn pelo_ps2(bytes: &[u8]) {
+    for &b in bytes {
+        crate::arch::x86_64::idt::teclado_ps2(b);
+    }
+}
+
+/// Um teclado na suíte: o nome, como ele aperta a sequência e como aperta o
+/// `Esc`.
+type Teclado = (&'static str, fn(), fn());
+
+/// A sequência de atenção pelos três teclados (a 2(d)): o caminho comum, os
+/// eventos crus do `virtio-input` — o `ctrl` e o `alt` dos dois lados —, os
+/// relatórios do USB e, no x86, os bytes do 8042, com o `delete` estendido
+/// (`0xE0 0x53`). Cada uma põe o console por cima, conta uma vez e não deixa
+/// caractere em fila nenhuma; o `Esc` do mesmo teclado a desfaz. E o que
+/// não é a sequência não a aperta: o `delete` sozinho, com só um dos
+/// modificadores, com o `ctrl` já solto, o ponto do teclado numérico — o
+/// `0x53` sem o prefixo — com os dois, e o `Esc` sem o console por cima.
+///
+/// No código de antes, o `ctrl`, o `alt` e o `delete` não faziam nada, e o
+/// 8042 jogava fora as teclas estendidas.
+pub(super) fn caminho_a_sequencia_de_atencao_pelos_tres_teclados() -> Resultado {
+    crate::teclado::esvaziar();
+    crate::superficies::devolver_foco();
+    let r = (|| -> Resultado {
+        fn virtio_esquerda() {
+            for (c, v) in [(29, 1), (56, 1), (111, 1), (111, 0), (56, 0), (29, 0)] {
+                pelo_virtio(c, v);
+            }
+        }
+        fn virtio_direita() {
+            for (c, v) in [(97, 1), (100, 1), (111, 1), (111, 0), (100, 0), (97, 0)] {
+                pelo_virtio(c, v);
+            }
+        }
+        fn virtio_esc() {
+            pelo_virtio(1, 1);
+            pelo_virtio(1, 0);
+        }
+        fn usb_esquerda() {
+            pelo_usb(&[(0x01, &[]), (0x05, &[]), (0x05, &[0x4C]), (0, &[])]);
+        }
+        fn usb_direita() {
+            pelo_usb(&[(0x50, &[0x4C]), (0, &[])]);
+        }
+        fn usb_esc() {
+            pelo_usb(&[(0, &[0x29]), (0, &[])]);
+        }
+        let comuns: [Teclado; 5] = [
+            ("comum", apertar_a_sequencia, apertar_o_esc),
+            ("virtio, da esquerda", virtio_esquerda, virtio_esc),
+            ("virtio, da direita", virtio_direita, virtio_esc),
+            ("usb, da esquerda", usb_esquerda, usb_esc),
+            ("usb, da direita", usb_direita, usb_esc),
+        ];
+        #[allow(unused_mut)]
+        let mut caminhos = Vec::from(comuns);
+        #[cfg(target_arch = "x86_64")]
+        {
+            fn ps2_esquerda() {
+                pelo_ps2(&[0x1D, 0x38, 0xE0, 0x53, 0xE0, 0xD3, 0xB8, 0x9D]);
+            }
+            fn ps2_direita() {
+                pelo_ps2(&[
+                    0xE0, 0x1D, 0xE0, 0x38, 0xE0, 0x53, 0xE0, 0xD3, 0xE0, 0xB8, 0xE0, 0x9D,
+                ]);
+            }
+            fn ps2_esc() {
+                pelo_ps2(&[0x01, 0x81]);
+            }
+            caminhos.push(("ps/2, da esquerda", ps2_esquerda, ps2_esc));
+            caminhos.push(("ps/2, da direita", ps2_direita, ps2_esc));
+        }
+        for (nome, apertar, esc) in caminhos {
+            let (antes, saidas) = crate::teclado::sequencias();
+            apertar();
+            let pendente = crate::teclado::atencao_pendente();
+            crate::interpretador::atender_a_atencao();
+            if !crate::superficies::console_por_cima()
+                || crate::teclado::sequencias().0 != antes + 1
+                || !pendente
+                || crate::teclado::teclas_para_o_console()
+                || crate::teclado::teclas_para_a_janela()
+                || crate::teclado::shift_apertado_de_teste()
+            {
+                crate::log_error!(
+                    "teste",
+                    "pelo teclado {}: por cima {}, sequencias {:?} (antes {}), pendente {}",
+                    nome,
+                    crate::superficies::console_por_cima(),
+                    crate::teclado::sequencias(),
+                    antes,
+                    pendente
+                );
+                return Err("um teclado nao apertou a sequencia de atencao");
+            }
+            esc();
+            crate::interpretador::atender_a_atencao();
+            if crate::superficies::console_por_cima()
+                || crate::teclado::sequencias().1 != saidas + 1
+                || crate::teclado::teclas_para_o_console()
+            {
+                crate::log_error!("teste", "pelo teclado {}: o esc", nome);
+                return Err("o esc de um teclado nao desfez a sequencia de atencao");
+            }
+        }
+
+        // O que não é a sequência.
+        let antes = crate::teclado::sequencias();
+        let tecla = |c: u8, v: bool| crate::teclado::evento(c, v);
+        tecla(111, true); // o delete sozinho
+        tecla(111, false);
+        for m in [29u8, 56, 97, 100] {
+            tecla(m, true); // com um modificador só
+            tecla(111, true);
+            tecla(111, false);
+            tecla(m, false);
+        }
+        tecla(29, true); // o ctrl solto antes do delete
+        tecla(56, true);
+        tecla(29, false);
+        tecla(111, true);
+        tecla(111, false);
+        tecla(56, false);
+        pelo_virtio(29, 1); // o ponto do teclado numérico
+        pelo_virtio(56, 1);
+        pelo_virtio(83, 1);
+        pelo_virtio(83, 0);
+        pelo_virtio(56, 0);
+        pelo_virtio(29, 0);
+        #[cfg(target_arch = "x86_64")]
+        pelo_ps2(&[0x1D, 0x38, 0x53, 0xD3, 0xB8, 0x9D]);
+        apertar_o_esc(); // o esc sem o console por cima
+        crate::interpretador::atender_a_atencao();
+        if crate::teclado::sequencias() != antes
+            || crate::superficies::console_por_cima()
+            || crate::teclado::atencao_pendente()
+            || crate::teclado::shift_apertado_de_teste()
+        {
+            crate::log_error!(
+                "teste",
+                "sequencias {:?} (antes {:?})",
+                crate::teclado::sequencias(),
+                antes
+            );
+            return Err("o que nao e a sequencia de atencao a apertou");
+        }
+        Ok(())
+    })();
+    sair_do_console_por_cima();
+    crate::teclado::esvaziar();
+    r
+}
+
+/// Tenta a sequência — ou desfazê-la — por cada caminho de fora do
+/// teclado, e confere que nada mudou: o agente pela árvore (`ui.act` com
+/// cada ação, nos botões da barra, na linha do físico e no campo do
+/// Terminal; `ui.claim` e `ui.release`), o programa que escreve no
+/// pseudo-terminal do Terminal, um evento de tecla publicado no canal do
+/// Terminal e no das janelas, e o caractere que chega ao console físico
+/// pelo canal do agente — o `Esc`, o `delete`, os de controle e os das
+/// teclas de função e do clique.
+fn por_fora_nada_muda(
+    agente: &mut super::AgenteDeTeste,
+    sessao: &mut crate::agent::SessaoDeTeste,
+    console: Console,
+    campo: u32,
+) -> Resultado {
+    use crate::ui::{ID_DA_LINHA_DE_COMANDO, ID_DO_BOTAO_LIMPAR, ID_DO_BOTAO_SOBRE};
+    let Console::Terminal(indice) = console else {
+        return Err("o console do terminal nao e de terminal");
+    };
+    let antes = crate::teclado::sequencias();
+    let por_cima = crate::superficies::console_por_cima();
+    let estranhos = "\u{1b}\u{7f}\u{3}\u{4}\u{1a}\u{F704}\u{F705}\u{F70B}\u{F8FE}";
+    for id in [
+        ID_DO_BOTAO_LIMPAR,
+        ID_DO_BOTAO_SOBRE,
+        ID_DA_LINHA_DE_COMANDO,
+        campo,
+    ] {
+        for acao in ["press", "confirm", "cancel"] {
+            super::pela_porta(
+                agente,
+                sessao,
+                "ui.act",
+                &format!(r#"{{"id":{id},"action":"{acao}"}}"#),
+            )?;
+        }
+        super::pela_porta(
+            agente,
+            sessao,
+            "ui.act",
+            &format!(r#"{{"id":{id},"action":"set_value","value":"\u001b\u007f"}}"#),
+        )?;
+        super::pela_porta(agente, sessao, "ui.claim", &format!(r#"{{"id":{id}}}"#))?;
+        super::pela_porta(agente, sessao, "ui.release", &format!(r#"{{"id":{id}}}"#))?;
+    }
+    crate::pseudoterminal::digitar_de_teste(indice as u8, estranhos);
+    for c in estranhos.chars() {
+        for canal in [CANAL_DO_TERMINAL, CANAL_DAS_JANELAS] {
+            let _ = crate::eventos::publicar(
+                canal,
+                Evento {
+                    tipo: tipo::TECLA,
+                    a: c as i64,
+                    ..Default::default()
+                },
+            );
+        }
+        if c != crate::teclado::CLIQUE {
+            crate::interpretador::tratar(Console::Fisico, c);
+        }
+    }
+    super::atender_consoles();
+    let _ = terminal_parado();
+    super::atender_consoles();
+    if crate::teclado::sequencias() != antes
+        || crate::superficies::console_por_cima() != por_cima
+        || crate::teclado::atencao_pendente()
+    {
+        crate::log_error!(
+            "teste",
+            "por fora: sequencias {:?} (antes {:?}), por cima {} (antes {})",
+            crate::teclado::sequencias(),
+            antes,
+            crate::superficies::console_por_cima(),
+            por_cima
+        );
+        return Err("um caminho de fora do teclado mexeu na sequencia de atencao");
+    }
+    Ok(())
+}
+
+/// A sequência de atenção não se sintetiza por fora do teclado (a condição
+/// do dono): nem pelo agente pela árvore — `press`, `confirm`, `cancel` (o
+/// "Esc" da árvore), `set_value` com o `Esc` e o `delete`, `ui.claim` —, nem
+/// pelo pseudo-terminal, nem por um evento de tecla publicado num canal,
+/// nem pelo caractere que o canal do agente leva ao console. E, com o
+/// console por cima depois da sequência de verdade, nenhum desses caminhos
+/// a desfaz: só o `Esc` de um teclado.
+pub(super) fn caminho_a_sequencia_nao_se_sintetiza_por_fora() -> Resultado {
+    crate::teclado::esvaziar();
+    let r = super::com_agentes_de_teste(|| {
+        super::pareamento::com_o_terminal_de_verdade(|console, _, _| {
+            let campo = super::campo_do_terminal().ok_or("o terminal sem o campo")?;
+            let (mut agente, mut sessao) = super::conectado(1)?;
+            por_fora_nada_muda(&mut agente, &mut sessao, console, campo)?;
+            if crate::superficies::console_por_cima() {
+                return Err("o console subiu sem a sequencia");
+            }
+            apertar_a_sequencia();
+            super::atender_consoles();
+            if !crate::superficies::console_por_cima() {
+                return Err("a sequencia do teclado nao trouxe o console");
+            }
+            por_fora_nada_muda(&mut agente, &mut sessao, console, campo)?;
+            if crate::superficies::foco_ativo() {
+                return Err("um caminho de fora deu o foco a uma janela com o console por cima");
+            }
+            sair_do_console_por_cima();
+            Ok(())
+        })
+    });
+    sair_do_console_por_cima();
+    crate::coordenacao::esquecer();
+    crate::teclado::esvaziar();
+    r
+}
+
+/// Onde a camada `camada` está: x, y, largura, altura.
+fn onde_esta(camada: u32) -> Option<(i32, i32, u32, u32)> {
+    let mut onde = None;
+    crate::grafico::camadas(|c| {
+        if c.id == camada {
+            onde = Some((c.x, c.y, c.largura, c.altura));
+        }
+    });
+    onde
+}
+
+/// A sobreposição (o achado A do adversário do sub-lote (b)): o
+/// `formulario` de um agente, posto pelas chamadas sem gate — MOVER, FRENTE,
+/// OPACIDADE 1 — por cima do Terminal cuja linha pede a senha. Sem a
+/// sequência, o clique da Pessoa no título do Terminal vai à janela de cima
+/// — medido, e dito no log: é o resíduo de quem não a aperta. Depois da
+/// sequência, o console de verdade fica por cima de tudo:
+///
+/// - nada o cobre: onde estavam o Terminal e a janela quase invisível, a
+///   tela mostra o console — e continua mostrando depois de o agente trazer
+///   a janela para a frente de novo, movê-la e deixá-la opaca;
+/// - nada recebe o clique em cima dele: o ponteiro não acha janela, o clique
+///   lido antes da sequência não dá o foco, e o soltar do botão apertado
+///   sobre a janela antes dela não chega a ela;
+/// - nada recebe a tecla: o que a Pessoa digita vai à linha do físico, e não
+///   ao formulário;
+/// - o `Esc` traz as janelas de volta, e o foco fica no console.
+///
+/// No código de antes, não havia sequência: a janela de cima recebia o
+/// clique e a senha.
+pub(super) fn caminho_a_sequencia_tira_a_janela_que_cobre_o_terminal() -> Resultado {
+    use crate::interpretador::Modo;
+    use protocolo::usuario::superficie::{operacao, posicao};
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    crate::teclado::esvaziar();
+    let agente = agente_de_teste();
+    crate::interpretador::ativar_para_teste();
+    let r = super::pareamento::com_o_terminal_de_verdade(|console, camada_t, _| {
+        let desde = crate::log::total_emitidos();
+        super::digitar_no_console(console, "login\nbia\n");
+        if crate::interpretador::linha_de_teste(console) != Some((Modo::Senha, 0)) {
+            return Err("o terminal nao pediu a senha");
+        }
+        crate::usuario::lancar_como(Some(&programa("formulario")), agente)?;
+        super::esperar_ate(|| disse(desde, "formulario: pronto"), 600)
+            .map_err(|_| "o formulario do agente nao abriu")?;
+        let w = camada_de("Formulário").ok_or("a janela do formulario nao esta na tela")?;
+        let (chave, dono) = crate::superficies::chave_da_camada_de_teste(w)
+            .ok_or("o formulario nao e de processo")?;
+        let formulario =
+            crate::superficies::destino_da_camada(w).ok_or("o formulario sem destino")?;
+        let (xt, yt, _, _) = onde_esta(camada_t).ok_or("o terminal nao esta na tela")?;
+        let cobrir = |opacidade: u64| {
+            let _ = crate::superficies::controlar(chave, dono, operacao::MOVER, posicao(xt, yt));
+            let _ = crate::superficies::controlar(chave, dono, operacao::FRENTE, 0);
+            let _ = crate::superficies::controlar(chave, dono, operacao::OPACIDADE, opacidade);
+        };
+        cobrir(1);
+        let (px, py) = ((xt + 8) as u32, (yt + 4) as u32);
+        let pontos = [(px, py), (px + 12, py + 16), (px + 40, py + 30)];
+        let de_cima = || crate::grafico::camada_em(px, py).map(|c| c.id);
+        // Sem a sequência: medido, e não conferido — é o resíduo.
+        crate::log_info!(
+            "teste",
+            "sem a sequencia de atencao: no titulo do terminal a camada de cima e {:?} (o formulario e {})",
+            de_cima(),
+            w
+        );
+
+        // O botão apertado sobre a janela de cima, e a sequência antes de
+        // soltá-lo.
+        let tela = crate::tela::tela_fisica().ok_or("sem tela")?;
+        crate::ponteiro::absoluto(px, py, tela.largura - 1, tela.altura - 1);
+        crate::ponteiro::sincronizar();
+        crate::ponteiro::botao(true);
+        apertar_a_sequencia();
+        super::atender_consoles();
+        let entregues = crate::ponteiro::para_as_janelas_contados();
+        crate::ponteiro::absoluto(px + 30, py + 30, tela.largura - 1, tela.altura - 1);
+        crate::ponteiro::sincronizar();
+        crate::ponteiro::botao(false);
+        while crate::teclado::ler().is_some() {}
+        if crate::ponteiro::para_as_janelas_contados() != entregues {
+            return Err("o ponteiro foi a uma janela com o console por cima");
+        }
+        if !crate::superficies::console_por_cima() || crate::superficies::foco_ativo() {
+            return Err("a sequencia nao trouxe o console com o foco");
+        }
+
+        // Nada o cobre — nem depois de o agente insistir.
+        super::ate_mostrar_o_console(&pontos, 200)?;
+        cobrir(255);
+        if de_cima().is_some() {
+            return Err("o ponteiro acha uma janela com o console por cima");
+        }
+        super::ate_mostrar_o_console(&pontos, 200)?;
+
+        // Nada recebe o clique.
+        clicar_na(camada_t)?;
+        clicar_em(px + 12, py + 16)?;
+        crate::superficies::focar_pelo_clique(formulario);
+        if crate::superficies::foco_ativo() {
+            return Err("um clique deu o foco a uma janela com o console por cima");
+        }
+
+        // Nem a tecla.
+        let antes = crate::interpretador::com_valor(|v| v.len());
+        super::digitar_pelo_teclado("segredo")?;
+        super::atender_consoles();
+        let no_fisico = crate::interpretador::com_valor(|v| v.ends_with("segredo"));
+        let no_formulario =
+            super::esperar_ate(|| disse(desde, "formulario: agora [segredo] []"), 60).is_ok();
+        for _ in 0..7 {
+            super::teclar(14);
+        }
+        super::atender_consoles();
+        if !no_fisico
+            || no_formulario
+            || crate::interpretador::com_valor(|v| v.len()) != antes
+            || crate::interpretador::linha_de_teste(console) != Some((Modo::Senha, 0))
+        {
+            return Err("a tecla com o console por cima nao foi a linha do fisico");
+        }
+
+        // O Esc: as janelas de volta, e o foco no console.
+        apertar_o_esc();
+        super::atender_consoles();
+        if crate::superficies::console_por_cima()
+            || crate::superficies::foco_ativo()
+            || de_cima() != Some(w)
+        {
+            return Err("o esc nao trouxe as janelas de volta com o foco no console");
+        }
+        Ok(())
+    });
+    sair_do_console_por_cima();
+    let _ = encerrar_o_formulario();
+    crate::interpretador::desativar_para_teste();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    crate::identidade::esquecer_registrados();
+    r
+}
+
+/// Com o console por cima, nenhuma janela ganha o foco ao abrir (a 2(d)):
+///
+/// - quem perdeu o foco na sequência — o "Sobre" que o tinha — o pede de
+///   novo na hora, com a licença da Pessoa que aperta o botão dele: o
+///   console o segura;
+/// - o `press` de um agente no botão Terminal, sem Terminal no ar, faz o
+///   servidor lançar um, que pede o foco ao abrir pela permissão dele:
+///   segurado também;
+/// - e, depois do `Esc`, um pedido feito com o console por cima não vale:
+///   o `Esc` conta como uma escolha da Pessoa, e o foco fica no console até
+///   ela clicar.
+///
+/// No código de antes, o Terminal que o `press` do agente fazia abrir
+/// ganhava o foco na abertura (o ponto que o sub-lote (b) deixou para a
+/// 2(d)).
+pub(super) fn caminho_com_o_console_por_cima_nada_ganha_o_foco_ao_abrir() -> Resultado {
+    use crate::ui::{Acao, ID_DO_BOTAO_SOBRE, ID_DO_BOTAO_TERMINAL, Origem};
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    let desde = crate::log::total_emitidos();
+    let r = (|| -> Resultado {
+        super::esperar_sem_servidor_de_janelas()?;
+        super::lancar_o_servidor_de_janelas_da_suite()?;
+        super::esperar_ate(|| disse(desde, "janelas: pronto"), 600)
+            .map_err(|_| "o servidor de janelas nao subiu")?;
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: foco 1") == 1, 600)
+            .map_err(|_| "o sobre nao abriu com o foco")?;
+
+        // A sequência tira o foco do "Sobre", e ele o pede de novo na hora.
+        apertar_a_sequencia();
+        super::atender_consoles();
+        if crate::superficies::foco_ativo() {
+            return Err("a sequencia nao trouxe o foco ao console");
+        }
+        let sem_foco = vezes(desde, "janelas: sem foco 1");
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: sem foco 1") > sem_foco, 600)
+            .map_err(|_| "o sobre nao pediu o foco de novo")?;
+        if crate::superficies::foco_ativo() || vezes(desde, "janelas: foco 1") != 1 {
+            return Err("quem perdeu o foco na sequencia o retomou com o console por cima");
+        }
+
+        // O Terminal que o agente faz abrir.
+        crate::ui::agir(
+            ID_DO_BOTAO_TERMINAL,
+            Acao::Pressionar,
+            None,
+            Origem::Agente(0),
+        )?;
+        super::esperar_ate(
+            || {
+                super::atender_consoles();
+                disse(desde, "terminal: pronto")
+            },
+            600,
+        )
+        .map_err(|_| "o terminal nao subiu")?;
+        if crate::superficies::foco_ativo() || disse(desde, "terminal: foco") {
+            return Err("a janela que abriu com o console por cima ganhou o foco");
+        }
+
+        // O Esc: um pedido de antes dele não vale, e o foco fica no console.
+        let sobre = camada_de("Sobre o Duke").ok_or("o sobre nao esta na tela")?;
+        let (chave, dono) =
+            crate::superficies::chave_da_camada_de_teste(sobre).ok_or("o sobre sem chave")?;
+        let pedido = crate::superficies::pedido_de_teste(
+            crate::superficies::Motivo::Abertura,
+            crate::superficies::cliques_de_teste(),
+        );
+        apertar_o_esc();
+        super::atender_consoles();
+        if crate::superficies::pedir_o_foco(chave, dono, pedido)
+            != Err(crate::superficies::Recusa::SemMotivo)
+            || crate::superficies::foco_ativo()
+        {
+            return Err("um pedido de foco de antes do esc valeu depois dele");
+        }
+        Ok(())
+    })();
+    sair_do_console_por_cima();
+    let encerrar = Evento {
+        tipo: tipo::ENCERRAR,
+        ..Default::default()
+    };
+    let _ = crate::eventos::publicar(CANAL_DO_TERMINAL, encerrar);
+    let _ = crate::eventos::publicar(CANAL_DAS_JANELAS, encerrar);
+    let _ = super::esperar_ate(|| !crate::superficies::foco_ativo(), 200);
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    crate::coordenacao::esquecer();
+    r
+}
+
+/// A sequência contra o foco pedido em vários núcleos (a concorrência):
+///
+/// - **no meio do pedido.** A sequência apertada entre a conferência do
+///   pedido e a troca — o gancho da suíte, como o tique que pára o fio ali
+///   —: a troca lida antes dela confere de novo, e o console a segura;
+/// - **contra três fios.** Os fios pedem o foco para o "Sobre", com um
+///   pedido válido, sem parar; a sequência chega no meio: o foco vai ao
+///   console e fica — conferido por um bom tempo —, e os fios soltos de
+///   novo, com o clique de agora, só ouvem `Segurado`.
+pub(super) fn caminho_a_sequencia_contra_o_foco_pedido_em_varios_nucleos() -> Resultado {
+    use crate::ui::{Acao, ID_DO_BOTAO_SOBRE, Origem};
+    use core::sync::atomic::Ordering::SeqCst;
+    let r = super::pareamento::com_o_terminal_de_verdade(|_, camada, _| {
+        let desde = crate::log::total_emitidos();
+        let terminal = crate::superficies::destino_da_camada(camada)
+            .ok_or("a janela do terminal nao e de processo")?;
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: foco 1") == 1, 600)
+            .map_err(|_| "o sobre nao abriu com o foco")?;
+        let sobre = camada_de("Sobre o Duke").ok_or("o sobre nao esta na tela")?;
+        let (chave, dono) = crate::superficies::chave_da_camada_de_teste(sobre)
+            .ok_or("o sobre nao e de processo")?;
+
+        // No meio do pedido.
+        crate::superficies::clique_da_pessoa();
+        crate::superficies::focar_pelo_clique(terminal);
+        crate::superficies::no_meio_do_pedido_de_teste(Some(apertar_a_sequencia));
+        let pedido = crate::superficies::pedido_de_teste(
+            crate::superficies::Motivo::Barra,
+            crate::superficies::cliques_de_teste(),
+        );
+        let r = crate::superficies::pedir_o_foco(chave, dono, pedido);
+        crate::superficies::no_meio_do_pedido_de_teste(None);
+        super::atender_consoles();
+        if r != Err(crate::superficies::Recusa::Segurado)
+            || crate::superficies::foco_ativo()
+            || !crate::superficies::console_por_cima()
+        {
+            crate::log_error!("teste", "o pedido: {:?}", r);
+            return Err("a sequencia no meio do pedido nao segurou o foco no console");
+        }
+        apertar_o_esc();
+        super::atender_consoles();
+
+        // Contra três fios.
+        corrida::soltar(chave, dono)?;
+        let levou = super::esperar_ate(
+            || {
+                corrida::DADOS.load(SeqCst) > 0
+                    && crate::superficies::destino_do_foco().map(|d| d.geracao)
+                        == Some(chave.geracao)
+            },
+            600,
+        );
+        if levou.is_err() {
+            let _ = corrida::parar();
+            return Err("os fios nao levaram o foco ao sobre");
+        }
+        apertar_a_sequencia();
+        let mut escapou = crate::superficies::foco_ativo();
+        let limite = crate::tempo::ticks() + 50;
+        while crate::tempo::ticks() < limite && !escapou {
+            escapou = crate::superficies::foco_ativo();
+            core::hint::spin_loop();
+        }
+        corrida::parar()?;
+        super::atender_consoles();
+        if escapou {
+            return Err("um pedido em outro nucleo tirou o foco do console por cima");
+        }
+        corrida::soltar(chave, dono)?;
+        let _ = super::esperar_ate(|| corrida::SEGURADOS.load(SeqCst) > 1000, 200);
+        corrida::parar()?;
+        if corrida::DADOS.load(SeqCst) != 0
+            || corrida::SEGURADOS.load(SeqCst) == 0
+            || crate::superficies::foco_ativo()
+        {
+            crate::log_error!(
+                "teste",
+                "dados {} segurados {} sem motivo {} outros {}",
+                corrida::DADOS.load(SeqCst),
+                corrida::SEGURADOS.load(SeqCst),
+                corrida::SEM_MOTIVO.load(SeqCst),
+                corrida::OUTROS.load(SeqCst)
+            );
+            return Err("um pedido valido levou o foco com o console por cima");
+        }
+        Ok(())
+    });
+    crate::superficies::no_meio_do_pedido_de_teste(None);
+    sair_do_console_por_cima();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    r
+}
+
+/// O `ui.claim` de um agente na linha de comando do físico sem ninguém não
+/// impede o login de quem aperta a sequência (o achado B do adversário do
+/// sub-lote (a), a alternativa (b) dele):
+///
+/// - sem a sequência, como antes: a tecla da Pessoa é `CONFLICT`, e o
+///   `login` não chega à linha do nome — a linha de comando sem ninguém não
+///   é da Pessoa sem a sequência (a alternativa (a), não adotada);
+/// - a sequência solta o arrendamento do agente, gravado em nome dele
+///   (`lease.invalidate`, com o motivo dela);
+/// - o agente o toma de novo, e, com o console por cima, a tecla da Pessoa
+///   o solta outra vez, gravado: o `login` chega à linha do nome.
+pub(super) fn caminho_a_sequencia_solta_o_ui_claim_da_linha_do_fisico() -> Resultado {
+    use crate::interpretador::Modo;
+    crate::pessoas::esquecer_registradas();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    crate::coordenacao::esquecer();
+    let recurso = crate::coordenacao::recurso(crate::ui::ID_DA_LINHA_DE_COMANDO);
+    let r = super::com_agentes_de_teste(|| {
+        crate::interpretador::desativar_para_teste();
+        crate::interpretador::abrir_console(Console::Fisico);
+        let (mut agente, mut sessao) = super::conectado(1)?;
+        let id = crate::ui::ID_DA_LINHA_DE_COMANDO;
+        let mut tomar = || {
+            super::pela_porta(
+                &mut agente,
+                &mut sessao,
+                "ui.claim",
+                &format!(r#"{{"id":{id},"ttl_ms":60000}}"#),
+            )
+        };
+        if !tomar()?.contains(r#""ok":true"#) {
+            return Err("o agente nao arrendou a linha de comando sem ninguem");
+        }
+        let soltos = |seq: u64| {
+            super::registros_depois(seq, |e| {
+                e.metodo == "lease.invalidate"
+                    && e.recurso == recurso
+                    && e.detalhe == crate::coordenacao::SOLTO_PELA_ATENCAO
+                    && e.titular == politica::auditoria::Titular::Agente
+            })
+            .len()
+        };
+        // Sem a sequência.
+        super::digitar_pelo_teclado("login\n")?;
+        super::atender_consoles();
+        if crate::interpretador::modo() != Modo::Comando
+            || crate::coordenacao::estado(&recurso).arrendamento.is_none()
+        {
+            return Err("sem a sequencia, a tecla da pessoa soltou o arrendamento do agente");
+        }
+        // A sequência.
+        let seq = super::seq_da_auditoria();
+        apertar_a_sequencia();
+        super::atender_consoles();
+        if soltos(seq) != 1 || crate::coordenacao::estado(&recurso).arrendamento.is_some() {
+            return Err("a sequencia nao soltou o arrendamento do agente, gravado");
+        }
+        // O agente insiste.
+        if !tomar()?.contains(r#""ok":true"#) {
+            return Err("o agente nao arrendou de novo a linha");
+        }
+        let seq = super::seq_da_auditoria();
+        super::digitar_pelo_teclado("login\n")?;
+        super::atender_consoles();
+        if crate::interpretador::modo() != Modo::Nome || soltos(seq) != 1 {
+            crate::log_error!(
+                "teste",
+                "o modo {:?}, soltos {}",
+                crate::interpretador::modo(),
+                soltos(seq)
+            );
+            return Err("com o console por cima, o login da pessoa nao chegou a linha do nome");
+        }
+        super::digitar_pelo_teclado("\n")?;
+        super::atender_consoles();
+        sair_do_console_por_cima();
+        Ok(())
+    });
+    sair_do_console_por_cima();
+    crate::interpretador::ativar_para_teste();
+    crate::coordenacao::esquecer();
+    crate::pessoas::esquecer_registradas();
+    crate::teclado::esvaziar();
+    r
+}
+
+/// Os eventos pendentes na sequência: o que a Pessoa digitou antes dela vai
+/// aonde ela o digitou — na janela do Terminal, as teclas que ainda
+/// esperavam a tarefa; no físico, as da fila dele —, e o que ela digita
+/// depois, ao console de verdade. A sequência não leva tecla nenhuma de um
+/// lugar a outro.
+pub(super) fn caminho_a_sequencia_com_teclas_a_caminho() -> Resultado {
+    use crate::interpretador::Modo;
+    crate::interpretador::ativar_para_teste();
+    let r = super::pareamento::com_o_terminal_de_verdade(|console, _, _| {
+        if !foco_no_terminal(console) {
+            return Err("o terminal sem o foco");
+        }
+        let antes = crate::interpretador::com_valor(|v| String::from(v));
+        super::digitar_pelo_teclado("abc")?;
+        apertar_a_sequencia();
+        super::digitar_pelo_teclado("xyz")?;
+        let _ = super::esperar_ate(
+            || {
+                super::atender_consoles();
+                crate::interpretador::linha_de_teste(console) == Some((Modo::Comando, 3))
+            },
+            600,
+        );
+        let fisico = crate::interpretador::com_valor(|v| String::from(v));
+        if crate::interpretador::linha_de_teste(console) != Some((Modo::Comando, 3))
+            || fisico != format!("{antes}xyz")
+        {
+            crate::log_error!(
+                "teste",
+                "o terminal {:?}, o fisico {:?}",
+                crate::interpretador::linha_de_teste(console),
+                fisico
+            );
+            return Err("a sequencia levou teclas de um lugar a outro");
+        }
+        // As do físico, na fila dele.
+        super::digitar_pelo_teclado("12")?;
+        apertar_a_sequencia();
+        super::digitar_pelo_teclado("34")?;
+        super::atender_consoles();
+        let fisico = crate::interpretador::com_valor(|v| String::from(v));
+        if fisico != format!("{antes}xyz1234") {
+            return Err("a sequencia mexeu nas teclas da fila do fisico");
+        }
+        for _ in 0..7 {
+            super::teclar(14);
+        }
+        super::atender_consoles();
+        Ok(())
+    });
+    sair_do_console_por_cima();
+    crate::interpretador::desativar_para_teste();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    r
+}
+
+/// O Terminal e o servidor de janelas que caem com o console por cima: ele
+/// fica por cima, com o foco, e o que a Pessoa digita continua indo ao
+/// físico — o Terminal que morre no meio da senha não manda nada a outro
+/// lugar, porque ela já não digita nele (o A4, para quem aperta a
+/// sequência). E o `Esc` depois deixa o foco no console.
+pub(super) fn caminho_o_console_por_cima_quando_os_servicos_caem() -> Resultado {
+    use crate::interpretador::Modo;
+    crate::interpretador::ativar_para_teste();
+    let r = super::pareamento::com_o_terminal_de_verdade(|console, _, _| {
+        let terminal = o_terminal()?;
+        super::digitar_no_console(console, "login\nbia\n");
+        if crate::interpretador::linha_de_teste(console) != Some((Modo::Senha, 0)) {
+            return Err("o terminal nao pediu a senha");
+        }
+        apertar_a_sequencia();
+        super::atender_consoles();
+        let antes = crate::interpretador::com_valor(|v| String::from(v));
+        crate::contencao::encerrar_processo(terminal)?;
+        super::esperar_ate(|| !crate::fios::vivo(terminal), 600)
+            .map_err(|_| "o terminal encerrado nao morreu")?;
+        let servidor = super::ULTIMO_SERVIDOR.load(core::sync::atomic::Ordering::SeqCst);
+        crate::contencao::encerrar_processo(servidor)?;
+        super::esperar_ate(|| !crate::fios::vivo(servidor), 600)
+            .map_err(|_| "o servidor encerrado nao morreu")?;
+        super::digitar_pelo_teclado("abc")?;
+        super::atender_consoles();
+        let fisico = crate::interpretador::com_valor(|v| String::from(v));
+        if !crate::superficies::console_por_cima()
+            || crate::superficies::foco_ativo()
+            || fisico != format!("{antes}abc")
+        {
+            return Err("os servicos que cairam tiraram o console de cima");
+        }
+        for _ in 0..3 {
+            super::teclar(14);
+        }
+        apertar_o_esc();
+        super::atender_consoles();
+        if crate::superficies::console_por_cima() || crate::superficies::foco_ativo() {
+            return Err("o esc nao deixou o foco no console");
+        }
+        Ok(())
+    });
+    sair_do_console_por_cima();
+    crate::interpretador::desativar_para_teste();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    r
 }

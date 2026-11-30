@@ -4146,6 +4146,7 @@ fn teclado_codigo_vira_caractere() -> Resultado {
 
     // E um código que não é texto não enfileira nada.
     crate::teclado::evento(29, true); // control
+    crate::teclado::evento(29, false);
     if crate::teclado::ler().is_some() {
         return Err("uma tecla sem caractere enfileirou alguma coisa");
     }
@@ -19422,6 +19423,7 @@ extern "C" fn fio_da_troca_com_login(_: u64) -> ! {
 /// entrega cada entrada que espera — as teclas para a janela com o foco, as
 /// do teclado da máquina e as de cada pseudo-terminal — a quem é dela.
 fn atender_consoles() {
+    crate::interpretador::atender_a_atencao();
     while let Some((c, geracao)) = crate::teclado::ler_para_janela() {
         crate::interpretador::tratar_tecla_de_janela(c, geracao);
     }
@@ -42047,6 +42049,38 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "caminho: o foco pedido em varios nucleos, contra o clique e a linha da senha",
         f: caminho::caminho_o_foco_pedido_em_varios_nucleos,
+    },
+    Caso {
+        nome: "caminho: a sequencia de atencao pelos tres teclados",
+        f: caminho::caminho_a_sequencia_de_atencao_pelos_tres_teclados,
+    },
+    Caso {
+        nome: "caminho: a sequencia de atencao nao se sintetiza por fora do teclado",
+        f: caminho::caminho_a_sequencia_nao_se_sintetiza_por_fora,
+    },
+    Caso {
+        nome: "caminho: a sequencia tira a janela que cobre o terminal",
+        f: caminho::caminho_a_sequencia_tira_a_janela_que_cobre_o_terminal,
+    },
+    Caso {
+        nome: "caminho: com o console por cima nada ganha o foco ao abrir",
+        f: caminho::caminho_com_o_console_por_cima_nada_ganha_o_foco_ao_abrir,
+    },
+    Caso {
+        nome: "caminho: a sequencia contra o foco pedido em varios nucleos",
+        f: caminho::caminho_a_sequencia_contra_o_foco_pedido_em_varios_nucleos,
+    },
+    Caso {
+        nome: "caminho: a sequencia solta o ui.claim da linha do fisico",
+        f: caminho::caminho_a_sequencia_solta_o_ui_claim_da_linha_do_fisico,
+    },
+    Caso {
+        nome: "caminho: a sequencia com teclas a caminho",
+        f: caminho::caminho_a_sequencia_com_teclas_a_caminho,
+    },
+    Caso {
+        nome: "caminho: o console por cima quando os servicos caem",
+        f: caminho::caminho_o_console_por_cima_quando_os_servicos_caem,
     },
     Caso {
         nome: "terminal: so se solta o arrendamento que as edicoes recusadas deixaram",
@@ -65026,6 +65060,7 @@ fn estado_da_suite_devolvido() -> Resultado {
     let solto = !crate::persistencia::auditoria_pausada_de_teste();
     let segurado = crate::persistencia::auditoria_segurada_de_teste();
     let shift = crate::teclado::shift_apertado_de_teste();
+    let por_cima = crate::superficies::console_por_cima();
     let registro =
         crate::identidade::impressao_do_registro_de_teste() != IMPRESSAO_DO_REGISTRO.load(SeqCst);
     let politica = !politica_como_no_comeco();
@@ -65033,6 +65068,12 @@ fn estado_da_suite_devolvido() -> Resultado {
     crate::persistencia::pausar_a_auditoria_de_teste(true);
     crate::persistencia::segurar_a_auditoria_de_teste(false);
     crate::teclado::soltar_o_shift_de_teste();
+    if por_cima {
+        // O Esc de um teclado: o caminho de verdade, como o caso o apertaria.
+        crate::teclado::evento(1, true);
+        crate::teclado::evento(1, false);
+        crate::interpretador::atender_a_atencao();
+    }
     if registro {
         anotar_o_registro_de_identidade("depois do caso");
         registro_da_imagem();
@@ -65055,6 +65096,9 @@ fn estado_da_suite_devolvido() -> Resultado {
     }
     if shift {
         return Err("o caso deixou o shift do teclado apertado");
+    }
+    if por_cima {
+        return Err("o caso deixou o console por cima das janelas");
     }
     if registro {
         return Err("o caso deixou o registro de identidade mudado");
