@@ -2995,10 +2995,10 @@ pendência #298.
     "A ordem da remoção"; [Consoles](../README.md#consoles), "A conferência
     dos segredos"; e [Testes](../README.md#testes)).
 
-  Fica: a chave de um objeto JSON que uma pessoa entrada digita no console
-  vai como veio ao `detalhe` da auditoria e ao journal — o log não a leva
-  —, e o que a auditoria grava ali é a [AUD-CAMPO](#aud-campo), uma decisão [C] com o
-  dono do projeto; as corridas da remoção que o emulador não mostra — a
+  Fica: o `parametros` do registro da chave que uma pessoa entrada digita
+  no console, o resumo sem chave do que se digitou — a [AUD-CAMPO](#aud-campo-fechada) tirou
+  a chave do `detalhe`, e a proposta [C] sobre o resumo está com o dono do
+  projeto; as corridas da remoção que o emulador não mostra — a
   que não espera a confirmação dos outros núcleos, ou que grava o endereço
   do descarte depois de avisar — e o percurso especulativo, que só um
   processador de verdade faz; o laço que jogasse fora o resultado inteiro
@@ -4181,6 +4181,76 @@ Decidida em 30/11/2026.
   - Preservar a C1 e as decisões fechadas da auditoria.
 - **O registro.** A proposta completa, com as evidências, está em
   [AUD-CAMPO](#aud-campo).
+- **O estado.** Feito, no lote AUD-CAMPO. `despachar`
+  (`kernel/src/interpretador.rs`) passa a `autorizacao::auditar_invalido` o
+  campo que já dizia ao log (`campo_para_o_log`): o `detalhe` do registro
+  `INVALID_ARGUMENT` do console é o nome que o comando declara, ou `(campo
+  nao declarado)`, e a chave digitada não vai à auditoria nem ao journal. A
+  tela continua dizendo a chave a quem digitou; o canal do agente e o nativo
+  ficam como estão (a (a′) não foi adotada); o formato do registro, a
+  cadeia e o journal não mudam, e os registros já gravados ficam como
+  estão. O caso do lote EXECUTADO confere o `detalhe` de cada recusa — o
+  campo declarado e o marcador — e, com a sonda das sete senhas da suíte
+  digitadas como chave, sem e com login, que nem a chave do caso nem as
+  senhas estão na auditoria, no log do caso, nos relatórios nem no journal;
+  a mutação "o detalhe com a chave como veio" o reprova nas duas
+  arquiteturas, e a "a chave como veio só quando tem espaço" — a das senhas
+  da suíte —, também.
+
+  A investigação do dicionário contra o `parametros` do mesmo registro, com
+  as medidas — o relatório do lote tem a sonda e a saída: o `parametros` do
+  registro de uma recusa de quem entrou é o BLAKE2s sem chave do texto que
+  veio depois do nome do comando, e o caso agora confere que é exatamente
+  isso para cada senha da sonda. Numa sonda de hospedeiro que usa a mesma
+  `resumo_dos_parametros`, o resumo se adivinha: 6,1 milhões de hashes por
+  segundo num núcleo e 23,1 milhões em quatro; com um dicionário de 50
+  palavras e nove modelos da linha (um objeto de uma chave com um dos oito
+  valores comuns, ou o texto cru), as três senhas de teste de três e quatro
+  palavras saíram do `parametros` — as de três palavras em 0,1 s, a de
+  quatro, de 6,25 milhões de frases, em 15 s. Esgotar 40 bits custa uns 5
+  dias com nove modelos nestes quatro núcleos; 50 bits, uns 14 anos; uma
+  senha escolhida por uma pessoa pode ficar abaixo disso. Quem lê o
+  resumo tem `audit.read` — o administrador, o `sistema` e a `seguranca` — ou
+  o journal decifrado. Isto **não** muda o `detalhe` do lote, e o que
+  mitigar o `parametros` — gravar o resumo do vazio nas recusas por campo
+  não declarado do console, ou um resumo com chave — mexe no que o campo
+  diz, ou pede custódia: é [C], e nada foi implementado. A proposta
+  (AUD-CAMPO-RESUMO) segue, para o dono decidir.
+- **A proposta [C] (AUD-CAMPO-RESUMO), a decidir.**
+  - *O problema.* O `parametros` do registro de uma recusa do console, o
+    BLAKE2s sem chave nem sal do que se digitou, confirma um palpite por
+    dicionário a quem tem `audit.read` ou o journal decifrado — as medidas
+    acima.
+  - *As alternativas.* (R0) Não mudar, e dizer no texto que o resumo é uma
+    confirmação de palpite. (R1) Nas recusas por campo não declarado do
+    console, o `parametros` com o resumo do vazio — a regra do
+    `recusar_sem_login` (I7) estendida a esse registro. (R2) A regra do I7 a
+    todo comando de quem entrou: fecha também o texto cru depois do nome,
+    mas reabre o I7, fechado. (R3) Um resumo com chave (MAC): uma chave nova
+    da auditoria, a custódia dela e a conferência de fora do `xtask`. (R4)
+    Um sal por registro, ou um KDF lento: o sal iria no registro, o formato
+    mudaria (C1, fechada) — fora.
+  - *Os riscos.* R1: a auditoria deixa de distinguir entre si os pedidos
+    recusados por campo desconhecido — o `detalhe` já não diz a chave —, e o
+    campo ganha uma exceção a documentar. R2: a leitura de quem audita perde
+    o que distingue dois pedidos do mesmo comando; nenhuma decisão do kernel
+    lê o `parametros`, só o `audit.read`, o elo — que entra no hash seja
+    qual for o valor — e o journal. R3: custódia criptográfica nova.
+  - *O impacto (R1).* Uma ou duas linhas em `despachar`; o caso do lote
+    EXECUTADO confere o resumo do vazio, e a sonda confere que nenhum dos
+    nove modelos das sete senhas casa com um `parametros`. O Gate, a Policy,
+    a cadeia, o journal, o formato e os registros já gravados não mudam; o
+    canal do agente e o nativo ficam como estão.
+  - *A recomendação.* R1: o registro não carrega autoridade, o `detalhe` já
+    não distingue as chaves, e o I7 é o mesmo princípio. R2 só se o dono
+    quiser reabrir o I7 — o resíduo mais sério, a senha nua depois do nome
+    de quem entrou, está lá, e é outra proposta. R3 não: custódia nova para
+    o que a R1 fecha sem chave.
+  - *O plano de validação.* O caso confere o resumo do vazio; a mutação "o
+    `parametros` com o resumo do que se digitou" o reprova; a sonda de 9
+    modelos por 7 senhas não casa com nenhum `parametros` da auditoria nem
+    do journal; os casos do canal do agente e do nativo e o do I7 seguem
+    verdes; as invariantes, os lints, a suíte nas duas arquiteturas e a CI.
 
 #### R12-CERT-RAIZ (fechada)
 **Quem admite uma raiz de certificado, e por que critério.** Decidida em

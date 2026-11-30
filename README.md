@@ -13293,9 +13293,9 @@ passam por `sem_segredo` pela mesma regra.
 
 Ficam, por desenho: o diagnóstico que leva um segredo sai inteiro — diz o
 tamanho, o segredo e o byte, e nada mais do texto, nem o que nele não é
-segredo: no do lote EXECUTADO, o `detalhe` do `INVALID_ARGUMENT` sempre leva
-a chave digitada, e o diagnóstico do parâmetro gravado duas vezes nunca diz
-os códigos nem os métodos dos registros (o informativo 5 do adversário); e
+segredo: no do lote EXECUTADO, o `detalhe` do `INVALID_ARGUMENT` levava a
+chave digitada até a AUD-CAMPO, e o diagnóstico do parâmetro gravado duas
+vezes nunca diz os códigos nem os métodos dos registros (o informativo 5 do adversário); e
 o resumo do campo `parametros` da auditoria, o BLAKE2s sem chave do que se
 digitou, que os diagnósticos dizem em `{:?}` e `sem_segredo` não vê, como a
 conferência não vê — a [AUD-CAMPO](docs/DECISOES.md#aud-campo) (o
@@ -13336,20 +13336,25 @@ que dissesse a linha da senha, a resposta levaria o começo dela, e chegar
 ao diagnóstico pede uma segunda regressão, a resposta dupla (o informativo
 5).
 
-O que ela não vê, por enquanto: a chave de um objeto JSON que uma pessoa
-entrada digita no console vai como veio ao `detalhe` do registro
-`INVALID_ARGUMENT` da auditoria, e com ele ao journal — o log leva `(campo
-nao declarado)` no lugar dela, desde o lote EXECUTADO —, e o que a auditoria
-grava ali é uma decisão [C] com o dono do projeto (a
-[AUD-CAMPO](docs/DECISOES.md#aud-campo)). Nenhum caso
-de hoje digita assim a palavra de uma senha que confere; o do lote
-EXECUTADO digita `graviola-madura`, que junta duas palavras de senhas da
-suíte, e fica no fim da tabela, depois de todos os que as conferem. E, por
-desenho, o que não é o byte exato: a palavra em maiúsculas, partida, com
-escape de JSON ou em hexadecimal, e as palavras de menos de seis bytes —
-nenhum caminho do kernel transforma o que se digita antes de gravar: o nome
-do comando vai como o marcador, a chave como veio, os parâmetros como
-resumo (o informativo 2 do adversário da rodada 6). A conferência também
+O que ela não via, até a [AUD-CAMPO](docs/DECISOES.md#aud-campo): a chave de
+um objeto JSON que uma pessoa entrada digita no console ia como veio ao
+`detalhe` do registro `INVALID_ARGUMENT` da auditoria, e com ele ao journal —
+o log levava `(campo nao declarado)` no lugar dela, desde o lote EXECUTADO.
+Desde o lote AUD-CAMPO a auditoria diz o que o log diz, e o caso do lote
+EXECUTADO digita `graviola-madura` e as senhas da suíte como chave, com e sem
+ninguém entrado, e confere que nenhuma está na auditoria, no log, nos
+relatórios nem no journal; o fim da tabela não é mais a ordem que o caso
+exigia. As duas mutações do lote — "o detalhe com a chave como veio" e "a
+chave como veio só quando tem espaço", a das senhas — reprovam o caso nas duas
+arquiteturas, cada uma por uma conferência diferente. O que fica, e o caso
+agora mede: o `parametros` do registro é o resumo exato do que se digitou, e
+se adivinha por dicionário — a medida e a proposta [C] sobre ele, com o dono,
+estão no [dossiê](docs/DECISOES.md#aud-campo-fechada). E, por desenho, o que não é o byte exato: a palavra em maiúsculas,
+partida, com escape de JSON ou em hexadecimal, e as palavras de menos de seis
+bytes — nenhum caminho do kernel transforma o que se digita antes de gravar:
+o nome do comando vai como o marcador, a chave que o comando não declara
+também (desde a AUD-CAMPO), os parâmetros como resumo (o informativo 2 do
+adversário da rodada 6). A conferência também
 não vê o resumo do campo `parametros` da auditoria, só os cinco campos de
 texto — ver a [AUD-CAMPO](docs/DECISOES.md#aud-campo).
 
@@ -17382,11 +17387,17 @@ comando vai com o marcador `(comando desconhecido)`, como na auditoria; o
 campo que o comando não declara — a chave de um JSON qualquer, que pode ser
 uma senha no lugar errado —, como `(campo nao declarado)`; e o comando
 desconhecido de quem entrou não deixa linha. A frase na tela é a de sempre.
-A auditoria, essa, leva a chave como veio: o `detalhe` do registro
-`INVALID_ARGUMENT` a guarda, e o registro vai ao journal — o log não a leva, e
-a auditoria e o journal levam. O que a auditoria grava ali é uma decisão [C]
-com o dono do projeto (a [AUD-CAMPO](docs/DECISOES.md#aud-campo); o achado 2 do
-adversário da rodada 5).
+A auditoria diz o mesmo (a [AUD-CAMPO](docs/DECISOES.md#aud-campo), do achado
+2 do adversário da rodada 5): o `detalhe` do registro `INVALID_ARGUMENT` do
+console é o nome que o comando declara, ou `(campo nao declarado)`, e a chave
+digitada não vai à auditoria nem ao journal — `despachar` passa a
+`auditar_invalido` o mesmo campo que diz ao log (`campo_para_o_log`). A tela
+leva a chave, como sempre: é a resposta a quem digitou; o canal do agente e o
+nativo, de máquina, gravam o campo como veio, e o formato do registro, a
+cadeia e o journal não mudam. O que fica no registro é o `parametros`, o
+BLAKE2s sem chave do que se digitou, que se adivinha por dicionário — a
+medida e a proposta [C] que ela pede estão em
+[AUD-CAMPO](docs/DECISOES.md#aud-campo-fechada).
 E a recusa sem login deixa uma linha por linha digitada: um processo com um
 pseudo-terminal — o `terminal.attach` é só do papel `sistema` — que digite
 linhas sem ninguém entrado empurra o anel do log, de 128 registros, com um
