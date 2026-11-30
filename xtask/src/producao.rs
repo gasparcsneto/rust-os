@@ -722,20 +722,32 @@ fn o_que_entrou(slot: &[u8], arquivos: &[(String, Vec<u8>)]) -> Result<String, S
 /// outro controle — o `\r`, a U+0085 — e sem as separadoras de linha e de
 /// parágrafo do Unicode, que forjariam linhas do registro antes das de
 /// verdade, como um `pacote dados/tls/publicas.pem <sha256>` falso (a I2 do
-/// adversário da rodada 14, no lote HIGIENE-2). O `campo` diz qual, na
+/// adversário da rodada 14, no lote HIGIENE-2). E, desde o lote HIGIENE-3,
+/// sem as marcas e os embutimentos de direção do Unicode (a U+061C, a
+/// U+200E e a U+200F, da U+202A à U+202E e da U+2066 à U+2069): não quebram
+/// a linha, mas a mostram noutra ordem — o resumo da imagem, que fica na
+/// linha `slot-a` depois do caminho, apareceria invertido na tela (o
+/// informativo do adversário da rodada 15). O `campo` diz qual, na
 /// recusa. O caminho é o único texto livre; os nomes — o da máquina e o de
 /// quem assinou (`sigilo::registro::nome_valido`) — e a versão
 /// (`atualizacao::manifesto::versao_valida`) já são de forma fechada, e se
 /// conferem aqui também; os resumos e os números, não precisam.
 fn numa_linha_do_registro(campo: &str, texto: &str) -> Result<(), String> {
+    let de_direcao = |c: char| {
+        matches!(
+            c,
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
+    };
     match texto
         .chars()
-        .find(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        .find(|&c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || de_direcao(c))
     {
         None => Ok(()),
         Some(c) => Err(format!(
-            "{campo} tem um caractere de controle ou uma quebra de linha (`{}`): ele forjaria \
-             uma linha do registro.txt — dê ao arquivo um nome sem ele",
+            "{campo} tem um caractere de controle, uma quebra de linha ou uma marca de direção \
+             (`{}`): ele forjaria uma linha do registro.txt, ou a mostraria noutra ordem — dê ao \
+             arquivo um nome sem ele",
             c.escape_unicode()
         )),
     }
@@ -1977,8 +1989,10 @@ mod testes {
     /// O caminho da imagem que entra no `registro.txt` não forja uma linha
     /// (a I2 do adversário da rodada 14, no lote HIGIENE-2): com uma quebra
     /// de linha, um retorno, a U+0085, a separadora de linha ou de parágrafo
-    /// do Unicode, um NUL, um ESC ou uma tabulação, recusado, com o campo;
-    /// um caminho com espaço, acento e `..`, aceito. E pelo `provisionar`:
+    /// do Unicode, um NUL, um ESC ou uma tabulação, recusado, com o campo; e,
+    /// desde o lote HIGIENE-3, com uma marca ou um embutimento de direção — a
+    /// U+202E, a U+2067, a U+200F, a U+061C —, que mostraria a linha noutra
+    /// ordem; um caminho com espaço, acento e `..`, aceito. E pelo `provisionar`:
     /// o caminho que forjaria a linha das âncoras é recusado antes de ler o
     /// operador e a imagem — nenhum dos dois existe aqui —, e nada se cria.
     #[test]
@@ -1992,6 +2006,10 @@ mod testes {
             "a\u{0}b.img",
             "a\u{1b}[2Jb.img",
             "a\tb.img",
+            "a\u{202e}gmi.b",
+            "a\u{2067}b.img",
+            "a\u{200f}b.img",
+            "a\u{61c}b.img",
         ] {
             let e = numa_linha_do_registro("o caminho da imagem", mau).unwrap_err();
             assert!(
