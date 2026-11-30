@@ -63,9 +63,16 @@
 //! o destino, e quem a recebe ainda vê de quem veio — o programa que a
 //! mandou —; mas o canal não a acha mais: o `fabric.status` e o
 //! `fabric.cancel` da imagem nova respondem como para uma entrega que não
-//! existe, e ela não conta nas entregas vivas dele. É a marca da troca, e
-//! não o programa: a troca para o mesmo programa — o mesmo nome, resumo e
-//! editor — também é outra imagem.
+//! existe. É a marca da troca, e não o programa: a troca para o mesmo
+//! programa — o mesmo nome, resumo e editor — também é outra imagem.
+//!
+//! A cota não zera: as largadas **contam** em [`VIVAS_POR_CANAL`] até
+//! saírem — confirmadas, anuladas ou vencidas —,
+//! porque o processo, e não a imagem, responde pelo que ocupa a malha. Sem
+//! isso, um processo que trocasse de imagem três vezes, mandando a um
+//! auxiliar que não lê, ocuparia as [`VIVAS`] entregas de todos os
+//! titulares (o B1 do adversário da M-EXEC). O custo: a imagem nova ouve
+//! [`Recusa::Cota`] enquanto as largadas da anterior não saem.
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
@@ -568,14 +575,10 @@ impl Malha {
             Some(p) if p == 0 || p > MAIOR_PRAZO_MS => return Err(Recusa::Prazo),
             Some(p) => p,
         };
-        // As largadas não contam: são de uma imagem que o canal já não é.
-        if self
-            .vivas
-            .iter()
-            .filter(|m| m.de.canal == de.canal && !m.largada)
-            .count()
-            >= VIVAS_POR_CANAL
-        {
+        // As largadas contam, até saírem: o processo, e não a imagem,
+        // responde pelo que ocupa a malha — a troca de imagem não zera a
+        // cota (M-EXEC-2).
+        if self.vivas.iter().filter(|m| m.de.canal == de.canal).count() >= VIVAS_POR_CANAL {
             return Err(Recusa::Cota("quem manda ja tem 32 entregas vivas"));
         }
         if self.vivas.iter().filter(|m| m.para == para).count() >= VIVAS_POR_ENDPOINT {
@@ -855,9 +858,9 @@ impl Malha {
     /// as vivas e as lápides — fica largado. Segue para o destino, e quem
     /// recebe ainda lê, confirma e vê de quem veio; mas o canal não o acha
     /// mais ([`Malha::intencao_mandada`], [`Malha::estado`],
-    /// [`Malha::cancelar`] respondem [`Recusa::NaoExiste`]), e as vivas
-    /// largadas não contam em [`VIVAS_POR_CANAL`]. Ver "A troca de imagem",
-    /// no começo do módulo.
+    /// [`Malha::cancelar`] respondem [`Recusa::NaoExiste`]); as vivas
+    /// largadas continuam contando em [`VIVAS_POR_CANAL`] até saírem. Ver
+    /// "A troca de imagem", no começo do módulo.
     pub fn largar_as_mandadas(&mut self, canal: Canal) {
         for m in self.vivas.iter_mut().filter(|m| m.de.canal == canal) {
             m.largada = true;
@@ -1643,8 +1646,7 @@ mod testes {
     /// canal dele não as alcança mais: nem a viva nem a lápide, nem o
     /// cancelamento, e a janela zerada deixa o mesmo nonce com o mesmo
     /// conteúdo criar outra entrega, em nome da imagem nova. Quem recebe
-    /// ainda lê a pendente, com o programa que a mandou, e a confirma; e as
-    /// largadas não contam na cota do canal.
+    /// ainda lê a pendente, com o programa que a mandou, e a confirma.
     #[test]
     fn a_troca_de_imagem_larga_o_que_o_canal_mandou() {
         let (mut m, e) = com_correio();
@@ -1705,48 +1707,127 @@ mod testes {
         assert!(m.coerente());
     }
 
-    /// As largadas não contam na cota do canal: a imagem nova tem as
-    /// [`VIVAS_POR_CANAL`] dela, como um processo novo.
-    #[test]
-    fn as_largadas_nao_contam_na_cota_do_canal() {
-        let mut m = Malha::nova();
-        let mut endpoints = Vec::new();
-        for fio in 20..22u64 {
-            let (e, _) = m
-                .oferecer(
-                    P1,
-                    fio,
-                    programa("correio", fio as u8),
-                    "imagem.compartilhar",
-                    0,
-                )
-                .unwrap();
-            endpoints.push(e);
-        }
-        let canal = Canal::Processo(10);
-        let mut nonce = 0;
-        let mut manda = |m: &mut Malha| {
-            nonce += 1;
-            let e = endpoints[(nonce as usize) % endpoints.len()];
-            m.enviar(
-                P1,
-                de_processo(10, "fotos"),
-                e,
+    /// Os endpoints `fios` de `titular`, oferecendo a intenção dos casos:
+    /// os ids.
+    fn endpoints_de(m: &mut Malha, titular: Titular, fios: core::ops::Range<u64>) -> Vec<u64> {
+        fios.map(|fio| {
+            m.oferecer(
+                titular,
+                fio,
+                programa("correio", fio as u8),
                 "imagem.compartilhar",
-                "a",
-                nonce,
-                None,
                 0,
             )
+            .unwrap()
             .0
-        };
+        })
+        .collect()
+    }
+
+    /// Manda "a" de `fio`, de `titular`, a um dos `endpoints`, com o
+    /// `nonce` (que o chamador faz crescer): o id, ou a recusa.
+    fn manda_de(
+        m: &mut Malha,
+        titular: Titular,
+        fio: u64,
+        endpoints: &[u64],
+        nonce: &mut u64,
+        agora_ms: u64,
+    ) -> Result<u64, Recusa> {
+        *nonce += 1;
+        let e = endpoints[(*nonce as usize) % endpoints.len()];
+        m.enviar(
+            titular,
+            de_processo(fio, "fotos"),
+            e,
+            "imagem.compartilhar",
+            "a",
+            *nonce,
+            None,
+            agora_ms,
+        )
+        .0
+        .map(|n| n.id)
+    }
+
+    /// As largadas contam na cota do canal até saírem (a M-EXEC-2): a troca
+    /// de imagem não devolve as [`VIVAS_POR_CANAL`] à imagem nova. Cada uma
+    /// que sai — confirmada por quem recebe, ou vencida — devolve uma vaga.
+    #[test]
+    fn as_largadas_contam_na_cota_do_canal_ate_sairem() {
+        let mut m = Malha::nova();
+        let endpoints = endpoints_de(&mut m, P1, 20..22);
+        let canal = Canal::Processo(10);
+        let mut nonce = 0;
+        let mut ids = Vec::new();
         for _ in 0..VIVAS_POR_CANAL {
-            assert!(manda(&mut m).is_ok());
+            ids.push(manda_de(&mut m, P1, 10, &endpoints, &mut nonce, 0).unwrap());
         }
-        assert!(matches!(manda(&mut m), Err(Recusa::Cota(_))));
+        assert!(matches!(
+            manda_de(&mut m, P1, 10, &endpoints, &mut nonce, 0),
+            Err(Recusa::Cota(_))
+        ));
+        m.canal_acabou(canal);
         m.largar_as_mandadas(canal);
-        assert!(manda(&mut m).is_ok());
-        assert_eq!(m.quantas_vivas(), VIVAS_POR_CANAL + 1);
+        // Largadas, e ainda contadas: a imagem nova não manda mais.
+        assert!(matches!(
+            manda_de(&mut m, P1, 10, &endpoints, &mut nonce, 0),
+            Err(Recusa::Cota(_))
+        ));
+        assert_eq!(m.quantas_vivas(), VIVAS_POR_CANAL);
+        // Quem recebe lê e confirma uma: ela sai, e a vaga volta.
+        let escolhida = ids[0];
+        let (endpoint, quem_recebe) = m
+            .endpoints()
+            .iter()
+            .find(|e| m.intencao_recebida(P1, e.processo, escolhida).is_some())
+            .map(|e| (e.id, e.processo))
+            .unwrap();
+        let (r, _) = m.receber(P1, quem_recebe, endpoint, escolhida - 1, 1, 0);
+        assert_eq!(r.unwrap()[0].id, escolhida);
+        let (r, _) = m.confirmar(P1, quem_recebe, escolhida, None, None, 0);
+        assert!(r.is_ok());
+        assert!(manda_de(&mut m, P1, 10, &endpoints, &mut nonce, 0).is_ok());
+        assert!(matches!(
+            manda_de(&mut m, P1, 10, &endpoints, &mut nonce, 0),
+            Err(Recusa::Cota(_))
+        ));
+        assert_eq!(m.quantas_vivas(), VIVAS_POR_CANAL);
+        // As que ninguém lê vencem com o prazo: as 31 largadas e a nova.
+        let depois = PRAZO_PADRAO_MS + 1;
+        assert!(manda_de(&mut m, P1, 10, &endpoints, &mut nonce, depois).is_ok());
+        assert_eq!(m.quantas_vivas(), 1);
+        assert!(m.coerente());
+    }
+
+    /// O B1 do adversário da M-EXEC: um processo que troca de imagem três
+    /// vezes, mandando a um auxiliar que não lê, não passa das
+    /// [`VIVAS_POR_CANAL`] dele — e o titular de outro processo, e o
+    /// processo de outro titular, ainda mandam.
+    #[test]
+    fn a_troca_repetida_nao_ocupa_a_malha_dos_outros() {
+        let mut m = Malha::nova();
+        // O auxiliar do titular, com quatro endpoints que não leem.
+        let auxiliar = endpoints_de(&mut m, P1, 20..24);
+        let de_outro = endpoints_de(&mut m, P2, 30..31);
+        let canal = Canal::Processo(10);
+        let mut nonce = 0;
+        for troca in 0..=3 {
+            // A imagem de agora manda até a cota, e a seguinte.
+            while manda_de(&mut m, P1, 10, &auxiliar, &mut nonce, 0).is_ok() {}
+            assert_eq!(m.quantas_vivas(), VIVAS_POR_CANAL, "troca {troca}");
+            m.canal_acabou(canal);
+            m.largar_as_mandadas(canal);
+        }
+        // Depois de três trocas, a malha tem as 32 do processo e nenhuma a
+        // mais; o resto é de quem mais manda.
+        assert_eq!(m.quantas_vivas(), VIVAS_POR_CANAL);
+        let mut nonce_do_outro = 0;
+        for _ in 0..VIVAS_POR_CANAL {
+            assert!(manda_de(&mut m, P2, 11, &de_outro, &mut nonce_do_outro, 0).is_ok());
+        }
+        let mut nonce_do_amigo = 0;
+        assert!(manda_de(&mut m, P1, 12, &auxiliar, &mut nonce_do_amigo, 0).is_ok());
         assert!(m.coerente());
     }
 }
