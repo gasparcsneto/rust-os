@@ -1814,6 +1814,56 @@ pub(super) fn caminho_a_tecla_digitada_antes_do_clique_vai_a_janela_dela() -> Re
     r
 }
 
+/// O foco não sai do console no meio do Enter do `login` (a 2(b)): o
+/// console tirou o Enter da fila e o trata — a coordenação dele, gravada, e
+/// a execução do comando —, e a linha só passa a pedir o nome no fim. Com as
+/// filas vazias e a linha ainda pedindo um comando, nada o via: o pedido do
+/// "Sobre" levava o foco, e o nome e a senha que a Pessoa digitasse em
+/// seguida iam a ele — a corrida de muitos fios do adversário o achava em 8
+/// de 12 rodadas. A suíte põe o pedido no meio do tratamento do Enter.
+pub(super) fn caminho_o_foco_nao_sai_no_meio_do_enter() -> Resultado {
+    use crate::interpretador::{Modo, NoMeio};
+    use crate::ui::{Acao, ID_DO_BOTAO_SOBRE, Origem};
+    use core::sync::atomic::Ordering::SeqCst;
+    super::pareamento::com_o_terminal_de_verdade(|console, camada, _| {
+        let desde = crate::log::total_emitidos();
+        let terminal = crate::superficies::destino_da_camada(camada)
+            .ok_or("a janela do terminal nao e de processo")?;
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: foco 1") == 1, 600)
+            .map_err(|_| "o sobre nao abriu com o foco")?;
+        let sobre = camada_de("Sobre o Duke").ok_or("o sobre nao esta na tela")?;
+        let (chave, dono) = crate::superficies::chave_da_camada_de_teste(sobre)
+            .ok_or("o sobre nao e de processo")?;
+        crate::superficies::clique_da_pessoa();
+        crate::superficies::focar_pelo_clique(terminal);
+        super::digitar_no_console(console, "login");
+        if !foco_no_terminal(console)
+            || crate::interpretador::linha_de_teste(console) != Some((Modo::Comando, 5))
+        {
+            return Err("o terminal nao ficou com o foco e o login na linha");
+        }
+        na_mao::VAGA.store(chave.vaga as u64, SeqCst);
+        na_mao::GERACAO.store(chave.geracao, SeqCst);
+        na_mao::DONO.store(dono, SeqCst);
+        na_mao::CLIQUES.store(crate::superficies::cliques_de_teste(), SeqCst);
+        na_mao::RESULTADO.store(0, SeqCst);
+        crate::interpretador::no_meio_de_teste(Some((NoMeio::DaTecla, na_mao::pedir)));
+        super::digitar_no_console(console, "\n");
+        crate::interpretador::no_meio_de_teste(None);
+        let resultado = na_mao::RESULTADO.load(SeqCst);
+        if resultado != 2 || !foco_no_terminal(console) {
+            crate::log_error!("teste", "o pedido no meio do Enter: {}", resultado);
+            return Err("um pedido levou o foco do terminal no meio do Enter do login");
+        }
+        if crate::interpretador::linha_de_teste(console) != Some((Modo::Nome, 0)) {
+            return Err("o Enter do login nao fez a linha pedir o nome");
+        }
+        super::digitar_no_console(console, "\n");
+        Ok(())
+    })
+}
+
 /// A corrida do foco pedido — a troca da `superficies`, direto, sem a
 /// chamada de sistema e sem o gate —, em três fios do kernel, nos outros
 /// núcleos.

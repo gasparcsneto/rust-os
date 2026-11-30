@@ -42041,6 +42041,10 @@ static CASOS: &[Caso] = &[
         f: caminho::caminho_a_tecla_digitada_antes_do_clique_vai_a_janela_dela,
     },
     Caso {
+        nome: "caminho: o foco nao sai do console no meio do enter",
+        f: caminho::caminho_o_foco_nao_sai_no_meio_do_enter,
+    },
+    Caso {
         nome: "caminho: o foco pedido em varios nucleos, contra o clique e a linha da senha",
         f: caminho::caminho_o_foco_pedido_em_varios_nucleos,
     },

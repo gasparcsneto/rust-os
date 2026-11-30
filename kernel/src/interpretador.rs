@@ -936,6 +936,15 @@ fn consumir_do_teclado(c: char) {
 /// O que um caractere faz num console.
 pub fn tratar(console: Console, c: char) {
     use protocolo::usuario::terminal::{APAGAR_A_LINHA, agente_que_confirmou, veio_da_arvore};
+    // O Enter da Pessoa segura o foco enquanto o console o trata (a 2(b)):
+    // a coordenação dele, gravada, e a execução do `login` levam tempo, e a
+    // linha só pede o nome no fim. Marcado antes de tudo, sem trava — ver
+    // [`EnterEmCurso`].
+    let _enter = if c == '\n' {
+        EnterEmCurso::marcar(console)
+    } else {
+        None
+    };
     // Um clique e as teclas de função são do console físico — os
     // pseudo-terminais não os deixam passar — e acionam a barra pelo mesmo
     // caminho do `press` do agente ([`crate::ui::agir`]), depois da decisão
@@ -1527,13 +1536,49 @@ pub fn linha_de_credencial(console: Console) -> bool {
 /// cerimônia, o resto de uma senha que ele engole) — ou tem o que a Pessoa
 /// digitou a caminho (`a_caminho`, que quem pergunta confere: a fila do
 /// teclado, a da janela, o pseudo-terminal), que pode ser o Enter que faz a
-/// linha pedir uma credencial. Ver `superficies::pedir_o_foco`.
+/// linha pedir uma credencial, ou trata agora um Enter dela
+/// ([`EnterEmCurso`]). Ver `superficies::pedir_o_foco`.
 ///
 /// Só o pedido de um processo: o clique da Pessoa muda o foco, e a janela
 /// que fecha, ou cujo dono morre, o devolve — o foco não fica preso num
 /// console sem janela.
 pub fn segura_o_foco(console: Console, a_caminho: bool) -> bool {
-    com_estado(console, |e| e.aberto && (pede_a_pessoa_em(e) || a_caminho)).unwrap_or(false)
+    let enter = indice(console)
+        .is_some_and(|i| ENTER_EM_CURSO[i].load(core::sync::atomic::Ordering::SeqCst));
+    com_estado(console, |e| {
+        e.aberto && (pede_a_pessoa_em(e) || enter || a_caminho)
+    })
+    .unwrap_or(false)
+}
+
+/// Os consoles que tratam agora um Enter da Pessoa — ver [`EnterEmCurso`].
+/// Atômicos, e não no estado do console: marcar não espera a trava dos
+/// consoles, que quem pede o foco disputa.
+static ENTER_EM_CURSO: [core::sync::atomic::AtomicBool; CONSOLES] =
+    [const { core::sync::atomic::AtomicBool::new(false) }; CONSOLES];
+
+/// Um Enter da Pessoa que o console trata agora: já saiu da fila — do
+/// teclado, ou do pseudo-terminal —, e a linha ainda não mudou. A
+/// coordenação dele, que grava, e a execução do comando — o `login`, que só
+/// no fim faz a linha pedir o nome — não são de microssegundos: o foco
+/// tirado no meio levaria o nome e a senha a outra janela. Segura o foco
+/// ([`segura_o_foco`]) enquanto vive, e o solta ao sair do tratamento, por
+/// qualquer caminho. Fica de fora a borda entre tirar o Enter da fila e
+/// marcá-lo — a chamada de [`tratar`], sem trava no meio.
+struct EnterEmCurso(usize);
+
+impl EnterEmCurso {
+    fn marcar(console: Console) -> Option<EnterEmCurso> {
+        let i = indice(console)?;
+        ENTER_EM_CURSO[i].store(true, core::sync::atomic::Ordering::SeqCst);
+        Some(EnterEmCurso(i))
+    }
+}
+
+impl Drop for EnterEmCurso {
+    fn drop(&mut self) {
+        ENTER_EM_CURSO[self.0].store(false, core::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// A recusa do `press` de um agente na caixa de fechar de um Terminal em que
