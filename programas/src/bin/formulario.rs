@@ -23,6 +23,7 @@ use programas::escreverln;
 use programas::janela::{Gesto, Janela};
 use programas::sistema::{self, erro};
 use protocolo::usuario::evento::{BOTAO_ESQUERDO, Evento, acao, tipo};
+use protocolo::usuario::superficie::operacao;
 use toolkit::{Botao, Campo, Coluna, Interface, Linha, Rotulo};
 
 /// O código de saída quando tudo conferiu.
@@ -106,13 +107,27 @@ fn principal() -> i64 {
         return 4;
     }
 
-    if janela.superficie().entrada(canal).is_err()
-        || janela.mostrar().is_err()
-        || janela.superficie().focar().is_err()
-    {
+    if janela.superficie().entrada(canal).is_err() || janela.mostrar().is_err() {
         return 5;
     }
-    janela.focar(true);
+    // O foco na abertura é só de quem a política deixa escutar os nomes do
+    // sistema (a DT-1, a 2(f)): este programa não o declara, e o kernel
+    // recusa o pedido — `NEGADO`. A janela abre apagada, e a Pessoa clica
+    // nela. Pedir assim mesmo é o que a suíte confere.
+    match sistema::controlar(janela.descritor(), operacao::FOCO, 1) {
+        0 => {
+            janela.focar(true);
+            escreverln!("formulario: com foco");
+        }
+        erro::NEGADO => {
+            escreverln!("formulario: foco negado");
+        }
+        // A linha de um console pede uma credencial (a 2(b)).
+        erro::OCUPADO => {
+            escreverln!("formulario: foco segurado");
+        }
+        _ => return 6,
+    }
     escreverln!("formulario: pronto");
 
     let mut botoes = 0;

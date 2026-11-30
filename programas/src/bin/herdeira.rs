@@ -45,9 +45,11 @@ fn principal() -> i64 {
     if minha.pixels()[63] != 0xFF12_3456 || minha.danificar_tudo().is_err() {
         return 3;
     }
-    // O foco, que o processo leva consigo ao morrer: a suíte confere que
-    // ele volta ao kernel quando o coletor tira a camada.
-    if sistema::controlar(minha.descritor(), operacao::FOCO, 1) != 0 {
+    // O foco na abertura: recusado — este programa não declara
+    // `system.listen` (a DT-1, a 2(f)). O foco que um processo leva consigo
+    // ao morrer, e que volta ao kernel quando o coletor tira a camada, a
+    // suíte confere com o Terminal, que o ganha (`caminho:`).
+    if sistema::controlar(minha.descritor(), operacao::FOCO, 1) != sistema::erro::NEGADO {
         return 4;
     }
     core::mem::forget(minha);

@@ -189,19 +189,28 @@ impl Servidor {
     /// de o evento chegar aqui, e um pedido feito agora chegaria atrasado —
     /// se a pessoa já tivesse clicado fora, ele retomaria o foco. Numa
     /// janela que acabou de abrir, precisa: ninguém apertou nada nela.
+    ///
+    /// E o kernel pode recusar o pedido (a DT-1, a 2(a), a 2(b) e a 2(f)):
+    /// ele vale uma vez, na abertura da janela — sem um clique da Pessoa
+    /// desde que ela nasceu —, ou quando a barra chamou o servidor pela
+    /// Pessoa; e não tira o foco de um console cuja linha pede uma
+    /// credencial. Recusado, nada acende: a barra de título diz o foco que o
+    /// kernel deu, e a Pessoa clica.
     fn focar(&mut self, id: u32, pedir: bool) {
-        let anterior = self.foco.replace(id);
-        if anterior == Some(id) {
+        if self.foco == Some(id) {
             return;
         }
-        if let Some(anterior) = anterior {
+        if pedir && let Some(i) = self.indice(id) {
+            let fd = self.janelas[i].janela.descritor();
+            if sistema::controlar(fd, operacao::FOCO, 1) != 0 {
+                escreverln!("janelas: sem foco {}", id);
+                return;
+            }
+        }
+        if let Some(anterior) = self.foco.replace(id) {
             self.acender(anterior, false);
         }
         self.acender(id, true);
-        if pedir && let Some(i) = self.indice(id) {
-            let fd = self.janelas[i].janela.descritor();
-            sistema::controlar(fd, operacao::FOCO, 1);
-        }
         escreverln!("janelas: foco {}", id);
     }
 

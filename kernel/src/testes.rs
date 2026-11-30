@@ -7805,6 +7805,18 @@ fn terminal_a_edicao_que_corre_com_o_enter() -> Resultado {
     resultado
 }
 
+/// Dá o foco à janela da camada `camada` como o clique da Pessoa o dá — o
+/// clique conta, e o kernel troca o foco —, sem mandar o aperto ao programa.
+/// Para os casos de uma janela que não ganha o foco na abertura (a DT-1, a
+/// 2(f)): o `formulario` não declara `system.listen`, e a Pessoa clica nele.
+fn dar_o_foco_como_o_clique(camada: u32) -> Resultado {
+    let destino = crate::superficies::destino_da_camada(camada)
+        .ok_or("a camada nao e de uma janela de processo")?;
+    crate::superficies::clique_da_pessoa();
+    crate::superficies::focar_pelo_clique(destino);
+    Ok(())
+}
+
 /// Entrega à janela com o foco as teclas que esperam, sem deixar console
 /// nenhum consumir nada: a tecla vai ao programa, e fica a caminho.
 fn so_a_janela() {
@@ -9363,7 +9375,10 @@ fn formulario_preenchido() -> Resultado {
     esperar(&format!("formulario: acionado 3 [{ultimo}] []"))?;
 
     // A pessoa, pelo teclado: o foco da janela está no primeiro campo, e o
-    // backspace e as letras chegam a ele pelo mesmo caminho.
+    // backspace e as letras chegam a ele pelo mesmo caminho. A janela abriu
+    // sem o foco do kernel — o formulário não tem a permissão do foco na
+    // abertura (a DT-1, a 2(f)) —, e a pessoa clica nela.
+    dar_o_foco_como_o_clique(camada)?;
     crate::teclado::evento(0x0E, true); // backspace
     crate::teclado::evento(0x0E, false);
     for codigo in [0x2D, 0x15] {
@@ -21196,6 +21211,12 @@ fn campos_de_janela() -> Resultado {
         .flatten()
     };
     let (nome, sobrenome) = (elemento("nome")?, elemento("sobrenome")?);
+    // A janela abre sem o foco do kernel — o formulário não tem a permissão
+    // do foco na abertura (a DT-1, a 2(f)) —, e a pessoa clica nela.
+    if crate::superficies::janela_com_foco().is_some() {
+        return Err("o formulario ganhou o foco ao abrir sem a permissao");
+    }
+    dar_o_foco_como_o_clique(camada)?;
     // O foco declarado pela janela é o `nome`: é por ele que o kernel sabe
     // que recurso uma tecla edita.
     let declarado = crate::superficies::janela_com_foco()

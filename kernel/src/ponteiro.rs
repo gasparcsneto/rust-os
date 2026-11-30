@@ -160,13 +160,18 @@ pub fn botao(pressionado: bool) {
     if pressionado && !antes {
         ULTIMO_CLIQUE.store((x as u64) << 32 | y as u64, Ordering::Relaxed);
         CLIQUES.fetch_add(1, Ordering::Relaxed);
+        // Antes de tudo: a janela que nasceu antes deste clique não acaba
+        // mais de abrir, e a licença da barra de antes dele não vale mais —
+        // um pedido de foco atrasado não desfaz a escolha da Pessoa (a DT-1,
+        // a 2(a)).
+        crate::superficies::clique_da_pessoa();
         if let Some(destino) = janela_em(x, y)
             && para_a_janela(destino, x, y)
         {
             // O foco é de quem recebeu o aperto, dado aqui e não pedido
             // pelo dono: um pedido chegaria depois, e um clique fora feito
             // antes dele seria desfeito pelo pedido atrasado.
-            crate::superficies::focar(destino);
+            crate::superficies::focar_pelo_clique(destino);
             crate::arch::sem_interrupcoes(|| *CAPTURA.lock() = Some(destino));
             return;
         }

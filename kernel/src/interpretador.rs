@@ -1515,6 +1515,21 @@ pub fn linha_de_credencial(console: Console) -> bool {
     pede_a_pessoa(console)
 }
 
+/// O console `console`, que tem o foco, o segura contra o pedido de um
+/// processo (a DT-1, a 2(b)): está aberto, e a linha dele é uma linha de
+/// credencial ([`linha_de_credencial`]: o nome, uma senha, um passo da
+/// cerimônia, o resto de uma senha que ele engole) — ou tem o que a Pessoa
+/// digitou a caminho (`a_caminho`, que quem pergunta confere: a fila do
+/// teclado, a da janela, o pseudo-terminal), que pode ser o Enter que faz a
+/// linha pedir uma credencial. Ver `superficies::pedir_o_foco`.
+///
+/// Só o pedido de um processo: o clique da Pessoa muda o foco, e a janela
+/// que fecha, ou cujo dono morre, o devolve — o foco não fica preso num
+/// console sem janela.
+pub fn segura_o_foco(console: Console, a_caminho: bool) -> bool {
+    com_estado(console, |e| e.aberto && (pede_a_pessoa_em(e) || a_caminho)).unwrap_or(false)
+}
+
 /// A recusa do `press` de um agente na caixa de fechar de um Terminal em que
 /// a Pessoa digita: com algo na linha, ou com o que ela digitou ainda a
 /// caminho do console. O `press` é conferido quando entra, e o Terminal o

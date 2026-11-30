@@ -100,7 +100,7 @@ pub fn lancar_o_servidor_de_janelas() {
 ///
 /// No boot, pelo kernel, como o servidor: é o que a pessoa vê ao ligar a
 /// máquina. Depois, quem o lança de novo é o servidor, pelo botão da barra
-/// — ver `barra::pressionar_terminal`. Nas mesmas condições do servidor, e
+/// — ver `barra::pressionar_terminal_por`. Nas mesmas condições do servidor, e
 /// pelos mesmos motivos; a suíte o lança no caso dela.
 #[cfg_attr(feature = "modo-teste", allow(dead_code))]
 pub fn lancar_o_terminal() {
@@ -841,6 +841,12 @@ fn controlar(descritor: u64, op: u64, argumento: u64) -> i64 {
             }
             _ => Err(crate::superficies::Recusa::Argumento),
         }
+    } else if op == protocolo::usuario::superficie::operacao::FOCO {
+        match argumento {
+            1 => pedir_o_foco(chave, dono),
+            0 => crate::superficies::soltar_o_foco_pedido(chave, dono),
+            _ => Err(crate::superficies::Recusa::Argumento),
+        }
     } else {
         crate::superficies::controlar(chave, dono, op, argumento)
     };
@@ -850,6 +856,16 @@ fn controlar(descritor: u64, op: u64, argumento: u64) -> i64 {
             RECUSADAS.fetch_add(1, Ordering::Relaxed);
             erro::ARGUMENTO_INVALIDO
         }
+        // O foco sem motivo (a 2(a)), ou com um que o gate recusou (a 2(f)).
+        Err(crate::superficies::Recusa::SemMotivo) => {
+            RECUSADAS.fetch_add(1, Ordering::Relaxed);
+            erro::NEGADO
+        }
+        // O foco num console que pede uma credencial (a 2(b)).
+        Err(crate::superficies::Recusa::Segurado) => {
+            RECUSADAS.fetch_add(1, Ordering::Relaxed);
+            erro::OCUPADO
+        }
         // O filho que herdou o descritor: para ele, este descritor não
         // aponta para nada que seja dele.
         Err(_) => {
@@ -857,6 +873,49 @@ fn controlar(descritor: u64, op: u64, argumento: u64) -> i64 {
             erro::DESCRITOR_INVALIDO
         }
     }
+}
+
+/// O pedido de foco de um processo para a superfície da `chave` — o
+/// caminho seguro da Pessoa (a DT-1: a 2(a), a 2(b) e a 2(f)):
+///
+/// 1. um motivo, uma vez — a superfície acaba de abrir, ou a barra chamou o
+///    processo pela Pessoa ([`crate::superficies::motivo_do_foco`]); sem
+///    ele, `NEGADO`, sem decisão: o foco muda pelo clique;
+/// 2. o foco não sai de um console cuja linha pede uma credencial
+///    ([`crate::superficies::foco_segurado`]): `OCUPADO`, antes do gate —
+///    um pedido que a linha recusa não pede decisão;
+/// 3. a decisão do gate: `system.listen`, a permissão dos nomes do sistema
+///    (a 1(b)), gravada permitida ou não, com o motivo no recurso
+///    (`abertura` ou `barra`) — a janela de outro principal só ganha o foco
+///    pelo clique: `NEGADO`;
+/// 4. a troca, com a linha de credencial conferida de novo junto dela, e
+///    sem um clique da Pessoa desde o motivo
+///    ([`crate::superficies::pedir_o_foco`]).
+///
+/// O motivo se gasta no passo 1, dado o foco ou não: a recusa não deixa um
+/// pedido guardado para depois da credencial.
+fn pedir_o_foco(
+    chave: crate::superficies::Chave,
+    dono: u64,
+) -> Result<(), crate::superficies::Recusa> {
+    let Some(pedido) = crate::superficies::motivo_do_foco(chave, dono)? else {
+        return Ok(());
+    };
+    if crate::superficies::foco_segurado() {
+        crate::superficies::foco_negado();
+        return Err(crate::superficies::Recusa::Segurado);
+    }
+    if !crate::autorizacao::autorizar_processo(
+        Permissao::SystemListen,
+        pedido.motivo.recurso(),
+        "surface.focus",
+    )
+    .permite()
+    {
+        crate::superficies::foco_negado();
+        return Err(crate::superficies::Recusa::SemMotivo);
+    }
+    crate::superficies::pedir_o_foco(chave, dono, pedido)
 }
 
 /// `descrever(descritor, ptr, tamanho)`: o que a janela de uma superfície é,

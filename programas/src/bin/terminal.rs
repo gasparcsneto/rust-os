@@ -274,12 +274,20 @@ impl Terminal {
         self.janela.apertar_em(x, y) == Gesto::Fechar
     }
 
-    /// A barra pediu o Terminal: para a frente, com o foco.
+    /// A barra pediu o Terminal: para a frente — e com o foco, se a Pessoa
+    /// o chamou. O kernel sabe quem apertou a barra: o pedido do foco vale
+    /// uma vez depois do aperto dela — o botão ou a F3 —, e é recusado
+    /// depois do `press` de um agente, ou de um clique dela noutro lugar, e
+    /// com a linha de um console pedindo uma credencial (a DT-1, a 2(f) e a
+    /// 2(b)). A barra de título só acende com o foco dado.
     fn vir_para_a_frente(&mut self) {
         let _ = self.janela.superficie().trazer_para_frente();
-        let _ = self.janela.superficie().focar();
-        self.focar();
-        escreverln!("terminal: frente");
+        if self.janela.superficie().focar().is_ok() {
+            self.focar();
+            escreverln!("terminal: frente");
+        } else {
+            escreverln!("terminal: frente sem foco");
+        }
     }
 
     /// Sai, por qualquer caminho do laço: o que ainda esperava o
@@ -358,7 +366,6 @@ fn principal() -> i64 {
     if janela.opaca().is_err() || janela.superficie().entrada(canal).is_err() {
         return 4;
     }
-    janela.focar(true);
     let mut t = Terminal {
         janela,
         pty: pty as u64,
@@ -368,8 +375,18 @@ fn principal() -> i64 {
     // O que o console já imprimiu: o convite para entrar.
     t.ler_a_saida();
     t.janela.atualizar(GRADE);
-    if t.janela.mostrar().is_err() || t.janela.superficie().focar().is_err() {
+    if t.janela.mostrar().is_err() {
         return 5;
+    }
+    // O foco na abertura: o kernel o dá uma vez, pela permissão deste
+    // programa (`system.listen`, decidida pelo gate), a menos que a Pessoa
+    // tenha clicado noutro lugar desde que a janela nasceu, ou que a linha
+    // de um console peça uma credencial (a DT-1, a 2(a), a 2(b) e a 2(f)).
+    // Sem ele, a janela abre apagada, e a Pessoa clica.
+    if t.janela.superficie().focar().is_ok() {
+        t.focar();
+    } else {
+        escreverln!("terminal: aberto sem foco");
     }
     escreverln!("terminal: pronto");
 

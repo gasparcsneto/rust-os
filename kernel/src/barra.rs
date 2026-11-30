@@ -27,9 +27,10 @@
 //! # O terceiro botão
 //!
 //! **Terminal**, com a F3. Com um Terminal no ar, o pedido vai a ele, no
-//! canal dele, e ele vem para a frente com o foco; sem nenhum, vai ao
-//! servidor de janelas, que o lança. O kernel não lança programas por um
-//! botão: quem decide o que abre é o servidor.
+//! canal dele, e ele vem para a frente — com o foco, se foi a Pessoa quem
+//! apertou, e sem ele, se foi o `press` de um agente (a DT-1, a 2(f)); sem
+//! nenhum, vai ao servidor de janelas, que o lança. O kernel não lança
+//! programas por um botão: quem decide o que abre é o servidor.
 //!
 //! # Quem está agindo
 //!
@@ -304,20 +305,30 @@ pub fn pressionar() {
     crate::interpretador::limpar();
 }
 
-/// O que o botão "Sobre" faz: pedir ao servidor de janelas a janela
-/// "Sobre o Duke". Recusado, com o motivo, se não há servidor.
+/// Só para a suíte: o botão "Sobre" apertado sem ninguém — sem a licença
+/// de foco da Pessoa, como o `press` de um agente. Ver
+/// [`pressionar_sobre_por`].
+#[cfg(feature = "modo-teste")]
 pub fn pressionar_sobre() -> Result<(), &'static str> {
+    pressionar_sobre_por(false)
+}
+
+/// O que o botão "Sobre" faz: pedir ao servidor de janelas a janela "Sobre
+/// o Duke". Recusado, com o motivo, se não há servidor. Sabendo quem
+/// apertou: a Pessoa — o clique ou a F2 —, e o servidor pode trazer para a
+/// frente, com o foco, a janela que já estava aberta — uma vez; ou outro —
+/// o `press` de um agente —, e não pode (a DT-1, a 2(f); ver
+/// [`crate::superficies::licenciar_pela_barra`]).
+pub fn pressionar_sobre_por(pela_pessoa: bool) -> Result<(), &'static str> {
     use protocolo::usuario::evento::{CANAL_DAS_JANELAS, Evento, janela, tipo};
     let tela = crate::tela::tela_fisica().ok_or("sem tela")?;
-    match crate::eventos::publicar(
-        CANAL_DAS_JANELAS,
-        Evento {
-            tipo: tipo::ABRIR,
-            a: janela::SOBRE,
-            b: tela.largura as i64,
-            c: tela.altura as i64,
-        },
-    ) {
+    let pedido = Evento {
+        tipo: tipo::ABRIR,
+        a: janela::SOBRE,
+        b: tela.largura as i64,
+        c: tela.altura as i64,
+    };
+    match publicar_licenciado(CANAL_DAS_JANELAS, pedido, pela_pessoa) {
         Ok(()) => Ok(()),
         Err(crate::eventos::NaoPublicado::SemOuvinte) => {
             Err("o servidor de janelas nao esta no ar")
@@ -326,10 +337,23 @@ pub fn pressionar_sobre() -> Result<(), &'static str> {
     }
 }
 
+/// Só para a suíte: o botão "Terminal" apertado sem ninguém — sem a
+/// licença de foco da Pessoa, como o `press` de um agente. Ver
+/// [`pressionar_terminal_por`].
+#[cfg(feature = "modo-teste")]
+pub fn pressionar_terminal() -> Result<(), &'static str> {
+    pressionar_terminal_por(false)
+}
+
 /// O que o botão "Terminal" faz: trazer o Terminal para a frente, se há um
 /// no ar, ou pedir ao servidor de janelas que lance um. Recusado, com o
-/// motivo, se não há nem um nem outro.
-pub fn pressionar_terminal() -> Result<(), &'static str> {
+/// motivo, se não há nem um nem outro. Sabendo quem apertou (a DT-1, a
+/// 2(f)): o Terminal que a Pessoa chama — pelo clique ou pela F3 — vem para
+/// a frente com o foco; o que o `press` de um agente chama vem sem ele. O
+/// Terminal que o servidor lança ganha o foco na abertura, pela permissão
+/// dele: a licença é só para o que já está no ar
+/// ([`crate::superficies::licenciar_pela_barra`]).
+pub fn pressionar_terminal_por(pela_pessoa: bool) -> Result<(), &'static str> {
     use crate::eventos::NaoPublicado;
     use protocolo::usuario::evento::{CANAL_DAS_JANELAS, CANAL_DO_TERMINAL, Evento, janela, tipo};
     let tela = crate::tela::tela_fisica().ok_or("sem tela")?;
@@ -339,16 +363,46 @@ pub fn pressionar_terminal() -> Result<(), &'static str> {
         b: tela.largura as i64,
         c: tela.altura as i64,
     };
-    match crate::eventos::publicar(CANAL_DO_TERMINAL, pedido) {
+    match publicar_licenciado(CANAL_DO_TERMINAL, pedido, pela_pessoa) {
         Ok(()) => return Ok(()),
         Err(NaoPublicado::Cheio) => return Err("a fila do terminal esta cheia"),
         Err(NaoPublicado::SemOuvinte) => {}
     }
-    match crate::eventos::publicar(CANAL_DAS_JANELAS, pedido) {
+    match publicar_licenciado(CANAL_DAS_JANELAS, pedido, false) {
         Ok(()) => Ok(()),
         Err(NaoPublicado::SemOuvinte) => Err("o servidor de janelas nao esta no ar"),
         Err(NaoPublicado::Cheio) => Err("a fila do servidor de janelas esta cheia"),
     }
+}
+
+/// Publica o pedido da barra em `canal`, com a licença de foco que ele leva
+/// (a DT-1, a 2(f)): a Pessoa apertou — `pela_pessoa` —, e quem ouve o canal
+/// pode pedir o foco uma vez, fora da abertura, até ela clicar de novo; ou
+/// não, e a licença que houvesse sai — o `press` de um agente traz o
+/// serviço para a frente sem o teclado da Pessoa.
+///
+/// A licença vai **antes** do pedido: o serviço, noutro núcleo, pode
+/// atendê-lo e pedir o foco antes de a publicação voltar. E sai se o pedido
+/// não chegou a quem ela foi dada.
+///
+/// É o kernel quem sabe quem apertou — o `ui.act` diz a origem
+/// (`crate::ui::agir`) —, e não o evento: o serviço não distingue o pedido
+/// da Pessoa do de um agente, e não precisa. O foco pedido passa pelo gate
+/// de qualquer jeito (`system.listen`).
+fn publicar_licenciado(
+    canal: &str,
+    pedido: protocolo::usuario::evento::Evento,
+    pela_pessoa: bool,
+) -> Result<(), crate::eventos::NaoPublicado> {
+    let ouvinte = crate::eventos::estado(canal).map(|e| e.ouvinte);
+    crate::superficies::licenciar_pela_barra(ouvinte.filter(|_| pela_pessoa));
+    let r = crate::eventos::publicar(canal, pedido);
+    if r.is_err()
+        && let Some(fio) = ouvinte
+    {
+        crate::superficies::revogar_a_licenca_de(fio);
+    }
+    r
 }
 
 /// Quantas vezes o botão foi pressionado desde o boot. Para a suíte.

@@ -150,9 +150,13 @@ fn principal() -> i64 {
     {
         return 11;
     }
-    // O foco: pedido e devolvido — a suíte confere que ele não ficou com
-    // este processo —, e um argumento que não é nem um nem outro.
-    if sistema::controlar(fd, operacao::FOCO, 1) != 0
+    // O foco: pedido na abertura, e recusado — este programa não declara
+    // `system.listen`, e o kernel só dá o foco na abertura a quem a tem (a
+    // DT-1, a 2(f)); pedido de novo, recusado sem motivo — a abertura já se
+    // gastou (a 2(a)) —; devolvido sem tê-lo, aceito; e um argumento que
+    // não é nem um nem outro.
+    if sistema::controlar(fd, operacao::FOCO, 1) != erro::NEGADO
+        || sistema::controlar(fd, operacao::FOCO, 1) != erro::NEGADO
         || sistema::controlar(fd, operacao::FOCO, 0) != 0
     {
         return 27;

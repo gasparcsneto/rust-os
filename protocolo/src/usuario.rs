@@ -379,10 +379,21 @@ pub mod superficie {
 
         /// O teclado: `1` pede que as teclas venham para esta superfície,
         /// como eventos de [`TECLA`](crate::usuario::evento::tipo::TECLA) no
-        /// canal de [`ENTRADA`] dela; `0` as devolve ao console. O kernel
-        /// também dá o foco sozinho, à superfície em que a pessoa aperta o
-        /// botão; e o devolve ao console quando a superfície fecha, ou quando
-        /// a pessoa clica fora de toda superfície de processo.
+        /// canal de [`ENTRADA`] dela; `0` as devolve ao console. O kernel dá
+        /// o foco sozinho à superfície em que a pessoa aperta o botão; e o
+        /// devolve ao console quando a superfície fecha, ou quando a pessoa
+        /// clica fora de toda superfície de processo.
+        ///
+        /// O `1` é o caminho seguro da Pessoa: vale uma vez, para a
+        /// superfície que acaba de abrir — o primeiro pedido dela, sem um
+        /// clique da pessoa desde que nasceu —, ou para o processo que a
+        /// barra chamou pela pessoa; e só para quem a política deixa
+        /// escutar os nomes do sistema (`system.listen`), decidido pelo gate
+        /// e gravado. Fora disso, [`NEGADO`](crate::usuario::erro::NEGADO):
+        /// a janela ganha o foco pelo clique. E nenhum pedido — nem o `0` —
+        /// tira o foco de um console cuja linha pede uma credencial:
+        /// [`OCUPADO`](crate::usuario::erro::OCUPADO). Pedir o foco que a
+        /// superfície já tem dá certo, e não gasta nada.
         pub const FOCO: u64 = 6;
         /// Para onde vai a entrada desta superfície: o argumento é o
         /// descritor de um canal de eventos que o processo escuta, e o

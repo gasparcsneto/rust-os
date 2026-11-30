@@ -314,8 +314,12 @@ fn principal() -> i64 {
         return 4;
     }
     // Aberta pela pessoa, a janela pede o foco: o que ela digita vai ao
-    // campo, até ela escolher outra.
-    let _ = janela.superficie().focar();
+    // campo, até ela escolher outra. O kernel só o dá na abertura a quem a
+    // política deixa escutar os nomes do sistema (a DT-1, a 2(f)) — a
+    // conversa de uma pessoa abre sem ele, e ela clica na janela.
+    if janela.superficie().focar().is_ok() {
+        janela.focar(true);
+    }
     let _ = escreverln!("conversa: pronta {} {}", endpoint, laco.nome());
     let mut c = Conversa {
         laco,
@@ -353,6 +357,8 @@ fn principal() -> i64 {
                         let apertou = e_c & BOTAO_ESQUERDO != 0 && botoes & BOTAO_ESQUERDO == 0;
                         botoes = e_c;
                         if apertou {
+                            // O aperto trouxe o foco — o kernel o dá.
+                            c.janela.focar(true);
                             c.janela.apertar_em(a, b)
                         } else {
                             Gesto::Nada
@@ -363,6 +369,10 @@ fn principal() -> i64 {
                         None => Gesto::Nada,
                     },
                     tipo::ACAO => c.janela.acao(a, b).unwrap_or(Gesto::Nada),
+                    tipo::FOCO_PERDIDO => {
+                        c.janela.focar(false);
+                        Gesto::Nada
+                    }
                     tipo::ENCERRAR => {
                         let _ = escreverln!("conversa: encerrada");
                         return CODIGO;

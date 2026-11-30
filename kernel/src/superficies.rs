@@ -51,10 +51,32 @@
 //! # O foco
 //!
 //! De uma superfície de cada vez, e é o kernel quem o dá quando a pessoa
-//! aperta o botão sobre ela — ver [`focar`]. O processo que o perde é
-//! avisado no canal dele. Dar o foco no aperto, e não esperar o processo
-//! pedi-lo, é o que desfaz a corrida em que o pedido atrasado de um processo
-//! retomava o foco depois de a pessoa já ter clicado em outro lugar.
+//! aperta o botão sobre ela — ver [`focar_pelo_clique`]. O processo que o
+//! perde é avisado no canal dele. Dar o foco no aperto, e não esperar o
+//! processo pedi-lo, é o que desfaz a corrida em que o pedido atrasado de um
+//! processo retomava o foco depois de a pessoa já ter clicado em outro
+//! lugar.
+//!
+//! O pedido de um processo — [`FOCO`](operacao::FOCO) — é o caminho seguro
+//! da Pessoa (a DT-1, a 2(a), a 2(b) e a 2(f)); ver [`motivo_do_foco`] e
+//! [`pedir_o_foco`]:
+//!
+//! - **um motivo, uma vez.** O pedido só vale para a superfície que acaba de
+//!   abrir — o primeiro pedido dela, sem um clique da Pessoa desde que ela
+//!   nasceu —, ou para o serviço que a barra chamou pela Pessoa — o botão
+//!   ou a F3 ([`licenciar_pela_barra`]), o primeiro pedido dele, sem um
+//!   clique desde o aperto. Fora disso, recusado: o foco muda pelo clique.
+//! - **a permissão.** Com um motivo, quem decide é o gate: só quem tem
+//!   `system.listen` — a permissão dos nomes do sistema, a 1(b) — ganha o
+//!   foco pedido, e a decisão é gravada (`surface.focus`, com o motivo no
+//!   recurso). A janela de outro principal só o ganha pelo clique.
+//! - **a linha de credencial.** O foco não sai, por pedido de processo
+//!   nenhum, do console que o tem enquanto a linha dele pede uma credencial
+//!   — o nome, uma senha, um passo da cerimônia —, ou enquanto o que a
+//!   Pessoa digitou nele ainda está a caminho
+//!   ([`crate::interpretador::segura_o_foco`]). O clique da Pessoa o tira;
+//!   a janela que fecha, ou cujo dono morre, também — o foco não fica preso
+//!   numa janela morta.
 //!
 //! # A ordem das travas
 //!
@@ -121,6 +143,9 @@ struct Vaga {
     valores: alloc::collections::VecDeque<(i64, alloc::string::String)>,
     /// O que o processo disse que a janela é, se disse.
     descricao: Option<Descricao>,
+    /// O clique de quando a superfície nasceu, até o primeiro pedido de
+    /// foco dela: é o que a faz "acabar de abrir" — ver [`motivo_do_foco`].
+    estreia: Option<u64>,
     camada: Camada,
     largura: u32,
     altura: u32,
@@ -149,6 +174,78 @@ static PROXIMA_GERACAO: AtomicU64 = AtomicU64::new(1);
 static FOCO: AtomicU64 = AtomicU64::new(0);
 static RECOLHIDAS: AtomicU64 = AtomicU64::new(0);
 
+/// Quantas vezes a Pessoa apertou o botão do ponteiro desde o boot — ver
+/// [`clique_da_pessoa`]. Uma superfície que nasceu antes do último clique
+/// não "acaba de abrir", e a licença da barra dada antes dele não vale
+/// mais: a Pessoa escolheu outra coisa depois.
+static CLIQUES: AtomicU64 = AtomicU64::new(0);
+
+/// Quantos pedidos de foco foram recusados — sem motivo, pela linha de
+/// credencial ou pelo gate. Para a suíte e o relatório.
+static FOCOS_RECUSADOS: AtomicU64 = AtomicU64::new(0);
+
+/// A licença que a barra dá ao serviço que a Pessoa chamou: o fio que ouvia
+/// o canal do pedido, e o clique de quando ela apertou — ver
+/// [`licenciar_pela_barra`].
+#[derive(Clone, Copy)]
+struct Licenca {
+    fio: u64,
+    cliques: u64,
+}
+
+// Tomada sempre por `sem_interrupcoes`, e nunca com outra tranca deste
+// módulo na mão.
+static LICENCA: Mutex<Option<Licenca>> = Mutex::new(None);
+
+/// A versão do foco: cresce a cada escrita de [`FOCO`] e de [`CLIQUES`], e
+/// toda escrita deles é feita com ela na mão — ver [`com_a_troca`].
+///
+/// # Por que uma versão, e não só o `compare_exchange`
+///
+/// O pedido de um processo confere a linha de credencial (a 2(b)) e o
+/// clique (a 2(a)) sobre o foco que leu, e troca depois — e a conferência
+/// toma outras trancas, que não se tomam com esta na mão. Entre as duas, o
+/// foco pode sair e **voltar** à mesma superfície: o fio do pedido parado
+/// pelo tique depois de ler o foco no Terminal, a Pessoa clicando noutra
+/// janela e de volta no Terminal, e o `compare_exchange` do pedido, que só
+/// compara a geração, passaria — com o clique dela desfeito pelo pedido de
+/// antes dele. A versão não volta: a troca só vale se nada escreveu o foco
+/// nem contou um clique desde a leitura. Achado pelo caso
+/// `caminho: o foco pedido em varios nucleos`, que falhava às vezes.
+///
+/// Tomada sempre por `sem_interrupcoes` — o ponteiro escreve o foco na
+/// interrupção —, depois de [`VAGAS`] quando as duas (o coletor solta o
+/// foco de uma órfã com a tabela na mão), e nunca antes de outra tranca:
+/// com ela na mão, só se leem e escrevem os atômicos do foco.
+static TROCA: Mutex<u64> = Mutex::new(0);
+
+/// `f` com a versão do foco na mão — ver [`TROCA`].
+fn com_a_troca<R>(f: impl FnOnce(&mut u64) -> R) -> R {
+    crate::arch::sem_interrupcoes(|| f(&mut TROCA.lock()))
+}
+
+/// Escreve `geracao` no foco, com a versão na mão; devolve o foco de antes.
+fn escrever_o_foco(geracao: u64) -> u64 {
+    com_a_troca(|versao| {
+        *versao += 1;
+        FOCO.swap(geracao, Ordering::Relaxed)
+    })
+}
+
+/// Para onde ia a entrada da superfície de geração `geracao`, se ela existe.
+fn destino_da_geracao(geracao: u64) -> Option<Destino> {
+    if geracao == 0 {
+        return None;
+    }
+    com_vagas(|vagas| {
+        vagas
+            .iter()
+            .flatten()
+            .find(|v| v.geracao == geracao)
+            .map(Vaga::destino)
+    })
+}
+
 fn com_vagas<R>(f: impl FnOnce(&mut [Option<Vaga>; MAX]) -> R) -> R {
     crate::arch::sem_interrupcoes(|| f(&mut VAGAS.lock()))
 }
@@ -166,6 +263,44 @@ pub enum Recusa {
     NaoEhSua,
     /// A operação não existe, ou o argumento não serve.
     Argumento,
+    /// O foco pedido sem motivo: a superfície não acaba de abrir, e a barra
+    /// não chamou o processo pela Pessoa (a 2(a)).
+    SemMotivo,
+    /// O foco está num console cuja linha pede uma credencial, ou com o que
+    /// a Pessoa digitou a caminho dele: não sai por pedido (a 2(b)).
+    Segurado,
+}
+
+/// Por que um processo pode pedir o foco — ver [`motivo_do_foco`]. É o
+/// recurso que a decisão do gate grava.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motivo {
+    /// A superfície acaba de abrir: o primeiro pedido dela, sem um clique
+    /// da Pessoa desde que nasceu.
+    Abertura,
+    /// A barra chamou o processo pela Pessoa — o botão ou a F3 —, e este é o
+    /// primeiro pedido dele desde então, sem um clique no meio.
+    Barra,
+}
+
+impl Motivo {
+    /// O recurso da decisão do gate.
+    pub const fn recurso(self) -> &'static str {
+        match self {
+            Motivo::Abertura => "abertura",
+            Motivo::Barra => "barra",
+        }
+    }
+}
+
+/// Um pedido de foco com motivo — ver [`motivo_do_foco`]: o motivo, e o
+/// clique da Pessoa de quando ele valeu. A troca ([`pedir_o_foco`]) confere
+/// que ela não clicou depois: o pedido que o gate decidiu enquanto ela
+/// clicava noutro lugar não desfaz o clique.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PedidoDeFoco {
+    pub motivo: Motivo,
+    cliques: u64,
 }
 
 /// O tamanho em bytes de uma superfície de `largura` por `altura`, se ela
@@ -217,6 +352,7 @@ pub fn criar(dono: u64, largura: u32, altura: u32, endereco: u64) -> Result<Chav
         entrada: None,
         valores: alloc::collections::VecDeque::new(),
         descricao: None,
+        estreia: Some(CLIQUES.load(Ordering::Relaxed)),
         camada,
         largura,
         altura,
@@ -254,27 +390,11 @@ fn confere(v: &Vaga, chave: Chave, dono: u64) -> bool {
 /// [`ENTRADA`](operacao::ENTRADA) não passa por aqui — o argumento dela é um
 /// descritor, que só quem atende a chamada sabe resolver: ver
 /// [`definir_entrada`].
+///
+/// Nem [`FOCO`](operacao::FOCO): o pedido passa pelo gate, e quem o atende
+/// é a chamada de sistema — ver [`motivo_do_foco`], [`pedir_o_foco`] e
+/// [`soltar_o_foco_pedido`].
 pub fn controlar(chave: Chave, dono: u64, op: u64, argumento: u64) -> Result<(), Recusa> {
-    if op == operacao::FOCO {
-        let destino = com_vagas(|vagas| {
-            let v = vagas.get(chave.vaga).and_then(Option::as_ref);
-            match v {
-                Some(v) if confere(v, chave, dono) => Ok(v.destino()),
-                _ => Err(Recusa::NaoEhSua),
-            }
-        })?;
-        match argumento {
-            1 => {
-                focar(destino);
-            }
-            0 => {
-                let _ =
-                    FOCO.compare_exchange(destino.geracao, 0, Ordering::Relaxed, Ordering::Relaxed);
-            }
-            _ => return Err(Recusa::Argumento),
-        }
-        return Ok(());
-    }
     com_vagas(|vagas| {
         let Some(v) = vagas.get(chave.vaga).and_then(Option::as_ref) else {
             return Err(Recusa::NaoEhSua);
@@ -310,8 +430,8 @@ pub fn controlar(chave: Chave, dono: u64, op: u64, argumento: u64) -> Result<(),
                 let opacidade = u8::try_from(argumento).map_err(|_| Recusa::Argumento)?;
                 camada.definir_opacidade(opacidade)
             }
-            // O foco pedido não passa por aqui: ele precisa avisar quem o
-            // perde, e isso é fora da tranca — ver `controlar`.
+            // O foco pedido não passa por aqui: ele passa pelo gate, e
+            // avisa quem o perde fora da tranca — ver `pedir_o_foco`.
             operacao::FOCO => return Err(Recusa::Argumento),
             operacao::MISTURA => camada.definir_mistura(match argumento {
                 operacao::OPACA => Mistura::Opaca,
@@ -603,27 +723,261 @@ pub fn destino_do_foco() -> Option<Destino> {
 
 /// Dá o foco a `destino`, e avisa quem o perdeu — se era de outro canal.
 /// Devolve se o foco mudou de mãos.
-///
-/// Chamada pelo ponteiro, quando a pessoa aperta o botão sobre a superfície,
-/// e pelo processo que o pede com [`FOCO`](operacao::FOCO).
-pub fn focar(destino: Destino) -> bool {
-    // Sem interrupções entre ler quem tinha e trocar: um aperto do ponteiro
-    // no meio de um pedido de foco avisaria o dono errado.
+fn focar(destino: Destino) -> bool {
+    // Quem tinha é o que a troca tirou, e não o que se leu antes dela: um
+    // aperto do ponteiro no meio de um pedido de foco avisaria o dono
+    // errado.
+    let anterior = escrever_o_foco(destino.geracao);
+    avisar_perda(destino_da_geracao(anterior), Some(destino))
+}
+
+/// A Pessoa apertou o botão do ponteiro: o que nasceu antes deste clique
+/// não acaba mais de abrir, e a licença da barra dada antes dele não vale
+/// mais — ver [`motivo_do_foco`]. Chamada pelo ponteiro em todo aperto,
+/// sobre uma janela, sobre a barra ou fora de tudo.
+pub fn clique_da_pessoa() {
+    com_a_troca(|versao| {
+        *versao += 1;
+        CLIQUES.fetch_add(1, Ordering::Relaxed);
+    });
+}
+
+/// Dá o foco a `destino` pelo clique da Pessoa — o ponteiro, que já contou
+/// o clique ([`clique_da_pessoa`]). O clique é dela: muda o foco também de
+/// um console com a linha pedindo uma credencial (a 2(b) segura o foco
+/// contra o pedido de um processo, e não contra a Pessoa). Devolve se o
+/// foco mudou de mãos.
+pub fn focar_pelo_clique(destino: Destino) -> bool {
+    focar(destino)
+}
+
+/// A barra chamou um serviço pela Pessoa — o botão ou a F3 (a 2(f)): o fio
+/// `fio`, que ouvia o canal do pedido, pode pedir o foco uma vez, fora da
+/// abertura, até a Pessoa clicar de novo. `None` — o `press` de um agente,
+/// ou um pedido sem ouvinte — tira a licença que houvesse: o agente traz o
+/// serviço para a frente, e não o teclado da Pessoa com ele.
+pub fn licenciar_pela_barra(fio: Option<u64>) {
+    let licenca = fio.map(|fio| Licenca {
+        fio,
+        cliques: CLIQUES.load(Ordering::Relaxed),
+    });
+    crate::arch::sem_interrupcoes(|| *LICENCA.lock() = licenca);
+}
+
+/// Tira a licença da barra se ela for de `fio` — o pedido que a deu não
+/// chegou a ele.
+pub fn revogar_a_licenca_de(fio: u64) {
     crate::arch::sem_interrupcoes(|| {
-        let anterior = destino_do_foco();
-        FOCO.store(destino.geracao, Ordering::Relaxed);
-        avisar_perda(anterior, Some(destino))
+        let mut licenca = LICENCA.lock();
+        if licenca.is_some_and(|l| l.fio == fio) {
+            *licenca = None;
+        }
+    });
+}
+
+/// Por que o processo `dono` pode pedir o foco para a superfície da
+/// `chave` — a 2(a) e a parte da barra da 2(f). `Ok(None)` se ela já tem o
+/// foco: não há o que mudar, e nada se gasta.
+///
+/// Gasta o que usa, e uma vez: a estreia da superfície vale no primeiro
+/// pedido dela — dado ou recusado —, e só se a Pessoa não clicou desde que
+/// ela nasceu; a licença da barra vale no primeiro pedido do fio
+/// licenciado — de qualquer superfície dele —, e só se a Pessoa não clicou
+/// desde o aperto. Sem nenhum dos dois, [`Recusa::SemMotivo`]: o foco muda
+/// pelo clique.
+///
+/// Quem decide se o motivo basta é o gate, depois — ver
+/// `usuario::controlar`: só quem tem `system.listen` ganha o foco pedido.
+pub fn motivo_do_foco(chave: Chave, dono: u64) -> Result<Option<PedidoDeFoco>, Recusa> {
+    let cliques = CLIQUES.load(Ordering::Relaxed);
+    let estreia = com_vagas(|vagas| {
+        let v = vagas
+            .get_mut(chave.vaga)
+            .and_then(Option::as_mut)
+            .filter(|v| confere(v, chave, dono))
+            .ok_or(Recusa::NaoEhSua)?;
+        if FOCO.load(Ordering::Relaxed) == v.geracao {
+            return Ok(None);
+        }
+        Ok(Some(v.estreia.take()))
+    })?;
+    // A licença sai com o primeiro pedido do fio dela, use-o ou não — também
+    // o da superfície que já tem o foco: uma vez.
+    let licenca = crate::arch::sem_interrupcoes(|| {
+        let mut licenca = LICENCA.lock();
+        if licenca.is_some_and(|l| l.fio == dono) {
+            licenca.take()
+        } else {
+            None
+        }
+    });
+    let Some(estreia) = estreia else {
+        return Ok(None);
+    };
+    let motivo = if estreia == Some(cliques) {
+        Some(Motivo::Abertura)
+    } else if licenca.is_some_and(|l| l.cliques == cliques) {
+        Some(Motivo::Barra)
+    } else {
+        None
+    };
+    if let Some(motivo) = motivo {
+        Ok(Some(PedidoDeFoco { motivo, cliques }))
+    } else {
+        FOCOS_RECUSADOS.fetch_add(1, Ordering::Relaxed);
+        Err(Recusa::SemMotivo)
+    }
+}
+
+/// O console de quem tem o foco `geracao`, e para onde vai a entrada dele:
+/// o físico, com o foco no kernel; o console de um Terminal, com o foco na
+/// janela dele; nenhum, com o foco numa janela que não é de Terminal.
+fn console_do_foco(geracao: u64) -> Option<(crate::pessoas::Console, Option<Destino>)> {
+    if geracao == 0 {
+        return Some((crate::pessoas::Console::Fisico, None));
+    }
+    let (dono, destino) = com_vagas(|vagas| {
+        vagas
+            .iter()
+            .flatten()
+            .find(|v| v.geracao == geracao)
+            .map(|v| (v.dono, v.destino()))
+    })?;
+    let console = crate::pseudoterminal::console_do_dono(dono)?;
+    Some((console, Some(destino)))
+}
+
+/// O foco `geracao` está segurado (a 2(b)): o console que o tem pede uma
+/// credencial, ou tem o que a Pessoa digitou a caminho — ver
+/// [`crate::interpretador::segura_o_foco`].
+///
+/// O que está a caminho conta porque a linha muda quando o console o
+/// consome: o Enter do `login` na fila faz a linha pedir o nome depois — e
+/// o foco tirado antes levaria o nome e a senha a outra janela. A caminho
+/// do físico, a fila do teclado; de um Terminal, a fila do teclado para a
+/// janela com o foco, uma tecla no canal da janela e o pseudo-terminal —
+/// como no `press` recusado na caixa de fechar (`ui::conferir_o_fechar`).
+fn segurado(geracao: u64) -> bool {
+    use crate::pessoas::Console;
+    let Some((console, destino)) = console_do_foco(geracao) else {
+        return false;
+    };
+    let a_caminho = match console {
+        Console::Fisico => crate::teclado::teclas_para_o_console(),
+        Console::Terminal(i) => {
+            crate::teclado::teclas_para_a_janela()
+                || destino.and_then(|d| d.entrada).is_some_and(|canal| {
+                    crate::eventos::espera_na_fila(canal, protocolo::usuario::evento::tipo::TECLA)
+                })
+                || crate::pseudoterminal::entrada_a_caminho(usize::from(i))
+        }
+    };
+    crate::interpretador::segura_o_foco(console, a_caminho)
+}
+
+/// Se o foco pedido agora sairia de um console que o segura (a 2(b)) — ver
+/// [`segurado`]. A conferência de antes do gate: um pedido que a linha de
+/// credencial recusa não pede decisão. [`pedir_o_foco`] confere de novo,
+/// junto com a troca.
+pub fn foco_segurado() -> bool {
+    segurado(FOCO.load(Ordering::Relaxed))
+}
+
+/// Dá o foco à superfície da `chave`, de `dono`, que o pediu com um motivo
+/// que o gate aceitou — a menos que o console que o tem o segure (a 2(b)):
+/// [`Recusa::Segurado`].
+///
+/// A conferência e a troca andam juntas, pela versão do foco ([`TROCA`]):
+/// a troca só vale se nada escreveu o foco nem contou um clique desde a
+/// leitura — senão, confere de novo, sobre o de agora. E o clique da
+/// Pessoa depois do motivo — enquanto o gate decidia — gasta o pedido:
+/// [`Recusa::SemMotivo`]. O que não anda junto é a linha do console: o
+/// Enter que a faz pedir uma credencial entre a conferência e a troca — a
+/// fila vazia, a tecla já tirada dela e ainda não tratada — passa; é a
+/// borda que a 2(d) fecha.
+pub fn pedir_o_foco(chave: Chave, dono: u64, pedido: PedidoDeFoco) -> Result<(), Recusa> {
+    loop {
+        let (atual, versao) = com_a_troca(|versao| (FOCO.load(Ordering::Relaxed), *versao));
+        let destino = com_vagas(|vagas| {
+            vagas
+                .get(chave.vaga)
+                .and_then(Option::as_ref)
+                .filter(|v| confere(v, chave, dono))
+                .map(Vaga::destino)
+        })
+        .ok_or(Recusa::NaoEhSua)?;
+        if atual == destino.geracao {
+            return Ok(());
+        }
+        if CLIQUES.load(Ordering::Relaxed) != pedido.cliques {
+            FOCOS_RECUSADOS.fetch_add(1, Ordering::Relaxed);
+            return Err(Recusa::SemMotivo);
+        }
+        if segurado(atual) {
+            FOCOS_RECUSADOS.fetch_add(1, Ordering::Relaxed);
+            return Err(Recusa::Segurado);
+        }
+        let anterior = destino_da_geracao(atual);
+        let trocou = com_a_troca(|v| {
+            if *v != versao {
+                return false;
+            }
+            *v += 1;
+            FOCO.store(destino.geracao, Ordering::Relaxed);
+            true
+        });
+        if trocou {
+            avisar_perda(anterior, Some(destino));
+            return Ok(());
+        }
+    }
+}
+
+/// O processo `dono` devolve ao kernel o foco da superfície da `chave`, se
+/// ela o tem. Menos de um console que o segura (a 2(b)) — a janela do
+/// Terminal com a linha pedindo uma credencial —: [`Recusa::Segurado`].
+pub fn soltar_o_foco_pedido(chave: Chave, dono: u64) -> Result<(), Recusa> {
+    let geracao = com_vagas(|vagas| {
+        vagas
+            .get(chave.vaga)
+            .and_then(Option::as_ref)
+            .filter(|v| confere(v, chave, dono))
+            .map(|v| v.geracao)
     })
+    .ok_or(Recusa::NaoEhSua)?;
+    loop {
+        let (atual, versao) = com_a_troca(|versao| (FOCO.load(Ordering::Relaxed), *versao));
+        if atual != geracao {
+            return Ok(());
+        }
+        if segurado(geracao) {
+            FOCOS_RECUSADOS.fetch_add(1, Ordering::Relaxed);
+            return Err(Recusa::Segurado);
+        }
+        let soltou = com_a_troca(|v| {
+            if *v != versao {
+                return false;
+            }
+            *v += 1;
+            FOCO.store(0, Ordering::Relaxed);
+            true
+        });
+        if soltou {
+            return Ok(());
+        }
+    }
+}
+
+/// Um pedido de foco que o gate recusou: contado com os outros.
+pub fn foco_negado() {
+    FOCOS_RECUSADOS.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Devolve o foco ao kernel, e avisa quem o tinha. Devolve se alguma
 /// superfície o tinha.
 pub fn devolver_foco() -> bool {
-    crate::arch::sem_interrupcoes(|| {
-        let anterior = destino_do_foco();
-        FOCO.store(0, Ordering::Relaxed);
-        avisar_perda(anterior, None)
-    })
+    let anterior = escrever_o_foco(0);
+    avisar_perda(destino_da_geracao(anterior), None)
 }
 
 /// Avisa `anterior` de que perdeu o foco para `novo`, se ele existia e não é
@@ -747,8 +1101,18 @@ pub fn recolher_orfas() -> usize {
 }
 
 /// Tira o foco da superfície `geracao`, se for dela.
+///
+/// Com a versão na mão, como toda escrita do foco ([`TROCA`]) — também
+/// chamada com [`VAGAS`] na mão, pelo coletor: é a ordem das duas.
 fn soltar_o_foco(geracao: u64) {
-    let _ = FOCO.compare_exchange(geracao, 0, Ordering::Relaxed, Ordering::Relaxed);
+    com_a_troca(|versao| {
+        if FOCO
+            .compare_exchange(geracao, 0, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        {
+            *versao += 1;
+        }
+    });
 }
 
 /// Alguma superfície tem o foco do teclado? É o que o tratador do teclado
@@ -774,5 +1138,9 @@ pub fn estatisticas() -> (u64, u64, u64) {
 /// Só pode ser chamada quando o kernel já está em falha irrecuperável e não
 /// há outro núcleo em execução. Ver [`crate::traps::fatal`].
 pub unsafe fn destravar() {
-    unsafe { VAGAS.force_unlock() };
+    unsafe {
+        VAGAS.force_unlock();
+        LICENCA.force_unlock();
+        TROCA.force_unlock();
+    }
 }

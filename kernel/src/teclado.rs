@@ -545,6 +545,15 @@ pub fn teclas_para_a_janela() -> bool {
     !PARA_JANELAS.vazia()
 }
 
+/// Há o que a Pessoa digitou esperando a vez de ir ao console físico: a
+/// tarefa do interpretador ainda não o consumiu. Para quem confere se o foco
+/// pode sair do console agora — a tecla a caminho pode ser o Enter que faz a
+/// linha pedir uma credencial (a DT-1, a 2(b); ver
+/// `superficies::pedir_o_foco`).
+pub fn teclas_para_o_console() -> bool {
+    !TECLADO.vazia()
+}
+
 /// Tira a próxima tecla para a janela com o foco, se houver.
 pub fn ler_para_janela() -> Option<char> {
     PARA_JANELAS.desenfileirar()

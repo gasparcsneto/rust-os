@@ -720,12 +720,15 @@ fn executar(
             Ok(Efeito::Executado(crate::interpretador::confirmar(origem)))
         }
         // O botão da barra, ou um que um processo descreveu: a conferência
-        // acima já recusou os outros.
+        // acima já recusou os outros. A barra sabe quem a apertou: a Pessoa
+        // chama o Terminal, ou o "Sobre" já aberto, com o foco; o agente,
+        // sem ele (a DT-1, a 2(f)).
         Acao::Pressionar => {
+            let pela_pessoa = origem == Origem::Pessoa;
             if id == ID_DO_BOTAO_SOBRE {
-                crate::barra::pressionar_sobre()?;
+                crate::barra::pressionar_sobre_por(pela_pessoa)?;
             } else if id == ID_DO_BOTAO_TERMINAL {
-                crate::barra::pressionar_terminal()?;
+                crate::barra::pressionar_terminal_por(pela_pessoa)?;
             } else if let Some(do_processo) = com_elemento(id, |e| e.id) {
                 conferir_o_fechar(id, origem)?;
                 pressionar_no_processo(id, do_processo, origem)?;
