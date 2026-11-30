@@ -37883,6 +37883,77 @@ fn armazem_a_gravacao_que_falha_nao_vale() -> Resultado {
     Ok(())
 }
 
+/// AUD-JUNTO (b3): o lote que passa do ponto do journal dos metadados o
+/// compacta antes de se escrever — com a ordem das gravações na mão, no
+/// meio do lote —, e a compactação, do kernel, confirma a base num registro
+/// do armazém que leva a auditoria pendente. A execução do lote não vai
+/// nele: vai no registro que confirma o lote, e a gravação não a recusa
+/// como já gravada. O lote grava, a persistência e o volume continuam
+/// disponíveis, e o volume reaberto, como no boot, tem o lote.
+fn armazem_o_lote_que_compacta_leva_a_execucao() -> Resultado {
+    use crate::autorizacao::{Autoridade, Chamador, Programa};
+    use diario::estado::tipo;
+    const C: &str = "/armazem/sistema/compacta-no-lote.txt";
+    const TEXTO: &str = "gravado no lote que compactou";
+    let sistema = Chamador::Processo {
+        fio: 7_200_031,
+        autoridade: Autoridade::Sistema,
+        programa: Programa::Kernel,
+    };
+    diretorios_acima(C)?;
+    let (v0, _) = fs_no_armazem(C);
+    crate::persistencia::gravar_auditoria()?;
+    let antes = todos_do_journal()?.len();
+    let (regiao, _, _) = crate::volume::regiao_de_teste();
+    crate::volume::compactar_no_proximo_lote_de_teste(true);
+    let r = fs_gravar(sistema, C, v0, TEXTO);
+    crate::volume::compactar_no_proximo_lote_de_teste(false);
+    let disponivel = crate::persistencia::estado() == crate::persistencia::Estado::Disponivel
+        && crate::volume::estado() == crate::volume::Estado::Disponivel;
+    if !disponivel {
+        // De volta, para o resto da suíte: o volume pelo que o journal de
+        // estado confirmou, como num boot.
+        crate::persistencia::forcar_estado_de_teste(crate::persistencia::Estado::Disponivel);
+        crate::volume::reabrir_de_teste()?;
+    }
+    if !fs_ok(&r) || !disponivel {
+        crate::log_error!("teste", "{}", r);
+        return Err("o lote que compactou o journal dos metadados nao gravou");
+    }
+    if crate::volume::regiao_de_teste().0 == regiao {
+        return Err("o lote nao compactou o journal dos metadados");
+    }
+    let v = fs_numero(&r, "version").ok_or("o lote nao disse a versao")?;
+    // Os dois registros do armazém: o que confirma a base da compactação e
+    // o que confirma o lote.
+    let novos = todos_do_journal()?.split_off(antes);
+    let do_armazem: alloc::vec::Vec<&diario::Registro> =
+        novos.iter().filter(|x| x.tipo == tipo::ARMAZEM).collect();
+    let [compactacao, lote] = do_armazem.as_slice() else {
+        crate::log_error!("teste", "{} registros do armazem", do_armazem.len());
+        return Err("o lote que compactou nao deu dois registros do armazem");
+    };
+    let leva_a_execucao = |x: &diario::Registro| -> Result<bool, &'static str> {
+        Ok(auditoria_do_registro(x)?
+            .iter()
+            .any(|(_, e)| e.recurso == C && e.detalhe.contains("lote a gravar")))
+    };
+    if leva_a_execucao(compactacao)? {
+        return Err("a execucao do lote foi no registro da compactacao");
+    }
+    if !leva_a_execucao(lote)? {
+        return Err("a execucao nao foi no registro que confirma o lote");
+    }
+    if fs_no_armazem(C) != (v, Some(TEXTO.as_bytes().to_vec())) {
+        return Err("o armazem nao tem o lote que compactou");
+    }
+    crate::volume::reabrir_de_teste()?;
+    if fs_no_armazem(C) != (v, Some(TEXTO.as_bytes().to_vec())) {
+        return Err("o volume reaberto nao tem o lote que compactou");
+    }
+    Ok(())
+}
+
 /// O journal repõe o armazém: a imagem limpa, o journal de estado
 /// reaplicado e o volume reaberto pelo que ele confirma dão os mesmos nós,
 /// versões, donos e conteúdos, e a mesma próxima versão; compactados — o
@@ -43411,6 +43482,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "armazem: gravacao que falha nao vale",
         f: armazem_a_gravacao_que_falha_nao_vale,
+    },
+    Caso {
+        nome: "armazem: o lote que compacta o journal dos metadados leva a execucao no registro dele",
+        f: armazem_o_lote_que_compacta_leva_a_execucao,
     },
     Caso {
         nome: "armazem: o journal repoe o armazem",

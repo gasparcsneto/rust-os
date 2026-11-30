@@ -4710,7 +4710,12 @@ em 30/11/2026.
   passavam a decisão do gate — `device.forget` (a CI 509), `key.create` e
   `key.destroy` — gravam a execução com a ordem na mão, logo antes da
   gravação; a atualização A/B grava o desfecho do kernel com a ordem; o
-  armazém já o fazia; as operações administrativas e de quórum, a troca da
+  armazém já o fazia, e registra a execução do lote depois da escrita no
+  volume, que pode compactar o journal dos metadados num registro do
+  kernel (o adversário: com a execução antes, o lote que compactava caía
+  na recusa e deixava a persistência indisponível até o boot, e a execução
+  ficava no disco sem a mudança); as operações administrativas e de
+  quórum, a troca da
   própria senha e a cerimônia de pareamento já decidiam de novo com a
   ordem e gravavam o desfecho executado com ela. A decisão vai junto ou
   antes; a execução, no registro, nunca antes. Nada esperou o journal a
@@ -4726,8 +4731,12 @@ em 30/11/2026.
   varios nucleos`, `chaves: a execucao vai no registro da operacao, com a
   decisao antes`, `pareamento: esquecer com o coletor solto, a execucao
   junto` (o coletor de verdade, solto, leva a decisão na janela, por um
-  gancho da suíte antes do handler) e `pareamento: a queda entre a decisao
-  e a desfeita`. As mutações, uma de cada vez e restauradas, todas
+  gancho da suíte antes do handler), `pareamento: a queda entre a decisao
+  e a desfeita` e `armazem: o lote que compacta o journal dos metadados
+  leva a execucao no registro dele` (um gancho da suíte antecipa a
+  compactação no meio do lote; o código de antes, com a execução antes da
+  escrita no volume, o reprova). As mutações, uma de cada vez e
+  restauradas, todas
   reprovadas: a gravação que aceita a execução já no journal; a que aceita
   zero; o `device.forget` com a decisão no lugar da execução; o código de
   antes no `device.forget` (sem a execução, com a decisão, e a gravação

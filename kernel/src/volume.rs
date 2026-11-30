@@ -734,6 +734,10 @@ pub fn nao_confirmado() {
 fn compactar_se_preciso(chave: &[u8; 32], tamanho: usize) -> Result<(), &'static str> {
     let (ocupados, total) = com(|v| v.escritor.as_ref().map(|e| e.ocupacao()))
         .ok_or("o volume do armazem nao esta aberto")?;
+    #[cfg(feature = "modo-teste")]
+    if COMPACTAR_NO_PROXIMO_LOTE.swap(false, core::sync::atomic::Ordering::AcqRel) {
+        return compactar(chave);
+    }
     let precisa = (tamanho as u64).div_ceil(diario::TAM_SETOR as u64) + 2;
     if ocupados * 4 < total * COMPACTAR_A_PARTIR_DE_QUARTOS && total - ocupados > precisa {
         return Ok(());
@@ -895,6 +899,19 @@ pub fn substituir(novo: &Armazem, execucao: u64) -> Result<(), &'static str> {
     let (chave, _) = chaves().ok_or("sem a chave do Duke")?;
     let entradas = entradas_da_base(novo)?;
     escrever_base(&chave, entradas, Porque::Restauracao { execucao })
+}
+
+/// Só na suíte: a próxima escrita de um lote compacta antes o journal dos
+/// metadados, como quando ele passou do ponto ([`compactar_se_preciso`]) —
+/// com a ordem das gravações na mão, no meio do lote. Uma vez.
+#[cfg(feature = "modo-teste")]
+static COMPACTAR_NO_PROXIMO_LOTE: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Só para a suíte: arma (ou desarma) [`COMPACTAR_NO_PROXIMO_LOTE`].
+#[cfg(feature = "modo-teste")]
+pub fn compactar_no_proximo_lote_de_teste(sim: bool) {
+    COMPACTAR_NO_PROXIMO_LOTE.store(sim, core::sync::atomic::Ordering::Release);
 }
 
 /// Só para a suíte: compacta agora o journal dos metadados.

@@ -535,10 +535,23 @@ fn mudar_em_ordem(
             return Err(falhou(i, f));
         }
     };
+    // O lote no journal dos metadados, antes da execução: a escrita o
+    // compacta primeiro se ele passou do ponto, e a compactação, do kernel,
+    // confirma a base num registro do armazém que leva toda a auditoria
+    // pendente — a execução, se já estivesse na cadeia, iria nele, e a
+    // confirmação do lote a recusaria como já gravada (AUD-JUNTO).
+    let escrito = match crate::volume::escrever_lote(&lote) {
+        Ok(e) => e,
+        Err(m) => {
+            crate::volume::soltar(&proprias(&reservadas));
+            return Err(falhou(0, Falha::Persistencia(m)));
+        }
+    };
     // O que o comando vai fazer, em nome de quem o gate autorizou: a
-    // execução, feita com a ordem na mão, vai no mesmo registro do journal
-    // de estado que a confirmação — `persistencia::gravar_sozinho` recusa a
-    // que já foi —, e a decisão, antes dela na cadeia, nunca depois.
+    // execução, feita com a ordem na mão e depois de tudo o que grava no
+    // journal de estado por conta própria, vai no mesmo registro que a
+    // confirmação — `persistencia::gravar_sozinho` recusa a que já foi —, e
+    // a decisão, antes dela na cadeia, nunca depois.
     let primeira = com_o_armazem(|a| a.proxima());
     let execucao = crate::autorizacao::auditar_execucao(
         recurso_do_lote,
@@ -551,16 +564,11 @@ fn mudar_em_ordem(
         ),
     );
     if execucao == 0 {
+        // O lote escrito não é confirmado: o escritor não andou, e o
+        // próximo registro vai no mesmo lugar.
         crate::volume::soltar(&proprias(&reservadas));
         return Err((0, Falha::SemAuditoria));
     }
-    let escrito = match crate::volume::escrever_lote(&lote) {
-        Ok(e) => e,
-        Err(m) => {
-            crate::volume::soltar(&proprias(&reservadas));
-            return Err(falhou(0, Falha::Persistencia(m)));
-        }
-    };
     // O ponto de commit.
     if let Err(m) = crate::persistencia::confirmar_armazem(&escrito.confirmado, execucao) {
         // Pode ter chegado ao disco: os blocos ficam reservados até o boot,

@@ -117,9 +117,13 @@ anterior é recusado pelo TPM, como sempre.
    4. o conteúdo novo vai para blocos reservados;
    5. o armazém prepara o lote inteiro — versões, lugares, tipos, a cota,
       o teto dos metadados —, sem aplicá-lo;
-   6. a auditoria registra o que o comando vai fazer (`lote a gravar: N
+   6. o registro do lote no journal dos metadados, descarregado (os passos
+      2 e 3 de cima) — com o journal compactado antes, se passou do ponto:
+      a compactação, do kernel, confirma a base num registro de estado
+      próprio, que leva a auditoria pendente;
+   7. a auditoria registra o que o comando vai fazer (`lote a gravar: N
       operacoes, versoes a..b`), em nome de quem o gate autorizou;
-   7. o commit, como acima;
+   8. o commit (o passo 4 de cima);
 3. cada recusa depois do gate vai para a auditoria como o resultado do
    comando autorizado, com o número da decisão.
 
@@ -133,7 +137,11 @@ exige a execução **naquele** registro, e recusa, com erro, a que já foi ao
 disco antes dele — ver [PERSISTENCIA](PERSISTENCIA.md#a-auditoria-no-journal).
 A decisão pode ir antes; a execução, nunca. Depois de uma queda entre as
 duas, o disco tem a decisão sem a execução: a mutação foi autorizada e não
-executada.
+executada. Por isso a execução do lote vem depois da escrita dele no
+volume (o passo 7): a escrita pode compactar o journal dos metadados, e a
+compactação, do kernel, grava um registro de estado com toda a auditoria
+pendente — a execução registrada antes iria nele, e a confirmação do lote a
+recusaria como já gravada, com a persistência indisponível até o boot.
 
 ## Lotes
 
