@@ -378,6 +378,7 @@ kernel/src/
 ├── hora/
 │   ├── mod.rs       os três relógios — o monotônico intocado, o civil, o lógico pelo civil —, os tratadores de time.request, time.sync e time.confirm, e o system.info time
 │   ├── contador.rs  a régua do civil: o contador do hardware em milissegundos — a frequência declarada no ARM, o TSC calibrado pelo PIT no x86
+│   ├── cota.rs      os casos da COTA-SOMA: a cota de processos contada pela identidade — a pessoa que entra muitas vezes e a mesma chave em várias sessões dividem uma cota, também pela bifurcação —, a reserva das vagas da tabela de fios — vários titulares a enchem, cada um dentro da cota, e o fio do kernel, o Terminal, o login, o `process.terminate` e o `system.reboot` seguem; o processo comum do sistema e a imagem com outro resumo não tomam a reserva dos serviços, e o serviço não toma a do kernel —, os nascimentos de todos os núcleos ao mesmo tempo, que não passam da reserva nem da cota, e a medida das vagas que dimensiona a reserva
 │   ├── civil.rs     o relógio civil, um só, atrás de uma trava folha: o RTC até o primeiro acordo, e depois só o desfecho de uma rodada ou o salto confirmado
 │   ├── rodada.rs    os pedidos em aberto e as rodadas de cada principal: a ordem das fontes, o nonce encadeado, o quórum no fechamento
 │   └── servico.rs   o fio do serviço de hora: as rodadas pelas fontes do registro, cada passo pelo gate, como ele mesmo

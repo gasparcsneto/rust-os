@@ -32,6 +32,7 @@ mod adocao;
 mod aviso;
 mod coleta;
 mod contador;
+mod cota;
 mod enlace;
 mod excecoes;
 mod fluxo;
@@ -43052,6 +43053,34 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "fios: o zumbi guarda a vaga ate a colheita",
         f: fios_o_zumbi_guarda_a_vaga_ate_a_colheita,
+    },
+    Caso {
+        nome: "cota: a medida das vagas",
+        f: cota::cota_a_medida_das_vagas,
+    },
+    Caso {
+        nome: "cota: a identidade de quem conta",
+        f: cota::cota_a_identidade_de_quem_conta,
+    },
+    Caso {
+        nome: "cota: a pessoa que entra muitas vezes divide uma cota",
+        f: cota::cota_a_pessoa_que_entra_muitas_vezes_divide_uma_cota,
+    },
+    Caso {
+        nome: "cota: a mesma chave em varias sessoes divide uma cota",
+        f: cota::cota_a_mesma_chave_em_varias_sessoes_divide_uma_cota,
+    },
+    Caso {
+        nome: "cota: varios titulares enchem a tabela, e o kernel, o terminal e a administracao seguem",
+        f: cota::cota_varios_titulares_enchem_a_tabela_e_o_sistema_segue,
+    },
+    Caso {
+        nome: "cota: a reserva dos servicos e so deles, e delimitada",
+        f: cota::cota_a_reserva_dos_servicos_e_so_deles_e_delimitada,
+    },
+    Caso {
+        nome: "cota: os nascimentos de todos os nucleos nao passam da reserva nem da cota",
+        f: cota::cota_os_nascimentos_de_todos_os_nucleos_nao_passam_da_reserva_nem_da_cota,
     },
     Caso {
         nome: "zumbis: um titular nao esgota a tabela de fios",
