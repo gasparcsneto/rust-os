@@ -25314,6 +25314,68 @@ fn auditoria_a_mudanca_sem_a_execucao_e_recusada() -> Resultado {
     resultado
 }
 
+/// AUD-JUNTO (b3), a execução feita com a ordem na mão: um registro feito
+/// antes de a ordem ser tomada — o que a decisão do gate é —, e ainda fora
+/// do journal, não serve de execução de uma mudança: `concluir` e a
+/// gravação o recusam sempre, com erro e a persistência indisponível, e não
+/// só quando o coletor o leva antes. Nada vai ao journal. O mesmo registro
+/// feito com a ordem tomada antes dele passa.
+fn auditoria_a_execucao_de_fora_da_ordem_e_recusada() -> Resultado {
+    use crate::persistencia::Estado;
+    use diario::estado::tipo;
+    let anterior = crate::persistencia::estado();
+    let resultado = (|| -> Resultado {
+        let operacao = |recurso: &[u8]| {
+            diario::estado::campos(&[&crate::persistencia::entrada_de_teste(
+                tipo::OPERACAO,
+                &[b"teste.junto", recurso],
+            )])
+        };
+        let dados = operacao(b"de-fora")?;
+        crate::persistencia::gravar_auditoria()?;
+        let antes = todos_do_journal()?.len();
+        let de_fora = crate::autorizacao::auditar_do_kernel(
+            "teste.junto",
+            "de-fora",
+            politica::Codigo::Allow,
+            "registrado antes da ordem",
+        );
+        // Cada gravação: recusada, com a persistência indisponível, nada no
+        // journal — e o registro de fora ainda fora dele, sem o coletor.
+        let recusada = |como: &str, r: Result<(), &'static str>| -> Resultado {
+            let indisponivel = crate::persistencia::estado() != Estado::Disponivel;
+            crate::persistencia::forcar_estado_de_teste(Estado::Disponivel);
+            if r.is_ok() || !indisponivel {
+                crate::log_error!("teste", "{}: {:?}", como, r);
+                return Err("uma mudanca com a execucao registrada antes da ordem foi gravada");
+            }
+            if todos_do_journal()?.len() != antes {
+                return Err("a mudanca recusada deixou um registro no journal");
+            }
+            if crate::persistencia::auditoria_gravada() >= de_fora {
+                return Err("o registro de fora da ordem foi ao journal");
+            }
+            Ok(())
+        };
+        if crate::persistencia::auditoria_gravada() >= de_fora {
+            return Err("o registro de fora da ordem ja estava no journal");
+        }
+        let foto = crate::persistencia::Foto::tirar();
+        recusada(
+            "concluir",
+            crate::persistencia::concluir(&foto, "teste.junto", "de-fora", false, de_fora),
+        )?;
+        recusada(
+            "gravar",
+            crate::persistencia::gravar_de_teste(tipo::OPERACAO, &dados, de_fora),
+        )?;
+        // Com a ordem tomada antes do registro, a mesma gravação passa.
+        gravar_operacao_do_caso(&operacao(b"dentro")?, "teste.junto", "dentro")
+    })();
+    crate::persistencia::forcar_estado_de_teste(anterior);
+    resultado
+}
+
 /// AUD-JUNTO (b3), a CI 509 nas chaves: a decisão de `key.create` e a de
 /// `key.destroy` vão ao journal antes da ordem, num registro só de
 /// auditoria, como o coletor as levaria; a criação e a lápide vão assim
@@ -43057,6 +43119,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "auditoria: a mudanca sem a execucao no registro dela e recusada",
         f: auditoria_a_mudanca_sem_a_execucao_e_recusada,
+    },
+    Caso {
+        nome: "auditoria: a execucao registrada antes da ordem e recusada, sem esperar o coletor",
+        f: auditoria_a_execucao_de_fora_da_ordem_e_recusada,
     },
     Caso {
         nome: "auditoria: a execucao vai no registro da mudanca com varios nucleos",

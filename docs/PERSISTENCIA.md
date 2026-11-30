@@ -479,8 +479,11 @@ veio do disco.
   gravação de outro fio levou nessa janela (a CI 509); depois da mudança,
   nunca. A gravação recusa, com erro, e nunca grava a mudança calada: a
   operação ou a atualização sem execução; a execução que já foi ao journal
-  antes do registro dela — quem a registrou o fez sem a ordem —; a que não
-  cabe com o conteúdo; a que saiu do anel antes do disco. Fazem assim o
+  antes do registro dela — quem a registrou o fez sem a ordem —; a
+  registrada antes de a ordem ser tomada, ainda que o coletor não a tenha
+  levado (a cabeça da cadeia na tomada da ordem, um atômico, sem a trava da
+  auditoria); a que não cabe com o conteúdo; a que saiu do anel antes do
+  disco. Fazem assim o
   `device.forget`, o `key.create`, o `key.destroy` e o armazém (o lote e a
   restauração). Os caminhos que decidem de novo com a ordem na mão — as
   operações administrativas e de quórum, a troca da própria senha, a

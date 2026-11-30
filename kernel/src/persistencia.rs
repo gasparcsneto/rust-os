@@ -244,6 +244,10 @@ pub(crate) fn gravada_na_adocao(ate: u64) {
         "a gravada da adocao fora da tomada da cadeia, ou sem a ordem das gravacoes"
     );
     AUDITORIA_GRAVADA.store(ate, Ordering::Release);
+    // A cadeia trocou de numeração: a cabeça da tomada, na de antes, não
+    // diz nada da nova. O que está até a gravada está no journal; o que vem
+    // depois dela, nesta tomada, conta como registrado com a ordem.
+    CABECA_NA_TOMADA.store(ate, Ordering::Relaxed);
 }
 
 /// A cadeia que o journal refaz no boot, enquanto ele é lido. Ela só vira
@@ -336,6 +340,15 @@ static LIMPEZA_POR_FAZER: core::sync::atomic::AtomicBool =
 /// TPM no meio. Ver [`em_ordem`].
 static DONO_DA_ORDEM: AtomicU64 = AtomicU64::new(0);
 
+/// A cabeça da cadeia da auditoria — o último registro anunciado,
+/// [`crate::autorizacao::ultimo_registro`] — quando a ordem das gravações
+/// foi tomada de fora. O que a cadeia recebe depois foi registrado com ela
+/// na mão, e nenhum outro escritor o leva ao journal até ela ser solta; o
+/// que veio antes, não — o coletor, ou a gravação de outro fio, pode tê-lo
+/// levado, ou levá-lo na próxima vez que ganhar a ordem. Só quem toma a
+/// ordem a escreve, e só quem a tem a lê: ver [`gravar_sozinho`].
+static CABECA_NA_TOMADA: AtomicU64 = AtomicU64::new(0);
+
 /// Só na suíte: a próxima gravação falha antes de tocar o disco, como se o
 /// disco ou o TPM tivessem recusado.
 #[cfg(feature = "modo-teste")]
@@ -373,6 +386,7 @@ pub fn em_ordem<R>(f: impl FnOnce() -> R) -> R {
         );
         crate::fios::ceder();
     }
+    CABECA_NA_TOMADA.store(crate::autorizacao::ultimo_registro(), Ordering::Relaxed);
     // Quem toma a ordem de fora está num ponto seguro — ver
     // [`compactar_na_vez`].
     compactar_na_vez();
@@ -420,6 +434,7 @@ pub fn em_ordem_sem_esperar<R>(f: impl FnOnce() -> R) -> Option<R> {
     DONO_DA_ORDEM
         .compare_exchange(0, eu, Ordering::Acquire, Ordering::Relaxed)
         .ok()?;
+    CABECA_NA_TOMADA.store(crate::autorizacao::ultimo_registro(), Ordering::Relaxed);
     let r = f();
     DONO_DA_ORDEM.store(0, Ordering::Release);
     Some(r)
@@ -1934,6 +1949,10 @@ pub const MAIOR_AUDITORIA_POR_REGISTRO: usize = 16 * 1024;
 /// - zero num tipo de mudança decidida pelo gate ([`exige_a_execucao`]);
 /// - a execução que já está no journal — ou na lacuna que ele leva —
 ///   antes deste registro: quem a registrou o fez sem a ordem;
+/// - a execução registrada antes de a ordem ser tomada
+///   ([`CABECA_NA_TOMADA`]) — a decisão do gate, ou outro registro de fora
+///   —, ainda que o coletor não a tenha levado: recusada sempre, e não só
+///   quando ele chega primeiro;
 /// - a execução que não cabe junto com o conteúdo, ou que saiu do anel
 ///   antes de chegar aqui — mais de um anel inteiro de registros entre ela
 ///   e a gravação.
@@ -1946,6 +1965,12 @@ fn gravar_sozinho(tipo_do_registro: u16, dados: &[u8], execucao: u64) -> Result<
     }
     if execucao != 0 && execucao <= auditoria_gravada() {
         return Err("a execucao da mudanca ja foi ao journal antes do registro dela");
+    }
+    if execucao != 0
+        && (exige_a_execucao(tipo_do_registro) || tipo_do_registro == tipo::ARMAZEM)
+        && execucao <= CABECA_NA_TOMADA.load(Ordering::Relaxed)
+    {
+        return Err("a execucao da mudanca foi registrada antes da ordem das gravacoes");
     }
     // Sem execução, tudo o que veio antes da gravação; com ela, até ela —
     // o que outro fio registrou depois dela pode ir no registro seguinte.

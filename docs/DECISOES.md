@@ -4752,7 +4752,12 @@ em 30/11/2026.
     ele cita a decisão certa. Um caminho que registrasse a execução fora da
     ordem passaria enquanto o coletor não chegasse primeiro — é o que o
     caso de cada caminho e o `xtask` vigiam, este só na forma
-    (`decisao_atual()` nos argumentos).
+    (`decisao_atual()` nos argumentos). Desde o adversário, a gravação
+    recusa também, sempre, a execução registrada antes de a ordem ser
+    tomada — a cabeça da cadeia na tomada (`CABECA_NA_TOMADA`) —, sem
+    depender do coletor: o caso `auditoria: a execucao registrada antes da
+    ordem e recusada, sem esperar o coletor`. Continua sem saber se ela
+    cita a decisão certa.
   - A queda entre a decisão e a mudança deixa no disco a decisão sem a
     execução: autorizada, não executada. A suíte a reproduz com a gravação
     que falha, e não pela bancada de quedas, que não tem um ponto nem um
