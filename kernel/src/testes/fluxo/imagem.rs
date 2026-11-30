@@ -984,3 +984,302 @@ pub(in crate::testes) fn exec_o_pedido_que_esperava_no_endpoint_da_anterior() ->
         encerrar_todas(r, &[&c, &b])
     })
 }
+
+/// Manda 1 corpo de `quem` a `endpoint`, com `nonce`: se a recusa é a da
+/// cota do canal (`DENY_POLICY`, "quem manda ja tem 32 entregas vivas") —
+/// `Some(true)` —, se entrou — `Some(false)` —, e `None` com outro desfecho.
+fn cota_na_malha(quem: Chamador, endpoint: &str, nonce: u64) -> Option<bool> {
+    let r = mandar_na_malha(quem, endpoint, "a", nonce);
+    if fs_ok(&r) {
+        return Some(false);
+    }
+    if fs_texto(&r, "code").as_deref() == Some("DENY_POLICY")
+        && fs_texto(&r, "error").is_some_and(|e| e.contains("32 entregas vivas"))
+    {
+        return Some(true);
+    }
+    crate::log_error!("teste", "{}", r);
+    None
+}
+
+/// O B1 do adversário da M-EXEC (o lote M-EXEC-2): o `exec` não zera a cota
+/// de entregas do processo. A imagem anterior manda as 32 do canal a dois
+/// endpoints que não leem; a troca as larga — o `fabric.status` da nova
+/// responde como a uma que não existe —, mas elas contam em `VIVAS_POR_CANAL`
+/// até saírem: a imagem nova ouve `DENY_POLICY` (a cota), repetidas trocas não passam
+/// das 32 vivas do canal, e o outro processo do titular ainda manda. Quem
+/// recebe lê e confirma uma, e a vaga volta.
+pub(in crate::testes) fn exec_as_largadas_contam_na_cota_do_canal() -> Resultado {
+    const COTA: u64 = politica::malha::VIVAS_POR_CANAL as u64;
+    com_os_fluxos(|| {
+        let (_, bia) = pessoa("bia", 348);
+        let b = Ponta::lancar(bia)?;
+        let d = match Ponta::lancar(bia) {
+            Ok(d) => d,
+            Err(e) => return encerrar_todas(Err(e), &[&b]),
+        };
+        let c = match Ponta::lancar(bia) {
+            Ok(c) => c,
+            Err(e) => return encerrar_todas(Err(e), &[&b, &d]),
+        };
+        let r = (|| -> Resultado {
+            let anterior = chamador_de(c.fio()).ok_or("o processo do caso nao esta vivo")?;
+            let alvos = [b.endpoint.as_str(), d.endpoint.as_str()];
+            let mut primeira = String::new();
+            for n in 1..=COTA {
+                let (id, _) = mandado(
+                    anterior,
+                    alvos[((n + 1) % 2) as usize],
+                    "a",
+                    n,
+                    "a imagem anterior nao mandou ate a cota",
+                )?;
+                if n == 1 {
+                    primeira = id;
+                }
+            }
+            if cota_na_malha(anterior, alvos[0], COTA + 1) != Some(true) {
+                return Err("a imagem anterior passou da cota do canal");
+            }
+            let s = simulado_na_malha(7_897_900, bia, "fabric.send");
+            // Três trocas seguidas: a cota não volta a cada uma.
+            let mut nova = anterior;
+            for troca in 1..=3u64 {
+                let desde = c.ditar(TROCAR, PARA_SI)?;
+                dito_na_malha(desde, "fluxos: pronto ")?;
+                nova = chamador_de(c.fio()).ok_or("a imagem nova nao esta viva")?;
+                // Largada: a nova não a alcança...
+                if estado_da_entrega(nova, &primeira) != "DENY_RESOURCE" {
+                    return Err("a imagem nova alcanca o que a anterior mandou");
+                }
+                // ... mas ela conta: a nova ouve a cota, e a malha não cresce.
+                if cota_na_malha(nova, alvos[0], 1) != Some(true) {
+                    return Err("a troca de imagem devolveu a cota do canal");
+                }
+                if crate::malha::contagem().1 != COTA as usize {
+                    crate::log_error!("teste", "{:?} na troca {}", crate::malha::contagem(), troca);
+                    return Err("a malha passou das 32 vivas do canal depois da troca");
+                }
+            }
+            // O outro processo do titular ainda manda: a cota é por canal.
+            if cota_na_malha(s, alvos[0], 1) != Some(false) {
+                return Err("o outro processo do titular nao conseguiu mandar");
+            }
+            // Quem recebe lê e confirma uma das largadas: a vaga volta.
+            let lidas = lidas(&receber(b.quem(), &b.endpoint));
+            let (id, _, _) = lidas
+                .iter()
+                .find(|(i, _, _)| *i == primeira)
+                .ok_or("quem recebe nao leu a primeira entrega largada")?;
+            feito(
+                &fs_pedir(b.quem(), "fabric.ack", &format!(r#"{{"id":"{id}"}}"#)),
+                "quem recebe nao confirmou a largada",
+            )?;
+            if cota_na_malha(nova, alvos[0], 1) != Some(false) {
+                return Err("a vaga da largada que saiu nao voltou ao canal");
+            }
+            if !crate::malha::coerente() {
+                return Err("a malha ficou incoerente");
+            }
+            Ok(())
+        })();
+        encerrar_todas(r, &[&c, &d, &b])
+    })
+}
+
+/// A linha de um `fabric.send` ao dispositivo `par`, com `nonce` e `corpo`.
+fn envio_ao_par(nonce: u64, corpo: &str) -> String {
+    pedido_rpc(
+        "fabric.send",
+        &format!(
+            r#"{{"device":"dispositivo:par","endpoint":"e:1","intent":"{INTENCAO}","body":"{corpo}","nonce":{nonce}}}"#
+        ),
+    )
+}
+
+/// A resposta do par a um `fabric.send`, que deu o id `id` à entrega.
+fn resposta_do_par(id: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":1,"result":{{"ok":true,"id":"{id}","version":1,"duplicate":false}}}}"#
+    )
+}
+
+/// O desfecho do `fabric.status` de `quem` sobre a entrega remota `id` do
+/// `par`: `SUSPENSO` se o pedido saiu para o par, ou o código da recusa.
+fn estado_remoto(quem: Chamador, id: &str) -> String {
+    let linha = pedido_rpc(
+        "fabric.status",
+        &format!(r#"{{"device":"dispositivo:par","id":"{id}"}}"#),
+    );
+    match crate::nativo::responder_suspensivel_de_teste(quem, &linha) {
+        Ok(r) => crate::testes::enlace::codigo_do_envelope(&r),
+        Err(_) => String::from("SUSPENSO"),
+    }
+}
+
+/// A lacuna do enlace que o adversário da M-EXEC deixou (o lote M-EXEC-2):
+/// a troca de imagem leva os pedidos do processo a outros dispositivos pelo
+/// mesmo caminho do fim (`enlace::canal_acabou`). O `fluxos` — com
+/// `fabric.remote` no manifesto — manda um `fabric.send` ao par, que
+/// responde, e a entrega fica lembrada; deixa um segundo a caminho e um
+/// terceiro na fila; e troca de imagem. Depois da troca, a tabela do
+/// enlace não tem pedido nenhum dele; o `fabric.status` da nova sobre a
+/// entrega remota da anterior é `DENY_RESOURCE`, como sobre um id que
+/// nunca existiu; a resposta tardia do par ao pedido que ia a caminho não
+/// chega a ninguém; e o reenvio do segundo, com o mesmo nonce, é um pedido
+/// novo — com o nonce seguinte do enlace, e o corpo dele — e não o pedido
+/// da anterior nem o terceiro.
+pub(in crate::testes) fn exec_o_enlace_da_imagem_anterior() -> Resultado {
+    use crate::rede::espera::Desfecho;
+    use crate::testes::enlace::{
+        PAR_DA_ORIGEM, ParQueResponde, RELACAO, admin, com_o_enlace, pessoa_com_sessao,
+        registro_de_dispositivo,
+    };
+    com_o_enlace(|| {
+        crate::fluxo::esvaziar_de_teste();
+        let r = (|| -> Resultado {
+            let (sessao, bia) = pessoa_com_sessao("bia", "operador")?;
+            admin(
+                "device.register",
+                &registro_de_dispositivo(
+                    &sigilo::publica_de(&PAR_DA_ORIGEM),
+                    "par",
+                    bia,
+                    "dispositivo",
+                    Some("tcp:10.0.2.100:7071"),
+                    Some(RELACAO),
+                ),
+                None,
+            )?;
+            let c = Ponta::lancar(Autoridade::Pessoa { sessao })?;
+            let r = (|| -> Resultado {
+                let suspende = crate::nativo::responder_suspensivel_de_teste;
+                let anterior = chamador_de(c.fio()).ok_or("o processo do caso nao esta vivo")?;
+                // O primeiro: o par responde, e a entrega fica lembrada.
+                let a = envio_ao_par(7, "primeiro");
+                let espera = match suspende(anterior, &a) {
+                    Err(e) => e,
+                    Ok(r) => {
+                        crate::log_error!("teste", "{}", r);
+                        return Err("o pedido ao par nao suspendeu");
+                    }
+                };
+                let t = crate::enlace::tomar().ok_or("o pedido nao entrou na fila")?;
+                let mut via = ParQueResponde::novo(PAR_DA_ORIGEM, Some(&resposta_do_par("ep:3")));
+                crate::enlace::levar_pela_via_de_teste(&t, &mut via);
+                if espera.conferir(None) != Some(Desfecho::Chegou) {
+                    return Err("quem esperava nao acordou com a resposta do par");
+                }
+                drop(espera);
+                let lido = crate::nativo::responder_de_teste(anterior, &a);
+                if !lido.contains(r#""id":"ep:3""#) {
+                    crate::log_error!("teste", "{}", lido);
+                    return Err("a reexecucao nao leu a resposta do par");
+                }
+                // Antes da troca, a anterior alcança a entrega remota.
+                let consulta = pedido_rpc(
+                    "fabric.status",
+                    r#"{"device":"dispositivo:par","id":"ep:3"}"#,
+                );
+                let consultando = match suspende(anterior, &consulta) {
+                    Err(e) => e,
+                    Ok(_) => return Err("a anterior nao alcancou a entrega remota dela"),
+                };
+                let ts = crate::enlace::tomar().ok_or("a consulta nao entrou na fila")?;
+                let mut via = ParQueResponde::novo(
+                    PAR_DA_ORIGEM,
+                    Some(r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true,"state":"pending"}}"#),
+                );
+                crate::enlace::levar_pela_via_de_teste(&ts, &mut via);
+                drop(consultando);
+                // O segundo vai a caminho, e o terceiro espera na fila.
+                let b = envio_ao_par(8, "segundo");
+                let esperando_b = suspende(anterior, &b)
+                    .err()
+                    .ok_or("o segundo pedido ao par nao suspendeu")?;
+                let t_b = crate::enlace::tomar().ok_or("o segundo nao entrou na fila")?;
+                let esperando_c = suspende(anterior, &envio_ao_par(9, "terceiro"))
+                    .err()
+                    .ok_or("o terceiro pedido ao par nao suspendeu")?;
+                if crate::enlace::pedidos() != 3 {
+                    return Err("a fila do enlace nao tem o que a anterior deixou");
+                }
+
+                let desde = c.ditar(TROCAR, PARA_SI)?;
+                dito_na_malha(desde, "fluxos: pronto ")?;
+                let nova = chamador_de(c.fio()).ok_or("a imagem nova nao esta viva")?;
+
+                // A tabela do enlace não tem mais nada dele, e quem esperava
+                // acordou.
+                if crate::enlace::pedidos() != 0 || crate::enlace::tomar().is_some() {
+                    return Err("a troca deixou pedidos do processo na fila do enlace");
+                }
+                if esperando_b.conferir(None).is_none() || esperando_c.conferir(None).is_none() {
+                    return Err("a troca nao acordou quem esperava o par");
+                }
+                // A entrega remota da anterior: como um id que nunca existiu.
+                for id in ["ep:3", "ep:999"] {
+                    if estado_remoto(nova, id) != "DENY_RESOURCE" {
+                        return Err("a imagem nova alcanca a entrega remota da anterior");
+                    }
+                }
+                // A resposta tardia do par ao segundo, que ia a caminho: não
+                // chega a ninguém.
+                let mut tardia =
+                    ParQueResponde::novo(PAR_DA_ORIGEM, Some(&resposta_do_par("ep:99")));
+                crate::enlace::levar_pela_via_de_teste(&t_b, &mut tardia);
+                if crate::enlace::pedidos() != 0 {
+                    return Err("a resposta tardia do par criou um pedido");
+                }
+                // O reenvio do segundo, com o mesmo nonce, é um pedido novo.
+                let reenvio = suspende(nova, &b)
+                    .err()
+                    .ok_or("o reenvio do segundo nao suspendeu: era o da anterior")?;
+                let t2 = crate::enlace::tomar().ok_or("o reenvio nao entrou na fila")?;
+                if t2.id == t_b.id {
+                    return Err("o reenvio foi o pedido da anterior");
+                }
+                let mut via = ParQueResponde::novo(PAR_DA_ORIGEM, Some(&resposta_do_par("ep:5")));
+                crate::enlace::levar_pela_via_de_teste(&t2, &mut via);
+                let mensagem = Json(via.viu_mensagem.trim_end().as_bytes());
+                let rpc = mensagem.member("rpc").ok_or("a mensagem nao tem a linha")?;
+                let params = rpc.member("params").ok_or("a linha nao tem parametros")?;
+                // A anterior gastou 1 (primeiro), 2 (segundo) e 3 (terceiro):
+                // o do reenvio é o 4, com o corpo do segundo.
+                if params.member("nonce").and_then(|v| v.as_u64()) != Some(4)
+                    || params.member("body").and_then(|v| v.as_str()) != Some("segundo")
+                {
+                    crate::log_error!("teste", "{}", via.viu_mensagem);
+                    return Err("o reenvio nao ganhou o nonce seguinte do enlace");
+                }
+                if reenvio.conferir(None) != Some(Desfecho::Chegou) {
+                    return Err("quem reenviou nao acordou com a resposta do par");
+                }
+                drop(reenvio);
+                // A resposta é a do reenvio, e não a tardia.
+                let lido = crate::nativo::responder_de_teste(nova, &b);
+                if !lido.contains(r#""id":"ep:5""#) || lido.contains("ep:99") {
+                    crate::log_error!("teste", "{}", lido);
+                    return Err("o reenvio nao leu a resposta do par a ele");
+                }
+                if estado_remoto(nova, "ep:99") != "DENY_RESOURCE"
+                    || estado_remoto(nova, "ep:3") != "DENY_RESOURCE"
+                {
+                    return Err("a nova alcanca a entrega remota da anterior ou a tardia");
+                }
+                if estado_remoto(nova, "ep:5") != "SUSPENSO" {
+                    return Err("a nova nao alcanca a entrega remota dela");
+                }
+                Ok(())
+            })();
+            encerrar_todas(r, &[&c])
+        })();
+        let coerente = crate::fluxo::coerente();
+        crate::fluxo::esvaziar_de_teste();
+        r?;
+        if !coerente {
+            return Err("a tabela de fluxos ficou incoerente");
+        }
+        Ok(())
+    })
+}

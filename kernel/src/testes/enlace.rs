@@ -38,7 +38,7 @@ pub(super) fn chave_de_dispositivo(n: u8) -> [u8; 32] {
 }
 
 /// Os parâmetros de `device.register`.
-fn registro_de_dispositivo(
+pub(super) fn registro_de_dispositivo(
     chave: &[u8; 32],
     nome: &str,
     pessoa: sigilo::pessoas::IdPessoa,
@@ -509,7 +509,7 @@ use protocolo::json::Json;
 use sigilo::quadro::{self, Leitor, Tipo};
 
 /// A relação dos casos do enlace — o mesmo identificador nos dois lados.
-const RELACAO: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+pub(super) const RELACAO: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 
 /// A relação de outro dispositivo, que o par não pode dizer.
 const OUTRA_RELACAO: &str = "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5";
@@ -1463,18 +1463,18 @@ pub(super) fn enlace_a_reconfirmacao_no_commit() -> Resultado {
 /// teste dele, o respondedor do `sigilo` com o prólogo do enlace, e o que
 /// ele viu — a chave de quem apertou, a mensagem e a linha. Responde com
 /// `resposta`, ou recusa o aperto.
-struct ParQueResponde {
+pub(super) struct ParQueResponde {
     privada: [u8; 32],
     resposta: Option<String>,
     leitor: Leitor,
     transporte: Option<sigilo::Transporte>,
     saida: Vec<u8>,
     viu_chave: Option<[u8; 32]>,
-    viu_mensagem: String,
+    pub(super) viu_mensagem: String,
 }
 
 impl ParQueResponde {
-    fn novo(privada: [u8; 32], resposta: Option<&str>) -> ParQueResponde {
+    pub(super) fn novo(privada: [u8; 32], resposta: Option<&str>) -> ParQueResponde {
         ParQueResponde {
             privada,
             resposta: resposta.map(String::from),
@@ -1550,7 +1550,7 @@ impl crate::enlace::Via for ParQueResponde {
 }
 
 /// A privada do par de teste da origem.
-const PAR_DA_ORIGEM: [u8; 32] = [0xe1; 32];
+pub(super) const PAR_DA_ORIGEM: [u8; 32] = [0xe1; 32];
 
 /// A origem de ponta a ponta, com o par de teste do outro lado: a pessoa
 /// pede com `device`, o gate decide as duas permissões, o pedido entra na

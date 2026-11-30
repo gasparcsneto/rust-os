@@ -45314,6 +45314,16 @@ static CASOS: &[Caso] = &[
         nome: "exec: o pedido que esperava no endpoint da anterior",
         f: fluxo::imagem::exec_o_pedido_que_esperava_no_endpoint_da_anterior,
     },
+    // O lote M-EXEC-2: a cota do canal não zera na troca (o B1), e a troca
+    // leva os pedidos do processo ao enlace pelo mesmo caminho do fim.
+    Caso {
+        nome: "exec: as largadas contam na cota do canal",
+        f: fluxo::imagem::exec_as_largadas_contam_na_cota_do_canal,
+    },
+    Caso {
+        nome: "exec: o enlace da imagem anterior",
+        f: fluxo::imagem::exec_o_enlace_da_imagem_anterior,
+    },
     Caso {
         nome: "fluxo: a revogacao e a politica nova encerram",
         f: fluxo::fluxo_a_revogacao_e_a_politica_nova,
