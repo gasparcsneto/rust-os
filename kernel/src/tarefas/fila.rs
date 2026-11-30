@@ -153,6 +153,14 @@ impl<T: Copy, const N: usize> Fila<T, N> {
         crate::arch::sem_interrupcoes(|| self.interior.lock().tam == 0)
     }
 
+    /// Algum item na fila satisfaz `f`? Sem tirar nada.
+    pub fn alguma(&self, f: impl Fn(&T) -> bool) -> bool {
+        crate::arch::sem_interrupcoes(|| {
+            let anel = self.interior.lock();
+            (0..anel.tam).any(|i| anel.itens[(anel.inicio + i) % N].as_ref().is_some_and(&f))
+        })
+    }
+
     pub fn ocupacao(&self) -> usize {
         crate::arch::sem_interrupcoes(|| self.interior.lock().tam)
     }

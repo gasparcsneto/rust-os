@@ -572,7 +572,9 @@ pub async fn atender() {
                 consumir_do_teclado(c)
             }
             Evento::Entrada(crate::teclado::Entrada::Console(console, c)) => tratar(console, c),
-            Evento::Entrada(crate::teclado::Entrada::Janela(c)) => tratar_tecla_de_janela(c),
+            Evento::Entrada(crate::teclado::Entrada::Janela(c, geracao)) => {
+                tratar_tecla_de_janela(c, geracao)
+            }
             Evento::Retomar => {
                 retomar_suspensos();
             }
@@ -1072,7 +1074,10 @@ pub fn tratar(console: Console, c: char) {
     }
 }
 
-/// Uma tecla para a janela com o foco: decidida, e então entregue.
+/// Uma tecla para a janela em que a Pessoa a digitou — a de geração
+/// `geracao`, que tinha o foco no aperto, mesmo que ele tenha mudado depois:
+/// decidida, e então entregue. O clique que muda o foco não leva com ele o
+/// que ela digitou antes (a DT-1, os eventos pendentes).
 ///
 /// - Quem digita: numa janela de Terminal, a pessoa entrada no console
 ///   dele; em qualquer outra, a pessoa entrada no console físico — o
@@ -1088,11 +1093,12 @@ pub fn tratar(console: Console, c: char) {
 ///   não arrenda o campo, não aumenta a versão dele e não é `CONFLICT`. A
 ///   tecla vai ao Terminal, que a escreve no pseudo-terminal, e o console a
 ///   descarta.
-/// - Sem quem escute na janela — o dono morreu e o foco ainda não voltou
-///   —, a tecla vai para o console físico, em vez de sumir. A que o console
-///   do Terminal engolia, não: é o resto de uma senha, e some.
-pub fn tratar_tecla_de_janela(c: char) {
-    let Some(janela) = crate::superficies::janela_com_foco() else {
+/// - Sem a janela — fechou — ou sem quem escute nela — o dono morreu e o
+///   coletor ainda não passou —, a tecla vai para o console físico, em vez
+///   de sumir. A que o console do Terminal engolia, não: é o resto de uma
+///   senha, e some.
+pub fn tratar_tecla_de_janela(c: char, geracao: u64) {
+    let Some(janela) = crate::superficies::janela_da_geracao(geracao) else {
         consumir_do_teclado(c);
         return;
     };

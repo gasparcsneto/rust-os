@@ -1741,6 +1741,79 @@ pub(super) fn caminho_o_foco_nao_sai_com_a_tecla_na_mao_do_terminal() -> Resulta
     })
 }
 
+/// Encerra o `formulario` da suíte, e espera ele sair.
+fn encerrar_o_formulario() -> Resultado {
+    let _ = crate::eventos::publicar(
+        "teste-formulario",
+        Evento {
+            tipo: tipo::ENCERRAR,
+            ..Default::default()
+        },
+    );
+    super::esperar_ate(|| crate::eventos::estado("teste-formulario").is_none(), 600)
+        .map_err(|_| "o formulario nao saiu")
+}
+
+/// A tecla digitada antes do clique vai à janela em que a Pessoa a digitou
+/// (os eventos pendentes): ela digita a senha na janela do Terminal — a
+/// linha pede a senha — e clica na janela do `formulario` de um agente
+/// antes de a tarefa do interpretador entregar as teclas. O clique muda o
+/// foco na interrupção; as teclas que esperavam na fila das janelas são do
+/// Terminal, e vão a ele.
+///
+/// No código de antes, a tarefa as entregava a quem tinha o foco quando as
+/// decidia: o formulário do agente recebia a senha.
+pub(super) fn caminho_a_tecla_digitada_antes_do_clique_vai_a_janela_dela() -> Resultado {
+    use crate::interpretador::Modo;
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    crate::teclado::esvaziar();
+    let agente = agente_de_teste();
+    crate::interpretador::ativar_para_teste();
+    let r = super::pareamento::com_o_terminal_de_verdade(|console, _, _| {
+        let desde = crate::log::total_emitidos();
+        super::digitar_no_console(console, "login\nbia\n");
+        if crate::interpretador::linha_de_teste(console) != Some((Modo::Senha, 0)) {
+            return Err("o terminal nao pediu a senha");
+        }
+        crate::usuario::lancar_como(Some(&programa("formulario")), agente)?;
+        // Com a linha do Terminal pedindo a senha, o pedido de foco dele é
+        // segurado (a 2(b)) antes do gate: `foco segurado`.
+        super::esperar_ate(|| disse(desde, "formulario: pronto"), 600)
+            .map_err(|_| "o formulario do agente nao abriu")?;
+        if !foco_no_terminal(console) {
+            return Err("o foco saiu da linha da senha na abertura do formulario");
+        }
+        let formulario =
+            camada_de("Formulário").ok_or("a janela do formulario nao esta na tela")?;
+        let senha = "segredo";
+        super::digitar_pelo_teclado(senha)?;
+        clicar_na(formulario)?;
+        if crate::superficies::janela_com_foco().is_none_or(|j| j.camada != formulario) {
+            return Err("o clique da pessoa nao deu o foco ao formulario");
+        }
+        super::esperar_ate(
+            || {
+                super::atender_consoles();
+                crate::interpretador::linha_de_teste(console) == Some((Modo::Senha, senha.len()))
+            },
+            600,
+        )
+        .map_err(|_| "a senha digitada antes do clique nao chegou a linha do terminal")?;
+        if super::esperar_ate(|| disse(desde, "formulario: agora [s] []"), 100).is_ok() {
+            return Err("a janela do agente recebeu a senha digitada antes do clique");
+        }
+        Ok(())
+    });
+    let _ = encerrar_o_formulario();
+    crate::interpretador::desativar_para_teste();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    crate::identidade::esquecer_registrados();
+    r
+}
+
 /// A corrida do foco pedido — a troca da `superficies`, direto, sem a
 /// chamada de sistema e sem o gate —, em três fios do kernel, nos outros
 /// núcleos.

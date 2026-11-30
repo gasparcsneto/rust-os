@@ -664,14 +664,28 @@ pub struct JanelaComFoco {
     pub campo: Option<(usize, alloc::string::String)>,
 }
 
-/// A janela com o foco, se alguma tem.
+/// A janela com o foco, se alguma tem. Para a suíte: a tecla vai à janela
+/// em que a Pessoa a digitou ([`janela_da_geracao`]).
+#[cfg(feature = "modo-teste")]
 pub fn janela_com_foco() -> Option<JanelaComFoco> {
-    let foco = FOCO.load(Ordering::Relaxed);
-    if foco == 0 {
+    janela_da_geracao(FOCO.load(Ordering::Relaxed))
+}
+
+/// A geração da superfície com o foco; zero com o foco no kernel. O
+/// tratador do teclado a guarda com cada tecla para uma janela: a tecla é da
+/// janela em que a Pessoa a digitou — ver `teclado::PARA_JANELAS`.
+pub fn geracao_do_foco() -> u64 {
+    FOCO.load(Ordering::Relaxed)
+}
+
+/// A janela de geração `geracao`, se ela ainda existe — a de uma tecla que
+/// a Pessoa digitou com o foco nela, tenha ou não o foco agora.
+pub fn janela_da_geracao(geracao: u64) -> Option<JanelaComFoco> {
+    if geracao == 0 {
         return None;
     }
     com_vagas(|vagas| {
-        let v = vagas.iter().flatten().find(|v| v.geracao == foco)?;
+        let v = vagas.iter().flatten().find(|v| v.geracao == geracao)?;
         let campo = v.descricao.as_ref().and_then(|d| {
             let id = d.foco?;
             let i = d.elementos.iter().position(|e| e.id == id)?;
@@ -1141,9 +1155,9 @@ fn soltar_o_foco(geracao: u64) {
     });
 }
 
-/// Alguma superfície tem o foco do teclado? É o que o tratador do teclado
-/// pergunta, sem trava: se tem, a tecla espera a tarefa do interpretador,
-/// que decide e entrega — ver [`crate::teclado`].
+/// Alguma superfície tem o foco do teclado? Para a suíte: o tratador do
+/// teclado pergunta a geração ([`geracao_do_foco`]), que guarda com a tecla.
+#[cfg(feature = "modo-teste")]
 pub fn foco_ativo() -> bool {
     FOCO.load(Ordering::Relaxed) != 0
 }

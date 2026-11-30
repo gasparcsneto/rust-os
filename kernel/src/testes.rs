@@ -7820,8 +7820,8 @@ fn dar_o_foco_como_o_clique(camada: u32) -> Resultado {
 /// Entrega à janela com o foco as teclas que esperam, sem deixar console
 /// nenhum consumir nada: a tecla vai ao programa, e fica a caminho.
 fn so_a_janela() {
-    while let Some(c) = crate::teclado::ler_para_janela() {
-        crate::interpretador::tratar_tecla_de_janela(c);
+    while let Some((c, geracao)) = crate::teclado::ler_para_janela() {
+        crate::interpretador::tratar_tecla_de_janela(c, geracao);
     }
 }
 
@@ -19422,8 +19422,8 @@ extern "C" fn fio_da_troca_com_login(_: u64) -> ! {
 /// entrega cada entrada que espera — as teclas para a janela com o foco, as
 /// do teclado da máquina e as de cada pseudo-terminal — a quem é dela.
 fn atender_consoles() {
-    while let Some(c) = crate::teclado::ler_para_janela() {
-        crate::interpretador::tratar_tecla_de_janela(c);
+    while let Some((c, geracao)) = crate::teclado::ler_para_janela() {
+        crate::interpretador::tratar_tecla_de_janela(c, geracao);
     }
     while let Some(c) = crate::teclado::ler() {
         crate::interpretador::tratar_tecla(c);
@@ -42035,6 +42035,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "caminho: o foco nao sai do terminal com a tecla na mao dele",
         f: caminho::caminho_o_foco_nao_sai_com_a_tecla_na_mao_do_terminal,
+    },
+    Caso {
+        nome: "caminho: a tecla digitada antes do clique vai a janela dela",
+        f: caminho::caminho_a_tecla_digitada_antes_do_clique_vai_a_janela_dela,
     },
     Caso {
         nome: "caminho: o foco pedido em varios nucleos, contra o clique e a linha da senha",

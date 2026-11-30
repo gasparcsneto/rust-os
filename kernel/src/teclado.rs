@@ -105,8 +105,8 @@ static CURSORES: crate::trava::Mutex<alloc::vec::Vec<(crate::autorizacao::Autori
 /// Quantos leitores têm cursor ao mesmo tempo.
 const MAIS_LEITORES: usize = 32;
 
-/// As teclas para a janela com o foco, esperando a tarefa do
-/// interpretador.
+/// As teclas para uma janela, esperando a tarefa do interpretador — cada
+/// uma com a geração da janela que tinha o foco quando a Pessoa a digitou.
 ///
 /// # Por que não entregar já, na interrupção
 ///
@@ -115,7 +115,15 @@ const MAIS_LEITORES: usize = 32;
 /// [`crate::coordenacao`]. Decidir e gravar na auditoria não é trabalho de
 /// um tratador de interrupção, então a tecla espera aqui e quem decide é a
 /// tarefa, como para o console.
-static PARA_JANELAS: Fila<char, CAPACIDADE> = Fila::nova();
+///
+/// # Por que a geração vai junto
+///
+/// O clique da Pessoa muda o foco na interrupção, e a tecla que ela digitou
+/// antes dele pode ainda estar aqui: entregue a quem tivesse o foco quando a
+/// tarefa a decide, ela iria à janela clicada depois — a senha digitada no
+/// Terminal, à janela de outro principal. A tecla é da janela em que a
+/// Pessoa a digitou (a DT-1, os eventos pendentes).
+static PARA_JANELAS: Fila<(char, u64), CAPACIDADE> = Fila::nova();
 
 /// Os consoles que estão pedindo uma senha agora, um bit cada.
 ///
@@ -337,13 +345,16 @@ pub fn evento(codigo_da_tecla: u8, pressionada: bool) {
 
     // Com o foco numa janela, o caractere é do dono dela — mas quem o
     // entrega é a tarefa do interpretador, depois de decidir: ver
-    // [`PARA_JANELAS`]. Se, na hora de entregar, não houver quem escute — o
-    // dono morreu e o coletor ainda não passou para devolver o foco —, ele
-    // segue para o console, em vez de sumir. Não entra no histórico agora:
-    // entra quando a tarefa o decide, numa janela que não é de Terminal, ou
-    // quando o console de um Terminal o consome — ver [`consumida`].
-    if crate::superficies::foco_ativo() {
-        let _ = PARA_JANELAS.enfileirar(c);
+    // [`PARA_JANELAS`]. Vai com a geração da janela de agora, e é a ela que
+    // a tarefa o entrega, mesmo que o foco mude antes. Se, na hora de
+    // entregar, ela não existir mais ou não houver quem escute — o dono
+    // morreu e o coletor ainda não passou —, ele segue para o console, em
+    // vez de sumir. Não entra no histórico agora: entra quando a tarefa o
+    // decide, numa janela que não é de Terminal, ou quando o console de um
+    // Terminal o consome — ver [`consumida`].
+    let janela = crate::superficies::geracao_do_foco();
+    if janela != 0 {
+        let _ = PARA_JANELAS.enfileirar((c, janela));
         #[cfg(not(feature = "modo-teste"))]
         despertar();
         return;
@@ -545,6 +556,13 @@ pub fn teclas_para_a_janela() -> bool {
     !PARA_JANELAS.vazia()
 }
 
+/// Há teclas esperando a vez de ir à janela de geração `geracao` — as que a
+/// Pessoa digitou com o foco nela, e que a tarefa do interpretador ainda não
+/// decidiu —, tenha ela o foco agora ou não.
+pub fn teclas_para(geracao: u64) -> bool {
+    PARA_JANELAS.alguma(|&(_, janela)| janela == geracao)
+}
+
 /// Há o que a Pessoa digitou esperando a vez de ir ao console físico: a
 /// tarefa do interpretador ainda não o consumiu. Para quem confere se o foco
 /// pode sair do console agora — a tecla a caminho pode ser o Enter que faz a
@@ -554,8 +572,9 @@ pub fn teclas_para_o_console() -> bool {
     !TECLADO.vazia()
 }
 
-/// Tira a próxima tecla para a janela com o foco, se houver.
-pub fn ler_para_janela() -> Option<char> {
+/// Tira a próxima tecla para uma janela, se houver: o caractere e a
+/// geração da janela em que a Pessoa o digitou.
+pub fn ler_para_janela() -> Option<(char, u64)> {
     PARA_JANELAS.desenfileirar()
 }
 
@@ -565,8 +584,9 @@ pub enum Entrada {
     /// Um caractere para um console: do teclado da máquina para o físico,
     /// ou de um pseudo-terminal para o console dele.
     Console(crate::pessoas::Console, char),
-    /// Uma tecla para a janela com o foco.
-    Janela(char),
+    /// Uma tecla para uma janela: o caractere e a geração da janela em que a
+    /// Pessoa o digitou.
+    Janela(char, u64),
 }
 
 /// A próxima entrada: uma tecla para uma janela, uma do teclado da máquina
@@ -577,7 +597,7 @@ pub enum Entrada {
 /// comando suspenso: a entrada deles fica na fila até ele responder.
 fn proxima(ocupados: u32) -> Option<Entrada> {
     ler_para_janela()
-        .map(Entrada::Janela)
+        .map(|(c, janela)| Entrada::Janela(c, janela))
         .or_else(|| {
             (ocupados & 1 == 0)
                 .then(ler)

@@ -821,19 +821,20 @@ fn conferir_o_fechar(id: u32, origem: Origem) -> Result<(), Recusada> {
 }
 
 /// A Pessoa digita na janela do elemento `id`, e o dono ainda não a
-/// tratou: há teclas esperando a vez de ir a ela, com o foco nela, ou uma
-/// tecla no canal de entrada dela — na fila, ou na mão do dono, que a leu e
-/// ainda não voltou a ler ([`crate::eventos::tecla_a_caminho`]). O que vem
-/// antes do `press` o dono atende antes dele — ver [`conferir_o_fechar`].
+/// tratou: há teclas que ela digitou com o foco nela esperando a vez de ir
+/// a ela ([`crate::teclado::teclas_para`]), ou uma tecla no canal de
+/// entrada dela — na fila, ou na mão do dono, que a leu e ainda não voltou a
+/// ler ([`crate::eventos::tecla_a_caminho`]). O que vem antes do `press` o
+/// dono atende antes dele — ver [`conferir_o_fechar`].
 fn teclas_a_caminho_da_janela(id: u32) -> bool {
     let Some((camada, _)) = elemento_de(id) else {
         return false;
     };
-    let com_o_foco = crate::superficies::janela_com_foco().is_some_and(|j| j.camada == camada);
-    (com_o_foco && crate::teclado::teclas_para_a_janela())
-        || crate::superficies::destino_da_camada(camada)
-            .and_then(|d| d.entrada)
-            .is_some_and(crate::eventos::tecla_a_caminho)
+    let Some(destino) = crate::superficies::destino_da_camada(camada) else {
+        return false;
+    };
+    crate::teclado::teclas_para(destino.geracao)
+        || destino.entrada.is_some_and(crate::eventos::tecla_a_caminho)
 }
 
 /// Leva ao processo dono da janela uma ação num campo que ele descreveu:

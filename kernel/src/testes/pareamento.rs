@@ -4615,7 +4615,10 @@ pub(super) fn pareamento_a_engolida_do_terminal_morto_some() -> Resultado {
                 {
                     return Err("o terminal morto nao ficou com a janela, o foco e o console");
                 }
-                crate::interpretador::tratar_tecla_de_janela('x');
+                crate::interpretador::tratar_tecla_de_janela(
+                    'x',
+                    crate::superficies::geracao_do_foco(),
+                );
                 if interp::linha_de_teste(Console::Fisico) != Some((Modo::Comando, 0)) {
                     return Err("a tecla do resto que o terminal morto nao recebeu caiu no fisico");
                 }
