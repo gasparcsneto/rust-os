@@ -20193,14 +20193,16 @@ entre dispositivos (x86_64 e aarch64), esperou 36,1 minutos na fila e rodou
 
 A CI 559 (`80f2b44`, os itens do revisor da rodada 14 e a CI 558) passou
 verde, 48 de 48, na primeira tentativa, em 64,4 minutos e 1080 de máquina. O
-job de lints saiu sem aviso nenhum: o do `cargo doc` do `iniciador`, o link
-redundante que a CI 558 ainda dava, sumiu; os testes do hospedeiro, 1717. O
-x86 em release, 1083 de 1083, e o ARM, 1069 de 1069. O holdover da bancada
-de tempo, na parte 3/3: o x86 a -332 ppm (2056 s em 2056), perto dos -320 da
-CI 529, e o ARM a -5 ppm (2055 s em 2055), os dois dentro da guarda. O maior
-job foi o da tela virtio-gpu do x86, parte 2/2, com 49,9 minutos; o último,
-o da cópia de segurança do x86, que esperou 35,9 minutos na fila e rodou
-21,6.
+job de lints saiu sem aviso do código do projeto: o do `cargo doc` do
+`iniciador`, o link redundante que a CI 558 ainda dava, sumiu, e ficam só os
+de fora dele, os mesmos da CI 558 — o do cargo sobre o `argon2` 0.6.0, que
+uma versão futura do Rust recusará, e o do Node.js 20 das ações; os testes
+do hospedeiro, 1717. O x86 em release, 1083 de 1083, e o ARM, 1069 de 1069.
+O holdover da bancada de tempo, na parte 3/3: o x86 a -332 ppm (2056 s em
+2056), perto dos -320 da CI 529, e o ARM a -5 ppm (2055 s em 2055), os dois
+dentro da guarda. O maior job foi o da tela virtio-gpu do x86, parte 2/2,
+com 49,9 minutos; o último, o da cópia de segurança do x86, que esperou 35,9
+minutos na fila e rodou 21,6.
 
 O lote HIGIENE-2, [B], fechou o que o adversário da rodada 14 achou na
 conferência das âncoras do lote HIGIENE-1 (a
@@ -20281,6 +20283,23 @@ adversário para ele: o `gestor` que resolve o endereço antes de ler as
 âncoras — ele foi à rede, e o caso reprova pelo `net.connect` ao DNS — e o
 que segue com as âncoras padrão sem as do pedido — ele saiu com
 `failed_connect`, pelo `TLS_UNTRUSTED`, e não com `failed_anchors`.
+
+A CI 560 (`221abfd`, os lotes ICACHE-11 e HIGIENE-2 e a CI 559) passou
+verde, 48 de 48, na primeira tentativa, em 66,9 minutos e 1079 de máquina.
+No job de lints, o `cargo xtask invariantes` passou com a conferência das
+âncoras do lote HIGIENE-2 — o `cargo metadata` dos programas respondeu sem a
+rede —, e os testes do hospedeiro, 1730; ficam os avisos de fora do código
+do projeto, os mesmos da CI 559: o do cargo sobre o `argon2` 0.6.0, que uma
+versão futura do Rust recusará — uma função dele liga o `avx2` no alvo de
+ponto flutuante em software (rust-lang/rust#117938), e o 0.6.0 é a última
+versão; o kernel e os programas do x86 da imagem continuam sem SIMD, que a
+CI confere —, e o do Node.js 20 das ações (o `checkout@v4` e o `cache@v4`,
+que já rodam no Node.js 24). O x86 em release, 1083 de 1083, e o ARM, 1069
+de 1069, com o controle do laço do lote ICACHE-11 `ok` nos dois. O holdover
+da bancada de tempo, na parte 3/3: o x86 a -146 ppm (2056 s em 2056) e o ARM
+a -5 ppm (2056 s em 2056), os dois dentro da guarda. O maior job foi a
+bancada de tempo do x86, parte 3/3, com 46,8 minutos; o último, o do
+iniciador do ARM, parte 2/2, que esperou 24,2 minutos na fila e rodou 41,6.
 
 O lote HIGIENE-3, [B], fechou o que o adversário e o revisor da rodada 15
 acharam no lote HIGIENE-2 (a [CERT-B](docs/DECISOES.md#cert-b), *Feito
