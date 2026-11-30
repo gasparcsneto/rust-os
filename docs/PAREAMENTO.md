@@ -227,8 +227,10 @@ suspensa — conferido no anúncio, no aperto e no commit.
 
 A relação pareada vai ao journal como a do administrador — o registro de
 dispositivos, com a decisão do gate no mesmo registro —, e volta no boot.
-`device.forget` grava o registro **44** (`RELACAO_DESFEITA`), também com a
-decisão, antes de responder; no boot, ele desfaz a relação de novo, e
+`device.forget` grava o registro **44** (`RELACAO_DESFEITA`) antes de
+responder, com a execução que cita a decisão no mesmo registro — feita com a
+ordem das gravações na mão; a decisão do gate, registrada antes da ordem,
+vai junto ou antes, num registro só de auditoria (AUD-JUNTO, a CI 509); no boot, ele desfaz a relação de novo, e
 **nunca** é lápide: a mesma chave pode parear outra vez, com outro `R`.
 Se era a última relação do dispositivo, ele sai do registro; se era a
 última do Duke, a 7071 para de escutar.

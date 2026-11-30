@@ -4701,6 +4701,63 @@ em 30/11/2026.
   - Distinguir a autorização da execução persistida.
 - **O registro.** A proposta completa, com as evidências, está em
   [AUD-JUNTO](#aud-junto).
+- **O estado.** Feito, no lote AUD-JUNTO. `persistencia::gravar_sozinho`
+  exige a **execução** — o registro feito com a ordem das gravações na mão,
+  que cita a decisão — no registro da mudança, e recusa, com erro e a
+  persistência indisponível: a operação (`OPERACAO`) ou a atualização A/B
+  (`ATUALIZACAO`) sem execução; a execução que já foi ao journal antes do
+  registro dela; a que não cabe; a que saiu do anel. Os caminhos que
+  passavam a decisão do gate — `device.forget` (a CI 509), `key.create` e
+  `key.destroy` — gravam a execução com a ordem na mão, logo antes da
+  gravação; a atualização A/B grava o desfecho do kernel com a ordem; o
+  armazém já o fazia; as operações administrativas e de quórum, a troca da
+  própria senha e a cerimônia de pareamento já decidiam de novo com a
+  ordem e gravavam o desfecho executado com ela. A decisão vai junto ou
+  antes; a execução, no registro, nunca antes. Nada esperou o journal a
+  mais: o coletor, o anel e a gravação em lote ficam como estavam (a b1
+  não foi adotada), e o custo é um registro de auditoria a mais por
+  `device.forget` (a execução com a ordem, além da que o handler já dava
+  depois). O formato do disco não mudou: a reposição não exige nada da
+  auditoria de um registro, e lê os discos de antes — a decisão no
+  registro da operação, sem execução, ou nada — sem erro. O `cargo xtask
+  invariantes` reprova uma gravação de mudança com `decisao_atual()` nos
+  argumentos. Os casos: `auditoria: a mudanca sem a execucao no registro
+  dela e recusada`, `auditoria: a execucao vai no registro da mudanca com
+  varios nucleos`, `chaves: a execucao vai no registro da operacao, com a
+  decisao antes`, `pareamento: esquecer com o coletor solto, a execucao
+  junto` (o coletor de verdade, solto, leva a decisão na janela, por um
+  gancho da suíte antes do handler) e `pareamento: a queda entre a decisao
+  e a desfeita`. As mutações, uma de cada vez e restauradas, todas
+  reprovadas: a gravação que aceita a execução já no journal; a que aceita
+  zero; o `device.forget` com a decisão no lugar da execução; o código de
+  antes no `device.forget` (sem a execução, com a decisão, e a gravação
+  que aceita a já gravada); o `key.destroy` com a decisão.
+- **Os riscos residuais.**
+  - A conferência é do registro, e não do conteúdo: `gravar_sozinho` sabe
+    que o registro citado foi feito depois da última gravação, e não que
+    ele cita a decisão certa. Um caminho que registrasse a execução fora da
+    ordem passaria enquanto o coletor não chegasse primeiro — é o que o
+    caso de cada caminho e o `xtask` vigiam, este só na forma
+    (`decisao_atual()` nos argumentos).
+  - A queda entre a decisão e a mudança deixa no disco a decisão sem a
+    execução: autorizada, não executada. A suíte a reproduz com a gravação
+    que falha, e não pela bancada de quedas, que não tem um ponto nem um
+    cenário do `device.forget` ou das chaves.
+  - Uma falha ao montar as entradas de `concluir` — antes da gravação —
+    não põe a persistência indisponível, e a execução já registrada pode ir
+    ao disco depois, num registro sem a mudança, seguida do registro da
+    falha. É anterior a este lote nos desfechos administrativos; nas
+    chaves, a execução é registrada depois de a entrada estar pronta.
+  - A atualização A/B grava o desfecho do kernel com a ordem na mão, mas
+    nenhum caso da suíte abre a janela dela: o desfecho e a gravação são
+    do boot, sem o coletor solto entre os dois. Tirar a ordem de
+    `slots::registrar_no_journal` não reprova caso nenhum — a recusa só
+    viria com o coletor gravando entre os dois passos —, e a forma fica
+    vigiada pelo texto e pela revisão; um caso pediria um gancho da suíte
+    entre o desfecho e a gravação, e o estado da atualização de teste.
+  - As mensagens não entram na regra: não são mudança de autoridade, cada
+    transição é registrada com a ordem, e o registro delas leva toda a
+    auditoria pendente — junto ou antes, como antes.
 
 #### AUD-FALHA (fechada)
 **A morte de um processo por uma falha, na auditoria.** Decidida em

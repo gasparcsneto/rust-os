@@ -30,7 +30,7 @@ Eles não se misturam. Cada um tem um lugar, uma pergunta e uma recusa.
 | **Versão** | a mutação é contra o estado que quem pede leu? | o armazém: cada nó tem a versão da última mudança | `CONFLICT`, com `"conflict":"version"` e a versão de agora |
 | **Cota** | o dono tem lugar para isto? | o armazém, com a cota que a política dá ao papel de quem pede | `DENY_QUOTA` |
 | **Persistência** | a mudança está no disco? | o volume do armazém e o journal de estado — o commit é o registro de estado que confirma o lote | `ERROR`, e nada muda |
-| **Auditoria** | quem decidiu o quê, e o que aconteceu? | a decisão do gate; e o que o comando fez, com o número da decisão, **no mesmo registro** do journal de estado que o commit | — |
+| **Auditoria** | quem decidiu o quê, e o que aconteceu? | a decisão do gate, junto ou antes; e o que o comando fez — a execução, com o número da decisão —, **no mesmo registro** do journal de estado que o commit | — |
 
 ## A partição própria
 
@@ -127,7 +127,13 @@ Por que um registro da execução, e não só a decisão: a decisão é gravada
 pelo gate antes de o handler ter a ordem das gravações na mão, e o coletor
 da auditoria pode levá-la ao disco sozinha nesse meio tempo. O registro da
 execução é feito com a ordem na mão, e vai no mesmo registro de estado que
-o commit.
+o commit. Desde o AUD-JUNTO (b3, 30/11/2026) é a regra de toda mudança
+decidida pelo gate, e não só do armazém: a gravação no journal de estado
+exige a execução **naquele** registro, e recusa, com erro, a que já foi ao
+disco antes dele — ver [PERSISTENCIA](PERSISTENCIA.md#a-auditoria-no-journal).
+A decisão pode ir antes; a execução, nunca. Depois de uma queda entre as
+duas, o disco tem a decisão sem a execução: a mutação foi autorizada e não
+executada.
 
 ## Lotes
 

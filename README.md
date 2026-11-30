@@ -216,7 +216,7 @@ $ cargo xtask agent --canal 2 agent.session
 | `audit.head` | A cabeça da auditoria — o elo do último registro, para ancorar fora da máquina —, a âncora e quantos há |
 | `audit.verify` | Refaz a cadeia guardada a partir da âncora e diz se cada elo confere |
 | `audit.declare` | Declara um fato de quem pede para a auditoria — uma alegação, e não um fato do kernel: o evento, o assunto e o desfecho vão, como vieram, no recurso de um registro da cadeia; quem, o papel, a sessão, o processo, o programa e a decisão, no detalhe, pelo kernel. Ancorada numa conexão de quem declara, o detalhe leva o destino real dela, pela tabela da pilha; a de outro titular, ou uma que não existe, é `INVALID_ARGUMENT`, sem dizer de quem é. Ancorada numa decisão, o detalhe leva o número e o método dela, que tem de ser um `ALLOW` de quem declara e do mesmo processo — a assinatura de um `key.sign` —; uma de outro, ou outra declaração, é `INVALID_ARGUMENT`. Uma âncora só. Nenhuma decisão lê uma declaração. Exige `audit.declare`, e gasta a taxa do papel (`event`, `subject`, `outcome`, `connection`, `decision`) |
-| `key.create` | Cria uma chave de assinatura Ed25519 da identidade de quem pede — a pessoa, o agente —, num domínio do registro de domínios que o papel usa. A privada nasce do gerador do kernel e nunca sai dele; o nome, `chave:<nome>`, é do espaço da identidade de quem pede, e um nome já usado — por uma chave viva ou destruída — não volta. A semente é selada no TPM da máquina, e o objeto selado vai para o journal cifrado antes da resposta, com a decisão no mesmo registro; a cada boot o cofre a abre. Sem persistência, nenhuma nasce. Devolve a chave pública (`key`, `domain`) |
+| `key.create` | Cria uma chave de assinatura Ed25519 da identidade de quem pede — a pessoa, o agente —, num domínio do registro de domínios que o papel usa. A privada nasce do gerador do kernel e nunca sai dele; o nome, `chave:<nome>`, é do espaço da identidade de quem pede, e um nome já usado — por uma chave viva ou destruída — não volta. A semente é selada no TPM da máquina, e o objeto selado vai para o journal cifrado antes da resposta, com a execução que cita a decisão no mesmo registro; a cada boot o cofre a abre. Sem persistência, nenhuma nasce. Devolve a chave pública (`key`, `domain`) |
 | `key.read` | O que é público de uma chave de quem pede: a pública, a impressão, o algoritmo, o domínio, a custódia, a selagem — `tpm`, a semente selada no TPM — e o estado. Nunca a privada, nem o objeto selado; um nome sem chave para quem pede responde o mesmo que um nome de outro (`key`) |
 | `key.sign` | Assina, com uma chave viva de quem pede, um resumo de exatamente 32 bytes no domínio dela — o prefixo registrado do domínio seguido do resumo. Uma decisão por assinatura; no commit, tudo de novo — autoridade, contenção, domínio, chave —, e o registro vai para a auditoria e para o journal antes de a assinatura sair: sem persistência, nada se assina (`key`, `domain`, `digest`) |
 | `key.destroy` | Destrói uma chave de quem pede: a privada é apagada, e o nome fica marcado para sempre. A lápide vai para o journal com as outras vivas seladas de novo, e o índice de geração do TPM avança: o boot não traz a chave de volta, e nenhuma cópia velha do disco abre o selado dela (`key`) |
@@ -4088,7 +4088,7 @@ mesma auditoria. Cada conceito num lugar só, com a sua recusa:
 | Versão | o armazém: a da última mudança, de um contador do armazém inteiro | `CONFLICT` (`version`) |
 | Cota | o armazém, com a linha `armazem <papel> <bytes> <objetos>` da política, por dono | `DENY_QUOTA` |
 | Persistência | o volume do armazém, confirmado por um registro do journal de estado | `ERROR`, e nada muda |
-| Auditoria | a decisão, e o que o comando fez, no mesmo registro que o commit | — |
+| Auditoria | o que o comando fez — a execução, que cita a decisão —, no mesmo registro que o commit; a decisão, junto ou antes | — |
 
 ```text
 $ cargo xtask agent fs.mkdir '{"path":"/armazem/compartilhado/notas"}'
@@ -15789,9 +15789,13 @@ o pedido; o boot o reaplica por cima da imagem, antes de abrir as portas.
   `memory_only`. Os prazos correm no tempo lógico, e os ids continuam os
   mesmos de um boot para o outro.
 - **A auditoria também.** Cada registro do journal leva os registros da
-  cadeia da auditoria que ainda não estão no disco, e a decisão que
-  autorizou uma mudança de autoridade vai no mesmo registro que a mudança:
-  as duas entram juntas, ou nenhuma. O que não muda estado — uma leitura,
+  cadeia da auditoria que ainda não estão no disco, e uma mudança decidida
+  pelo gate leva no mesmo registro a **execução** que cita a decisão —
+  feita com a ordem das gravações na mão: as duas entram juntas, ou
+  nenhuma, e a gravação recusa a mudança sem ela (AUD-JUNTO, b3). A
+  decisão, que é a autorização, vai junto ou antes — o coletor pode
+  levá-la antes —, nunca depois; uma decisão no disco sem a execução que a
+  cite é uma mudança autorizada e não executada. O que não muda estado — uma leitura,
   uma recusa — vai no próximo registro, ou num só de auditoria que o
   coletor grava a cada dois segundos — e que **não avança o contador do
   TPM**: o contador é a monotonicidade do estado de segurança, e um
@@ -21337,9 +21341,9 @@ isoladas, sem parar o resto. Os detalhes estão em
       versão por objeto, arrendamento para quem edita, e cada gravação
       confirmada só depois de escrita, descarregada e ancorada. Sem
       autorização paralela: o mesmo `pedir`, o mesmo gate, a mesma cadeia da
-      auditoria — e a decisão no mesmo registro do journal que a mudança. A
-      capacidade nova é concedida por linhas escritas da política, a
-      ninguém por código. O Btrfs fica somente leitura, para imagens:
+      auditoria — e a execução que cita a decisão no mesmo registro do
+      journal que a mudança. A capacidade nova é concedida por linhas
+      escritas da política, a ninguém por código. O Btrfs fica somente leitura, para imagens:
       escrever nele é uma B-tree com cópia na escrita, somas de verificação
       e transações — dos sistemas de arquivos mais difíceis que existem, por
       um ganho que um log-estruturado entrega por um décimo do trabalho. O

@@ -468,17 +468,39 @@ ela continua de onde parou: o que o boot registrou antes de ler o journal
 (a política carregada, o desfecho da abertura) é encadeado depois do que
 veio do disco.
 
-- **A decisão vai no registro da operação.** Uma operação de autoridade
-  registra a decisão que a autorizou — o administrador, o recurso, a
-  permissão, o desafio; no quórum, quem assinou e o motivo — **antes** de
-  ir ao journal, e a gravação exige que ela vá no mesmo registro. A
-  mudança e a decisão entram juntas, ou nenhuma entra: depois de qualquer
-  queda, uma mudança de autoridade que está no journal tem a decisão dela
-  na cadeia. O que estava pendente antes da decisão e não cabe junto vai
-  antes, em registros só de auditoria; a decisão, nunca — se ela não cabe
-  com o conteúdo da operação, a gravação falha, e a operação também. Uma operação de mensagem de um agente tem a decisão do ponto
-  único antes do efeito, e ela vai no registro da mensagem; uma do
-  administrador registra a decisão antes de executar, pelo mesmo motivo.
+- **A execução vai no registro da mudança** (AUD-JUNTO, b3, decidida em
+  30/11/2026). Uma mudança decidida pelo gate grava, **com a ordem das
+  gravações na mão**, a execução que cita a decisão — o registro do que
+  foi feito dela, com `; decisao <n>` no fim do detalhe — e a gravação
+  exige que a execução vá **no mesmo registro** que a mudança, e nunca num
+  anterior: a mudança e a execução entram juntas, ou nenhuma entra. A
+  decisão do gate é a autorização: registrada antes de o handler tomar a
+  ordem, ela pode ir antes, num registro só de auditoria que o coletor ou a
+  gravação de outro fio levou nessa janela (a CI 509); depois da mudança,
+  nunca. A gravação recusa, com erro, e nunca grava a mudança calada: a
+  operação ou a atualização sem execução; a execução que já foi ao journal
+  antes do registro dela — quem a registrou o fez sem a ordem —; a que não
+  cabe com o conteúdo; a que saiu do anel antes do disco. Fazem assim o
+  `device.forget`, o `key.create`, o `key.destroy` e o armazém (o lote e a
+  restauração). Os caminhos que decidem de novo com a ordem na mão — as
+  operações administrativas e de quórum, a troca da própria senha, a
+  gravação e o desfazimento do pareamento — gravam com ela o desfecho
+  executado, que traz a autorização, e é ele que vai junto; a atualização
+  A/B grava o desfecho do kernel com a ordem também. O que estava pendente
+  antes e não cabe junto vai antes, em registros só de auditoria.
+- **A autorização e a execução persistida, distintas.** A decisão diz que
+  o gate permitiu; a execução diz que a mudança entrou no disco, citando a
+  decisão. Depois de uma queda entre as duas, o disco tem a decisão sem
+  execução que a cite: uma mudança **autorizada e não executada**, que a
+  reposição lê sem erro, e que não aconteceu. Uma mudança no disco tem
+  sempre a execução no registro dela. A reposição lê também os discos de
+  antes, em que a decisão ia no registro da operação, sem execução: o
+  formato não mudou, e ela não exige nada da auditoria de um registro. A
+  compactação leva a execução com a mudança, como levava a decisão (os
+  registros com o método da operação). Uma operação de mensagem de um
+  agente tem a decisão do ponto único antes do efeito, e ela vai no
+  registro da mensagem; uma do administrador registra a decisão antes de
+  executar, pelo mesmo motivo.
 - **O que não muda estado vai depois.** Uma leitura, uma recusa: vão no
   próximo registro de qualquer tipo, ou num registro só de auditoria
   (`AUDITORIA`) que o coletor grava a cada dois segundos com algo
@@ -498,7 +520,7 @@ veio do disco.
   mais de um anel inteiro entre duas gravações — não some em silêncio: o
   próximo registro leva uma lacuna, com a primeira e a última sequência
   perdidas e o elo da última. A cadeia refeita continua verificável depois
-  dela. Uma operação cuja decisão caiu numa lacuna não vai ao journal.
+  dela. Uma mudança cuja execução caiu numa lacuna não vai ao journal.
 - **O tempo é o lógico.** O tempo de um registro da auditoria passou a ser
   o RTC com o piso do journal, e não o tempo desde o boot, e a cadeia não
   deixa ele voltar: um registro feito antes de o piso ser lido sobe até o
@@ -1320,7 +1342,8 @@ CHAVE_MORTA  (34) [dono, nome, estado (1 destruída, 2 anulada), domínio, criad
 ```
 
 - **A criação grava antes de responder.** `key.create` vai num registro
-  de operação, com a decisão do gate no mesmo registro, e a semente
+  de operação, com a execução que cita a decisão do gate no mesmo
+  registro — a decisão, junto ou antes —, e a semente
   cifrada com ele — só ali: o conteúdo é montado num vetor do tamanho
   exato, e zerado depois. Sem persistência, nenhuma chave nasce: um boot
   não a traria de volta. A gravação que falha desfaz a criação inteira,
