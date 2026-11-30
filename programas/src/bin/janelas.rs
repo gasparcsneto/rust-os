@@ -431,23 +431,40 @@ const TERMINAL: &str = "/programas/aarch64/terminal";
 /// nunca pergunta. Então o filho bifurca de novo e sai na hora — o servidor
 /// o colhe logo —, e o neto, que troca de imagem para o Terminal, fica sem
 /// pai vivo: quando sair, o coletor do kernel o recolhe sozinho.
+///
+/// # O neto que não nasce
+///
+/// Cada bifurcação toma uma vaga da tabela de fios, e a do neto pode faltar
+/// quando a do filho não faltou — a reserva dos serviços da COTA-SOMA no
+/// fim, com fios do kernel vivos. Sem neto não há Terminal: o filho sai com
+/// o erro da bifurcação, e o servidor o lê na colheita e diz que não
+/// lançou, como diz do filho que não nasce. Antes, o filho saía com zero e
+/// o servidor dizia `terminal lancado` sem Terminal nenhum.
 fn lancar_o_terminal() {
     match sistema::bifurcar() {
         0 => {
-            if sistema::bifurcar() == 0 {
+            let neto = sistema::bifurcar();
+            if neto == 0 {
                 let r = sistema::executar(TERMINAL);
                 escreverln!("janelas: o terminal nao foi executado: {}", r);
                 sistema::sair(1);
             }
-            sistema::sair(0);
+            sistema::sair(neto.min(0));
         }
         filho if filho < 0 => {
             escreverln!("janelas: o terminal nao foi lancado: {}", filho);
         }
-        filho => {
-            let _ = sistema::esperar(filho as u64);
-            escreverln!("janelas: terminal lancado");
-        }
+        filho => match sistema::esperar(filho as u64) {
+            Ok((_, Some(0))) => {
+                escreverln!("janelas: terminal lancado");
+            }
+            Ok((_, Some(erro))) => {
+                escreverln!("janelas: o terminal nao foi lancado: {}", erro);
+            }
+            Ok((_, None)) | Err(_) => {
+                escreverln!("janelas: o terminal nao foi lancado: o filho nao saiu");
+            }
+        },
     }
 }
 

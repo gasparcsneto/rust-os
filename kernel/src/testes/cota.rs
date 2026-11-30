@@ -902,3 +902,65 @@ pub(super) fn cota_os_nascimentos_de_todos_os_nucleos_nao_passam_da_reserva_nem_
     resultado?;
     soltas
 }
+
+// ---------------------------------------------------------------------------
+// cota: o terminal com sete vazias
+// ---------------------------------------------------------------------------
+
+/// Abrir o Terminal pela barra custa duas vagas da reserva dos serviços —
+/// a bifurcação dupla do servidor de janelas. Com `RESERVA_DO_KERNEL + 1`
+/// vazias — a linha dos processos comuns com três fios do kernel vivos: os
+/// fluxos que chegam, que nascem antes do aperto, um fluxo que sai, a
+/// cerimônia —, o filho do servidor nasce e o neto não: o Terminal não
+/// abre, e o servidor tem de dizê-lo, como diz do filho que não nasce. Antes,
+/// o filho saía com zero e o servidor dizia `terminal lancado`.
+pub(super) fn cota_com_sete_vazias_o_servidor_diz_se_o_terminal_abriu() -> Resultado {
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    super::esperar_sem_servidor_de_janelas()?;
+    let desde = crate::log::total_emitidos();
+    let mut rolhas = Rolhas::novas();
+    let resultado = (|| -> Resultado {
+        servidor_no_ar(desde)?;
+        super::sem_mortos_por_recolher();
+        rolhas.ate_sobrarem(crate::fios::RESERVA_DO_KERNEL + 1)?;
+        let lancados = linhas_do_programa(desde, "janelas: terminal lancado");
+        let prontos = linhas_do_programa(desde, "terminal: pronto");
+        let falhas = super::linhas_que_comecam(desde, "janelas: o terminal nao foi lancado");
+        crate::barra::pressionar_terminal()?;
+        esperar_ate(
+            || {
+                linhas_do_programa(desde, "janelas: terminal lancado") > lancados
+                    || super::linhas_que_comecam(desde, "janelas: o terminal nao foi lancado")
+                        > falhas
+            },
+            600,
+        )
+        .map_err(|_| "o servidor de janelas nao disse se lancou o terminal")?;
+        let disse = linhas_do_programa(desde, "janelas: terminal lancado") > lancados;
+        if disse {
+            let _ = esperar_ate(
+                || linhas_do_programa(desde, "terminal: pronto") > prontos,
+                300,
+            );
+        }
+        let abriu = linhas_do_programa(desde, "terminal: pronto") > prontos;
+        crate::log_info!(
+            "teste",
+            "cota: com {} vazias, o servidor disse que lancou? {}; o terminal abriu? {}",
+            crate::fios::RESERVA_DO_KERNEL + 1,
+            disse,
+            abriu
+        );
+        if disse != abriu {
+            return Err("o servidor disse que lancou o terminal, e o terminal nao abriu");
+        }
+        Ok(())
+    })();
+    let janelas = fechar_as_janelas();
+    let soltas = rolhas.sairam();
+    resultado?;
+    janelas?;
+    soltas
+}

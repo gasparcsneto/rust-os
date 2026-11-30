@@ -43168,6 +43168,10 @@ static CASOS: &[Caso] = &[
         f: cota::cota_os_nascimentos_de_todos_os_nucleos_nao_passam_da_reserva_nem_da_cota,
     },
     Caso {
+        nome: "cota: com sete vazias, o servidor diz se o terminal abriu",
+        f: cota::cota_com_sete_vazias_o_servidor_diz_se_o_terminal_abriu,
+    },
+    Caso {
         nome: "zumbis: um titular nao esgota a tabela de fios",
         f: zumbis::zumbis_um_titular_nao_esgota_a_tabela,
     },
