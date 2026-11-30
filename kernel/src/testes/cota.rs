@@ -1507,6 +1507,11 @@ pub(super) fn cota_os_nascimentos_com_fios_por_demanda_entrando_e_saindo_respeit
             if lancados != FOLGA || outras != 0 {
                 return Err("os nascimentos com fios por demanda em giro passaram da linha");
             }
+            // O nascimento recusado deixa o seu morto na vaga até o coletor
+            // passar — e, no release da CI 573, o retrato o pegou ainda lá:
+            // (7, 2), com as três da folga nascidas. Recolhidos os mortos, a
+            // tabela tem de estar na linha: um nascido a mais fica, e reprova.
+            super::sem_mortos_por_recolher();
             tabela_com(linha, PARADOS)?;
             super::encerrar_os_encerraveis();
             esperar_ate(
