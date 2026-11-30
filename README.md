@@ -19442,9 +19442,12 @@ e "26 e 0" no x86 — e pela impressão. A conferência só das duas contas
 deixa passar o laço que roda outro caso no lugar de um — "34 de 34
 passaram" e o código 0 —, e a só da impressão, o que joga fora o
 resultado; e o controle do laço sem o caso instável deixa passar a
-retentativa: cada parte fecha um (no ARM, em depuração). Sem as mutações,
-34 de 34 no ARM e 33 de 33 no x86, em depuração e em release, e a conta e a
-impressão casam. E a suíte inteira, nas duas
+retentativa: cada parte fecha um (no ARM, em depuração; desde o lote
+ICACHE-11, os seis que reprovam e deixam o estado mudado pegam também essa
+retentativa, e a prova do caso instável é, desde o lote ICACHE-12, a da
+falha limpa, abaixo). Sem as mutações, 34 de 34 no ARM e 33 de 33 no x86,
+em depuração e em release, e a conta e a impressão casam. E a suíte
+inteira, nas duas
 arquiteturas, pelas partes da CI em depuração — 360 de 360 em cada parte do
 ARM; 366 de 366, 365 de 365 e 365 de 365 no x86 — e inteira em release —
 1068 de 1068 no ARM e 1082 de 1082 no x86 —, passou com a conferência no
@@ -19460,7 +19463,10 @@ rodada 10 — o laço que roda outro caso no lugar de um, as duas comparações
 reduzidas e o `credential.rotate` que aceita a senha (acima, em Consoles)
 —, as três do laço da rodada 9 e a retentativa deste lote reprovam como
 acima, e cada parte da conferência — as contas, a impressão e o caso
-instável —, desfeita sozinha, deixa passar o laço que ela fecha.
+instável —, desfeita sozinha, deixa passar o laço que ela fecha (desde o
+lote ICACHE-11, os seis pegam também a retentativa que o caso instável
+fecha, e a prova dele é, desde o lote ICACHE-12, a da falha limpa,
+abaixo).
 
 Fica de fora: o laço que diz o resultado de um caso com o nome de outro —
 uma linha a menos entre os nomes e os resultados —, que casa as contas e a
@@ -19724,15 +19730,21 @@ depuração. Sem as mutações, 34 de 34 no ARM e 33 de 33 no x86, em
 depuração e em release, e a conta e a impressão casam; o controle da conta
 diz os números do lote ICACHE-9, "27 caso(s) comecado(s), 26
 conferencia(s) do executor" no ARM e "25 … 24" no x86. E a suíte inteira,
-nas duas arquiteturas, pelas partes da CI em depuração — 360 de 360 em
-cada parte do ARM; 366 de 366, 365 de 365 e 365 de 365 no x86 — e inteira
-em release — 1068 de 1068 no ARM e 1082 de 1082 no x86 —, passou com a
-conferência no fim de cada uma — nenhuma linha "o laco contou" nem
-"rodar_um_caso nao rodou" —, com o controle do laço e o das pessoas na
-parte 3/3 do ARM e na 1/3 do x86, o estendido na 1/3 do ARM e na 2/3 do
-x86, e o da conta com os números do lote ICACHE-9: "354 caso(s)
-comecado(s), 353 conferencia(s) do executor" na 2/3 do ARM, "358 … 357"
-na 3/3 do x86, "1061 … 1060" e "1074 … 1073" nos release.
+nas duas arquiteturas, sobre `fa82a55` — antes do caso do lote HIGIENE-1,
+que entrou na linha oficial durante o lote —, pelas partes da CI em
+depuração — 360 de 360 em cada parte do ARM; 366 de 366, 365 de 365 e 365
+de 365 no x86 — e inteira em release — 1068 de 1068 no ARM e 1082 de 1082
+no x86 —, passou com a conferência no fim de cada uma — nenhuma linha "o
+laco contou" nem "rodar_um_caso nao rodou" —, com o controle do laço e o
+das pessoas na parte 3/3 do ARM e na 1/3 do x86, o estendido na 1/3 do
+ARM e na 2/3 do x86, e o da conta com os números do lote ICACHE-9: "354
+caso(s) comecado(s), 353 conferencia(s) do executor" na 2/3 do ARM, "358
+… 357" na 3/3 do x86, "1061 … 1060" e "1074 … 1073" nos release. Nos
+commits integrados, com o caso do lote HIGIENE-1 antes dos controles, cada
+um cai na parte seguinte — o do laço e o das pessoas na 1/3 do ARM e na
+2/3 do x86, o estendido na 2/3 do ARM e na 3/3 do x86, e o da conta na 3/3
+do ARM e na 1/3 do x86, como na CI 558 —, e a suíte tem 1069 casos no ARM
+e 1083 no x86 (as rodadas do lote ICACHE-12, abaixo).
 
 As mutações, uma de cada vez ou juntas onde cada uma reprova um caso seu, e
 cada uma restaurada com o SHA-256 conferido: as quatro do adversário da
@@ -19744,8 +19756,11 @@ ICACHE-10 e as da rodada 11 que se aplicam ao laço, e as da rodada 10 que
 ainda se aplicam a ele — o laço que roda outro caso no lugar de um, com as
 que vão com ele, e a retentativa do lote ICACHE-9 — reprovam como acima; e
 cada parte do controle do laço — a conta do caso do shift, os casos dos
-outros motivos, os seis e a conferência de depois deles —, desfeita
-sozinha, deixa passar a retentativa, ou o laço, que ela fecha.
+outros motivos, os seis e a conferência de depois deles; e, com as provas
+do lote ICACHE-12 (abaixo), o caso instável, que fecha a retentativa da
+falha limpa, e a conta das chamadas dos casos dos outros motivos, que
+fecha, com eles, a restrita a esses motivos com o resultado `Ok` —,
+desfeita sozinha, deixa passar a retentativa, ou o laço, que ela fecha.
 
 Fica de fora: a retentativa restrita a uma classe de falha que os casos do
 controle do laço não têm — um prazo, pelo `Err` que o diz ou pelo relógio,
@@ -19764,6 +19779,123 @@ pulasse a terceira passaria nas vinte e sete —; e, dos administradores, o
 nome de dois, trocado — a mesma classe do nome de dois agentes —, e o papel
 e a revogação de dois, que têm o mesmo valor na imagem. É a regressão sem
 fim de sempre.
+
+O adversário do kernel da rodada 15 achou o que ainda faltava às provas do
+controle do laço e ao controle das pessoas (os achados B1 e B2 dele), e o
+que o texto do lote ICACHE-11 dizia das partes da suíte (o B3, e o I-E1 do
+revisor da rodada 15). Duas partes do controle do laço estavam sem prova de
+que são necessárias. O caso instável: os seis do lote ICACHE-11 pegam
+também a retentativa de toda falha do resultado, e, sem o instável, ela
+reprova o controle pelo primeiro deles — "o caso que reprova e deixa o que
+a conferencia reprova com "o caso deixou o shift do teclado apertado" saiu
+do laco com Err("o caso reprovou e deixou o estado mudado"), depois de 2
+chamada(s), e a conferencia de depois deu Ok(())", no ARM e no x86 em
+depuração —: a prova do lote ICACHE-9, que o texto dele repete, deixou de
+valer. A retentativa que só ele pega é a da falha limpa — a do caso que
+reprova pelo próprio resultado sem deixar estado, rodado de novo, valendo o
+segundo resultado e a segunda conferência: o conserto de quem acha que a
+falha que deixa estado é defeito, e a que não deixa, instabilidade —; sem
+ele, ela passou, com `memoria: copia na escrita nao copia sem socio`
+reprovando só na primeira chamada e dito `ok` — "34 de 34 passaram" e o
+código 0, no ARM em depuração. E a conta das chamadas dos casos dos outros
+motivos nunca teve a dela — os lotes ICACHE-10 e ICACHE-11 tiraram os cinco
+inteiros —: sem ela, a restrita a esses motivos com o resultado `Ok`
+passou, com o mesmo caso deixando o journal segurado só na primeira
+chamada, dito `ok`. E o controle das pessoas nunca mudava o nome de uma
+pessoa: nenhuma das oito mudanças o mudava sozinho, nem trocava os nomes
+das duas — a ordem e a troca saem também pelas credenciais —, e uma
+comparação sem o nome, ou que visse os nomes à parte, como um conjunto, com
+o identificador da pessoa padrão pulado pelo nome do começo, passava nas
+oito; deixaria passar o caso que renomeasse a pessoa da imagem — e ninguém
+mais entraria como `dev` —, ou que trocasse os nomes das duas — e quem
+entrasse como `dev` seria a pessoa padrão, com a senha de teste —, e a
+mudança ficaria para os casos seguintes da parte. O "Fica de fora" do lote
+ICACHE-11 não o dizia. O lote ICACHE-12, [B], só na suíte e no texto:
+
+- o controle das pessoas muda mais duas coisas — o nome da pessoa da
+  imagem, e os nomes da pessoa da imagem e da pessoa padrão, trocados entre
+  elas, cada uma com o resto igual —, dez ao todo (a proposta do
+  adversário); e o doc diz as duas, e o que continua de fora: o papel e o
+  estado das duas, trocados, que são os mesmos na suíte;
+- o doc do controle do laço diz o que só o caso instável pega — a
+  retentativa da falha limpa; a de toda falha do resultado, os seis pegam
+  também — (a proposta do adversário), e o que só a conta das chamadas dos
+  casos dos outros motivos vê — a restrita a esses motivos com o resultado
+  `Ok`, que só eles disparam, e em que o caso de cada motivo, rodado de
+  novo, sai com o motivo dele;
+- o texto: os parágrafos das provas e das mutações do lote ICACHE-9 dizem
+  que, desde o lote ICACHE-11, os seis pegam também a retentativa que o
+  caso instável fecha, e que a prova dele é a da falha limpa; as partes do
+  controle do laço, no parágrafo das mutações do lote ICACHE-11 e no
+  dossiê, ganham o caso instável e a conta dos cinco, com a retentativa que
+  cada um fecha; e as provas do lote ICACHE-11 dizem que as rodadas foram
+  sobre `fa82a55`, antes do caso do lote HIGIENE-1, e onde cada controle
+  cai nos commits integrados (o I-E1 do revisor).
+
+As provas, com quatro núcleos e a suíte filtrada à lista do lote — a do
+lote ICACHE-8: 34 casos no ARM e 33 no x86, com a cauda —, nas duas
+arquiteturas, em depuração e em release, com o código do lote sobre
+`221abfd`. A retentativa da falha limpa, com o caso da lista reprovando só
+na primeira chamada, sem deixar nada, reprova o controle do laço pelo caso
+instável — "o caso que reprova na primeira chamada saiu do laco com Ok(()),
+depois de 2 chamada(s)" —; a restrita aos outros motivos com o resultado
+`Ok`, com o mesmo caso deixando o journal segurado só na primeira chamada,
+pelo caso do coletor — "o caso que a conferencia reprova com "o caso deixou
+o coletor da auditoria solto" saiu do laco com Err("o caso deixou o coletor
+da auditoria solto"), depois de 2 chamada(s)" —; e as duas comparações
+reduzidas do adversário reprovam o controle das pessoas só pela mudança
+nova que cada uma não vê — "o executor nao viu, ou nao devolveu: ["o nome
+de uma pessoa da imagem"]", a sem o nome, e "["os nomes de duas pessoas,
+trocados entre si"]", a dos nomes como um conjunto —, e por nenhuma das
+oito de antes; o caso mudado sai `ok`, e quem reprova são os controles. Sem
+a parte que cada prova fecha — o caso instável, a conta das chamadas dos
+cinco, a mudança do nome de uma pessoa, a troca dos nomes de duas, cada uma
+tirada do controle dela, com o resto dele inteiro —, cada uma passa: "34 de
+34 passaram" e o código 0 no ARM, "33 de 33" no x86, nas quatro
+configurações. A troca dos nomes, a comparação sem o nome vê pelo
+identificador da pessoa padrão, que nasce de novo a cada devolução, e o
+nome de uma, a dos nomes como um conjunto vê pelo conjunto: as duas
+mudanças novas são necessárias. As de antes reprovam pelas delas, nas
+quatro: a comparação com as credenciais à parte, a do adversário da rodada
+13, só pelas credenciais de duas pessoas; a reduzida às contas, a do lote
+ICACHE-4, pelas nove mudanças que não mudam quantas pessoas há, as duas
+novas com elas; a retentativa dos dois jeitos juntos, pelo primeiro dos
+seis; e a do lote ICACHE-9, pelo caso instável. Sem as mutações, 34 de 34
+no ARM e 33 de 33 no x86, e o controle da conta diz os números de antes,
+"27 caso(s) comecado(s), 26 conferencia(s) do executor" no ARM e "25 … 24"
+no x86. E a suíte inteira, com o código do lote sobre `221abfd` — o caso do
+lote HIGIENE-1 antes dos controles —, nas partes em que caem o controle do
+laço e o das pessoas — "parte 1 de 3: 361 de 1069 casos" no ARM e "parte 2
+de 3: 366 de 1083 casos" no x86, em depuração — e inteira em release — 1069
+de 1069 no ARM e 1083 de 1083 no x86, com o controle da conta dizendo "1062
+caso(s) comecado(s), 1061 conferencia(s) do executor" e "1075 … 1074" —,
+passou com a conferência no fim de cada uma — nenhuma linha "o laco contou"
+nem "rodar_um_caso nao rodou" —; as outras partes ficam para a CI do commit
+integrado.
+
+As mutações, uma de cada vez ou juntas onde cada uma reprova um caso seu, e
+cada uma restaurada com o SHA-256 conferido: as do adversário da rodada 15
+— a retentativa da falha limpa, o caso que reprova só na primeira chamada
+sem deixar nada, as duas comparações reduzidas e o controle sem a conta das
+chamadas dos cinco —, os dois controles deste lote — o das pessoas sem a
+mudança do nome de uma, e sem a troca dos nomes de duas — e as de antes que
+se aplicam ao controle das pessoas e ao laço — a comparação com as
+credenciais à parte e a reduzida às contas; a retentativa dos dois jeitos
+juntos, com o caso que reprova e deixa o shift só na primeira chamada; a do
+lote ICACHE-9; a restrita aos outros motivos com o resultado `Ok`, com o
+caso que deixa o journal segurado só na primeira chamada; e o controle sem
+o caso instável — reprovam, ou passam, como acima. E as duas do lote
+ICACHE-4 que tiram do executor a comparação e a devolução das pessoas,
+cada uma sozinha, no ARM em depuração, reprovam o controle das pessoas
+pelas dez mudanças; a sem a comparação, também o controle do laço, pelo
+caso das pessoas dos cinco — "o caso que a conferencia reprova com "o
+caso deixou o registro de pessoas mudado" saiu do laco com Ok(()), depois
+de 1 chamada(s)" —, e a sem a devolução, também os quatro casos seguintes,
+pelo registro que ficou mudado — 29 de 34.
+
+Fica de fora o que ficava do lote ICACHE-11; e, das pessoas, o papel e o
+estado de duas, trocados entre elas: na suíte, as duas são `operador` e
+ativas, e a troca não muda nada. É a regressão sem fim de sempre.
 
 Os casos que conferem um `person.login` — o registro do login, as recusas,
 o limite de tentativas, a pessoa revogada, o login que chega atrasado — o

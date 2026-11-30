@@ -3556,7 +3556,12 @@ pendência #298.
     conferência direta, depois, confere: pega a retentativa dos dois jeitos
     de falhar que ele exerce, sozinhos e juntos. As retentativas restritas
     do lote ICACHE-10, que os seis também pegam, exigem agora o resultado
-    `Ok` nas provas de que cada parte do controle é necessária;
+    `Ok` nas provas de que cada parte do controle é necessária — a conta do
+    caso do shift, com a restrita ao shift, e os casos dos outros motivos
+    e, desde o lote ICACHE-12 (abaixo), a conta das chamadas deles, com a
+    restrita a eles —; e o caso instável, cuja retentativa os seis também
+    pegam, se prova, desde o lote ICACHE-12, pela retentativa da falha
+    limpa;
   - os controles não trocavam um campo entre dois administradores, nem entre
     duas pessoas, e a assinatura de um administrador mudava só de presença:
     o estendido do registro troca também as chaves e as assinaturas dos dois
@@ -3581,6 +3586,37 @@ pendência #298.
   e o papel e a revogação de dois, que têm o mesmo valor na imagem — a
   regressão sem fim de sempre. Nenhum teste novo no hospedeiro; as mutações
   do lote ([README](../README.md#testes)).
+
+  Depois do lote ICACHE-11, o lote ICACHE-12, [B], fez os achados do
+  adversário do kernel da rodada 15 sobre o lote ICACHE-11 e o I-E1 do
+  revisor da rodada 15 sobre o texto dele, sem autoridade, regra, registro,
+  identidade, persistência ou semântica de auditoria novos, e só na suíte e
+  no texto:
+  - duas partes do controle do laço estavam sem prova de que são
+    necessárias: o caso instável — os seis do lote ICACHE-11 pegam também
+    a retentativa de toda falha do resultado, e a prova do lote ICACHE-9
+    deixou de valer — e a conta das chamadas dos casos dos outros motivos,
+    que nunca teve a dela. As provas são a retentativa da falha limpa, que
+    só o caso instável pega, e a restrita aos outros motivos com o
+    resultado `Ok`, que só a conta dos cinco vê: sem a parte, cada uma
+    passa, e a suíte também, com o caso mudado dito `ok`; com ela, reprova.
+    O doc do controle o diz;
+  - o controle das pessoas nunca mudava o nome de uma pessoa, nem trocava
+    os nomes de duas: uma comparação sem o nome, ou com os nomes à parte,
+    como um conjunto, passava nas oito mudanças. Ele muda também o nome da
+    pessoa da imagem e troca os nomes das duas — dez mudanças;
+  - o texto: o que o achado B1 desmente no do lote ICACHE-9 — o controle
+    sem o caso instável que deixava passar a retentativa de toda falha do
+    resultado — e as partes do controle no do lote ICACHE-11, aqui e no
+    README; e o I-E1: as provas do lote ICACHE-11 foram sobre `fa82a55`,
+    antes do caso do lote HIGIENE-1, e, nos commits integrados, cada
+    controle cai na parte seguinte ([Testes](../README.md#testes)).
+
+  Fica: o que ficava do lote ICACHE-11, menos o nome de uma pessoa e a
+  troca dos nomes de duas, que o "Fica" dele não dizia e este fecha; e, das
+  pessoas, o papel e o estado de duas, trocados, que têm o mesmo valor na
+  suíte — a regressão sem fim de sempre. Nenhum teste novo no hospedeiro;
+  as mutações do lote ([README](../README.md#testes)).
 
 ### I7
 
