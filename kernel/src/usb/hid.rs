@@ -38,6 +38,14 @@ const TECLAS: usize = 6;
 const SHIFT_ESQUERDO: u8 = 1 << 1;
 const SHIFT_DIREITO: u8 = 1 << 5;
 
+/// Os do `ctrl` e do `alt`, de cada lado, com o código do AT ou do `evdev`
+/// de cada um: a sequência de atenção segura, Ctrl+Alt+Del (a DT-1, a 2(d);
+/// ver [`crate::teclado`]).
+const CTRL_E_ALT: [(u8, u8); 4] = [(1 << 0, 29), (1 << 2, 56), (1 << 4, 97), (1 << 6, 100)];
+
+/// O *usage* do `delete`, depois da tabela, e o código do `evdev` dele.
+const DELETE: (u8, u8) = (0x4C, 111);
+
 /// O botão esquerdo, no primeiro byte do relatório de um mouse.
 const BOTAO_ESQUERDO: u8 = 1 << 0;
 
@@ -131,6 +139,13 @@ pub fn processar(anterior: &mut [u8; TAMANHO_DO_RELATORIO], relatorio: [u8; TAMA
         // para [`crate::teclado`], que guarda um estado só.
         crate::teclado::evento(42, shift_agora);
     }
+    // Cada `ctrl` e cada `alt` que mudou, como o shift: antes das teclas do
+    // mesmo relatório — o `delete` que vem junto com eles é a sequência.
+    for (bit, codigo) in CTRL_E_ALT {
+        if (anterior[0] ^ relatorio[0]) & bit != 0 {
+            crate::teclado::evento(codigo, relatorio[0] & bit != 0);
+        }
+    }
 
     let teclas_de = |r: &[u8; TAMANHO_DO_RELATORIO]| -> [u8; TECLAS] {
         let mut t = [0u8; TECLAS];
@@ -181,6 +196,9 @@ pub fn processar_mouse(relatorio: &[u8]) {
 
 /// O código do AT para um *usage* do HID, se houver um.
 pub fn traduzir(usage: u8) -> Option<u8> {
+    if usage == DELETE.0 {
+        return Some(DELETE.1);
+    }
     let codigo = *DE_HID.get(usage as usize)?;
     (codigo != 0).then_some(codigo)
 }

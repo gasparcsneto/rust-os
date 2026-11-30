@@ -177,6 +177,13 @@ fn registrar_no_historico(c: char) {
     }
 }
 
+/// Os modificadores da sequência de atenção — ver [`ATENCAO`]: um bit por
+/// tecla, a da esquerda e a da direita, para que soltar uma não solte a
+/// outra que continua apertada.
+static MODIFICADORES: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+const CTRL: u8 = 0b0011;
+const ALT: u8 = 0b1100;
+
 /// Alguma das duas teclas de shift está pressionada?
 ///
 /// Uma só para as duas: o hardware distingue a esquerda da direita, e nada
@@ -197,9 +204,17 @@ mod codigo {
     pub const BACKSPACE: u8 = 14;
     pub const TAB: u8 = 15;
     pub const ENTER: u8 = 28;
+    pub const CTRL_ESQ: u8 = 29;
     pub const SHIFT_ESQ: u8 = 42;
     pub const SHIFT_DIR: u8 = 54;
+    pub const ALT_ESQ: u8 = 56;
     pub const ESPACO: u8 = 57;
+    // As teclas que o teclado original do PC não tinha: o PS/2 as anuncia
+    // com o prefixo `0xE0`, e o `evdev` lhes dá números próprios, que o
+    // driver do PS/2 e o do USB traduzem para estes.
+    pub const CTRL_DIR: u8 = 97;
+    pub const ALT_DIR: u8 = 100;
+    pub const DELETE: u8 = 111;
     pub const F1: u8 = 59;
     pub const F10: u8 = 68;
     pub const F11: u8 = 87;
@@ -250,6 +265,104 @@ pub fn clique() {
     let _ = TECLADO.enfileirar(CLIQUE);
     #[cfg(not(feature = "modo-teste"))]
     despertar();
+}
+
+// ---------------------------------------------------------------------------
+// A sequência de atenção segura
+// ---------------------------------------------------------------------------
+
+/// A sequência de atenção segura (a DT-1, a 2(d)): **Ctrl+Alt+Del** — o
+/// `ctrl` e o `alt` de qualquer lado, apertados, e o `delete`.
+///
+/// # O que ela faz
+///
+/// Leva a Pessoa ao console de verdade: o físico, que o kernel desenha, por
+/// cima de todas as janelas — que deixam de ser compostas e de receber o
+/// ponteiro —, com o foco do teclado nele, segurado enquanto ele está por
+/// cima — nenhum pedido de processo o tira, nem o de uma janela que acaba de
+/// abrir; ver [`crate::superficies::trazer_o_console`]. E solta os
+/// arrendamentos da linha de comando do físico, gravados
+/// ([`crate::interpretador::atender_a_atencao`]). O `Esc` a desfaz: as
+/// janelas voltam, e o foco fica no console até a Pessoa clicar numa delas.
+///
+/// Não concede autoridade nenhuma, e não passa pelo gate: como o clique
+/// fora das janelas, que devolve o foco ao kernel — o precedente dela —, é
+/// roteamento da entrada, e não decisão. Quem age depois dela é a sessão de
+/// quem está no console, pelo gate de sempre.
+///
+/// # Por que só daqui
+///
+/// Porque esta função só recebe o que um teclado entrega: o PS/2, o
+/// `virtio-input` e o USB chamam [`evento`] com o código da tecla, e mais
+/// ninguém. O que um programa escreve num pseudo-terminal, o que um agente
+/// pede pela árvore (`press`, `ui.act`, `ui.claim`), um evento publicado num
+/// canal, a malha — tudo isso é caractere ou pedido, e chega depois daqui,
+/// nas filas: nenhum caractere vira a sequência, e ela não é um caractere
+/// em fila nenhuma — é um estado, mudado aqui, e um passo que a tarefa do
+/// interpretador completa ([`atencao_pendente`]). A suíte a aperta pelo
+/// mesmo caminho: [`evento`], e a tradução de cada driver.
+///
+/// # O que ela não é
+///
+/// Uma proteção para quem não a aperta: a janela que se passa pelo console
+/// continua enganando quem digita nela sem apertar a sequência antes. É um
+/// hábito, como o Ctrl+Alt+Del de outros sistemas — e não é exigida antes
+/// de credencial nenhuma.
+///
+/// # O estado
+///
+/// A sequência foi apertada, ou desfeita, e a tarefa do interpretador ainda
+/// não completou o passo dela: um bit para cada.
+static ATENCAO: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+const APERTADA: u8 = 1;
+const DESFEITA: u8 = 2;
+
+/// Quantas vezes a sequência foi apertada, e desfeita, desde o boot.
+static SEQUENCIAS: AtomicU64 = AtomicU64::new(0);
+static SAIDAS: AtomicU64 = AtomicU64::new(0);
+
+/// Ctrl+Alt+Del, de um teclado: o console por cima, com o foco, já — aqui,
+/// na interrupção, como o clique fora das janelas devolve o foco —, e o
+/// resto na vez da tarefa do interpretador.
+fn sequencia_de_atencao() {
+    crate::superficies::trazer_o_console();
+    crate::ponteiro::soltar_a_captura();
+    SEQUENCIAS.fetch_add(1, Ordering::Relaxed);
+    ATENCAO.fetch_or(APERTADA, Ordering::Release);
+    #[cfg(not(feature = "modo-teste"))]
+    despertar();
+}
+
+/// O `Esc` de um teclado, com o console por cima: as janelas voltam. O foco
+/// fica com o console.
+fn sair_da_atencao() {
+    crate::superficies::soltar_o_console();
+    SAIDAS.fetch_add(1, Ordering::Relaxed);
+    ATENCAO.fetch_or(DESFEITA, Ordering::Release);
+    #[cfg(not(feature = "modo-teste"))]
+    despertar();
+}
+
+/// O passo da sequência que espera a tarefa do interpretador: se ela foi
+/// apertada, e se foi desfeita, desde a última vez — e zera os dois.
+pub fn tirar_a_atencao() -> (bool, bool) {
+    let a = ATENCAO.swap(0, Ordering::Acquire);
+    (a & APERTADA != 0, a & DESFEITA != 0)
+}
+
+/// Há um passo da sequência esperando a tarefa do interpretador.
+pub fn atencao_pendente() -> bool {
+    ATENCAO.load(Ordering::Acquire) != 0
+}
+
+/// Quantas vezes a sequência foi apertada e desfeita desde o boot. Para a
+/// suíte.
+#[cfg(feature = "modo-teste")]
+pub fn sequencias() -> (u64, u64) {
+    (
+        SEQUENCIAS.load(Ordering::Relaxed),
+        SAIDAS.load(Ordering::Relaxed),
+    )
 }
 
 /// Qual tecla de função um código é, de 1 a 12.
@@ -323,9 +436,43 @@ pub fn evento(codigo_da_tecla: u8, pressionada: bool) {
             SHIFT.store(pressionada, Ordering::Relaxed);
             return;
         }
+        codigo::CTRL_ESQ | codigo::CTRL_DIR | codigo::ALT_ESQ | codigo::ALT_DIR => {
+            let bit = match codigo_da_tecla {
+                codigo::CTRL_ESQ => 0b0001,
+                codigo::CTRL_DIR => 0b0010,
+                codigo::ALT_ESQ => 0b0100,
+                _ => 0b1000,
+            };
+            if pressionada {
+                MODIFICADORES.fetch_or(bit, Ordering::Relaxed);
+            } else {
+                MODIFICADORES.fetch_and(!bit, Ordering::Relaxed);
+            }
+            return;
+        }
         // Soltar qualquer outra tecla não produz nada. É o pressionar que
         // gera texto, e tratar os dois geraria cada letra em dobro.
         _ if !pressionada => return,
+        _ => {}
+    }
+
+    // A sequência de atenção e a saída dela: do kernel, antes do foco e de
+    // qualquer fila — nenhuma das duas vira caractere, e nada que um
+    // programa ou um agente escreve chega aqui. Ver [`ATENCAO`].
+    match codigo_da_tecla {
+        codigo::DELETE => {
+            let m = MODIFICADORES.load(Ordering::Relaxed);
+            if m & CTRL != 0 && m & ALT != 0 {
+                sequencia_de_atencao();
+            }
+            return;
+        }
+        codigo::ESC => {
+            if crate::superficies::console_por_cima() {
+                sair_da_atencao();
+            }
+            return;
+        }
         _ => {}
     }
 
@@ -503,6 +650,7 @@ pub fn esvaziar() {
         CURSORES.lock().clear();
     });
     SHIFT.store(false, Ordering::Relaxed);
+    MODIFICADORES.store(0, Ordering::Relaxed);
 }
 
 /// Se o shift ficou apertado. Para a suíte, que confere o estado que cada
@@ -511,13 +659,15 @@ pub fn esvaziar() {
 /// minúscula.
 #[cfg(feature = "modo-teste")]
 pub fn shift_apertado_de_teste() -> bool {
-    SHIFT.load(Ordering::Relaxed)
+    SHIFT.load(Ordering::Relaxed) || MODIFICADORES.load(Ordering::Relaxed) != 0
 }
 
-/// Solta o shift, sem mexer em mais nada do teclado. Para a suíte.
+/// Solta o shift, o `ctrl` e o `alt`, sem mexer em mais nada do teclado.
+/// Para a suíte.
 #[cfg(feature = "modo-teste")]
 pub fn soltar_o_shift_de_teste() {
     SHIFT.store(false, Ordering::Relaxed);
+    MODIFICADORES.store(0, Ordering::Relaxed);
 }
 
 // ---------------------------------------------------------------------------

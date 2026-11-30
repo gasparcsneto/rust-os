@@ -579,6 +579,7 @@ pub async fn atender() {
                 retomar_suspensos();
             }
             Evento::Pareamento => crate::pareamento::no_console(),
+            Evento::Atencao => atender_a_atencao(),
         }
     }
 }
@@ -593,6 +594,9 @@ enum Evento {
     /// A cerimônia de pareamento deve um passo que só se dá na vez do
     /// console: gravar, ou desfazer — ver [`crate::pareamento::no_console`].
     Pareamento,
+    /// A sequência de atenção foi apertada, ou desfeita, e falta o passo
+    /// dela que não se dá na interrupção — ver [`atender_a_atencao`].
+    Atencao,
 }
 
 /// O próximo [`Evento`]: a entrada de um console livre ou de uma janela; o
@@ -613,6 +617,11 @@ impl core::future::Future for Proximo {
     ) -> core::task::Poll<Evento> {
         use core::task::Poll;
         let este = self.get_mut();
+        // Antes de tudo, e sem depender de um console livre: a tela da
+        // sequência de atenção não espera um comando suspenso.
+        if crate::teclado::atencao_pendente() {
+            return Poll::Ready(Evento::Atencao);
+        }
         if crate::pareamento::deve_ao_console() {
             return Poll::Ready(Evento::Pareamento);
         }
@@ -654,6 +663,49 @@ impl core::future::Future for Proximo {
             _ => Poll::Pending,
         }
     }
+}
+
+/// O passo da sequência de atenção segura (a DT-1, a 2(d)) que não se dá
+/// na interrupção — ver [`crate::teclado`]. O teclado já pôs o console por
+/// cima, com o foco, e o ponteiro já não acha janela nenhuma; aqui:
+///
+/// - a tela inteira recomposta, sem as janelas — ou com elas, depois do
+///   `Esc`;
+/// - os arrendamentos de outros na linha de comando do físico, soltos e
+///   gravados (`lease.invalidate`, [`crate::coordenacao::SOLTO_PELA_ATENCAO`]):
+///   o `ui.claim` de um agente na linha sem ninguém não impede o login da
+///   Pessoa que apertou a sequência (o achado B do adversário do sub-lote
+///   (a)). Enquanto o console está por cima, a tecla dela na linha solta o
+///   de outro de novo — ver [`tecla_coordenada`].
+///
+/// Na produção, chamada pela tarefa do interpretador; na suíte, por quem a
+/// faz de tarefa. Sem passo pendente, não faz nada: o passo só nasce de um
+/// teclado.
+pub fn atender_a_atencao() {
+    let (apertada, desfeita) = crate::teclado::tirar_a_atencao();
+    if !apertada && !desfeita {
+        return;
+    }
+    crate::grafico::compor_a_tela();
+    if apertada {
+        let recurso = crate::coordenacao::recurso(crate::ui::ID_DA_LINHA_DE_COMANDO);
+        crate::coordenacao::soltar_pela_atencao(
+            &recurso,
+            crate::coordenacao::titular(Origem::Pessoa, Console::Fisico),
+        );
+    }
+    if crate::superficies::console_por_cima() {
+        crate::log_info!(
+            "console",
+            "a sequencia de atencao: o console por cima das janelas, com o foco; Esc as traz de volta"
+        );
+    } else {
+        crate::log_info!(
+            "console",
+            "as janelas de volta; o foco fica no console ate um clique"
+        );
+    }
+    crate::ui::mudou();
 }
 
 /// Executa de novo os comandos suspensos cuja espera acabou — conferida sem
@@ -1245,6 +1297,11 @@ fn tecla_coordenada(console: Console, c: char) -> bool {
     let titular = || crate::coordenacao::titular(Origem::Pessoa, console);
     if pede_a_pessoa(console) {
         crate::coordenacao::soltar_pela_credencial(&recurso, titular());
+    } else if console == Console::Fisico && crate::superficies::console_por_cima() {
+        // Depois da sequência de atenção, a linha do console de verdade:
+        // a tecla da Pessoa solta o arrendamento de outro, como numa linha
+        // de credencial — ver [`atender_a_atencao`].
+        crate::coordenacao::soltar_pela_atencao(&recurso, titular());
     } else if console != Console::Fisico
         && a_tecla_vem_antes(console, &recurso, titular()) == Some(true)
     {

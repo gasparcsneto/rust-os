@@ -257,6 +257,12 @@ pub const SOLTO_PELA_CREDENCIAL: &str =
     "arrendamento solto: a linha pede uma credencial, e e da pessoa no teclado do console";
 const _: () = assert!(SOLTO_PELA_CREDENCIAL.len() <= politica::auditoria::MAIOR_DETALHE);
 
+/// O detalhe do arrendamento da linha do console físico que a sequência de
+/// atenção solta — ver [`soltar_pela_atencao`].
+pub const SOLTO_PELA_ATENCAO: &str =
+    "arrendamento solto: a sequencia de atencao leva a pessoa ao console";
+const _: () = assert!(SOLTO_PELA_ATENCAO.len() <= politica::auditoria::MAIOR_DETALHE);
+
 /// O `ui.claim` de `titular` numa linha de credencial: recusado, sem tocar
 /// na tabela, e gravado como a recusa de tomar — `CONFLICT`, com o motivo
 /// (`interpretador::ARRENDAR_A_LINHA_DA_PESSOA`). Quem decide que a linha
@@ -281,10 +287,29 @@ pub fn recusar_na_credencial(recurso: &str, titular: Titular, metodo: &str) -> C
 /// [`SOLTO_PELA_CREDENCIAL`]. O arrendamento da própria Pessoa fica, e o
 /// vencido sai pelo caminho de sempre. Devolve se soltou.
 ///
-/// É a única preempção da coordenação, e só nas linhas de credencial: um
-/// agente que arrendou a linha com ela pedindo um comando não segura o
-/// login, a senha nem a cerimônia da Pessoa (a DT-1, a 3(a); o DT-1d).
+/// É uma das duas preempções da coordenação, e só nas linhas de
+/// credencial: um agente que arrendou a linha com ela pedindo um comando
+/// não segura o login, a senha nem a cerimônia da Pessoa (a DT-1, a 3(a); o
+/// DT-1d). A outra é a da sequência de atenção ([`soltar_pela_atencao`]).
 pub fn soltar_pela_credencial(recurso: &str, titular: Option<Titular>) -> bool {
+    soltar_pela_pessoa(recurso, titular, SOLTO_PELA_CREDENCIAL)
+}
+
+/// A sequência de atenção, e a tecla da Pessoa no console físico enquanto
+/// ele está por cima depois dela (a DT-1, a 2(d); o achado B do adversário
+/// do sub-lote (a)): solta o arrendamento que outro titular tem na linha de
+/// comando do físico, e o grava em nome dele — `lease.invalidate`, com
+/// [`SOLTO_PELA_ATENCAO`]. Sem isto, o `ui.claim` de um agente na linha sem
+/// ninguém, renovado, deixava cada tecla do `login` em `CONFLICT`, e a
+/// Pessoa não chegava à linha do nome. Como na credencial, o da própria
+/// Pessoa fica. Devolve se soltou.
+pub fn soltar_pela_atencao(recurso: &str, titular: Option<Titular>) -> bool {
+    soltar_pela_pessoa(recurso, titular, SOLTO_PELA_ATENCAO)
+}
+
+/// Solta o arrendamento de outro que não `titular` em `recurso`, gravado
+/// com `detalhe` — ver [`soltar_pela_credencial`] e [`soltar_pela_atencao`].
+fn soltar_pela_pessoa(recurso: &str, titular: Option<Titular>, detalhe: &'static str) -> bool {
     let agora = crate::tempo::uptime_ms();
     let saiu = com_tabela(|t| match t.estado(recurso, agora).arrendamento {
         Some(a) if Some(a.titular) != titular => t.revogar(recurso),
@@ -298,7 +323,7 @@ pub fn soltar_pela_credencial(recurso: &str, titular: Option<Titular>) -> bool {
         "lease.invalidate",
         recurso,
         Codigo::Allow,
-        SOLTO_PELA_CREDENCIAL,
+        detalhe,
     );
     true
 }

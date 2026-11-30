@@ -846,7 +846,18 @@ static ESTENDIDO: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBoo
 /// que a sonda cobre o caso. A guarda vale no dia em que a tabela crescer
 /// para as teclas de navegação — que é exatamente quando o alias deixa de ser
 /// inofensivo — e o custo dela até lá são quatro linhas.
-fn teclado_ps2(scancode: u8) {
+///
+/// # As três estendidas que passam
+///
+/// O `ctrl` e o `alt` da direita e o `delete` — a sequência de atenção
+/// segura, Ctrl+Alt+Del (a DT-1, a 2(d); ver [`crate::teclado`]) —, com os
+/// números que o `evdev` lhes dá e que o `virtio-input` já entrega: o
+/// `delete` é `0xE0 0x53`, e 0x53 sozinho é o ponto do teclado numérico.
+/// As outras continuam consumindo o byte seguinte sem produzir nada.
+///
+/// Pública para a suíte apertar a sequência pelos bytes do 8042, como o
+/// emulador os entrega: é o driver, e não um atalho.
+pub fn teclado_ps2(scancode: u8) {
     use core::sync::atomic::Ordering;
 
     if scancode == PREFIXO_ESTENDIDO {
@@ -854,10 +865,18 @@ fn teclado_ps2(scancode: u8) {
         return;
     }
 
-    // Uma tecla estendida consome o byte seguinte e não produz nada.
+    let pressionada = scancode & SOLTOU == 0;
     if ESTENDIDO.swap(false, Ordering::Relaxed) {
+        let codigo = match scancode & !SOLTOU {
+            0x1D => 97,  // o ctrl da direita
+            0x38 => 100, // o alt da direita
+            0x53 => 111, // o delete
+            // Uma tecla estendida consome o byte seguinte e não produz nada.
+            _ => return,
+        };
+        crate::teclado::evento(codigo, pressionada);
         return;
     }
 
-    crate::teclado::evento(scancode & !SOLTOU, scancode & SOLTOU == 0);
+    crate::teclado::evento(scancode & !SOLTOU, pressionada);
 }

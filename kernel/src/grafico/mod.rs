@@ -287,6 +287,16 @@ pub fn compositor_na_mao_de_teste() -> bool {
     ATIVO.na_mao_deste_nucleo()
 }
 
+/// Recompõe a tela inteira — o console que sobe por cima das janelas, ou
+/// que as deixa voltar, depois da sequência de atenção (a 2(d)). Falso sem
+/// compositor.
+pub fn compor_a_tela() -> bool {
+    com_compositor(|c| {
+        let _ = c.compor_a_tela();
+    })
+    .is_some()
+}
+
 /// A camada de cima em `(x, y)`, sem o cursor nem as invisíveis — ver
 /// [`Compositor::camada_em`]. `None` sobre o console, ou sem compositor.
 pub fn camada_em(x: u32, y: u32) -> Option<compositor::InfoCamada> {

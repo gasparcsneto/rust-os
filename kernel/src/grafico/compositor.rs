@@ -164,6 +164,16 @@ impl Entrada {
     fn na_tela(&self, largura: u32, altura: u32) -> Dano {
         recortar_posicionado(self.x, self.y, self.largura, self.altura, largura, altura)
     }
+
+    /// A camada entra na tela agora? Todas, menos as de processo com o
+    /// console por cima — a sequência de atenção segura (a DT-1, a 2(d)):
+    /// ali, o que a Pessoa vê é o que o kernel desenha — o console, a barra
+    /// e o cursor —, e nenhuma janela, opaca, transparente ou invisível,
+    /// fica entre ele e ela. A mesma conta vale para compor e para o
+    /// ponteiro ([`Compositor::camada_em`]).
+    fn na_composicao(&self) -> bool {
+        !(self.nome == crate::superficies::NOME_DA_CAMADA && crate::superficies::console_por_cima())
+    }
 }
 
 /// O que o agente vê de uma camada.
@@ -265,6 +275,13 @@ impl Compositor {
 
     pub fn tamanho_da_tela(&self) -> Option<(u32, u32)> {
         self.saida.tamanho_da_tela()
+    }
+
+    /// Recompõe a tela inteira: o console que sobe por cima das janelas, ou
+    /// que as deixa voltar (a 2(d)).
+    pub fn compor_a_tela(&mut self) -> Result<Dano, &'static str> {
+        let (largura, altura) = (self.largura, self.altura);
+        self.compor(Dano::novo(0, 0, largura, altura))
     }
 
     /// Recompõe `dano` e o entrega ao adaptador.
@@ -451,8 +468,8 @@ impl Compositor {
 
     /// A camada de cima que cobre `(x, y)` na tela, sem contar as fixas no
     /// topo — o cursor está sempre debaixo do ponteiro — nem as invisíveis,
-    /// que não se veem e não recebem clique. `None` quando o que está ali é
-    /// o console.
+    /// que não se veem e não recebem clique, nem as de processo com o console
+    /// por cima. `None` quando o que está ali é o console.
     ///
     /// É a pergunta do roteamento de entrada: o ponteiro está sobre o quê?
     pub fn camada_em(&self, x: u32, y: u32) -> Option<InfoCamada> {
@@ -460,7 +477,7 @@ impl Compositor {
         self.camadas
             .iter()
             .rev()
-            .filter(|c| !c.no_topo && c.opacidade > 0)
+            .filter(|c| !c.no_topo && c.opacidade > 0 && c.na_composicao())
             .find(|c| {
                 let (x0, y0) = (c.x as i64, c.y as i64);
                 x >= x0 && y >= y0 && x < x0 + c.largura as i64 && y < y0 + c.altura as i64
@@ -720,7 +737,7 @@ fn compor_em(
         quadro[inicio..fim].copy_from_slice(&console[inicio..fim]);
     }
 
-    for camada in camadas.iter() {
+    for camada in camadas.iter().filter(|c| c.na_composicao()) {
         let cruza = interseccao(dano, camada.na_tela(largura, altura));
         if cruza.vazio() {
             continue;

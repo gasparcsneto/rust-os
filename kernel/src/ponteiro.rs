@@ -211,6 +211,10 @@ pub fn botao(pressionado: bool) {
 /// superfície chega lá — o kernel as para abaixo dela —, e esta conta não
 /// depende disso: um clique na barra que fosse a uma janela seria o clique
 /// que uma barra falsa queria receber.
+///
+/// Com o console por cima — a sequência de atenção, a 2(d) —, nenhuma: as
+/// janelas não estão na tela, e a camada debaixo do ponteiro é a que a
+/// Pessoa vê — ver [`crate::grafico::camada_em`].
 fn janela_em(x: u32, y: u32) -> Option<Destino> {
     if crate::barra::ativa() && y < crate::tela::ALTURA_DA_BARRA {
         return None;
@@ -338,6 +342,14 @@ pub fn tratar_clique(x: u32, y: u32) -> Option<u32> {
     )
     .ok()?;
     Some(id)
+}
+
+/// Esquece a janela que recebia o ponteiro desde o aperto — a que a Pessoa
+/// arrastava —: a sequência de atenção leva o ponteiro ao console, e
+/// nenhuma janela o recebe enquanto ele está por cima — nem o soltar do
+/// botão apertado antes dela. Chamada pelo teclado, na interrupção.
+pub fn soltar_a_captura() {
+    crate::arch::sem_interrupcoes(|| *CAPTURA.lock() = None);
 }
 
 /// Destrava o cursor à força, para uso exclusivo do caminho de falha fatal.

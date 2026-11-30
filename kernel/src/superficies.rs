@@ -77,6 +77,11 @@
 //!   ([`crate::interpretador::segura_o_foco`]). O clique da Pessoa o tira;
 //!   a janela que fecha, ou cujo dono morre, também — o foco não fica preso
 //!   numa janela morta.
+//! - **o console por cima** (a 2(d)). Depois da sequência de atenção — ver
+//!   [`crate::teclado`], o Ctrl+Alt+Del —, o console físico fica por cima de
+//!   todas as janelas, com o foco: nenhuma escrita do foco numa janela vale
+//!   — nem o pedido de um processo, nem o clique, que não acha janela
+//!   nenhuma — até o `Esc` ([`trazer_o_console`], [`soltar_o_console`]).
 //!
 //! # A ordem das travas
 //!
@@ -175,10 +180,22 @@ static FOCO: AtomicU64 = AtomicU64::new(0);
 static RECOLHIDAS: AtomicU64 = AtomicU64::new(0);
 
 /// Quantas vezes a Pessoa apertou o botão do ponteiro desde o boot — ver
-/// [`clique_da_pessoa`]. Uma superfície que nasceu antes do último clique
-/// não "acaba de abrir", e a licença da barra dada antes dele não vale
-/// mais: a Pessoa escolheu outra coisa depois.
+/// [`clique_da_pessoa`] —, e o `Esc` que desfaz a sequência de atenção.
+/// Uma superfície que nasceu antes do último clique não "acaba de abrir", e
+/// a licença da barra dada antes dele não vale mais: a Pessoa escolheu
+/// outra coisa depois. O `Esc` que desfaz a sequência conta pelo mesmo
+/// motivo: a janela que nasceu com o console por cima, ou antes dele, não
+/// ganha o foco ao abrir quando as janelas voltam.
 static CLIQUES: AtomicU64 = AtomicU64::new(0);
+
+/// O console físico está por cima de todas as janelas, com o foco — a
+/// sequência de atenção segura (a DT-1, a 2(d)); ver [`trazer_o_console`].
+///
+/// Escrito só com a versão do foco na mão ([`TROCA`]), como o foco: quem
+/// escreve o foco numa janela confere este, na mesma seção, e a troca de um
+/// pedido que leu o foco antes da sequência não vale depois dela.
+static CONSOLE_POR_CIMA: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 /// Quantos pedidos de foco foram recusados — sem motivo, pela linha de
 /// credencial ou pelo gate. Para a suíte e o relatório.
@@ -225,10 +242,15 @@ fn com_a_troca<R>(f: impl FnOnce(&mut u64) -> R) -> R {
 }
 
 /// Escreve `geracao` no foco, com a versão na mão; devolve o foco de antes.
-fn escrever_o_foco(geracao: u64) -> u64 {
+/// `None`, sem escrever, para uma janela com o console por cima — ver
+/// [`CONSOLE_POR_CIMA`]: o foco fica com ele.
+fn escrever_o_foco(geracao: u64) -> Option<u64> {
     com_a_troca(|versao| {
+        if geracao != 0 && CONSOLE_POR_CIMA.load(Ordering::Relaxed) {
+            return None;
+        }
         *versao += 1;
-        FOCO.swap(geracao, Ordering::Relaxed)
+        Some(FOCO.swap(geracao, Ordering::Relaxed))
     })
 }
 
@@ -751,7 +773,7 @@ fn focar(destino: Destino) -> bool {
     // console nenhum para segurar.
     let anterior = com_vagas(|vagas| {
         let viva = vagas.iter().flatten().any(|v| v.geracao == destino.geracao);
-        viva.then(|| escrever_o_foco(destino.geracao))
+        viva.then(|| escrever_o_foco(destino.geracao)).flatten()
     });
     let Some(anterior) = anterior else {
         return false;
@@ -775,7 +797,9 @@ pub fn clique_da_pessoa() {
 /// um console com a linha pedindo uma credencial (a 2(b) segura o foco
 /// contra o pedido de um processo, e não contra a Pessoa). Devolve se o
 /// foco mudou de mãos. A janela que fechou entre o ponteiro a ler e o foco
-/// ser escrito não o ganha: o foco não fica numa janela morta.
+/// ser escrito não o ganha: o foco não fica numa janela morta. Com o
+/// console por cima, nenhuma o ganha: o clique que leu a janela antes da
+/// sequência não a desfaz.
 pub fn focar_pelo_clique(destino: Destino) -> bool {
     focar(destino)
 }
@@ -890,6 +914,11 @@ fn console_do_foco(geracao: u64) -> Option<(crate::pessoas::Console, Option<Dest
 /// `press` recusado na caixa de fechar (`ui::conferir_o_fechar`).
 fn segurado(geracao: u64) -> bool {
     use crate::pessoas::Console;
+    // O console por cima segura o foco, qualquer que seja a linha dele (a
+    // 2(d)).
+    if CONSOLE_POR_CIMA.load(Ordering::Relaxed) {
+        return true;
+    }
     let Some((console, destino)) = console_do_foco(geracao) else {
         return false;
     };
@@ -925,7 +954,9 @@ pub fn foco_segurado() -> bool {
 /// [`Recusa::SemMotivo`]. O que não anda junto é a linha do console: o
 /// Enter que a faz pedir uma credencial entre a conferência e a troca — a
 /// fila vazia, a tecla já tirada dela e ainda não tratada — passa; é a
-/// borda que a 2(d) fecha.
+/// borda que a 2(d) fecha para quem a aperta: a sequência sobe a versão, e
+/// a troca lida antes dela confere de novo, e o console por cima a segura
+/// ([`trazer_o_console`]).
 pub fn pedir_o_foco(chave: Chave, dono: u64, pedido: PedidoDeFoco) -> Result<(), Recusa> {
     loop {
         let (atual, versao) = com_a_troca(|versao| (FOCO.load(Ordering::Relaxed), *versao));
@@ -1016,8 +1047,41 @@ pub fn focos_recusados() -> u64 {
 /// Devolve o foco ao kernel, e avisa quem o tinha. Devolve se alguma
 /// superfície o tinha.
 pub fn devolver_foco() -> bool {
-    let anterior = escrever_o_foco(0);
+    let anterior = escrever_o_foco(0).unwrap_or(0);
     avisar_perda(destino_da_geracao(anterior), None)
+}
+
+/// A sequência de atenção (a 2(d)): o console físico por cima das janelas,
+/// com o foco — devolvido ao kernel, e quem o tinha avisado, como no clique
+/// fora delas —, segurado até [`soltar_o_console`]: nenhum pedido de
+/// processo o tira ([`segurado`]), e o clique não acha janela. A versão
+/// sobe: o pedido que leu o foco antes dela confere de novo, já segurado.
+/// Chamada pelo teclado, na interrupção.
+pub fn trazer_o_console() {
+    let anterior = com_a_troca(|versao| {
+        *versao += 1;
+        CONSOLE_POR_CIMA.store(true, Ordering::Relaxed);
+        FOCO.swap(0, Ordering::Relaxed)
+    });
+    avisar_perda(destino_da_geracao(anterior), None);
+}
+
+/// O `Esc` depois da sequência: as janelas voltam, e o foco fica com o
+/// console até a Pessoa clicar numa delas. Conta como uma escolha dela
+/// ([`CLIQUES`]): a janela que nasceu antes, ou com o console por cima, não
+/// ganha o foco ao abrir quando ele sai, e a licença da barra dada antes
+/// também não vale. Chamada pelo teclado, na interrupção.
+pub fn soltar_o_console() {
+    com_a_troca(|versao| {
+        *versao += 1;
+        CONSOLE_POR_CIMA.store(false, Ordering::Relaxed);
+        CLIQUES.fetch_add(1, Ordering::Relaxed);
+    });
+}
+
+/// O console físico está por cima das janelas — ver [`trazer_o_console`].
+pub fn console_por_cima() -> bool {
+    CONSOLE_POR_CIMA.load(Ordering::Relaxed)
 }
 
 /// Avisa `anterior` de que perdeu o foco para `novo`, se ele existia e não é
