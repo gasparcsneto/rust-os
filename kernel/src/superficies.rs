@@ -566,6 +566,26 @@ pub fn janela_com_foco() -> Option<JanelaComFoco> {
     })
 }
 
+/// O campo que uma janela de `dono` declara na linha `foco` — a camada e
+/// o índice dele na descrição —, se alguma declara: o campo da janela de um
+/// Terminal, pelo dono do pseudo-terminal, para o console coordenar a tecla
+/// onde a consome (`interpretador::tecla_coordenada`). A primeira, se o
+/// dono tiver mais de uma: o Terminal tem uma só.
+pub fn campo_do_dono(dono: u64) -> Option<(u32, usize)> {
+    com_vagas(|vagas| {
+        vagas
+            .iter()
+            .flatten()
+            .filter(|v| v.dono == dono)
+            .find_map(|v| {
+                let d = v.descricao.as_ref()?;
+                let id = d.foco?;
+                let i = d.elementos.iter().position(|e| e.id == id)?;
+                Some((v.camada.id(), i))
+            })
+    })
+}
+
 /// Para quem vão as teclas: a superfície com o foco, se alguma tem.
 pub fn destino_do_foco() -> Option<Destino> {
     let foco = FOCO.load(Ordering::Relaxed);

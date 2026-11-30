@@ -6930,7 +6930,8 @@ fn terminal_operado() -> Resultado {
     }
 
     // A caixa de fechar, pelos dois caminhos: o programa sai, e o
-    // pseudo-terminal fica livre. Primeiro o `press` do agente na árvore.
+    // pseudo-terminal fica livre. Primeiro o `press` da pessoa na árvore —
+    // o do agente, com ela entrada, é recusado (a DT-1, a 3(a)).
     //
     // O Terminal fecha o pseudo-terminal antes de sair: livre o
     // pseudo-terminal, ele ainda pode estar no ar, com o canal dele — e o
@@ -6965,6 +6966,20 @@ fn terminal_operado() -> Resultado {
         })
     };
     let fechar = crate::ui::id_do_elemento(camada.id, 0).ok_or("id de elemento fora da faixa")?;
+    // O `press` de um agente, com a pessoa entrada no console do Terminal:
+    // recusado com o motivo, e o Terminal fica — nada anotado.
+    match crate::ui::agir(fechar, Acao::Pressionar, None, Origem::Agente(0)) {
+        Err(r) if r.motivo == crate::interpretador::FECHAR_O_TERMINAL_DA_PESSOA => {}
+        outro => {
+            crate::log_error!("teste", "{:?}", outro);
+            return Err("o press do agente fechou o terminal com a pessoa entrada");
+        }
+    }
+    if crate::interpretador::quem_fechou(console) != "o terminal fechou pelo clique da pessoa"
+        || vezes("terminal: fechado") != 0
+    {
+        return Err("o press recusado do agente anotou, ou fechou, o terminal");
+    }
     // O `press` que não chega ao Terminal — a fila dele cheia, com ele preso
     // ao núcleo da suíte e as interrupções mascaradas: não roda no meio —
     // é recusado, e a anotação de quem apertou se desfaz. Senão, o clique da
@@ -6985,7 +7000,7 @@ fn terminal_operado() -> Resultado {
                 },
             );
         }
-        crate::ui::agir(fechar, Acao::Pressionar, None, Origem::Agente(0)).is_err()
+        crate::ui::agir(fechar, Acao::Pressionar, None, Origem::Pessoa).is_err()
     });
     soltar_da_suite(processo);
     if !recusado {
@@ -7004,13 +7019,13 @@ fn terminal_operado() -> Resultado {
     )
     .map_err(|_| "o terminal nao esvaziou a fila cheia")?;
     let seq = seq_da_auditoria();
-    crate::ui::agir(fechar, Acao::Pressionar, None, Origem::Agente(0))?;
+    crate::ui::agir(fechar, Acao::Pressionar, None, Origem::Pessoa)?;
     esperar_vezes("terminal: fechado", 1)?;
     livre()?;
     logout_com(
         console,
         seq,
-        "o terminal fechou pelo press de agente 0 na arvore",
+        "o terminal fechou pelo press de pessoa na arvore",
     )?;
     // Depois o clique da pessoa, num Terminal lançado de novo. Contado
     // daqui: o log que o caso lê é o das últimas linhas.
@@ -18113,8 +18128,20 @@ fn nenhum_segredo_em_lugar_nenhum(
     credenciais: &[sigilo::credencial::Credencial],
 ) -> Resultado {
     nenhum_segredo_na_auditoria_nem_nos_relatorios(senhas, credenciais)?;
+    nenhum_segredo_no_historico(&historico_do_teclado(), senhas, credenciais)
+}
+
+/// O `historico` do teclado, já lido, não leva um pedaço das `senhas`, do
+/// sal ou do verificador das `credenciais`, uma palavra inteira das
+/// `senhas`, nem a forma escrita de credencial nenhuma. Na falha, o log diz
+/// qual e onde, sem o segredo — ver [`Achado`].
+fn nenhum_segredo_no_historico(
+    historico: &str,
+    senhas: &[&str],
+    credenciais: &[sigilo::credencial::Credencial],
+) -> Resultado {
     let segredos = segredos(senhas, credenciais);
-    if let Some(achado) = onde_esta(&historico_do_teclado(), &segredos) {
+    if let Some(achado) = onde_esta(historico, &segredos) {
         crate::log_error!(
             "teste",
             "o historico do teclado leva {}",
@@ -18510,6 +18537,10 @@ fn senha_a_pessoa_troca_a_propria() -> Resultado {
 /// passo, que desiste sem conferir nada; `senha` com algo na linha. E a
 /// janela de tentativas do console, a mesma do login: a troca não é um
 /// jeito de testar palpites que o login limita.
+///
+/// E o histórico do teclado, pelo caminho do Terminal: a tecla que o
+/// console dele consome entra (a DT-1, a 3(a)) — a linha de comando inteira,
+/// e nenhuma das linhas de credencial, que ele consome pedindo a senha.
 fn senha_a_prova_a_nova_e_a_desistencia() -> Resultado {
     use crate::interpretador::Modo;
     use crate::pessoas::{Console, RecusaDeLogin, TENTATIVAS, autenticar};
@@ -18570,13 +18601,25 @@ fn senha_a_prova_a_nova_e_a_desistencia() -> Resultado {
         if crate::teclado::observar() != Some('a') {
             return Err("o historico nao voltou depois da desistencia");
         }
-        // `senha` com algo na linha: nada é pedido, nada é usado.
+        // `senha` com algo na linha: nada é pedido, nada é usado. A linha é
+        // de comando, e o que se digita numa linha de comando entra no
+        // histórico do teclado em todo console — no de um Terminal, onde ele
+        // consome a tecla, como no físico (a DT-1, a 3(a)): uma senha não se
+        // digita numa linha de comando (o cabeçalho de `interpretador`). O
+        // histórico leva a linha inteira, e só ela — lida aqui, para a
+        // conferência do fim valer para as linhas de credencial que vêm
+        // depois.
+        let _ = historico_do_teclado();
         let seq = seq_da_auditoria();
-        digitar_no_console(CONSOLE, &alloc::format!("senha {SENHA_NOVA}\n"));
+        let linha = alloc::format!("senha {SENHA_NOVA}\n");
+        digitar_no_console(CONSOLE, &linha);
         if crate::interpretador::pedindo_senha(CONSOLE) || !trocas_depois(seq).is_empty() {
             return Err("`senha` com algo na linha pediu senhas ou gravou uma troca");
         }
         mesma("senha com algo na linha")?;
+        if historico_do_teclado() != linha {
+            return Err("a linha de comando do terminal nao entrou inteira no historico");
+        }
         // Quatro tentativas até aqui — as desistências não contam. A quinta
         // ainda confere; a sexta, nem com a senha certa: RATE_LIMIT. E o
         // login do mesmo console também para; o de outro, não.
@@ -18605,10 +18648,23 @@ fn senha_a_prova_a_nova_e_a_desistencia() -> Resultado {
         if crate::interpretador::modo() == Modo::SenhaAtual {
             return Err("o console fisico entrou na troca de outro console");
         }
-        nenhum_segredo_em_lugar_nenhum(
-            &[atual, SENHA_NOVA, OUTRA_SENHA_NOVA],
-            core::slice::from_ref(&original),
-        )
+        // O histórico das duas últimas trocas, digitadas no Terminal: as
+        // linhas de comando, e nenhuma tecla das de credencial — que o
+        // console do Terminal consome com a linha pedindo a senha. Conferir
+        // o que entrou, e não só o que não entrou: sem a tecla do Terminal
+        // no histórico, a falta dos segredos não provaria nada.
+        let senhas = [atual, SENHA_NOVA, OUTRA_SENHA_NOVA];
+        let historico = historico_do_teclado();
+        nenhum_segredo_no_historico(&historico, &senhas, core::slice::from_ref(&original))?;
+        if historico != "senha\n".repeat(2) {
+            crate::log_error!(
+                "teste",
+                "o historico do teclado depois das trocas: {:?}",
+                sem_segredo(&historico, &senhas)
+            );
+            return Err("o historico do teclado nao e o das linhas de comando do terminal");
+        }
+        nenhum_segredo_na_auditoria_nem_nos_relatorios(&senhas, core::slice::from_ref(&original))
     })();
     crate::interpretador::fechar_console(CONSOLE, "fim do caso");
     crate::pessoas::esquecer_registradas();

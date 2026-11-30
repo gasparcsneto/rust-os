@@ -4677,7 +4677,9 @@ pub(super) fn pareamento_o_terminal_de_verdade_engole_fora_da_coordenacao() -> R
 /// nas vagas de verdade, sonda a pilha de rede, roda no handler da chamada:
 /// no x86 com as interrupções mascaradas, no ARM na pilha de exceção do
 /// núcleo. O Terminal fecha, a cerimônia acaba pela sessão que acabou, e o
-/// `logout` diz quem fechou — a chamada, e não o coletor.
+/// `logout` diz quem fechou — a chamada, e não o coletor. Quem aperta é a
+/// Pessoa, pela árvore: o `press` de um agente, com ela entrada, é recusado
+/// (a DT-1, a 3(a)).
 pub(super) fn pareamento_o_terminal_fechado_com_a_cerimonia_viva() -> Resultado {
     use crate::ui::{Acao, Origem};
     com_a_cerimonia(|| {
@@ -4691,7 +4693,7 @@ pub(super) fn pareamento_o_terminal_fechado_com_a_cerimonia_viva() -> Resultado 
                 crate::ui::id_do_elemento(camada, 0).ok_or("id de elemento fora da faixa")?;
             let seq = super::seq_da_auditoria();
             let desde = crate::log::total_emitidos();
-            crate::ui::agir(fechar, Acao::Pressionar, None, Origem::Agente(0))?;
+            crate::ui::agir(fechar, Acao::Pressionar, None, Origem::Pessoa)?;
             super::esperar_ate(
                 || {
                     super::atender_consoles();
@@ -4718,7 +4720,7 @@ pub(super) fn pareamento_o_terminal_fechado_com_a_cerimonia_viva() -> Resultado 
                 .iter()
                 .map(|(_, e)| e.detalhe.as_str())
                 .collect::<Vec<_>>()
-                != ["o terminal fechou pelo press de agente 0 na arvore"]
+                != ["o terminal fechou pelo press de pessoa na arvore"]
             {
                 crate::log_error!("teste", "{:?}", logout);
                 return Err(
@@ -4736,12 +4738,13 @@ pub(super) fn pareamento_o_terminal_fechado_com_a_cerimonia_viva() -> Resultado 
 
 /// A corrida do L1 numa linha da cerimônia, no Terminal de verdade: a
 /// Pessoa, entrada nele, digita `aceitar` pela janela, e o Enter dela ainda
-/// vai a caminho do console quando o `set_value` de um agente entra —
-/// conferido contra a linha de antes, um comando, ele é aceito e arrenda o
-/// campo. O console consome o Enter, abre a cerimônia e passa a esperar o
-/// outro dispositivo; a edição, que vem marcada depois, é descartada ali —
-/// nada entra na linha da cerimônia —, com a recusa no log e o arrendamento
-/// solto. A Pessoa segue na linha da cerimônia sem `CONFLICT`; e, com a
+/// vai a caminho do console quando o `set_value` de um agente entra. A tecla
+/// do Terminal é coordenada onde o console a consome, como a do físico (a
+/// DT-1, a 3(a)): o `aceitar` consumido arrendou o campo à Pessoa, e o Enter
+/// dela ainda não o soltou — a ação do agente é `CONFLICT` na entrada, e não
+/// chega ao Terminal, como seria no físico. O console consome o Enter, abre
+/// a cerimônia e passa a esperar o outro dispositivo, sem nada do agente na
+/// linha. A Pessoa segue na linha da cerimônia sem `CONFLICT`; e, com a
 /// linha já da cerimônia, a ação do agente é recusada quando entra, com o
 /// motivo — o caso das linhas da cerimônia num Terminal.
 pub(super) fn pareamento_a_edicao_que_corre_com_o_enter_do_aceitar() -> Resultado {
@@ -4772,64 +4775,52 @@ pub(super) fn pareamento_a_edicao_que_corre_com_o_enter_do_aceitar() -> Resultad
                 return Err("o console consumiu o Enter do aceitar antes de a acao entrar");
             }
             let seq = super::seq_da_auditoria();
-            let marca = crate::log::total_emitidos();
-            crate::ui::agir(
+            let pessoa = crate::coordenacao::estado(recurso)
+                .arrendamento
+                .map(|a| a.titular)
+                .filter(politica::arrendamento::Titular::e_pessoa)
+                .ok_or("o aceitar consumido nao arrendou o campo a pessoa")?;
+            match crate::ui::agir(
                 campo,
                 Acao::DefinirValor,
                 Some("intrusa"),
                 Origem::Agente(0),
-            )
-            .map_err(|_| "o set_value com a linha pedindo um comando foi recusado na entrada")?;
+            ) {
+                Err(r) if r.codigo == Some(Codigo::Conflict) => {}
+                outro => {
+                    crate::log_error!("teste", "{:?}", outro);
+                    return Err(
+                        "o set_value com o Enter da pessoa a caminho nao foi CONFLICT na entrada",
+                    );
+                }
+            }
             if crate::coordenacao::estado(recurso)
                 .arrendamento
                 .map(|a| a.titular)
-                != Some(serial)
+                != Some(pessoa)
+                || serial == pessoa
             {
-                return Err("o set_value aceito na entrada nao arrendou o campo ao agente");
+                return Err("o set_value recusado na entrada mexeu no arrendamento da pessoa");
             }
-            let recusa = format!(
-                "agente 0: set_value no elemento {campo} recusado no console: {LINHA_DA_PESSOA}"
-            );
-            let recusada = || {
-                let mut n = 0;
-                crate::log::ultimos(64, crate::log::Level::Trace, |r| {
-                    n +=
-                        (r.seq >= marca && r.subsistema == "ui" && r.mensagem() == recusa) as usize;
-                });
-                n > 0
-            };
             super::esperar_ate(
                 || {
                     super::atender_consoles();
-                    recusada()
+                    linha() == Some((Modo::Pareando, 0))
                 },
                 600,
             )
-            .map_err(
-                |_| "a edicao que correu com o Enter do aceitar nao foi recusada no console",
-            )?;
+            .map_err(|_| "o Enter do aceitar nao levou a linha a cerimonia")?;
             no_estado(
                 (Lado::Aceita, Estado::Aberta),
                 "o aceitar que correu com a edicao nao abriu a janela",
             )?;
-            if linha() != Some((Modo::Pareando, 0)) {
-                crate::log_error!("teste", "a linha ficou {:?}", linha());
-                return Err("a edicao do agente entrou na linha da cerimonia");
-            }
-            let soltos = super::registros_depois(seq, |e| {
-                e.metodo == "lease.invalidate"
-                    && e.recurso == recurso
-                    && e.detalhe == crate::coordenacao::SOLTO_PELA_RECUSA
-            });
-            if !super::registros_depois(seq, |e| {
-                e.metodo == "ui.release" && e.detalhe == crate::coordenacao::SOLTO_PELA_RECUSA
-            })
-            .is_empty()
+            if crate::coordenacao::estado(recurso).arrendamento.is_some()
+                || !super::registros_depois(seq, |e| {
+                    e.metodo == "lease.invalidate" && e.recurso == recurso
+                })
+                .is_empty()
             {
-                return Err("a soltura pela recusa foi gravada como um ui.release do agente");
-            }
-            if crate::coordenacao::estado(recurso).arrendamento.is_some() || soltos.len() != 1 {
-                return Err("a edicao recusada na linha da cerimonia nao soltou o arrendamento");
+                return Err("o Enter da pessoa nao soltou o campo dela, ou soltou o de outro");
             }
             // A Pessoa digita na linha da cerimônia, sem `CONFLICT`.
             super::digitar_pelo_teclado("x")?;

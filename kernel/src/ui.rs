@@ -591,6 +591,17 @@ fn executar(
         // `interpretador::pedir_enter_do_agente`. Antes da conta, como as
         // recusas de cima: o console ocupado, a sessão que já não é de quem
         // pediu e os pedidos cheios não arrendam o campo.
+        // O Enter de um `confirm` da pessoa, que o Terminal digita sem
+        // marca: reservado no console, que não o conta de novo na
+        // coordenação quando o consome — ver
+        // `interpretador::pedir_enter_da_pessoa`.
+        let enter_da_pessoa = match (console, acao, origem) {
+            (Some(console), Acao::Confirmar, Origem::Pessoa) => {
+                crate::interpretador::pedir_enter_da_pessoa(console)?;
+                Some(console)
+            }
+            _ => None,
+        };
         let enter = match (console, acao, origem) {
             (Some(console), Acao::Confirmar, Origem::Agente(sessao)) => {
                 let chave = match titular {
@@ -628,6 +639,9 @@ fn executar(
             Ok(rastro) => rastro,
             // A coordenação recusou: nada mudou no campo.
             Err(recusa) => {
+                if let Some(console) = enter_da_pessoa {
+                    crate::interpretador::desistir_do_enter_da_pessoa(console);
+                }
                 if let Some((console, amarrada)) = enter {
                     crate::interpretador::desistir_do_enter_do_agente(console, amarrada);
                 }
@@ -642,6 +656,9 @@ fn executar(
         }
         let r = agir_no_campo(id, do_processo, acao, valor, origem).map_err(Into::into);
         if r.is_err() {
+            if let Some(console) = enter_da_pessoa {
+                crate::interpretador::desistir_do_enter_da_pessoa(console);
+            }
             if let Some((console, amarrada)) = enter {
                 crate::interpretador::desistir_do_enter_do_agente(console, amarrada);
             }
@@ -710,6 +727,7 @@ fn executar(
             } else if id == ID_DO_BOTAO_TERMINAL {
                 crate::barra::pressionar_terminal()?;
             } else if let Some(do_processo) = com_elemento(id, |e| e.id) {
+                conferir_o_fechar(id, origem)?;
                 pressionar_no_processo(id, do_processo, origem)?;
             } else {
                 crate::barra::pressionar();
@@ -736,6 +754,17 @@ fn conferir_a_entrega(id: u32, acao: Acao) -> Result<(), &'static str> {
     })
 }
 
+/// O console cuja linha o elemento `id` é: a linha de comando do físico, ou
+/// o campo da janela de um Terminal ([`console_do_campo`]). Para o
+/// `ui.claim`, que recusa a linha de credencial de um console (a DT-1, a
+/// 3(a)).
+pub fn console_da_linha(id: u32) -> Option<crate::pessoas::Console> {
+    if id == ID_DA_LINHA_DE_COMANDO {
+        return Some(crate::pessoas::Console::Fisico);
+    }
+    console_do_campo(id)
+}
+
 /// O console cuja linha o campo `id` edita, se ele é o campo da janela de
 /// um Terminal: o dono da janela tem um pseudo-terminal aberto, e o que a
 /// árvore pede no campo vira o que ele digita no console dele. O mesmo mapa
@@ -744,6 +773,41 @@ fn conferir_a_entrega(id: u32, acao: Acao) -> Result<(), &'static str> {
 fn console_do_campo(id: u32) -> Option<crate::pessoas::Console> {
     let (camada, _) = elemento_de(id)?;
     crate::pseudoterminal::console_do_dono(crate::superficies::dono_da_camada(camada)?)
+}
+
+/// O console do Terminal cuja caixa de fechar é o elemento `id`, se é uma:
+/// o elemento 0 — a base dos identificadores da janela — de uma janela cujo
+/// dono tem um pseudo-terminal.
+fn caixa_de_fechar_do_terminal(id: u32) -> Option<crate::pessoas::Console> {
+    match elemento_de(id) {
+        Some((_, 0)) => console_do_campo(id),
+        _ => None,
+    }
+}
+
+/// O `press` de `origem` na caixa de fechar do Terminal `id` pode seguir:
+/// o de um agente, com uma pessoa entrada no console dele ou a linha
+/// pedindo uma credencial, é recusado — fechar encerraria a sessão dela, ou
+/// o que ela digita (a DT-1, a 3(a); o X2 do adversário ξ). Antes de anotar
+/// quem apertou e de publicar, com `CONFLICT`, e gravado como a execução do
+/// `ui.act` que o pediu. Os outros elementos, e a caixa de outras janelas,
+/// passam.
+fn conferir_o_fechar(id: u32, origem: Origem) -> Result<(), Recusada> {
+    let Some(console) = caixa_de_fechar_do_terminal(id) else {
+        return Ok(());
+    };
+    if let Err(motivo) = crate::interpretador::pode_fechar_pela_arvore(console, origem) {
+        crate::autorizacao::auditar_execucao(
+            &crate::coordenacao::recurso(id),
+            politica::Codigo::Conflict,
+            motivo,
+        );
+        return Err(Recusada {
+            motivo,
+            codigo: Some(politica::Codigo::Conflict),
+        });
+    }
+    Ok(())
 }
 
 /// Leva ao processo dono da janela uma ação num campo que ele descreveu:
@@ -821,12 +885,8 @@ fn pressionar_no_processo(
     let destino = elemento_de(id)
         .and_then(|(camada, _)| crate::superficies::destino_da_camada(camada))
         .ok_or("a janela do elemento fechou")?;
-    let anotado = match (elemento_de(id), console_do_campo(id)) {
-        (Some((_, 0)), Some(console)) => {
-            Some(crate::interpretador::press_pela_arvore(console, origem))
-        }
-        _ => None,
-    };
+    let anotado = caixa_de_fechar_do_terminal(id)
+        .map(|console| crate::interpretador::press_pela_arvore(console, origem));
     let publicado = crate::superficies::publicar_para(
         destino,
         Evento {

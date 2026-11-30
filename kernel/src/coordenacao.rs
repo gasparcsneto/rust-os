@@ -36,6 +36,17 @@
 //! Pessoa e agente seguem a mesma regra, sem prioridade entre eles; e o
 //! `sistema` não tem passe: quebrar o arrendamento de outro é
 //! `lease.revoke`, uma operação administrativa com prova.
+//!
+//! # A exceção: as linhas de credencial
+//!
+//! A linha de um console que pede o nome, uma senha ou um passo da
+//! cerimônia é da Pessoa no teclado dele (a DT-1, a 3(a)): o `ui.claim`
+//! nela é recusado, de qualquer titular, e gravado
+//! ([`recusar_na_credencial`]); e a tecla do console solta antes o
+//! arrendamento de qualquer outro titular que esteja nela — o que um
+//! `ui.claim` tomou com a linha ainda pedindo um comando —, gravado como
+//! `lease.invalidate` ([`soltar_pela_credencial`]). Só nessas linhas a
+//! Pessoa tem prioridade; no resto, a regra fica.
 
 use alloc::format;
 use alloc::string::String;
@@ -238,6 +249,58 @@ pub fn tomar_por(
             Err(recusa.codigo())
         }
     }
+}
+
+/// O detalhe do arrendamento que a tecla da Pessoa solta numa linha de
+/// credencial — ver [`soltar_pela_credencial`].
+pub const SOLTO_PELA_CREDENCIAL: &str =
+    "arrendamento solto: a linha pede uma credencial, e e da pessoa no teclado do console";
+const _: () = assert!(SOLTO_PELA_CREDENCIAL.len() <= politica::auditoria::MAIOR_DETALHE);
+
+/// O `ui.claim` de `titular` numa linha de credencial: recusado, sem tocar
+/// na tabela, e gravado como a recusa de tomar — `CONFLICT`, com o motivo
+/// (`interpretador::ARRENDAR_A_LINHA_DA_PESSOA`). Quem decide que a linha
+/// é de credencial é quem chama, pelo console dela; a tecla da Pessoa
+/// cobre a corrida com a linha que passa a pedir a credencial logo depois
+/// da conferência — ver [`soltar_pela_credencial`].
+pub fn recusar_na_credencial(recurso: &str, titular: Titular, metodo: &str) -> Codigo {
+    gravar(
+        Some(&titular),
+        metodo,
+        recurso,
+        Codigo::Conflict,
+        crate::interpretador::ARRENDAR_A_LINHA_DA_PESSOA,
+    );
+    Codigo::Conflict
+}
+
+/// A tecla da Pessoa numa linha de credencial — a dela, `titular`, ou de
+/// ninguém, sem login —: solta o arrendamento que outro titular tem no
+/// recurso, e o grava em nome dele, como o kernel grava o que sai sem
+/// pedido do titular — `lease.invalidate`, com
+/// [`SOLTO_PELA_CREDENCIAL`]. O arrendamento da própria Pessoa fica, e o
+/// vencido sai pelo caminho de sempre. Devolve se soltou.
+///
+/// É a única preempção da coordenação, e só nas linhas de credencial: um
+/// agente que arrendou a linha com ela pedindo um comando não segura o
+/// login, a senha nem a cerimônia da Pessoa (a DT-1, a 3(a); o DT-1d).
+pub fn soltar_pela_credencial(recurso: &str, titular: Option<Titular>) -> bool {
+    let agora = crate::tempo::uptime_ms();
+    let saiu = com_tabela(|t| match t.estado(recurso, agora).arrendamento {
+        Some(a) if Some(a.titular) != titular => t.revogar(recurso),
+        _ => None,
+    });
+    let Some(a) = saiu else {
+        return false;
+    };
+    gravar(
+        Some(&a.titular),
+        "lease.invalidate",
+        recurso,
+        Codigo::Allow,
+        SOLTO_PELA_CREDENCIAL,
+    );
+    true
 }
 
 /// `ui.release`: solta o arrendamento, se for de `titular`. Grava.
@@ -488,6 +551,13 @@ pub const SOLTO_FORA_DA_SESSAO: &str =
 pub const SOLTO_PELA_CONTENCAO: &str =
     "arrendamento implicito solto: quem pediu a edicao pela arvore foi contido";
 
+/// O detalhe, quando a tecla da Pessoa entrada num Terminal chegou ao
+/// console antes da edição a caminho — a linha ficou com ela, como no
+/// físico (a DT-1, a 3(a)).
+pub const SOLTO_PELA_TECLA: &str =
+    "arrendamento implicito solto: a tecla da pessoa chegou ao console antes da edicao pela arvore";
+const _: () = assert!(SOLTO_PELA_TECLA.len() <= politica::auditoria::MAIOR_DETALHE);
+
 /// Por que a edição que tomou o arrendamento não ficou — o detalhe da
 /// soltura, na auditoria.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -503,6 +573,9 @@ pub enum PorQueSolta {
     /// Quem a pediu foi contido antes de o console a consumir:
     /// [`SOLTO_PELA_CONTENCAO`].
     Contido,
+    /// A tecla da Pessoa entrada chegou ao console antes dela:
+    /// [`SOLTO_PELA_TECLA`].
+    TeclaDaPessoa,
 }
 
 impl PorQueSolta {
@@ -512,6 +585,7 @@ impl PorQueSolta {
             PorQueSolta::NaoChegou => SOLTO_SEM_ENTREGA,
             PorQueSolta::ForaDaSessao => SOLTO_FORA_DA_SESSAO,
             PorQueSolta::Contido => SOLTO_PELA_CONTENCAO,
+            PorQueSolta::TeclaDaPessoa => SOLTO_PELA_TECLA,
         }
     }
 }

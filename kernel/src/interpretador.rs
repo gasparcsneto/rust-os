@@ -263,6 +263,12 @@ struct Estado {
     /// que o pseudo-terminal ainda não trouxe — cada um amarrado à conexão e
     /// à chave de quem o pediu. Ver [`pedir_enter_do_agente`].
     enter_pedido: [Option<Amarrada>; ENTER_PEDIDOS],
+    /// Os Enter da pessoa que a árvore entregou ao Terminal deste console —
+    /// o `confirm` de origem pessoa, que o programa digita sem marca, como o
+    /// Enter dela — e que o pseudo-terminal ainda não trouxe. A coordenação
+    /// do campo já os contou quando a ação entrou: o console não os conta de
+    /// novo ([`tecla_coordenada`]). Ver [`pedir_enter_da_pessoa`].
+    enter_da_pessoa: u8,
     /// A linha pedia uma senha, e a cerimônia de pareamento acabou por fora
     /// com ela parada no meio: até o Enter seguinte da Pessoa, o que se
     /// digita é o resto da senha, e é descartado — sem eco, fora da linha,
@@ -395,6 +401,7 @@ impl Estado {
         nova_tam: 0,
         executando: false,
         enter_pedido: [None; ENTER_PEDIDOS],
+        enter_da_pessoa: 0,
         engolindo: false,
         enter_na_janela: false,
         press_pela_arvore: None,
@@ -734,6 +741,7 @@ pub fn abrir_console(console: Console) {
         e.passo_da_cerimonia = 0;
         e.nome_tam = 0;
         e.enter_pedido = [None; ENTER_PEDIDOS];
+        e.enter_da_pessoa = 0;
         e.engolindo = false;
         // A linha volta a pedir um comando: o teclado volta a gravar o
         // histórico, se ela pedia uma senha — na seção que muda o modo, como
@@ -877,6 +885,7 @@ pub fn fechar_console(console: Console, motivo: &str) {
         e.nome = [0; NOME_MAX];
         e.nome_tam = 0;
         e.enter_pedido = [None; ENTER_PEDIDOS];
+        e.enter_da_pessoa = 0;
         e.engolindo = false;
         if let Some(i) = indice(console) {
             crate::teclado::pedindo_senha(i, false);
@@ -966,6 +975,15 @@ pub fn tratar(console: Console, c: char) {
     // pseudo-terminal digitou sem marcar, que chega como ela —, e acaba a
     // edição da árvore que o console consumia.
     com_estado(console, |e| e.na_arvore = None);
+    // A tecla de um Terminal entra no histórico do teclado aqui, onde o
+    // console dele a consome — como a do físico, em
+    // [`consumir_do_teclado`] —, já sabendo se a linha pede uma senha: a
+    // senha digitada adiantado na janela fica de fora (a DT-1, a 3(a); o X3
+    // do adversário ξ). Só o que um teclado produz: o Enter, o apagar e o
+    // texto.
+    if console != Console::Fisico && (c == '\n' || c == '\u{8}' || aceito(c)) {
+        crate::teclado::consumida(c);
+    }
     // O resto de uma senha cuja cerimônia acabou no meio: descartado até o
     // Enter, antes da coordenação — o que se engole não arrenda a linha,
     // não aumenta a versão dela e não é recusado como `CONFLICT`.
@@ -974,7 +992,7 @@ pub fn tratar(console: Console, c: char) {
     }
     #[cfg(feature = "modo-teste")]
     no_meio(NoMeio::DaTecla);
-    if console == Console::Fisico && !tecla_coordenada(c) {
+    if !tecla_coordenada(console, c) {
         return;
     }
     // O apagar e o texto conferem o engolir de novo, na mesma seção que
@@ -1075,18 +1093,26 @@ pub fn tratar(console: Console, c: char) {
 ///   do Terminal engolia, não: é o resto de uma senha, e some.
 pub fn tratar_tecla_de_janela(c: char) {
     let Some(janela) = crate::superficies::janela_com_foco() else {
-        tratar(Console::Fisico, c);
+        consumir_do_teclado(c);
         return;
     };
     let terminal = crate::pseudoterminal::console_do_dono(janela.dono);
-    let console = terminal.unwrap_or(Console::Fisico);
-    let titular = crate::coordenacao::titular(Origem::Pessoa, console);
+    // A tecla de uma janela que não é de Terminal entra no histórico aqui,
+    // quando o kernel a decide; a de um Terminal, onde o console dele a
+    // consome — ver [`tratar`].
+    if terminal.is_none() {
+        crate::teclado::consumida(c);
+    }
+    let titular = crate::coordenacao::titular(Origem::Pessoa, Console::Fisico);
     if terminal.is_none() && titular.is_none() {
         crate::autorizacao::recusar_sem_login(Console::Fisico, "keyboard");
         return;
     }
     let engolida = terminal.is_some_and(|console| engolida_na_janela(console, c));
-    if !engolida
+    // A tecla de um Terminal é coordenada onde o console dele a consome, e
+    // não aqui — ver [`tecla_coordenada`]: só ali se sabe se a linha pede
+    // uma credencial, e as linhas de credencial são da Pessoa.
+    if terminal.is_none()
         && let Some((indice, valor)) = &janela.campo
         && let Some(id) = crate::ui::id_do_elemento(janela.camada, *indice)
     {
@@ -1116,7 +1142,11 @@ pub fn tratar_tecla_de_janela(c: char) {
         c: 0,
     };
     if !crate::superficies::entregar(janela.destino, evento) && !engolida {
-        tratar(Console::Fisico, c);
+        if terminal.is_some() {
+            consumir_do_teclado(c);
+        } else {
+            tratar(Console::Fisico, c);
+        }
     }
 }
 
@@ -1147,42 +1177,99 @@ fn engolida_na_janela(console: Console, c: char) -> bool {
     .unwrap_or(false)
 }
 
-/// A tecla da pessoa na linha do console físico, pela coordenação — ver
+/// A tecla da pessoa na linha de um console, pela coordenação — ver
 /// [`crate::coordenacao`]: a linha é um recurso compartilhado com os
-/// agentes, pela árvore.
+/// agentes, pela árvore. No físico, a linha de comando da tela; num
+/// Terminal, o campo da janela dele — conferida aqui, onde o console a
+/// consome, e não na janela, quando ela chega: só aqui se sabe o que a
+/// linha pede (a DT-1, a 3(a)). Um Terminal sem janela descrita — o
+/// pseudo-terminal de um programa sem ela — não tem campo a coordenar.
 ///
 /// Uma edição — um caractere, o apagar — arrenda a linha livre para a
 /// pessoa entrada no console, e renova o arrendamento dela; o Enter de uma
-/// linha com algo pede o arrendamento, e o solta depois. Na linha arrendada
-/// por outro, a tecla é recusada — `CONFLICT`, gravado —, e não substitui
-/// em silêncio quem estava ali. Falso se a tecla não deve ter efeito.
+/// linha de comando com algo pede o arrendamento, e o solta depois. Na
+/// linha arrendada por outro, a tecla é recusada — `CONFLICT`, gravado —,
+/// e não substitui em silêncio quem estava ali. Falso se a tecla não deve
+/// ter efeito.
+///
+/// Menos numa linha de credencial — o nome, uma senha, um passo da
+/// cerimônia —: ela é da Pessoa no teclado, e a tecla dela solta antes o
+/// arrendamento de qualquer outro titular, gravado
+/// ([`crate::coordenacao::soltar_pela_credencial`]). É a prioridade da
+/// Pessoa nas linhas de credencial, e só nelas; no resto, a regra fica sem
+/// prioridade de um sobre o outro.
 ///
 /// Sem ninguém entrado — a pessoa digitando o `login` —, a tecla só passa
 /// na linha livre, e não a arrenda.
-fn tecla_coordenada(c: char) -> bool {
-    let recurso = crate::coordenacao::recurso(crate::ui::ID_DA_LINHA_DE_COMANDO);
-    let titular = || crate::coordenacao::titular(Origem::Pessoa, Console::Fisico);
+fn tecla_coordenada(console: Console, c: char) -> bool {
+    let id = match console {
+        Console::Fisico => crate::ui::ID_DA_LINHA_DE_COMANDO,
+        terminal => match campo_do_terminal(terminal) {
+            Some(id) => id,
+            None => return true,
+        },
+    };
+    let editar = c == '\n' || c == '\u{8}' || aceito(c);
+    if !editar {
+        return true;
+    }
+    // O Enter de um `confirm` da pessoa pela árvore, que o Terminal digitou
+    // sem marca: contado na entrada — ver [`pedir_enter_da_pessoa`].
+    if c == '\n'
+        && console != Console::Fisico
+        && com_estado(console, |e| {
+            let reservado = e.enter_da_pessoa > 0;
+            e.enter_da_pessoa = e.enter_da_pessoa.saturating_sub(1);
+            reservado
+        })
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    let recurso = crate::coordenacao::recurso(id);
+    let titular = || crate::coordenacao::titular(Origem::Pessoa, console);
+    if pede_a_pessoa(console) {
+        crate::coordenacao::soltar_pela_credencial(&recurso, titular());
+    } else if console != Console::Fisico
+        && a_tecla_vem_antes(console, &recurso, titular()) == Some(true)
+    {
+        return true;
+    }
     let r = match c {
         '\n' => {
-            let (modo, vazia) = com_fisico(|e| (e.modo, e.tam == 0));
+            let (modo, vazia) =
+                com_estado(console, |e| (e.modo, e.tam == 0)).unwrap_or((Modo::Comando, true));
             if modo != Modo::Comando || vazia {
                 return true;
             }
             crate::coordenacao::confirmar(&recurso, titular(), None, "keyboard")
         }
-        '\u{8}' => crate::coordenacao::editar(&recurso, titular(), None, "keyboard"),
-        c if aceito(c) => crate::coordenacao::editar(&recurso, titular(), None, "keyboard"),
-        _ => return true,
+        _ => crate::coordenacao::editar(&recurso, titular(), None, "keyboard"),
     };
     if let Err(codigo) = r {
         crate::log_info!(
             "console",
-            "tecla na linha de comando recusada: {}",
+            "{}: tecla na linha recusada: {}",
+            console.texto(),
             codigo.nome()
         );
         return false;
     }
     true
+}
+
+/// O campo da janela do Terminal do console `console`, como a árvore o
+/// publica: a janela do dono do pseudo-terminal dele que declara um campo
+/// na linha `foco`. O inverso de `ui::console_do_campo`.
+fn campo_do_terminal(console: Console) -> Option<u32> {
+    let Console::Terminal(i) = console else {
+        return None;
+    };
+    let dono = crate::pseudoterminal::donos()
+        .get(usize::from(i))
+        .copied()??;
+    let (camada, indice) = crate::superficies::campo_do_dono(dono)?;
+    crate::ui::id_do_elemento(camada, indice)
 }
 
 /// A pessoa no console pode acionar o elemento `id`? Decide `ui.act` com a
@@ -1404,6 +1491,43 @@ pub const LINHA_DA_PESSOA: &str =
 /// E a de um agente que a confirma pela árvore.
 pub const CONFIRMAR_A_LINHA_DA_PESSOA: &str = "a linha esta pedindo o nome, uma senha ou um codigo de uma pessoa; so se confirma pelo teclado";
 
+/// A recusa do `ui.claim` numa linha de credencial — a que pede o nome, uma
+/// senha ou um passo da cerimônia —, de qualquer titular: ela é da Pessoa
+/// no teclado do console, e ninguém a arrenda pela árvore (a DT-1, a 3(a)).
+/// Gravada pela coordenação, com `CONFLICT` — curta, para caber inteira no
+/// detalhe do registro (`politica::auditoria::MAIOR_DETALHE`).
+pub const ARRENDAR_A_LINHA_DA_PESSOA: &str =
+    "a linha pede o nome, uma senha ou um codigo de uma pessoa; so o teclado a arrenda";
+const _: () = assert!(ARRENDAR_A_LINHA_DA_PESSOA.len() <= politica::auditoria::MAIOR_DETALHE);
+
+/// A recusa do `press` de um agente na caixa de fechar de um Terminal com
+/// alguém entrado, ou com a linha pedindo uma credencial: fechar encerraria
+/// a sessão da Pessoa, ou o que ela digita (a DT-1, a 3(a); o X2 do
+/// adversário ξ). Gravada como a execução do `ui.act`, com `CONFLICT`.
+pub const FECHAR_O_TERMINAL_DA_PESSOA: &str =
+    "o terminal tem uma pessoa entrada, ou pede uma credencial; so ela o fecha";
+
+/// A linha do console `console` é uma linha de credencial: pede o nome,
+/// uma senha ou um passo da cerimônia — ou engole o resto de uma senha.
+/// É a regra da linha da pessoa ([`pode_editar_pela_arvore`]), para quem
+/// decide o arrendamento dela: o `ui.claim` e a tecla do console.
+pub fn linha_de_credencial(console: Console) -> bool {
+    pede_a_pessoa(console)
+}
+
+/// O `press` de um agente na caixa de fechar do Terminal do console
+/// `console` é recusado: há uma pessoa entrada nele — a sessão, valendo ou
+/// não ainda conferida —, ou a linha pede uma credencial. A pessoa fecha
+/// pelo clique, ou pela árvore com a origem dela.
+pub fn pode_fechar_pela_arvore(console: Console, origem: Origem) -> Result<(), &'static str> {
+    if let Origem::Agente(_) = origem
+        && com_estado(console, |e| e.sessao.is_some() || pede_a_pessoa_em(e)).unwrap_or(false)
+    {
+        return Err(FECHAR_O_TERMINAL_DA_PESSOA);
+    }
+    Ok(())
+}
+
 /// A recusa de um valor com algo que uma pessoa não digita na linha — um
 /// Enter, o Enter de um agente, um controle.
 pub const CARACTERE_QUE_NAO_SE_DIGITA: &str =
@@ -1608,6 +1732,31 @@ pub fn pedir_enter_do_agente(
         Ok(amarrada)
     })
     .unwrap_or(Err("console desconhecido"))
+}
+
+/// Reserva no console o Enter que a árvore vai entregar ao Terminal dele
+/// por um `confirm` de origem pessoa. O programa o digita sem marca — só a
+/// pessoa confirma com o Enter dela —, e ele chega ao console como a tecla
+/// dela; a coordenação do campo já o contou na entrada, e o console, que
+/// coordena a tecla do Terminal onde a consome (a DT-1, a 3(a)), não o conta
+/// de novo: o primeiro Enter sem marca depois da reserva a toma. Com
+/// [`ENTER_PEDIDOS`] a caminho, recusado ([`ENTER_DEMAIS`]).
+pub fn pedir_enter_da_pessoa(console: Console) -> Result<(), &'static str> {
+    com_estado(console, |e| {
+        if usize::from(e.enter_da_pessoa) >= ENTER_PEDIDOS {
+            return Err(ENTER_DEMAIS);
+        }
+        e.enter_da_pessoa += 1;
+        Ok(())
+    })
+    .unwrap_or(Err("console desconhecido"))
+}
+
+/// Desfaz um [`pedir_enter_da_pessoa`]: o `confirm` não chegou ao programa.
+pub fn desistir_do_enter_da_pessoa(console: Console) {
+    com_estado(console, |e| {
+        e.enter_da_pessoa = e.enter_da_pessoa.saturating_sub(1)
+    });
 }
 
 /// Desfaz um [`pedir_enter_do_agente`]: o `confirm` não chegou ao programa.
@@ -1861,12 +2010,26 @@ fn soltar_o_que_ela_deixou(
 /// marcado delas depois é descartado, mesmo que a linha volte a pedir um
 /// comando. Uma linha no log por edição, como a recusa no consumo.
 ///
-/// O que fica: a tecla da Pessoa entre a entrada da edição e o consumo do
-/// Enter, com a linha ainda pedindo um comando, coordenada na janela contra
-/// o arrendamento de quem editou — a coordenação no consumo, como a do
-/// físico, é uma mudança de desenho da família da DT-1 (a decisão sobre o
-/// Terminal e o teclado da Pessoa, no README), pendente.
+/// A tecla da Pessoa entre a entrada da edição e o consumo do Enter, com a
+/// linha ainda pedindo um comando, é coordenada no consumo, como a do
+/// físico (a DT-1, a 3(a)): ela vem antes das edições a caminho, e não é
+/// `CONFLICT` contra o arrendamento delas — ver [`a_tecla_vem_antes`], que
+/// as recusa por aqui quando a Pessoa entrada toma a linha.
 fn recusar_as_edicoes_a_caminho(console: Console) {
+    recusar_as_edicoes_a_caminho_por(
+        console,
+        crate::coordenacao::PorQueSolta::LinhaDaPessoa,
+        LINHA_DA_PESSOA,
+    );
+}
+
+/// [`recusar_as_edicoes_a_caminho`], com o motivo da soltura e o texto da
+/// recusa no log.
+fn recusar_as_edicoes_a_caminho_por(
+    console: Console,
+    motivo: crate::coordenacao::PorQueSolta,
+    texto: &'static str,
+) {
     let Some((recusadas, soltar)) = com_estado(console, |e| {
         let mut ordem: alloc::vec::Vec<usize> = (0..EDICOES_PEDIDAS)
             .filter(|&i| e.edicoes[i].is_some_and(|p| !p.recusada))
@@ -1893,12 +2056,7 @@ fn recusar_as_edicoes_a_caminho(console: Console) {
         return;
     };
     if let Some((campo, rastro)) = soltar {
-        soltar_o_que_ela_deixou(
-            console,
-            campo,
-            &rastro,
-            crate::coordenacao::PorQueSolta::LinhaDaPessoa,
-        );
+        soltar_o_que_ela_deixou(console, campo, &rastro, motivo);
     }
     for (origem, acao, campo) in recusadas {
         crate::log_info!(
@@ -1907,9 +2065,75 @@ fn recusar_as_edicoes_a_caminho(console: Console) {
             origem,
             acao.nome(),
             campo,
-            LINHA_DA_PESSOA
+            texto
         );
     }
+}
+
+/// A recusa, no console, das edições da árvore a caminho que a tecla da
+/// Pessoa entrada precede: ela chegou antes delas, e a linha é dela — no
+/// físico, a edição que viesse depois da tecla seria `CONFLICT`.
+pub const TECLA_ANTES_DA_EDICAO: &str =
+    "a tecla da pessoa chegou ao console antes desta edicao, e a linha ficou com ela";
+
+/// A tecla da Pessoa, num Terminal, vem antes das edições da árvore ainda a
+/// caminho do console dele — reservadas, com a conta anotada, e não
+/// consumidas: o que está na fila do pseudo-terminal depois dela entrou na
+/// interface depois dela. Coordenada no consumo, ela não pode ser `CONFLICT`
+/// contra o arrendamento que elas tomaram na entrada: como no físico, onde
+/// a tecla e a edição são tratadas na ordem em que chegam, vale o campo
+/// como estava antes delas.
+///
+/// Só quando o arrendamento de agora é exatamente o que a sequência delas
+/// deixou — a última conta —, e, antes delas, o campo estava livre ou era
+/// de quem digita. Então:
+///
+/// - sem ninguém entrado, a tecla passa como na linha livre, e não arrenda
+///   nada (`Some(true)`); as edições seguem, e o console as confere quando
+///   as consome;
+/// - com a Pessoa entrada, a tecla toma a linha: as edições a caminho são
+///   recusadas, e o arrendamento delas sai — [`TECLA_ANTES_DA_EDICAO`],
+///   `PorQueSolta::TeclaDaPessoa` —, e a coordenação segue (`None`).
+///
+/// Fora disso, `None`, e a coordenação de sempre decide.
+fn a_tecla_vem_antes(
+    console: Console,
+    recurso: &str,
+    titular: Option<politica::arrendamento::Titular>,
+) -> Option<bool> {
+    let atual = crate::coordenacao::estado(recurso);
+    let dono = atual.arrendamento?;
+    if Some(dono.titular) == titular {
+        return None;
+    }
+    let (primeira, ultima) = com_estado(console, |e| {
+        let mut a_caminho: alloc::vec::Vec<&EdicaoPedida> =
+            e.edicoes.iter().flatten().filter(|p| !p.recusada).collect();
+        a_caminho.sort_by_key(|p| p.numero);
+        let primeira = a_caminho.first()?.rastro?;
+        let ultima = a_caminho.last()?.rastro?;
+        a_caminho
+            .iter()
+            .all(|p| p.rastro.is_some())
+            .then(|| (primeira.antes(), ultima.depois()))
+    })
+    .flatten()?;
+    if ultima != atual
+        || primeira
+            .arrendamento
+            .is_some_and(|a| Some(a.titular) != titular)
+    {
+        return None;
+    }
+    if titular.is_none() {
+        return Some(true);
+    }
+    recusar_as_edicoes_a_caminho_por(
+        console,
+        crate::coordenacao::PorQueSolta::TeclaDaPessoa,
+        TECLA_ANTES_DA_EDICAO,
+    );
+    None
 }
 
 /// Se quem pediu uma edição já não vale, quando o console a consome: o

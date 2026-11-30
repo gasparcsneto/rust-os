@@ -86,10 +86,10 @@ struct Historia {
     total: u64,
 }
 
-// Tomada pelo tratador da interrupção — que já roda com as interrupções
-// mascaradas: a tecla de uma janela — e por `sem_interrupcoes` do resto: a
-// tarefa do interpretador, quando o console físico consome a tecla, e os
-// leitores. Solta no caminho fatal.
+// Tomada por `sem_interrupcoes`: a tarefa do interpretador, quando um
+// console consome a tecla ou decide a de uma janela, e os leitores. O
+// tratador da interrupção não a toma: a tecla de uma janela entra quando a
+// tarefa a trata. Solta no caminho fatal.
 static HISTORICO: crate::trava::Mutex<Historia> = crate::trava::Mutex::new(Historia {
     teclas: ['\0'; HISTORIA],
     total: 0,
@@ -135,12 +135,14 @@ static PARA_JANELAS: Fila<char, CAPACIDADE> = Fila::nova();
 /// que o Enter da Pessoa tinha ligado nesse meio-tempo (o achado 3 do
 /// adversário do passo 1c).
 ///
-/// No console físico, o bit é conferido quando ele **consome** a tecla
-/// ([`consumida`]): no consumo, o bit dele é o modo da linha, ou o engolir
-/// — o fim da cerimônia de pareamento, que só sai de um modo secreto, o
-/// deixa ligado enquanto o console engole o resto da senha. Numa janela, a
-/// tecla é conferida quando chega: a senha digitada num Terminal antes de
-/// o console dele pedi-la ainda entra.
+/// O bit é conferido quando um console **consome** a tecla ([`consumida`]):
+/// o físico, e o de um Terminal, que a recebe da janela dele pelo
+/// pseudo-terminal. No consumo, o bit do console é o modo da linha, ou o
+/// engolir — o fim da cerimônia de pareamento, que só sai de um modo
+/// secreto, o deixa ligado enquanto o console engole o resto da senha —: a
+/// senha digitada adiantado, num ou noutro, fica de fora (a DT-1, a 3(a); o
+/// X3 do adversário ξ). Numa janela que não é de Terminal, a tecla é
+/// conferida quando a tarefa a decide.
 static PEDINDO_SENHA: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// Marca se o console `indice` está pedindo uma senha. Chamada pelo
@@ -337,11 +339,11 @@ pub fn evento(codigo_da_tecla: u8, pressionada: bool) {
     // entrega é a tarefa do interpretador, depois de decidir: ver
     // [`PARA_JANELAS`]. Se, na hora de entregar, não houver quem escute — o
     // dono morreu e o coletor ainda não passou para devolver o foco —, ele
-    // segue para o console, em vez de sumir. Entra no histórico agora: o
-    // kernel não o consome.
+    // segue para o console, em vez de sumir. Não entra no histórico agora:
+    // entra quando a tarefa o decide, numa janela que não é de Terminal, ou
+    // quando o console de um Terminal o consome — ver [`consumida`].
     if crate::superficies::foco_ativo() {
         let _ = PARA_JANELAS.enfileirar(c);
-        registrar_no_historico(c);
         #[cfg(not(feature = "modo-teste"))]
         despertar();
         return;
@@ -388,8 +390,10 @@ pub fn ler() -> Option<char> {
     TECLADO.desenfileirar()
 }
 
-/// A tecla `c`, tirada da fila do teclado da máquina, que o console físico
-/// consome agora: vai ao histórico se é um caractere digitado — as teclas
+/// A tecla `c`, que um console consome agora — a da fila do teclado da
+/// máquina, no físico; a da janela de um Terminal, no console dele; a de uma
+/// janela que não é de Terminal, quando a tarefa a decide —: vai ao
+/// histórico se é um caractere digitado — as teclas
 /// de função e o clique, que a mesma fila leva, são da área de uso privado
 /// do Unicode, e o histórico é o que foi **digitado** — e nenhum console
 /// pede uma senha.
