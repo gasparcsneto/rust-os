@@ -1516,35 +1516,39 @@ pub fn linha_de_credencial(console: Console) -> bool {
 }
 
 /// A recusa do `press` de um agente na caixa de fechar de um Terminal em que
-/// a Pessoa digita: com o que ela digitou ainda a caminho do console. O
-/// `press` é conferido quando entra, e o Terminal o atende depois do que ela
-/// digitou antes — o Enter a caminho do `login` faria a linha pedir o nome ou
-/// a senha antes de a janela fechar, e o resto do que ela digita iria ao
-/// console físico (a DT-1, a 3(a)). Gravada como a execução do `ui.act`, com
-/// `CONFLICT`.
+/// a Pessoa digita: com algo na linha, ou com o que ela digitou ainda a
+/// caminho do console. O `press` é conferido quando entra, e o Terminal o
+/// atende depois do que ela digitou antes — o Enter a caminho do `login`
+/// faria a linha pedir o nome ou a senha antes de a janela fechar, e o resto
+/// do que ela digita iria ao console físico (a DT-1, a 3(a)). Gravada como a
+/// execução do `ui.act`, com `CONFLICT`.
 pub const FECHAR_COM_A_PESSOA_DIGITANDO: &str = "a pessoa digita no terminal; so ela o fecha agora";
 const _: () = assert!(FECHAR_COM_A_PESSOA_DIGITANDO.len() <= politica::auditoria::MAIOR_DETALHE);
 
 /// O `press` de um agente na caixa de fechar do Terminal do console
 /// `console` é recusado: há uma pessoa entrada nele — a sessão, valendo ou
 /// não ainda conferida —, ou a linha pede uma credencial
-/// ([`FECHAR_O_TERMINAL_DA_PESSOA`]); ou a Pessoa digita nele — o que o
-/// Terminal já escreveu no pseudo-terminal e o console ainda não consumiu
-/// ([`FECHAR_COM_A_PESSOA_DIGITANDO`]; o que ainda está antes, na fila do
-/// teclado ou na do Terminal, `ui::conferir_o_fechar` confere). A pessoa
-/// fecha pelo clique, ou pela árvore com a origem dela.
+/// ([`FECHAR_O_TERMINAL_DA_PESSOA`]); ou a Pessoa digita nele — algo na
+/// linha, ou o que o Terminal já escreveu no pseudo-terminal e o console
+/// ainda não consumiu ([`FECHAR_COM_A_PESSOA_DIGITANDO`]; o que ainda está
+/// antes, na fila do teclado ou na do Terminal, `ui::conferir_o_fechar`
+/// confere). A pessoa fecha pelo clique, ou pela árvore com a origem dela.
 pub fn pode_fechar_pela_arvore(console: Console, origem: Origem) -> Result<(), &'static str> {
     let Origem::Agente(_) = origem else {
         return Ok(());
     };
-    if com_estado(console, |e| e.sessao.is_some() || pede_a_pessoa_em(e)).unwrap_or(false) {
+    let (da_pessoa, digitando) = com_estado(console, |e| {
+        (e.sessao.is_some() || pede_a_pessoa_em(e), e.tam > 0)
+    })
+    .unwrap_or((false, false));
+    if da_pessoa {
         return Err(FECHAR_O_TERMINAL_DA_PESSOA);
     }
     let a_caminho = match console {
         Console::Terminal(i) => crate::pseudoterminal::entrada_a_caminho(usize::from(i)),
         Console::Fisico => false,
     };
-    if a_caminho {
+    if digitando || a_caminho {
         return Err(FECHAR_COM_A_PESSOA_DIGITANDO);
     }
     Ok(())

@@ -663,12 +663,14 @@ pub(super) fn caminho_o_press_do_agente_no_terminal_da_pessoa() -> Resultado {
 ///   pede o nome, e a janela não fecha.
 /// - Uma tecla na fila do canal do Terminal, que ele ainda não leu.
 /// - Uma tecla na fila do teclado para a janela, ainda não decidida.
+/// - Algo na linha, e nada a caminho.
 /// - A linha vazia, e nada a caminho: o `press` fecha, como antes.
 ///
 /// No código de antes, o `press` entrava com o `login` e o Enter a caminho,
-/// e o Terminal fechava com a linha já pedindo o nome. O resto do que a
-/// Pessoa digitava — a senha adiantada — ia ao console físico: ecoava,
-/// ficava na linha que a árvore mostra e entrava no histórico do teclado.
+/// e o Terminal fechava com a linha já pedindo o nome; e com `login bia` na
+/// linha também. O resto do que a Pessoa digitava — a senha adiantada — ia
+/// ao console físico: ecoava, ficava na linha que a árvore mostra e entrava
+/// no histórico do teclado.
 pub(super) fn caminho_o_press_do_agente_com_a_pessoa_digitando() -> Resultado {
     use crate::interpretador::{FECHAR_COM_A_PESSOA_DIGITANDO, Modo};
     use crate::ui::{Acao, Origem};
@@ -810,6 +812,18 @@ pub(super) fn caminho_o_press_do_agente_com_a_pessoa_digitando() -> Resultado {
                 600,
             )
             .map_err(|_| "a tecla para a janela nao chegou a linha")?;
+
+            // Algo na linha, e nada a caminho.
+            parado()?;
+            let seq = super::seq_da_auditoria();
+            let r = apertar()?;
+            if !recusado(&r, seq) {
+                crate::log_error!("teste", "{}", r);
+                return Err("o press do agente com algo na linha nao foi recusado e gravado");
+            }
+            if disse(desde, "terminal: fechado") {
+                return Err("um press recusado fechou o terminal");
+            }
 
             // A linha vazia, e nada a caminho: fecha.
             super::digitar_no_console(console, "\u{8}");

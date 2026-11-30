@@ -4101,10 +4101,10 @@ teclado.** Decidida em 30/11/2026.
     nela (`lease.invalidate`, "a linha pede uma credencial"); o `press` de
     um agente na caixa de fechar de um Terminal com alguém entrado, ou com
     a linha pedindo uma credencial, é recusado — `CONFLICT` — e gravado
-    como a execução do `ui.act`; e também com o que a Pessoa digitou nele
-    ainda a caminho do console — na fila do teclado para a janela, na do
-    canal do Terminal ou no pseudo-terminal —, porque o `press` é
-    conferido quando entra e o
+    como a execução do `ui.act`; e também com a Pessoa digitando nele —
+    algo na linha, ou o que ela digitou ainda a caminho do console: na fila
+    do teclado para a janela, na do canal do Terminal ou no
+    pseudo-terminal —, porque o `press` é conferido quando entra e o
     Terminal o atende depois do que ela digitou antes (o Enter do `login`
     a caminho fazia a linha pedir o nome antes de a janela fechar; achado
     do adversário do sub-lote). A tecla do Terminal é coordenada, e entra
@@ -4142,9 +4142,7 @@ teclado.** Decidida em 30/11/2026.
       janela fecha, e o que ela digitar em seguida — uma senha adiantada —
       vai ao console físico, onde ecoa, aparece na linha que a árvore
       mostra e entra no histórico do teclado (o A4, a senha no lugar
-      errado). Com algo já na linha e nada a caminho — o `login bia` antes
-      do Enter —, o `press` passa: a linha pede um comando. Fecha com a
-      2(b) e a 2(d).
+      errado). Fecha com a 2(b) e a 2(d).
     - O `press` recusado é só o de um agente: o de uma pessoa pela árvore —
       também a de outra sessão — fecha o Terminal, como antes. As recusas
       do `set_value`, do `cancel` e do `confirm` de um agente numa linha de
