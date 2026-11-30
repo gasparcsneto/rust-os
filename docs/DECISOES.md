@@ -140,7 +140,7 @@ executa](#as-que-o-coordenador-executa)).
 
 1. **M-EXEC (DE-1)** — **decidida** ([fechada](#m-exec-fechada)) —, com a **F6** dentro — pequena, e sobre o `exec`; a
    F4, do mesmo `exec`, é [B]. A DE-1 destrava, fraco, o handoff.
-2. **DT-1** — **decidida** ([fechada](#dt-1-fechada)) — a maior exposição real que espera uma decisão: a credencial
+2. **DT-1** — **decidida** ([fechada](#dt-1-fechada); o sub-lote (a), a 1(b) e a 3(a), feito) — a maior exposição real que espera uma decisão: a credencial
    da Pessoa capturada por outro principal, sem registro. E é a base do
    consentimento e do aceite do handoff (a DH-2, "aceite só pela entrada
    dela") — em parte: a recomendação fecha o nome e o foco tomados, a
@@ -4084,6 +4084,61 @@ teclado.** Decidida em 30/11/2026.
   - Investigar os canais laterais do comprimento e do ritmo de digitação.
   - Documentar os riscos residuais, sem alegar uma proteção absoluta que não
     se demonstrou.
+- **Feito, no sub-lote (a)** — a 1(b) e a 3(a).
+  - **Os nomes, 1(b).** O `escutar` de `terminal` e de `janelas`
+    (`eventos::NOMES_DO_SISTEMA`) é `system.listen`, uma permissão nova do
+    vocabulário fechado — sensível, não administrativa, sem alcance, com o
+    nome no recurso gravado —, decidida pelo gate na chamada de sistema
+    (`usuario::escutar`), gravada permitida ou não, e recusada com
+    `NEGADO`. A política a enumera só no `sistema`, nas duas embutidas e no
+    exemplo de produção; o manifesto do `terminal` e o do `janelas` a
+    declaram. Os outros nomes continuam do primeiro que os escuta. O
+    pseudo-terminal continua pelo `terminal.attach`.
+  - **As linhas de credencial, 3(a).** O `ui.claim` numa linha que pede o
+    nome, uma senha ou um passo da cerimônia é recusado, de qualquer
+    titular — `CONFLICT`, gravado pela coordenação —; a tecla da Pessoa numa
+    dessas linhas solta antes o arrendamento de outro titular que esteja
+    nela (`lease.invalidate`, "a linha pede uma credencial"); o `press` de
+    um agente na caixa de fechar de um Terminal com alguém entrado, ou com
+    a linha pedindo uma credencial, é recusado — `CONFLICT` — e gravado
+    como a execução do `ui.act`. A tecla do Terminal é coordenada, e entra
+    no histórico do teclado, onde o console dele a consome: a senha
+    digitada adiantado na janela fica de fora, e a tecla que chegou antes
+    de uma edição da árvore a caminho não é `CONFLICT` contra o
+    arrendamento dela — sem ninguém entrado, passa como na linha livre;
+    com a Pessoa entrada, a linha fica com ela, e as edições a caminho são
+    recusadas no console.
+  - **Os testes.** Os seis casos `caminho:` da suíte, com o programa
+    `usurpador`; os casos do Terminal e do pareamento que mudaram com a
+    3(a); e os da política no hospedeiro. Ver o README, [Consoles](../README.md#consoles)
+    e [Coordenação](../README.md#coordenação).
+  - **Os riscos residuais** — o que o sub-lote (a) não fecha, e não alega:
+    - A 1(b) prende o nome à política e ao manifesto, e não à imagem (a
+      1(a) não foi adotada): um programa que declare `system.listen` e que o
+      `sistema` lance — da imagem, ou instalado com o selo de um editor em
+      que o papel dele confia — escuta um nome livre. Quem lança como o
+      `sistema` é a serial, o boot e o servidor de janelas.
+    - A decisão é no `escutar`. Um processo que escuta um nome do sistema e
+      troca de imagem continua com o canal — o `exec` não fecha os canais;
+      é a decisão pendente do `exec` e da malha do processo (README,
+      Decisões pendentes). O Terminal e o servidor não trocam de imagem.
+    - Uma janela que se passa pelo Terminal sem escutar nome nenhum, e o
+      foco tomado, continuam até a 2(a), a 2(b), a 2(f) e a 2(d); o rastro
+      da tecla (a versão, o prazo, o `revision`, os contadores), até a 3(c)
+      e a 3(d).
+    - A soltura pela credencial cobre a tecla da Pessoa: o arrendamento de
+      um `ui.claim` que passou pela conferência com a linha ainda pedindo
+      um comando fica até a tecla seguinte dela, ou até vencer — sem editar
+      nem confirmar nada: a regra da linha da pessoa recusa o agente nela.
+    - O `press` recusado é só o de um agente: o de uma pessoa pela árvore —
+      também a de outra sessão — fecha o Terminal, como antes. As recusas
+      do `set_value`, do `cancel` e do `confirm` de um agente numa linha de
+      credencial continuam no log, sem registro próprio na auditoria além
+      da decisão do `ui.act`.
+    - A precedência da tecla sobre as edições a caminho vale quando o
+      arrendamento do campo é exatamente o que a sequência delas deixou;
+      fora disso — outra mudança no meio, uma conta ainda não anotada —, a
+      coordenação de sempre decide, e a tecla pode ser `CONFLICT`.
 - **O registro.** A proposta completa, com as evidências, está em
   [DT-1](#dt-1).
 

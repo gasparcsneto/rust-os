@@ -6902,7 +6902,19 @@ duração ou de consumidores comerciais sensíveis; e as demais do dossiê.
   a identidade deles, muda o ciclo de vida de um objeto da malha: fica
   para uma decisão.
 - **O Terminal, o servidor de janelas e o teclado da Pessoa** (a DT-1; ver
-  [Consoles](#consoles)): a barra entrega o `ABRIR` a quem escuta os
+  [Consoles](#consoles)) — **decidida** em 30/11/2026, nas cinco partes
+  ([a fechada](docs/DECISOES.md#dt-1-fechada)). **Feito, no sub-lote
+  (a):** a 1(b) — o `escutar` de `terminal` e de `janelas` é
+  `system.listen`, decidido pelo gate e gravado, que a política enumera só
+  no `sistema` e o manifesto do Terminal e do servidor declara —, e a 3(a)
+  — o `ui.claim` numa linha de credencial e o `press` de um agente na
+  caixa de fechar do Terminal com alguém entrado são recusados e gravados,
+  a tecla da Pessoa numa linha de credencial solta o arrendamento de
+  outro, e a tecla do Terminal é coordenada, e entra no histórico, onde o
+  console a consome (ver [Consoles](#consoles) e
+  [Coordenação](#coordenação)). O foco (2a, 2b, 2f), a sequência de
+  atenção (2d) e o rastro (3c, 3d) são dos sub-lotes seguintes; o texto
+  abaixo é o da exposição antes da decisão. A barra entrega o `ABRIR` a quem escuta os
   nomes `terminal` e `janelas`, e `escutar` não reserva nome nenhum; e
   qualquer processo dono de uma superfície, até invisível, pede o foco do
   teclado quando quer. Um processo de outro principal que tomou um desses
@@ -12483,8 +12495,8 @@ do tecido de segurança, e `tempo`, do serviço de hora — ver
 [O tecido de segurança](#o-tecido-de-segurança) e [O tempo](#o-tempo). Um
 papel pode incluir outro (`@observador`), mas as
 permissões **sensíveis** — `fs.read`, `fs.raw_read`, `keyboard.read`,
-`debug.trigger`, `terminal.attach`, `time.sync`, `audit.declare`, as
-administrativas — não atravessam a inclusão: cada papel que as tem as escreve. Não há curinga: `*` é um erro de
+`debug.trigger`, `terminal.attach`, `system.listen`, `time.sync`,
+`audit.declare`, as administrativas — não atravessam a inclusão: cada papel que as tem as escreve. Não há curinga: `*` é um erro de
 leitura. Quatro agentes ou quatrocentos, a política continua do tamanho dos
 papéis.
 
@@ -12518,8 +12530,14 @@ lançou — a do sistema, a da pessoa ou a do agente (`user.run`) —, e o
 `fork` a herda: as chamadas `abrir` e `executar`
 decidem com esse papel, e prender-se ao pseudo-terminal é a permissão
 `terminal.attach`, que só o `sistema` enumera — um processo de agente não o
-abre, nem quando a janela do Terminal está fechada. O papel é procurado a
-cada decisão: uma revogação vale também para o processo que já roda.
+abre, nem quando a janela do Terminal está fechada. Escutar um nome do
+sistema — `terminal` e `janelas`, os canais por onde a barra entrega o
+pedido de abrir e o kernel a entrada das janelas — é `system.listen`, pelo
+mesmo gate, e gravado: só o `sistema` a enumera, nas duas políticas, e só
+o manifesto do Terminal e o do servidor de janelas a declaram; o processo
+de outro principal, ou um do sistema sem ela no manifesto, ouve `NEGADO`
+(a DT-1, a 1(b)). Os outros nomes continuam do primeiro que os escuta. O
+papel é procurado a cada decisão: uma revogação vale também para o processo que já roda.
 
 **A única exceção é o boot.** Antes de haver política, o kernel lê a sua
 chave privada, o registro e a própria política. A leitura do diretório
@@ -12741,9 +12759,14 @@ físico. Fechar o Terminal, ou o processo dele morrer, fecha o console e
 acaba a sessão de quem estava nele — e o registro do `person.logout` diz
 como: `o terminal fechou pelo clique da pessoa`, na caixa de fechar — o
 kernel o deduz: o dono do pseudo-terminal o fechou sem um `press` da
-árvore anotado —; `o terminal fechou pelo press de agente N na arvore`, o
-`press` de um agente pela árvore, com a sessão dele (o `ui.act` gravado
-diz o nome; a pessoa que pede pela árvore sai como `de pessoa`); ou `o
+árvore anotado —; `o terminal fechou pelo press de pessoa na arvore`, o
+`press` da pessoa pela árvore (`de agente N`, o de um agente, com a sessão
+dele, só sai na corrida com um login que entra depois de o `press` passar
+pela conferência: o `press` de um agente na caixa de fechar de um Terminal
+com alguém entrado, ou com a linha pedindo uma credencial, é recusado —
+`CONFLICT`, com o motivo — e gravado como a execução do `ui.act`, e o
+Terminal fica; sem ninguém e com a linha pedindo um comando, ele fecha —
+a DT-1, a 3(a); o X2 do adversário ξ); ou `o
 terminal morreu` — a queda, o `process.terminate` ou a saída sem fechar
 —, que diz `o terminal anterior morreu` quando quem acha a queda é o
 Terminal seguinte, ao abrir a mesma vaga antes do coletor. O Terminal
@@ -12817,9 +12840,11 @@ kernel não sabe para qual janela uma tecla vai virar senha, então não grava
 tecla nenhuma. No console físico, a tecla entra no histórico quando o
 console a **consome**, já sabendo se a linha pede uma senha: a senha
 digitada adiantado — antes de o console tratar o Enter que a pede, com ele
-ocupado ou com a máquina carregada — fica de fora. Numa janela, a tecla
-entra quando chega, e a senha digitada adiantado num Terminal ainda entra:
-ver [Decisões pendentes](#decisões-pendentes). Um agente não edita — nem
+ocupado ou com a máquina carregada — fica de fora. Num Terminal também,
+desde a DT-1 (a 3(a)): a tecla da janela dele entra quando o console dele
+a consome, e a senha digitada adiantado na janela fica de fora (o X3 do
+adversário ξ); numa janela que não é de Terminal, a tecla entra quando a
+tarefa do interpretador a decide, e não mais na interrupção. Um agente não edita — nem
 para esvaziar — nem confirma a linha que pede nome ou senha, e não
 confirma `login` nem `logout`: o login é de quem está no teclado. Vale
 para a linha do console físico e para a de cada Terminal, que a árvore
@@ -13428,6 +13453,29 @@ diferentes da mesma janela, e a pessoa num terceiro. Pessoa e agente estão
 no mesmo nível: a mesma decisão, a mesma auditoria, os mesmos
 arrendamentos, nenhuma prioridade de um sobre o outro.
 
+**Menos nas linhas de credencial** (a DT-1, a 3(a)). A linha de um console
+que pede o nome, uma senha ou um passo da cerimônia de pareamento é da
+Pessoa no teclado dele: o `ui.claim` nela é recusado, de qualquer titular
+— `CONFLICT`, com o motivo, gravado como a recusa de tomar —, e a tecla da
+Pessoa solta antes o arrendamento de outro titular que esteja nela — o
+de um `ui.claim` que passou pela conferência com a linha ainda pedindo um
+comando —, gravado como `lease.invalidate` em nome de quem o tinha. Só
+nessas linhas a Pessoa tem prioridade; no resto, a regra fica. Na janela
+de um Terminal, a tecla é coordenada onde o console dele a consome, e não
+quando chega à janela — como a do físico: só ali se sabe o que a linha
+pede. Ela vem antes das edições da árvore que ainda estão a caminho do
+console, e não é `CONFLICT` contra o arrendamento que elas tomaram na
+entrada: sem ninguém entrado, passa como na linha livre; com a Pessoa
+entrada, a linha fica com ela, e as edições a caminho são recusadas no
+console, com o arrendamento delas solto ("arrendamento implicito solto: a
+tecla da pessoa chegou ao console antes da edicao pela arvore") — no
+físico, a edição que viesse depois da tecla seria `CONFLICT`. O inverso
+também: com a tecla da Pessoa já consumida e o Enter dela a caminho, a
+linha ainda é dela, e a edição de um agente é `CONFLICT` quando entra. O
+Enter de um `confirm` da pessoa pela árvore, que o Terminal digita sem a
+marca — como o Enter dela —, é contado pela coordenação quando a ação
+entra, e reservado no console, que não o conta de novo ao consumi-lo.
+
 **O sistema não passa por cima.** O papel `sistema` é a autoridade máxima,
 e um arrendamento de outro vale contra ele como contra qualquer um. Tirar
 um arrendamento é uma operação administrativa explícita — `lease.revoke`,
@@ -13441,8 +13489,9 @@ a mudança que valeu.
 **O teclado tem um cursor por leitor.** `keyboard.read` lê do histórico —
 as últimas 256 teclas — a partir do cursor de quem pede: dois agentes lendo
 recebem as mesmas teclas, sem roubar um do outro, e quem ficou para trás
-além do anel recebe `missed`, quantas perdeu. A tecla do console físico
-entra no histórico quando o console a consome, e não quando ela chega (ver
+além do anel recebe `missed`, quantas perdeu. A tecla do console físico,
+e a da janela de um Terminal, entram no histórico quando o console a
+consome, e não quando ela chega (ver
 [Operar por uma pessoa](#operar-por-uma-pessoa)).
 
 **A cota de processos.** Cada papel tem um teto de processos — a linha
@@ -17404,11 +17453,13 @@ porque um segundo consumidor da mesma fila não observa o que foi digitado,
 rouba. Foi medido: com os dois lendo a mesma fila, a sonda recebeu uma das
 três teclas que mandou.
 
-O histórico é escrito quando a tecla chega a uma janela, ou quando o
-console físico a consome — e não quando ela chega ao console: só ao
-consumir ele sabe se a linha pede uma senha, e a senha digitada adiantado,
-antes de o console tratar o Enter que a pede, ficava no histórico. Para
-quem lê `keyboard.read`, isso muda quatro coisas, e nada mais:
+O histórico é escrito quando um console consome a tecla — o físico, e o de
+um Terminal, que a recebe da janela dele pelo pseudo-terminal —, ou, numa
+janela que não é de Terminal, quando a tarefa do interpretador a decide; e
+não quando ela chega: só ao consumir o console sabe se a linha pede uma
+senha, e a senha digitada adiantado, antes de o console tratar o Enter que
+a pede, ficava no histórico. Para quem lê `keyboard.read`, isso muda
+quatro coisas, e nada mais:
 
 - a tecla do físico aparece quando o console a consome — com ele
   esperando um comando suspenso, só depois que o comando responde;
@@ -17419,8 +17470,16 @@ quem lê `keyboard.read`, isso muda quatro coisas, e nada mais:
   já pedindo um comando — as digitadas logo depois do Enter da senha —
   aparecem; antes se perdiam. Não são senha.
 
-Numa janela, a senha digitada adiantado num Terminal ainda entra: ver
-[Decisões pendentes](#decisões-pendentes).
+Num Terminal, desde a DT-1 (a 3(a)), a senha digitada adiantado na janela
+também fica de fora: a tecla entra quando o console do Terminal a consome
+(`caminho: a senha digitada adiantado num terminal nao entra no
+historico`). A linha de comando entra inteira, como no físico — também o
+que se digite depois de `senha` nela: uma senha não se digita numa linha de
+comando, e o console não a usa —, e as linhas de credencial ficam de fora
+(`senha: a prova, a nova e a desistencia` confere as duas coisas pelo
+Terminal). O que o dono do pseudo-terminal escreve sem a marca da árvore
+chega ao console como a tecla da Pessoa, e entra como ela — só o Terminal
+o abre (`terminal.attach`).
 
 ## A árvore semântica
 
