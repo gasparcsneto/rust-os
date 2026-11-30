@@ -5940,9 +5940,10 @@ fn conferir_marca_so_no_system_info(raiz: &Path) -> Result<Vec<String>, String> 
 ///   `ServerCertVerifier`): a única verificação é a das âncoras, e um atalho
 ///   que a desligasse faria um servidor qualquer passar por `bancada.duke`;
 /// - a configuração legítima existe, uma vez, em `tls/src/sessao.rs`
-///   (`with_root_certificates`): uma busca que não a acha procura a coisa
-///   errada. E, desde o adversário da rodada 15, nenhuma outra entrada das
-///   raízes: o verificador do `rustls` montado à mão
+///   (`with_root_certificates`, contada por ocorrência no código, e não por
+///   linha: duas na mesma linha são duas): uma busca que não a acha procura
+///   a coisa errada. E, desde o adversário da rodada 15, nenhuma outra
+///   entrada das raízes: o verificador do `rustls` montado à mão
 ///   (`WebPkiServerVerifier`, o `builder_with_provider` dele,
 ///   `with_webpki_verifier`) e o `with_root_certificates` em qualquer outro
 ///   lugar levariam as raízes de um PEM qualquer a uma sessão, sem o
@@ -6014,7 +6015,10 @@ fn conferir_tls_sem_atalho(raiz: &Path) -> Result<Vec<String>, String> {
                 }
                 if linha.contains(LEGITIMA.1) {
                     if relativo == LEGITIMA.0 {
-                        legitimas += 1;
+                        // Por ocorrência, e não por linha: duas configurações
+                        // numa linha só são duas (o H3-P2 do revisor da
+                        // rodada 16).
+                        legitimas += linha.matches(LEGITIMA.1).count();
                     } else {
                         fora.push(format!(
                             "{relativo}:{}: outra configuração das raízes do TLS, fora de {}: as \
@@ -9255,6 +9259,16 @@ mod testes_das_ancoras_dos_programas {
                     ),
                 )],
                 "tls/src/sessao.rs: `with_root_certificates` aparece 2 vezes",
+            ),
+            (
+                "duas configuracoes das raizes numa linha so",
+                vec![(
+                    "tls/src/sessao.rs",
+                    format!(
+                        "{sessao}\nfn outras(c: C, d: C, r: R) {{\n    let _ = (c.with_root_certificates(r.clone()), d.with_root_certificates(r));\n}}\n"
+                    ),
+                )],
+                "tls/src/sessao.rs: `with_root_certificates` aparece 3 vezes",
             ),
             (
                 "a segunda configuracao das raizes noutro arquivo do tls",
