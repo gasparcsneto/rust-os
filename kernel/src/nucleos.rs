@@ -653,7 +653,7 @@ fn travar_em(indice: usize, ms: u64) -> Result<u64, &'static str> {
         crate::fios::terminar()
     }
 
-    let id = crate::fios::criar_no_nucleo("travado", girar, 0, indice)?;
+    let id = crate::fios::criar_no_nucleo_por_demanda("travado", girar, 0, indice)?;
     crate::log_warn!(
         "smp",
         "nucleo {} travado de proposito{}",

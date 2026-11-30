@@ -3164,16 +3164,17 @@ fn conferir_os_fluxos() -> Result<ExitCode, String> {
         let como_enlace = match usos.as_slice() {
             [i] => {
                 let janela = linhas[i.saturating_sub(3)..(i + 4).min(linhas.len())].join("\n");
-                janela.contains("fios::criar_como(")
+                janela.contains("fios::criar_por_demanda_como(")
                     && janela.contains("Autoridade::Servico(Servico::Enlace),")
+                    && !janela.contains("fios::criar_como(")
                     && !janela.contains("fios::criar(")
             }
             _ => false,
         };
         if !como_enlace {
             fora.push(format!(
-                "kernel/src/enlace.rs: `{laco}` não nasce só pelo `criar_como`, com a autoridade \
-                 do serviço de enlace"
+                "kernel/src/enlace.rs: `{laco}` não nasce só pelo `criar_por_demanda_como`, com a \
+                 autoridade do serviço de enlace"
             ));
         }
         match corpo_pelo_recuo(&enlace, &definicao) {

@@ -875,7 +875,7 @@ fn chamador() -> Chamador {
 /// console dela.
 #[cfg_attr(feature = "modo-teste", allow(dead_code))]
 pub fn lancar_o_pareamento() -> Result<(), &'static str> {
-    crate::fios::criar_como(
+    crate::fios::criar_por_demanda_como(
         "pareamento",
         laco_do_pareamento,
         0,
@@ -938,7 +938,7 @@ pub(crate) fn pedir_pelo_par_no_fluxo(
 /// nada: o `abrir` e cada `dados` do par vão ao gate como o dispositivo,
 /// por [`pedir_pelo_par_no_fluxo`].
 pub(crate) fn lancar_a_sessao_do_fluxo(numero: u64) -> Result<(), &'static str> {
-    crate::fios::criar_como(
+    crate::fios::criar_por_demanda_como(
         "fluxo-par",
         laco_da_sessao_do_fluxo,
         numero,
@@ -965,7 +965,7 @@ pub fn lancar_o_fluxo(n: u64) -> Result<(), &'static str> {
         Ok(())
     }
     #[cfg(not(feature = "modo-teste"))]
-    crate::fios::criar_como(
+    crate::fios::criar_por_demanda_como(
         "fluxo",
         laco_do_fluxo,
         n,

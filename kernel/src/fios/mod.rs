@@ -132,6 +132,15 @@ pub const NOME_DO_PROCESSO: &str = "usuario";
 /// do kernel que a usa faz o que sempre fez, e o processo que um serviço
 /// essencial bifurca passa pelo gate como qualquer outro.
 ///
+/// # Separada da dos serviços
+///
+/// Cada fio do kernel por demanda que está na tabela — nascido depois do
+/// boot por [`criar_por_demanda_como`] ou [`criar_no_nucleo_por_demanda`] —
+/// já ocupa uma das seis: as linhas dos outros baixam por ele, até o
+/// teto de seis (ver [`Classe`]). Sem isso, os seis fios do kernel comeriam
+/// as vagas dos serviços antes das próprias. Os ociosos dos núcleos e os fios
+/// do boot não entram na conta.
+///
 /// O tamanho saiu da medida — ver "A reserva das vagas", em Coordenação,
 /// no README.
 pub const RESERVA_DO_KERNEL: usize = 6;
@@ -184,13 +193,23 @@ pub fn suspender_a_reserva_de_teste(suspensa: bool) {
     RESERVA_SUSPENSA.store(suspensa, Ordering::SeqCst);
 }
 
+/// O menor de dois `usize`, numa função constante.
+const fn min_usize(a: usize, b: usize) -> usize {
+    if a < b { a } else { b }
+}
+
 /// A classe de quem nasce, para a reserva da tabela — a decisão COTA-SOMA.
 ///
 /// | Classe | Pode tomar |
 /// |---|---|
 /// | `Kernel` | qualquer vaga vazia |
-/// | `Essencial` | as vazias acima de [`RESERVA_DO_KERNEL`] |
-/// | `Comum` | as vazias acima de [`RESERVA_DO_KERNEL`] + [`RESERVA_DOS_SERVICOS`] |
+/// | `Essencial` | as vazias acima do que resta da [`RESERVA_DO_KERNEL`] |
+/// | `Comum` | as vazias acima do que resta da [`RESERVA_DO_KERNEL`], mais a [`RESERVA_DOS_SERVICOS`] |
+///
+/// O que resta da reserva do kernel é [`RESERVA_DO_KERNEL`] menos os fios do
+/// kernel por demanda que estão na tabela, no máximo seis: com três deles
+/// vivos, o Terminal abre com quatro vazias acima de três, e o comum pára em
+/// sete. Passando de seis, o excedente come as vagas dos serviços — e só ele.
 ///
 /// `Essencial` é só o filho que um serviço essencial reconhecido bifurca
 /// (ver [`ServicoEssencial`]); todo outro processo — lançado, ou bifurcado
@@ -204,12 +223,15 @@ enum Classe {
 
 impl Classe {
     /// Quantas vagas vazias têm de sobrar depois de um fio desta classe
-    /// nascer.
-    const fn reservadas_abaixo(self) -> usize {
+    /// nascer, com `por_demanda` fios do kernel por demanda na tabela: a
+    /// reserva do kernel que ainda está vazia — as seis, menos as que esses
+    /// fios já ocupam —, e, para o comum, mais a dos serviços, inteira.
+    const fn reservadas_abaixo(self, por_demanda: usize) -> usize {
+        let do_kernel_que_resta = RESERVA_DO_KERNEL - min_usize(por_demanda, RESERVA_DO_KERNEL);
         match self {
             Classe::Kernel => 0,
-            Classe::Essencial => RESERVA_DO_KERNEL,
-            Classe::Comum => RESERVA_DO_KERNEL + RESERVA_DOS_SERVICOS,
+            Classe::Essencial => do_kernel_que_resta,
+            Classe::Comum => do_kernel_que_resta + RESERVA_DOS_SERVICOS,
         }
     }
 }
@@ -534,6 +556,12 @@ struct Fio {
     fixo: Option<usize>,
     /// É o fio ocioso de algum núcleo: só roda quando não há mais nada.
     ocioso: bool,
+    /// Fio do kernel nascido por demanda, depois do boot — a cerimônia de
+    /// pareamento, as sessões e os fluxos do enlace, o travamento de
+    /// diagnóstico: conta como ocupante da reserva do kernel, e baixa as
+    /// linhas dos outros por ele (ver [`Classe`]). Falso nos ociosos, nos
+    /// fios do boot e em todo processo.
+    por_demanda: bool,
     /// A chamada de sistema em curso pediu para ser reexecutada — ver
     /// [`tirar_reexecucao`]. Posto junto com [`Estado::Esperando`], na mesma
     /// seção crítica, e só por quem põe o fio nesse estado — ou, sem
@@ -856,6 +884,7 @@ pub fn init() {
             // tique do timer a cada pedido.
             fixo: Some(cpu),
             ocioso: false,
+            por_demanda: false,
             reexecutar: false,
             ceder_ao_voltar: false,
             pedido: EstadoDoPedido::Livre,
@@ -1624,6 +1653,7 @@ fn recolher_um() -> Option<(usize, u64)> {
             na_cpu: None,
             fixo: None,
             ocioso: false,
+            por_demanda: false,
             reexecutar: false,
             ceder_ao_voltar: false,
             pedido: EstadoDoPedido::Livre,
@@ -2113,6 +2143,27 @@ pub fn reconhecer_servico_essencial(servico: ServicoEssencial, resumo: [u8; 32])
     com_escalonador(|e| e.essenciais[servico as usize] = Some(resumo));
 }
 
+/// Quantos fios do kernel por demanda já nasceram — a conta de cada nascimento
+/// que a reserva do kernel contou. Só a suíte pergunta: confere que cada lugar
+/// que faz nascer um fio por demanda o faz como tal.
+#[cfg(feature = "modo-teste")]
+pub fn nascidos_por_demanda_de_teste() -> u64 {
+    NASCIDOS_POR_DEMANDA.load(Ordering::SeqCst)
+}
+
+/// Os nascimentos de fios do kernel por demanda — ver
+/// [`nascidos_por_demanda_de_teste`].
+#[cfg(feature = "modo-teste")]
+static NASCIDOS_POR_DEMANDA: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// As vagas vazias e os fios do kernel por demanda que estão na tabela, lidos
+/// na mesma seção crítica que a reserva os lê — o retrato que o nascimento
+/// vê. Só a suíte pergunta.
+#[cfg(feature = "modo-teste")]
+pub fn vazias_e_por_demanda_de_teste() -> (usize, usize) {
+    com_escalonador(|e| e.vazias_e_do_kernel_por_demanda())
+}
+
 /// O tamanho de uma vaga da tabela de fios e o do escalonador inteiro, em
 /// bytes — a medida da investigação de uma tabela escalável (a COTA-SOMA).
 /// Só a suíte pergunta.
@@ -2233,6 +2284,33 @@ pub fn criar_como(
             argumento,
             autoridade,
             fixo: None,
+            por_demanda: false,
+        },
+        None,
+        &|_| Ok(()),
+    )
+    .map_err(NaoNasceu::motivo)
+}
+
+/// Como [`criar_como`], para um fio do kernel que a máquina faz nascer
+/// por demanda, depois do boot — a cerimônia de pareamento, a sessão de um
+/// fluxo que chega, um fluxo que sai —: ele ocupa a reserva do kernel, e as
+/// linhas dos outros baixam por ele (ver [`RESERVA_DO_KERNEL`]). Um fio de
+/// serviço do boot usa [`criar_como`], e fica fora da conta.
+pub fn criar_por_demanda_como(
+    nome: &'static str,
+    entrada: extern "C" fn(u64) -> !,
+    argumento: u64,
+    autoridade: crate::autorizacao::Autoridade,
+) -> Result<IdFio, &'static str> {
+    nascer(
+        nome,
+        Nascimento::Funcao {
+            entrada,
+            argumento,
+            autoridade,
+            fixo: None,
+            por_demanda: true,
         },
         None,
         &|_| Ok(()),
@@ -2343,6 +2421,7 @@ pub fn criar_processo(
             argumento,
             autoridade,
             fixo: None,
+            por_demanda: false,
         },
         Some(cota),
         nasce,
@@ -2352,9 +2431,10 @@ pub fn criar_processo(
 /// Cria um fio do kernel que só roda no núcleo `cpu`.
 ///
 /// Existe para quem precisa de um núcleo **determinado**: a suíte, que põe
-/// fios em núcleos diferentes para disputarem a mesma trava de verdade, e o
-/// pedido de diagnóstico que trava um núcleo de propósito. Um núcleo que
-/// ainda não ligou aceita o fio, que fica pronto até ele ligar.
+/// fios em núcleos diferentes para disputarem a mesma trava de verdade. Um núcleo que
+/// ainda não ligou aceita o fio, que fica pronto até ele ligar. O pedido de
+/// diagnóstico, que é por demanda, usa [`criar_no_nucleo_por_demanda`].
+#[cfg_attr(not(feature = "modo-teste"), allow(dead_code))]
 pub fn criar_no_nucleo(
     nome: &'static str,
     entrada: extern "C" fn(u64) -> !,
@@ -2371,6 +2451,33 @@ pub fn criar_no_nucleo(
             argumento,
             autoridade: crate::autorizacao::Autoridade::Sistema,
             fixo: Some(cpu),
+            por_demanda: false,
+        },
+        None,
+        &|_| Ok(()),
+    )
+    .map_err(NaoNasceu::motivo)
+}
+
+/// Como [`criar_no_nucleo`], para um fio do kernel por demanda — o
+/// travamento de diagnóstico de um núcleo: ver [`criar_por_demanda_como`].
+pub fn criar_no_nucleo_por_demanda(
+    nome: &'static str,
+    entrada: extern "C" fn(u64) -> !,
+    argumento: u64,
+    cpu: usize,
+) -> Result<IdFio, &'static str> {
+    if cpu >= MAX_NUCLEOS {
+        return Err("nucleo alem do teto do escalonador");
+    }
+    nascer(
+        nome,
+        Nascimento::Funcao {
+            entrada,
+            argumento,
+            autoridade: crate::autorizacao::Autoridade::Sistema,
+            fixo: Some(cpu),
+            por_demanda: true,
         },
         None,
         &|_| Ok(()),
@@ -2392,6 +2499,9 @@ enum Nascimento {
         autoridade: crate::autorizacao::Autoridade,
         /// O núcleo ao qual o fio fica preso, se algum.
         fixo: Option<usize>,
+        /// Um fio do kernel por demanda: ocupa a reserva do kernel (ver
+        /// [`Classe`]). Só vale sem cota — um processo nunca é por demanda.
+        por_demanda: bool,
     },
     /// Um filho de `fork`, que começa **retornando** da chamada de sistema que
     /// o pai fez, com o espaço de endereços que o pai lhe deu.
@@ -2579,14 +2689,32 @@ fn nascer(
             Ok(vaga) => vaga,
             Err(motivo) => return Err((NaoNasceu::Falha(motivo), e.chamar_o_coletor())),
         };
+        let por_demanda = matches!(
+            nascimento,
+            Nascimento::Funcao {
+                por_demanda: true,
+                ..
+            }
+        );
         // A reserva, na mesma seção crítica que escolhe a vaga: quem nasce
-        // deixa vazias as vagas reservadas abaixo da classe dele. Contada
-        // aqui, com a trava na mão, ela vale também com nascimentos em
-        // todos os núcleos ao mesmo tempo. A recusa é falta de vaga, e não
+        // deixa vazias as vagas reservadas abaixo da classe dele — as da
+        // reserva do kernel que os fios do kernel por demanda ainda não
+        // ocuparam, e, para o comum, as dos serviços. As vazias e esses fios
+        // são contados aqui, com a trava na mão, no mesmo laço: a conta vale
+        // também com nascimentos em todos os núcleos ao mesmo tempo, e um
+        // fio do kernel por demanda que nasce ou sai noutro núcleo muda as
+        // duas juntas. A recusa é falta de vaga, e não
         // uma decisão: chama o coletor, como a tabela cheia, e o gate já
         // decidiu o que tinha a decidir.
-        if reserva_em_vigor() && e.vagas_vazias() <= classe.reservadas_abaixo() {
-            return Err((NaoNasceu::Falha(SO_AS_RESERVADAS), e.chamar_o_coletor()));
+        if reserva_em_vigor() {
+            let (vazias, do_kernel) = e.vazias_e_do_kernel_por_demanda();
+            if vazias <= classe.reservadas_abaixo(do_kernel) {
+                return Err((NaoNasceu::Falha(SO_AS_RESERVADAS), e.chamar_o_coletor()));
+            }
+        }
+        #[cfg(feature = "modo-teste")]
+        if classe == Classe::Kernel && por_demanda {
+            NASCIDOS_POR_DEMANDA.fetch_add(1, Ordering::SeqCst);
         }
         e.fios[vaga] = Some(Fio {
             id,
@@ -2607,6 +2735,7 @@ fn nascer(
             na_cpu: None,
             fixo,
             ocioso: false,
+            por_demanda: classe == Classe::Kernel && por_demanda,
             reexecutar: false,
             ceder_ao_voltar: false,
             pedido: EstadoDoPedido::Livre,
@@ -2704,6 +2833,7 @@ fn nascer(
         // e o pedido ficava contado como pendente para sempre. Ele morre no
         // primeiro ponto seguro, como qualquer outro.
         let terminar = e.fios[vaga].as_ref().is_some_and(|f| f.terminar);
+        let por_demanda = e.fios[vaga].as_ref().is_some_and(|f| f.por_demanda);
         let marcador = e.fios[vaga].replace(Fio {
             id,
             nome,
@@ -2723,6 +2853,7 @@ fn nascer(
             na_cpu: None,
             fixo,
             ocioso: false,
+            por_demanda,
             reexecutar: false,
             ceder_ao_voltar: false,
             pedido: EstadoDoPedido::Livre,
@@ -2842,6 +2973,7 @@ pub fn preparar_ocioso(cpu: usize) -> Result<(usize, u64), &'static str> {
             na_cpu: None,
             fixo: Some(cpu),
             ocioso: true,
+            por_demanda: false,
             reexecutar: false,
             ceder_ao_voltar: false,
             pedido: EstadoDoPedido::Livre,
@@ -3119,15 +3251,20 @@ impl Escalonador {
             .ok_or("nao ha vaga livre para outro fio")
     }
 
-    /// Quantas vagas vazias a tabela tem — as que [`Self::vaga_livre`]
-    /// acharia. Um laço, sem pedir memória: o nascimento a conta sob a
-    /// trava, para a reserva (ver [`Classe`]).
-    fn vagas_vazias(&self) -> usize {
-        let mut n = 0;
+    /// As vagas vazias — as que [`Self::vaga_livre`] acharia — e os fios do
+    /// kernel por demanda que estão na tabela, vivos, zumbis ou mortos por
+    /// recolher (enquanto ocupam a vaga, são reserva do kernel gasta), num
+    /// laço só, sem pedir memória: o nascimento a conta sob a trava, para a
+    /// reserva (ver [`Classe`]).
+    fn vazias_e_do_kernel_por_demanda(&self) -> (usize, usize) {
+        let (mut vazias, mut do_kernel) = (0, 0);
         for f in &self.fios {
-            n += f.is_none() as usize;
+            match f {
+                None => vazias += 1,
+                Some(f) => do_kernel += f.por_demanda as usize,
+            }
         }
-        n
+        (vazias, do_kernel)
     }
 
     /// O fio é um serviço essencial do sistema reconhecido — ver

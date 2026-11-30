@@ -162,8 +162,12 @@ extern "C" fn rolha(geracao: u64) -> ! {
 
 /// Fios do kernel que enchem a tabela até sobrar o que o caso pede. Um fio
 /// do kernel toma qualquer vaga, também as reservadas: as rolhas medem a
-/// reserva sem passar por ela. Soltas ao sair de escopo; quem quer a tabela
-/// de volta espera [`Rolhas::sairam`].
+/// reserva sem passar por ela. Há duas espécies: as comuns
+/// ([`Rolhas::ate_sobrarem`]) são fios do kernel como os do boot, fora da
+/// conta da reserva do kernel; as por demanda ([`Rolhas::por_demanda`]) são
+/// como a cerimônia, o fluxo e a sessão que chega, e a ocupam — as linhas dos
+/// outros baixam por elas. Soltas ao sair de escopo; quem quer a tabela de
+/// volta espera [`Rolhas::sairam`].
 struct Rolhas {
     geracao: u64,
     ids: Vec<u64>,
@@ -175,6 +179,21 @@ impl Rolhas {
             geracao: ROLHAS_DADAS.fetch_add(1, SeqCst) + 1,
             ids: Vec::new(),
         }
+    }
+
+    /// Faz nascer `n` rolhas por demanda: fios do kernel que ocupam a reserva
+    /// do kernel, como os da cerimônia, dos fluxos e do diagnóstico.
+    fn por_demanda(&mut self, n: usize) -> Resultado {
+        for _ in 0..n {
+            let id = crate::fios::criar_por_demanda_como(
+                "teste-rolha-demanda",
+                rolha,
+                self.geracao,
+                crate::autorizacao::Autoridade::Sistema,
+            )?;
+            self.ids.push(id.numero());
+        }
+        Ok(())
     }
 
     /// Faz nascer rolhas até a tabela ficar com `vazias` vagas vazias.
@@ -230,6 +249,16 @@ const RESERVADAS: usize = crate::fios::RESERVA_DO_KERNEL + crate::fios::RESERVA_
 /// pareamento e os fluxos fazem quando a máquina precisa deles.
 extern "C" fn curto(_argumento: u64) -> ! {
     crate::fios::terminar()
+}
+
+/// Espera a tabela ficar sem fio do kernel por demanda — o que os casos
+/// seguintes aritméticos de `cota:` supõem, com as linhas das reservas nos
+/// números cheios — e devolve o erro se algum não sai: um fluxo ou uma
+/// cerimônia de um caso anterior, que ficou até o prazo do aperto.
+fn sem_fios_por_demanda() -> Resultado {
+    super::sem_mortos_por_recolher();
+    esperar_ate(|| crate::fios::vazias_e_por_demanda_de_teste().1 == 0, 1500)
+        .map_err(|_| "a tabela comecou com um fio do kernel por demanda de outro caso")
 }
 
 fn encerravel() -> String {
@@ -529,7 +558,7 @@ pub(super) fn cota_varios_titulares_enchem_a_tabela_e_o_sistema_segue() -> Resul
             operador(1, "titular-b"),
             operador(2, "titular-c"),
         ];
-        super::sem_mortos_por_recolher();
+        sem_fios_por_demanda()?;
         rolhas.ate_sobrarem(RESERVADAS + 4)?;
         let mut de_a = Vec::new();
         for (i, t) in titulares[..2].iter().enumerate() {
@@ -639,7 +668,11 @@ pub(super) fn cota_varios_titulares_enchem_a_tabela_e_o_sistema_segue() -> Resul
 ///
 /// E com a tabela em `RESERVA_DO_KERNEL` vazias — a reserva dos serviços
 /// gasta —, o Terminal não abre, e um fio do kernel nasce: o serviço não
-/// toma a reserva do kernel.
+/// toma a reserva do kernel. As rolhas são fios do kernel que não nasceram
+/// por demanda — como os do boot —, e não baixam as linhas: as seis do
+/// kernel estão inteiras, e o caso prova que o serviço não as toma. Com
+/// fios por demanda na tabela, as linhas baixam por eles: ver os casos
+/// seguintes, `cota: com fios do kernel por demanda…`.
 pub(super) fn cota_a_reserva_dos_servicos_e_so_deles_e_delimitada() -> Resultado {
     use super::zumbis::{Bifurcou, Colhedor};
     use crate::autorizacao::Autoridade;
@@ -657,7 +690,7 @@ pub(super) fn cota_a_reserva_dos_servicos_e_so_deles_e_delimitada() -> Resultado
         guardado = crate::fios::servico_essencial_de_teste(ServicoEssencial::Janelas);
         let c = Colhedor::lancar(Autoridade::Sistema)?;
         colhedor = Some(c.fio);
-        super::sem_mortos_por_recolher();
+        sem_fios_por_demanda()?;
         rolhas.ate_sobrarem(RESERVADAS)?;
         if c.bifurcar()? != Bifurcou::Erro(protocolo::usuario::erro::SEM_VAGA_DE_FIO) {
             return Err("um processo comum do sistema tomou a reserva dos servicos");
@@ -821,7 +854,7 @@ pub(super) fn cota_os_nascimentos_de_todos_os_nucleos_nao_passam_da_reserva_nem_
             VIVOS.fetch_add(1, SeqCst);
             crate::fios::criar_no_nucleo("teste-lancador", lancador, i as u64, n)?;
         }
-        super::sem_mortos_por_recolher();
+        sem_fios_por_demanda()?;
         rolhas.ate_sobrarem(RESERVADAS + FOLGA)?;
         rodada(nucleos.len())?;
         let (lancados, pela_reserva, outras, menor) = (
@@ -969,11 +1002,13 @@ pub(super) fn cota_a_sessao_que_acaba_no_meio_do_lancamento_nao_escapa() -> Resu
 
 /// Abrir o Terminal pela barra custa duas vagas da reserva dos serviços —
 /// a bifurcação dupla do servidor de janelas. Com `RESERVA_DO_KERNEL + 1`
-/// vazias — a linha dos processos comuns com três fios do kernel vivos: os
-/// fluxos que chegam, que nascem antes do aperto, um fluxo que sai, a
-/// cerimônia —, o filho do servidor nasce e o neto não: o Terminal não
-/// abre, e o servidor tem de dizê-lo, como diz do filho que não nasce. Antes,
-/// o filho saía com zero e o servidor dizia `terminal lancado`.
+/// vazias e nenhum fio do kernel por demanda — as rolhas são fios do
+/// kernel comuns, fora da conta —, o filho do servidor nasce e o neto não:
+/// o Terminal não abre, e o servidor tem de dizê-lo, como diz do filho que
+/// não nasce. Antes, o filho saía com zero e o servidor dizia `terminal
+/// lancado`. A tabela chega a esse ponto sem os fios por demanda — com
+/// Terminais já abertos, cada um com a vaga dele —; com eles, as linhas
+/// baixam e o Terminal abre (`cota: com fios do kernel por demanda…`).
 pub(super) fn cota_com_sete_vazias_o_servidor_diz_se_o_terminal_abriu() -> Resultado {
     if crate::tela::tela_fisica().is_none() {
         return super::sem_framebuffer();
@@ -983,7 +1018,7 @@ pub(super) fn cota_com_sete_vazias_o_servidor_diz_se_o_terminal_abriu() -> Resul
     let mut rolhas = Rolhas::novas();
     let resultado = (|| -> Resultado {
         servidor_no_ar(desde)?;
-        super::sem_mortos_por_recolher();
+        sem_fios_por_demanda()?;
         rolhas.ate_sobrarem(crate::fios::RESERVA_DO_KERNEL + 1)?;
         let lancados = linhas_do_programa(desde, "janelas: terminal lancado");
         let prontos = linhas_do_programa(desde, "terminal: pronto");
@@ -1110,5 +1145,386 @@ pub(super) fn cota_a_imagem_do_servidor_com_a_autoridade_de_uma_pessoa_nao_toma_
     crate::pessoas::esquecer_registradas();
     resultado?;
     janelas?;
+    soltas
+}
+
+// ---------------------------------------------------------------------------
+// cota: as reservas separadas — os fios do kernel por demanda
+// ---------------------------------------------------------------------------
+
+/// As vazias em que um processo comum para, com `k` fios do kernel por
+/// demanda na tabela: as seis do kernel que restam, mais as quatro dos
+/// serviços, inteiras. Escrito aqui, à parte do código da reserva.
+fn linha_dos_comuns(k: usize) -> usize {
+    linha_dos_servicos(k) + crate::fios::RESERVA_DOS_SERVICOS
+}
+
+/// As vazias em que o filho de um serviço essencial para: as seis do kernel
+/// que restam — seis menos os fios por demanda, até o teto de seis.
+fn linha_dos_servicos(k: usize) -> usize {
+    crate::fios::RESERVA_DO_KERNEL - k.min(crate::fios::RESERVA_DO_KERNEL)
+}
+
+/// Confere o retrato da tabela: as vazias e os fios por demanda.
+fn tabela_com(vazias: usize, por_demanda: usize) -> Resultado {
+    let visto = crate::fios::vazias_e_por_demanda_de_teste();
+    if visto != (vazias, por_demanda) {
+        crate::log_error!(
+            "teste",
+            "cota: a tabela tem {:?} (vazias, por demanda); o caso queria {:?}",
+            visto,
+            (vazias, por_demanda)
+        );
+        return Err("a tabela nao ficou como o caso pediu");
+    }
+    Ok(())
+}
+
+/// Os processos comuns, de três portas, recusados na tabela que está na
+/// linha deles: o `ola` do sistema, o `encerravel` de uma pessoa, e a
+/// bifurcação de um processo do sistema que não é serviço.
+fn comuns_recusados(
+    c: &super::zumbis::Colhedor,
+    pessoa: crate::autorizacao::Autoridade,
+) -> Resultado {
+    use super::zumbis::Bifurcou;
+    let ola = alloc::format!("{}/ola", crate::usuario::DIRETORIO_DOS_COMPILADOS);
+    if crate::usuario::lancar_como_sistema(Some(&ola)) != Err(crate::fios::SO_AS_RESERVADAS) {
+        return Err("o sistema lancou um processo comum na reserva dos servicos");
+    }
+    if crate::usuario::lancar_como(Some(&encerravel()), pessoa)
+        != Err(crate::fios::SO_AS_RESERVADAS)
+    {
+        return Err("uma pessoa lancou um processo comum na reserva dos servicos");
+    }
+    if c.bifurcar()? != Bifurcou::Erro(protocolo::usuario::erro::SEM_VAGA_DE_FIO) {
+        return Err("um processo comum do sistema bifurcou na reserva dos servicos");
+    }
+    Ok(())
+}
+
+/// Os fios do kernel por demanda gastam a reserva do kernel, e não a dos
+/// serviços. Com `k` deles na tabela (um, três e seis), a tabela na linha
+/// dos comuns — `10 - k` vazias:
+///
+/// - um comum nasce com uma vaga acima da linha, e na linha não: o do
+///   sistema, o de uma pessoa e o filho de um processo do sistema que não
+///   é serviço ouvem que só restam as reservadas;
+/// - o Terminal ainda abre — a bifurcação dupla do servidor;
+/// - com `6 - k` vazias, o que resta da reserva do kernel, o Terminal não
+///   abre (com seis fios, uma vazia: o neto não cabe), e um fio do kernel
+///   nasce.
+pub(super) fn cota_com_fios_do_kernel_por_demanda_o_terminal_abre_na_linha_dos_comuns() -> Resultado
+{
+    use super::zumbis::{Colhedor, operador};
+    use crate::autorizacao::Autoridade;
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    super::esperar_sem_servidor_de_janelas()?;
+    let desde = crate::log::total_emitidos();
+    let mut colhedor = None;
+    let resultado = (|| -> Resultado {
+        servidor_no_ar(desde)?;
+        let c = Colhedor::lancar(Autoridade::Sistema)?;
+        colhedor = Some(c.fio);
+        let pessoa = operador(0, "pessoa-da-linha");
+        for k in [1, 3, crate::fios::RESERVA_DO_KERNEL] {
+            sem_fios_por_demanda()?;
+            let mut rolhas = Rolhas::novas();
+            let volta = (|| -> Resultado {
+                let linha = linha_dos_comuns(k);
+                rolhas.por_demanda(k)?;
+                rolhas.ate_sobrarem(linha + 1)?;
+                tabela_com(linha + 1, k)?;
+                // Uma vaga acima da linha: o comum nasce.
+                crate::usuario::lancar_como_sistema(Some(&encerravel()))
+                    .map_err(|_| "um comum nao nasceu acima da linha dos comuns")?;
+                tabela_com(linha, k)?;
+                comuns_recusados(&c, pessoa)?;
+                if !abrir_o_terminal(desde)? {
+                    return Err("o terminal nao abriu na linha dos comuns, com fios por demanda");
+                }
+                fechar_o_terminal()?;
+                super::encerrar_os_encerraveis();
+                // O que resta da reserva do kernel: o serviço não a toma, e
+                // o kernel sim.
+                let resto = linha_dos_servicos(k).max(1);
+                esperar_ate(|| crate::fios::vagas_livres_de_teste() > linha, 600)
+                    .map_err(|_| "o comum e o terminal nao sairam da tabela")?;
+                rolhas.ate_sobrarem(resto)?;
+                let abriu = abrir_o_terminal(desde)?;
+                // O filho do servidor, se nasceu, sai antes do fio do kernel.
+                super::sem_mortos_por_recolher();
+                let do_kernel = crate::fios::criar_por_demanda_como(
+                    "teste-cerimonia",
+                    curto,
+                    0,
+                    Autoridade::Sistema,
+                );
+                crate::log_info!(
+                    "teste",
+                    "cota: com {} fios por demanda, na linha dos comuns ({} vazias) o terminal \
+                     abre; com {} vazias, abriu? {}; o fio do kernel {:?}",
+                    k,
+                    linha,
+                    resto,
+                    abriu,
+                    do_kernel.map(|id| id.numero())
+                );
+                if abriu {
+                    return Err("o servico essencial tomou o que resta da reserva do kernel");
+                }
+                do_kernel.map_err(|_| "um fio do kernel nao nasceu na reserva do kernel")?;
+                Ok(())
+            })();
+            let soltas = rolhas.sairam();
+            super::encerrar_os_encerraveis();
+            volta?;
+            soltas?;
+        }
+        Ok(())
+    })();
+    let janelas = fechar_as_janelas();
+    super::zumbis::limpar(colhedor);
+    crate::pessoas::esquecer_registradas();
+    resultado?;
+    janelas
+}
+
+/// Passando de seis fios do kernel por demanda, a reserva dos serviços cai
+/// só pelo excedente. Com oito na tabela e cinco vazias, um comum nasce — a
+/// linha dos comuns é a dos serviços, quatro, e não cai com o excedente —,
+/// e na linha ele não nasce. O Terminal abre com as quatro vazias, e com
+/// duas — o excedente de mais dois fios do kernel comeu duas vagas, e o
+/// Terminal custa duas —; com uma, não.
+pub(super) fn cota_com_mais_de_seis_fios_do_kernel_por_demanda_a_reserva_dos_servicos_cai_so_pelo_excedente()
+-> Resultado {
+    use super::zumbis::{Colhedor, operador};
+    use crate::autorizacao::Autoridade;
+    use crate::fios::{RESERVA_DO_KERNEL, RESERVA_DOS_SERVICOS};
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    super::esperar_sem_servidor_de_janelas()?;
+    let desde = crate::log::total_emitidos();
+    let mut colhedor = None;
+    let mut rolhas = Rolhas::novas();
+    let resultado = (|| -> Resultado {
+        servidor_no_ar(desde)?;
+        let c = Colhedor::lancar(Autoridade::Sistema)?;
+        colhedor = Some(c.fio);
+        let pessoa = operador(0, "pessoa-do-excedente");
+        sem_fios_por_demanda()?;
+        let k = RESERVA_DO_KERNEL + 2;
+        rolhas.por_demanda(k)?;
+        rolhas.ate_sobrarem(RESERVA_DOS_SERVICOS + 1)?;
+        tabela_com(RESERVA_DOS_SERVICOS + 1, k)?;
+        crate::usuario::lancar_como_sistema(Some(&encerravel()))
+            .map_err(|_| "um comum nao nasceu acima da linha, com mais de seis fios por demanda")?;
+        tabela_com(RESERVA_DOS_SERVICOS, k)?;
+        comuns_recusados(&c, pessoa)?;
+        // As quatro dos serviços: o Terminal abre.
+        if !abrir_o_terminal(desde)? {
+            return Err("o terminal nao abriu com as quatro vagas dos servicos");
+        }
+        fechar_o_terminal()?;
+        // O excedente come duas: restam duas, e o Terminal custa duas.
+        rolhas.por_demanda(2)?;
+        tabela_com(RESERVA_DOS_SERVICOS - 2, k + 2)?;
+        comuns_recusados(&c, pessoa)?;
+        let com_duas = abrir_o_terminal(desde)?;
+        if !com_duas {
+            return Err("o terminal nao abriu com as duas vagas que o excedente deixou");
+        }
+        fechar_o_terminal()?;
+        // E mais uma: resta uma, e o neto não cabe.
+        rolhas.por_demanda(1)?;
+        tabela_com(RESERVA_DOS_SERVICOS - 3, k + 3)?;
+        let com_uma = abrir_o_terminal(desde)?;
+        crate::log_info!(
+            "teste",
+            "cota: com {} fios por demanda, o terminal abre com duas vazias? {}; com uma? {}",
+            k + 2,
+            com_duas,
+            com_uma
+        );
+        if com_uma {
+            return Err("o terminal abriu com uma vaga so");
+        }
+        Ok(())
+    })();
+    let janelas = fechar_as_janelas();
+    let soltas = rolhas.sairam();
+    super::encerrar_os_encerraveis();
+    super::zumbis::limpar(colhedor);
+    crate::pessoas::esquecer_registradas();
+    resultado?;
+    janelas?;
+    soltas
+}
+
+/// Cada lugar que faz um fio do kernel nascer por demanda o faz como tal: a
+/// sessão de fluxo que chega (o enlace) e o travamento de diagnóstico de um
+/// núcleo. Sem o `por demanda` num deles, o fio gastaria a reserva dos
+/// serviços antes da dele. Conta os nascimentos por demanda de cada um, e
+/// espera a tabela voltar a não ter nenhum.
+pub(super) fn cota_os_fios_por_demanda_do_enlace_e_do_diagnostico_contam() -> Resultado {
+    sem_fios_por_demanda()?;
+    let antes = crate::fios::nascidos_por_demanda_de_teste();
+    crate::enlace::lancar_a_sessao_do_fluxo(u64::MAX)
+        .map_err(|_| "a sessao de fluxo que chega nao nasceu")?;
+    if crate::fios::nascidos_por_demanda_de_teste() != antes + 1 {
+        return Err("a sessao de fluxo que chega nao nasceu como fio do kernel por demanda");
+    }
+    sem_fios_por_demanda()?;
+    let Some(nucleo) = super::nucleos_secundarios().next() else {
+        return Ok(());
+    };
+    let antes = crate::fios::nascidos_por_demanda_de_teste();
+    crate::nucleos::travar(nucleo, 5_000)?;
+    let nasceu = esperar_ate(
+        || crate::fios::nascidos_por_demanda_de_teste() == antes + 1,
+        600,
+    );
+    let ocupa = crate::fios::vazias_e_por_demanda_de_teste().1 == 1;
+    crate::nucleos::soltar_travamento();
+    let saiu = sem_fios_por_demanda();
+    nasceu.map_err(|_| "o travamento de diagnostico nao nasceu como fio por demanda")?;
+    if !ocupa {
+        return Err("o fio do travamento nao esta na conta da reserva do kernel");
+    }
+    saiu
+}
+
+// ---------------------------------------------------------------------------
+// cota: os nascimentos de todos os nucleos, com fios por demanda entrando e saindo
+// ---------------------------------------------------------------------------
+
+/// Liga e desliga o giro dos fios do kernel por demanda.
+static GIRO: AtomicBool = AtomicBool::new(false);
+
+/// Um giro, preso a um núcleo: enquanto o giro está ligado, faz nascer um
+/// fio do kernel por demanda que sai na hora, e espera a tabela soltá-lo
+/// antes do seguinte — no máximo um por giro vivo.
+extern "C" fn giro(_argumento: u64) -> ! {
+    while !PARAR.load(SeqCst) {
+        if !GIRO.load(SeqCst) {
+            crate::fios::ceder();
+            continue;
+        }
+        if let Ok(id) = crate::fios::criar_por_demanda_como(
+            "teste-giro",
+            curto,
+            0,
+            crate::autorizacao::Autoridade::Sistema,
+        ) {
+            while crate::fios::na_tabela_de_teste(id.numero()) && !PARAR.load(SeqCst) {
+                crate::fios::ceder();
+            }
+        } else {
+            crate::fios::ceder();
+        }
+    }
+    VIVOS.fetch_sub(1, SeqCst);
+    crate::fios::terminar()
+}
+
+/// As rodadas do caso do giro.
+const RODADAS_DO_GIRO: usize = 8;
+/// Os fios por demanda parados do caso do giro; com os giros — um por
+/// núcleo, quatro —, nunca passam do teto de seis.
+const PARADOS: usize = 2;
+
+/// Os nascimentos de todos os núcleos, com fios do kernel por demanda
+/// nascendo e saindo ao mesmo tempo: dois parados na tabela, e um giro por
+/// núcleo que faz nascer e sair outros — a conta dos fios por demanda
+/// muda a cada rodada do escalonador. A tabela fica `FOLGA` vagas acima da
+/// linha dos comuns, e cada rodada deixa nascer exatamente `FOLGA` — nem um
+/// a mais, nem um a menos —, e a tabela parar na linha: as vazias e os fios
+/// por demanda são contados na mesma seção crítica que escolhe a vaga, e um
+/// fio do kernel que nasce ou sai noutro núcleo não abre uma brecha.
+pub(super) fn cota_os_nascimentos_com_fios_por_demanda_entrando_e_saindo_respeitam_a_linha()
+-> Resultado {
+    use super::zumbis::operador;
+    let nucleos: Vec<usize> = core::iter::once(0)
+        .chain(super::nucleos_secundarios())
+        .collect();
+    PARAR.store(false, SeqCst);
+    VIVOS.store(0, SeqCst);
+    GIRO.store(false, SeqCst);
+    let mut rolhas = Rolhas::novas();
+    let resultado = (|| -> Resultado {
+        crate::arch::sem_interrupcoes(|| {
+            let mut q = QUEM.lock();
+            for (i, _) in nucleos.iter().enumerate() {
+                q[i] = Some(operador(
+                    50 + i as u16,
+                    &alloc::format!("pessoa-do-giro-{i}"),
+                ));
+            }
+        });
+        for (i, &n) in nucleos.iter().enumerate() {
+            VIVOS.fetch_add(2, SeqCst);
+            crate::fios::criar_no_nucleo("teste-lancador", lancador, i as u64, n)?;
+            crate::fios::criar_no_nucleo("teste-giro-do-nucleo", giro, 0, n)?;
+        }
+        sem_fios_por_demanda()?;
+        rolhas.por_demanda(PARADOS)?;
+        let linha = linha_dos_comuns(PARADOS);
+        rolhas.ate_sobrarem(linha + FOLGA)?;
+        for volta in 0..RODADAS_DO_GIRO {
+            tabela_com(linha + FOLGA, PARADOS)?;
+            GIRO.store(true, SeqCst);
+            // O giro esquenta antes de os lançadores tentarem.
+            for _ in 0..3 {
+                crate::fios::ceder();
+            }
+            let rodou = rodada(nucleos.len());
+            GIRO.store(false, SeqCst);
+            rodou?;
+            esperar_ate(
+                || crate::fios::vazias_e_por_demanda_de_teste().1 == PARADOS,
+                1500,
+            )
+            .map_err(|_| "os fios do giro nao sairam da tabela")?;
+            let (lancados, outras, pela_reserva) = (
+                LANCADOS.load(SeqCst),
+                OUTRAS.load(SeqCst),
+                PELA_RESERVA.load(SeqCst),
+            );
+            crate::log_info!(
+                "teste",
+                "cota: giro, volta {}: {} nasceram de {} de folga, {} pela reserva, {} por \
+                 outro motivo; a tabela {:?}",
+                volta,
+                lancados,
+                FOLGA,
+                pela_reserva,
+                outras,
+                crate::fios::vazias_e_por_demanda_de_teste()
+            );
+            if lancados != FOLGA || outras != 0 {
+                return Err("os nascimentos com fios por demanda em giro passaram da linha");
+            }
+            tabela_com(linha, PARADOS)?;
+            super::encerrar_os_encerraveis();
+            esperar_ate(
+                || crate::fios::vazias_e_por_demanda_de_teste() == (linha + FOLGA, PARADOS),
+                1500,
+            )
+            .map_err(|_| "os processos da rodada nao sairam da tabela")?;
+        }
+        Ok(())
+    })();
+    GIRO.store(false, SeqCst);
+    PARAR.store(true, SeqCst);
+    let _ = super::esperar_cedendo(|| VIVOS.load(SeqCst) == 0, 600);
+    crate::arch::sem_interrupcoes(|| *QUEM.lock() = [None; crate::fios::MAX_NUCLEOS]);
+    super::encerrar_os_encerraveis();
+    let soltas = rolhas.sairam();
+    crate::autorizacao::carregar();
+    crate::pessoas::esquecer_registradas();
+    resultado?;
     soltas
 }

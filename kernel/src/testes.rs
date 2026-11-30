@@ -43180,6 +43180,22 @@ static CASOS: &[Caso] = &[
         f: cota::cota_a_imagem_do_servidor_com_a_autoridade_de_uma_pessoa_nao_toma_a_reserva,
     },
     Caso {
+        nome: "cota: com fios do kernel por demanda, o terminal abre na linha dos comuns",
+        f: cota::cota_com_fios_do_kernel_por_demanda_o_terminal_abre_na_linha_dos_comuns,
+    },
+    Caso {
+        nome: "cota: com mais de seis fios do kernel por demanda, a reserva dos servicos cai so pelo excedente",
+        f: cota::cota_com_mais_de_seis_fios_do_kernel_por_demanda_a_reserva_dos_servicos_cai_so_pelo_excedente,
+    },
+    Caso {
+        nome: "cota: os fios por demanda do enlace e do diagnostico contam na reserva do kernel",
+        f: cota::cota_os_fios_por_demanda_do_enlace_e_do_diagnostico_contam,
+    },
+    Caso {
+        nome: "cota: os nascimentos com fios por demanda entrando e saindo respeitam a linha",
+        f: cota::cota_os_nascimentos_com_fios_por_demanda_entrando_e_saindo_respeitam_a_linha,
+    },
+    Caso {
         nome: "zumbis: um titular nao esgota a tabela de fios",
         f: zumbis::zumbis_um_titular_nao_esgota_a_tabela,
     },
