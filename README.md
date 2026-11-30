@@ -6857,6 +6857,26 @@ formato da seção 5.3 do [`CLAUDE.md`](CLAUDE.md) — está em
 [`docs/DECISOES.md`](docs/DECISOES.md). A lista abaixo fica como o
 registro de cada uma no ponto em que nasceu.
 
+**O estado em 30/11/2026.** O dono do projeto aprovou, em 30 de novembro de
+2026, nove das decisões abaixo — o `exec` e a malha do processo (M-EXEC), o
+Terminal, o servidor de janelas e o teclado da Pessoa (DT-1, prioridade
+crítica de segurança), a soma das cotas de processos (COTA-SOMA), o handoff
+(R15-HANDOFF), a cadeia de boot confiável (R13-BOOT, a direção,
+condicionada), os registros do boot que saem do anel (AUD-ANEL), a decisão
+no mesmo registro da mudança (AUD-JUNTO), a morte por falha na auditoria
+(AUD-FALHA, na (c)) e a chave digitada no detalhe da auditoria (AUD-CAMPO) —
+e a raiz de certificado (R12-CERT-RAIZ), com as condições de cada uma como
+requisitos de aceitação. Elas **entram em desenvolvimento**, e estão nas
+[fechadas](docs/DECISOES.md#as-decididas-em-30112026) do dossiê, com a
+alternativa e as condições; os itens abaixo que cada uma cita são o registro
+do ponto em que nasceram, e valem como o problema, não como a solução.
+**Continuam abertas:** a história da autoridade que cresce sem fim
+(P-HISTORIA), que o dono **não aprovou** — ele autorizou a investigação, as
+medições e uma nova proposta [C], sem mudar a semântica da persistência —; a
+revogação de certificados (REVOGA, da R12-CERT), aprovada na (a) só
+**provisoriamente**, a reavaliar antes do mTLS, de certificados de longa
+duração ou de consumidores comerciais sensíveis; e as demais do dossiê.
+
 - **A expansão temporária de alcance** (seção 12): hoje o alcance é do
   papel, e o que muda o papel é `policy.write` e `policy.assign`, com
   prova, até a próxima mudança. Uma expansão **temporária, por
@@ -20492,6 +20512,20 @@ padronizado.
 Os incrementos que pedem uma decisão estão reunidos, com a ordem
 recomendada, em [`docs/DECISOES.md`](docs/DECISOES.md).
 
+**O estado das decisões, em 30/11/2026.** Aprovadas e em desenvolvimento,
+por risco, prioridade e dependência — a DT-1 (o caminho seguro da Pessoa), a
+COTA-SOMA e a AUD-CAMPO primeiro, e o resto do que é independente em
+paralelo: o M-EXEC; a DT-1; a COTA-SOMA; o handoff (R15-HANDOFF), que
+depende do M-EXEC e da DT-1; a cadeia de boot medida (R13-BOOT), só depois
+das demonstrações que o dono exigiu — o Secure Boot fica no roteiro como
+proteção complementar —; e, da auditoria, a AUD-ANEL, a AUD-JUNTO, a
+AUD-FALHA e a AUD-CAMPO. Da gestão de certificados, a regra das raízes
+(R12-CERT-RAIZ). Abertas: a P-HISTORIA, não aprovada — investigação e nova
+proposta [C] autorizadas —, e a revogação de certificados, aprovada só
+provisoriamente e a reavaliar antes do mTLS. A decisão [C] que uma condição
+descobrir volta ao dono, isolada, sem parar o resto. Os detalhes estão em
+[`docs/DECISOES.md`](docs/DECISOES.md#as-decididas-em-30112026).
+
 - [x] **Fase 0 — Base.** Boot bare-metal em x86_64 e aarch64, serial,
       logging estruturado, canal do agente, abstração de arquitetura.
 - [x] **Fase 0 — Exceções e interrupções.** GDT/TSS/IDT e vetores EL1,
@@ -20812,7 +20846,10 @@ recomendada, em [`docs/DECISOES.md`](docs/DECISOES.md).
       carregam, e a confiança perguntada de novo a cada pedido do processo,
       na mesma política e no mesmo gate. Ver [O código de fora da
       imagem](#o-código-de-fora-da-imagem). A cadeia de boot confiável, o
-      consentimento e o desfazer são os incrementos seguintes.
+      consentimento e o desfazer são os incrementos seguintes. A cadeia
+      de boot tem a direção aprovada em 30/11/2026 — o boot medido, com a
+      renovação dos selos na atualização e o PCR de fecho —, condicionada
+      às demonstrações que o dono pediu (ver [a fechada](docs/DECISOES.md#r13-boot-fechada)).
 - [ ] **Fase 14 — Hardware real e distribuição.** Instalador, atualização A/B
       com rollback, imagens assinadas, ACPI de verdade, NVMe, placa de rede
       real, watchdog. É onde projetos assim costumam morrer, e é por isso que
@@ -20871,7 +20908,9 @@ recomendada, em [`docs/DECISOES.md`](docs/DECISOES.md).
       runtime, o modelo de projeto, o selo e a instalação de um programa
       feito fora do repositório (ver [O SDK da malha](#o-sdk-da-malha)). O
       handoff, os recursos remotos, a presença, a continuidade e os pacotes
-      são os marcos seguintes, e cada um pede uma decisão própria antes.
+      são os marcos seguintes, e cada um pede uma decisão própria antes; a
+      do handoff foi aprovada em 30/11/2026, com as condições que a
+      acompanham (ver [a fechada](docs/DECISOES.md#r15-handoff-fechada)).
 
 ## Licença
 

@@ -1,35 +1,49 @@
 # As decisões abertas
 
-Este é o dossiê das decisões [C] que o roteiro do Duke espera: as que
-pedem a aprovação explícita do dono do projeto antes da primeira linha
+Este é o dossiê das decisões [C] que o roteiro do Duke espera: as que pedem
+a aprovação explícita do dono do projeto antes da primeira linha
 (`CLAUDE.md`, [1.6](../CLAUDE.md#16-as-decisões-a-b-c) e
 [5.3](../CLAUDE.md#53-as-decisões-c)). Elas estão espalhadas pelo README e
-por `docs/`; aqui ficam juntas, cada uma com os dados para decidir, para
-que o dono decida de uma vez e o desenvolvimento siga. O bloco a decidir
-agora são os itens 1 a 6 da [ordem](#a-ordem-recomendada) e a
-[R12-CERT](#r12-cert), do item 9, que já traz a proposta inteira: as
-outras entradas curtas dos itens 7 a 12 não são para decidir neste bloco
-— a recomendação delas é provisória, e cada uma ganha a proposta completa
-quando chegar a vez.
+por `docs/`; aqui ficam juntas, cada uma com os dados para decidir, para que
+o dono decida e o desenvolvimento siga.
 
-**Nada aqui está decidido.** Recomendar não é aprovar (1.6): cada entrada
-diz o que este dossiê recomenda, e nenhuma muda de estado sem a palavra do
-dono. Nenhuma se implementa antes da aprovação (5.3). E nenhuma trava o
-resto: o trabalho que não depende de uma decisão continua
-([5.4](../CLAUDE.md#54-o-trabalho-que-não-espera)) — cada proposta diz o
-que não espera.
+**O estado em 30/11/2026.** O dono analisou as escolhas do dossiê e aprovou
+nove decisões, com condições: a M-EXEC, a DT-1, a COTA-SOMA, a R15-HANDOFF,
+a R13-BOOT, a AUD-ANEL, a AUD-JUNTO, a AUD-FALHA e a AUD-CAMPO — e, da
+R12-CERT, a RAIZ. Elas passaram às [fechadas](#as-decididas-em-30112026),
+cada uma com a alternativa aprovada e as condições dele como requisitos de
+aceitação — não como pedidos de aprovação a cada etapa —, e as propostas
+completas ficam abaixo, marcadas como decididas, como o registro do que se
+decidiu e das evidências. Continuam abertas duas: a
+[P-HISTORIA](#p-historia), **não aprovada** — o dono autorizou a
+investigação, as medições e uma nova proposta [C], e nenhuma mudança na
+semântica da persistência —, e a [R12-CERT](#r12-cert), em que a RAIZ está
+decidida e a REVOGA foi aprovada, na (a), só **provisoriamente**: a ausência
+de revogação não é uma característica definitiva, e se reavalia antes do
+mTLS, de certificados de longa duração ou de consumidores comerciais
+sensíveis. As outras entradas curtas dos itens 7 a 12 da
+[ordem](#a-ordem-recomendada) seguem abertas, com a recomendação provisória.
+
+**O que está aberto não está decidido.** Recomendar não é aprovar (1.6):
+cada entrada diz o que este dossiê recomenda, e nenhuma muda de estado sem a
+palavra do dono. Nenhuma se implementa antes da aprovação (5.3). E nenhuma
+trava o resto: o trabalho que não depende de uma decisão continua
+([5.4](../CLAUDE.md#54-o-trabalho-que-não-espera)) — cada proposta diz o que
+não espera.
 
 **Como ler.**
 
-- [O índice](#o-índice) tem uma linha por decisão aberta do dono: o id, a
-  decisão, a área de 5.3 que a faz [C], o que ela destrava no roteiro, a
-  exposição de hoje — o risco real enquanto ela espera, se há — e a fonte.
+- [O índice](#o-índice) tem uma linha por decisão ainda aberta do dono: o
+  id, a decisão, a área de 5.3 que a faz [C], o que ela destrava no
+  roteiro, a exposição de hoje — o risco real enquanto ela espera, se há —
+  e a fonte; e, depois dela, a tabela das decididas em 30/11/2026.
 - [A ordem recomendada](#a-ordem-recomendada) diz por onde começar, e por
-  quê.
+  quê; os itens decididos ficam marcados.
 - [As propostas completas](#as-propostas-completas) — as cinco primeiras
-  da ordem — seguem o formato de 5.3: o problema, as evidências, as
-  alternativas, os riscos, o impacto, a recomendação e o plano de
-  validação; e mais o que não espera e as fechadas que cada uma toca.
+  da ordem, todas decididas em 30/11/2026 — seguem o formato de 5.3: o
+  problema, as evidências, as alternativas, os riscos, o impacto, a
+  recomendação e o plano de validação; e mais o que não espera e as
+  fechadas que cada uma toca.
   [As outras](#as-outras) têm uma entrada curta: o problema, as
   alternativas, a recomendação provisória e o que destrava — e as do lote
   rápido, também os riscos, o impacto e o plano; a R12-CERT, a proposta
@@ -39,7 +53,8 @@ que não espera.
   dono. Cada uma diz o que se faz e o estado; não contam no índice nem na
   ordem.
 - [As fechadas](#as-fechadas-que-não-se-reabrem) são o que não se propõe
-  de novo.
+  de novo; as de 30/11/2026 estão no fim, uma entrada por decisão, com as
+  condições do dono.
 - Os ids do projeto ficam (DT-1, B5-1, A1-4); os novos dizem a fase do
   roteiro (`R12-`, `R13-`, `R15-`) ou o assunto. Uma alternativa que não
   sai das fontes, nem decorre direto das invariantes, leva **(minha)**: é
@@ -52,14 +67,15 @@ que não espera.
   do código e do README, na forma `arquivo:linha`, são as dele, salvo onde
   a entrada diz outro commit, como a [R12-CERT](#r12-cert) (`69cadac`) —,
   mais o relatório da continuidade e a pendência #298, do coordenador. Se
-  uma fonte mudar, ela vale. Quando o dono decidir, a entrada passa às
+  uma fonte mudar, ela vale. Quando o dono decide, a entrada passa às
   fechadas, com a data e a alternativa, e o README — as [Decisões
   pendentes](../README.md#decisões-pendentes) e o
   [Roteiro](../README.md#roteiro) — se acerta.
 
 ## O índice
 
-Só as decisões do dono, na ordem recomendada. As [B] — a A1-4, a F4, a
+Só as decisões do dono que continuam abertas, na ordem recomendada; as
+decididas em 30/11/2026 saíram daqui e estão na tabela depois dele. As [B] — a A1-4, a F4, a
 I7, a A9-RESUMO, o DN-4, a SDK-CANAL (DC-1′), a R12-IC-NOS e a CERT-B —
 estão em [As que o coordenador executa](#as-que-o-coordenador-executa), e
 não contam aqui. Entre parênteses, o id que o dono já viu no relatório da
@@ -67,21 +83,12 @@ continuidade.
 
 | Id | Decisão | Área de 5.3 | Destrava | Exposição de hoje | Fonte |
 |---|---|---|---|---|---|
-| [M-EXEC](#m-exec) (DE-1) | O `exec` e a malha do processo, com a F6 | identidade de programa e proveniência | o handoff (fraco); um limite do SDK | baixa: enquanto a imagem nova exerceria `fabric.offer` sobre a intenção, a descoberta mostra o endpoint com o programa que não roda mais; e a imagem nova lê e cancela as entregas da anterior, e vê os fluxos dela | [README](../README.md#decisões-pendentes) |
-| [DT-1](#dt-1) | O Terminal, o servidor de janelas e o teclado da Pessoa, com o A3 e o A5 | identidade e confiança; o Gate e a Policy (quem escuta os nomes do sistema) | em parte, o consentimento (fase 13) e o aceite do handoff (DH-2); os resíduos do passo 1, do ξ e do ο | **real**: outro principal toma o foco, ou o nome `terminal` ou `janelas`, ou abre uma janela logo antes de a Pessoa digitar, e recebe o que ela digita — a senha também —, sem registro | [README](../README.md#decisões-pendentes) |
-| [COTA-SOMA](#cota-soma) | A soma das cotas de processos e a cota por sessão | semântica de operação (a cota e a alocação) | a operação sob carga (fase 14); mais sessões e dispositivos (fase 15) | **real**, pela leitura: a pessoa que entra muitas vezes, em qualquer máquina; a mesma chave nas 8 sessões, com muitos núcleos ou com a máquina em uso; ou alguns titulares juntos — enchem a tabela de fios, e nada nasce, nem o Terminal — o `system.reboot` já não depende dela: o fio `energia` nasce no boot (a correção (1)) | [README](../README.md#decisões-pendentes) |
-| [R15-HANDOFF](#r15-handoff) (DH-1 a DH-3) | O handoff, o próximo marco da fase 15: o que é, quem recebe, para onde | identidade e autoridade entre dispositivos | a linha em curso, a fase 15; a continuidade | nenhuma | [Roteiro](../README.md#roteiro), fase 15 |
-| [R13-BOOT](#r13-boot) | A cadeia de boot confiável | custódia (a política dos selos, na (b)); confiança (uma raiz nova, na (a) e na (c)) | a fase 13; a base de R12-IC-TPM e R12-IC-VALOR; e o caminho do Secure Boot que a fase 14 deixou de fora — a recomendação o deixa para depois, como opção do operador | **real, com a máquina na mão**: o disco e a máquina juntos abrem o selo da identidade, e o disco e o mesmo TPM satisfazem a política das chaves; o firmware não confere o iniciador | [Roteiro](../README.md#roteiro), fase 13 |
-| [AUD-ANEL](#aud-anel) | Os registros do boot que saem do anel antes do journal | auditoria (uma lacuna nova) | — | baixa: hoje o boot faz poucos registros antes do journal | [PERSISTENCIA](PERSISTENCIA.md#a-reconstrução-da-auditoria-no-boot-b4) |
-| [P-HISTORIA](#p-historia) | A história da autoridade que cresce sem fim | persistência (o formato da base) | — | baixa: depois de dezenas de milhares de operações, a persistência para, fechada | [PERSISTENCIA](PERSISTENCIA.md#como-ficou-76) |
-| [AUD-JUNTO](#aud-junto) | A decisão de uma mudança no mesmo registro do journal que ela, ou antes | persistência e auditoria (a garantia escrita) | — | baixa: uma queda entre os dois registros deixa no disco a decisão sem a mudança; e a decisão que sai do anel na janela, com a lacuna gravada antes por outro, deixa a mudança no disco só com a lacuna antes dela | [PERSISTENCIA](PERSISTENCIA.md#a-auditoria-no-journal), [README](../README.md#testes) |
-| [AUD-FALHA](#aud-falha) | A morte de um processo por uma falha, na auditoria | auditoria (um registro novo) | um sinal para o NSF | baixa: o NSF não vê um processo que sonda o kernel por falhas — o log e a contabilidade das falhas, sim | [README](../README.md#decisões-pendentes) |
-| [AUD-CAMPO](#aud-campo) | A chave de JSON que a Pessoa entrada digita no console, no detalhe da auditoria | auditoria (o que o registro grava de quem entrou) | — | baixa: com alguém entrado, a chave que o comando não declara fica em claro na auditoria e no journal; o log não a leva | [README](../README.md#a-árvore-semântica) |
+| [P-HISTORIA](#p-historia) | A história da autoridade que cresce sem fim — **não aprovada** (30/11/2026): a investigação, as medições e uma nova proposta [C] estão autorizadas, comparando manter, aumentar a capacidade, checkpoints verificáveis, histórico segmentado e consolidação com as lápides inteiras; nada muda a semântica da persistência | persistência (o formato da base) | — | baixa: depois de dezenas de milhares de operações, a persistência para, fechada | [PERSISTENCIA](PERSISTENCIA.md#como-ficou-76) |
 | [R13-CONSENT](#r13-consent) | O consentimento — a Pessoa perguntada, e o registro que ela lê | Policy e autorização; quem lê a auditoria | o título da fase 13 | baixa: um agente edita o campo que a Pessoa largou, sem perguntar; ela não lê o registro | [Roteiro](../README.md#roteiro), fase 13 |
 | [ALC-TEMP](#alc-temp) (DX-1) | A expansão temporária de alcance, por titular | Policy; autoridade dada por tempo | parte do consentimento | indireta: o acesso de uma hora vira linha da política até alguém tirá-la | [USABILIDADE](USABILIDADE.md#decisões-novas--para-quem-decide) |
 | [R13-DESFAZER](#r13-desfazer) | O desfazer | persistência e auditoria | fecha a fase 13 | nenhuma nova | [Roteiro](../README.md#roteiro), fase 13 |
 | [R12-SIMD](#r12-simd) | O SIMD nos processos | semântica de operação (o contrato dos registradores) | as otimizações de cifra (fase 12) | nenhuma: o custo da cifra em software | [Roteiro](../README.md#roteiro), fase 12 |
-| [R12-CERT](#r12-cert) | A gestão de certificados: quem admite uma raiz na imagem, e a revogação | confiança (uma raiz nova); semântica de segurança nova (a revogação: o estado desconhecido, a lista vencida) | a gestão de certificados do roteiro, antes da R12-mTLS (fase 12) | baixa: ninguém escreve as âncoras em execução, e a produção leva só as duas raízes da Let's Encrypt; sem revogação, um certificado revogado vale até vencer — a folha pública que a fumaça real viu valia 90 dias —, para quem já está no caminho de um destino da política, e a resposta do IC continua provada pela raiz dele | [Roteiro](../README.md#roteiro), fase 12; [ICP](ICP.md#o-tls-público-icp-4a) |
+| [R12-CERT](#r12-cert) | A gestão de certificados: quem admite uma raiz na imagem, e a revogação — a RAIZ está decidida (30/11/2026, na (a), com condições); a REVOGA foi aprovada, na (a), **só provisoriamente**, e se reavalia antes do mTLS, de certificados de longa duração ou de consumidores sensíveis | confiança (uma raiz nova); semântica de segurança nova (a revogação: o estado desconhecido, a lista vencida) | a gestão de certificados do roteiro, antes da R12-mTLS (fase 12) | baixa: ninguém escreve as âncoras em execução, e a produção leva só as duas raízes da Let's Encrypt; sem revogação, um certificado revogado vale até vencer — a folha pública que a fumaça real viu valia 90 dias —, para quem já está no caminho de um destino da política, e a resposta do IC continua provada pela raiz dele | [Roteiro](../README.md#roteiro), fase 12; [ICP](ICP.md#o-tls-público-icp-4a) |
 | [R12-mTLS](#r12-mtls) | O certificado do cliente no TLS | criptografia e custódia (um domínio de assinatura novo) | a infraestrutura da fase 12 | nenhuma | [Roteiro](../README.md#roteiro), fase 12 |
 | [R12-PROXY](#r12-proxy) | O *proxy* | o Gate (um destino que ele não vê) | a infraestrutura da fase 12 | nenhuma | [Roteiro](../README.md#roteiro), fase 12 |
 | [R12-QUIC](#r12-quic) | O HTTP/3 e o QUIC — a avaliação recomenda adiar; o caminho pede o relógio | o Gate e a autorização (o relógio); semântica de segurança nova (o 0-RTT) | a infraestrutura da fase 12 | nenhuma | [Roteiro](../README.md#roteiro), fase 12; [QUIC](QUIC.md) |
@@ -97,7 +104,30 @@ continuidade.
 | [B5-3](#b5-3) | Restaurar noutra máquina, ou migrar | identidade e confiança entre máquinas | o grupo B da fase 14 | operação: uma cópia não sai da máquina | [OPERACAO](OPERACAO.md#o-que-o-duke-ainda-não-faz-grupo-b) |
 | [B5-4](#b5-4) | Restaurar o estado de autoridade | persistência (R1, R6) | o grupo B da fase 14 | operação: o estado de autoridade não está na cópia | [OPERACAO](OPERACAO.md#o-que-o-duke-ainda-não-faz-grupo-b) |
 
+### A tabela das decididas
+
+| Id | A alternativa aprovada | A fechada | A proposta |
+|---|---|---|---|
+| M-EXEC (DE-1, F6) | (a): o `exec` encerra endpoints, entregas e fluxos da imagem anterior | [M-EXEC](#m-exec-fechada) | [M-EXEC](#m-exec) |
+| DT-1 | 1(b); 2(a)+2(b)+2(f); 2(d); 3(a); 3(d)+3(c) — prioridade crítica de segurança | [DT-1](#dt-1-fechada) | [DT-1](#dt-1) |
+| COTA-SOMA | (a)+(c)+(d), com condições | [COTA-SOMA](#cota-soma-fechada) | [COTA-SOMA](#cota-soma) |
+| R15-HANDOFF (DH-1 a DH-3) | DH-1(a), DH-2(a), DH-3(a) | [R15-HANDOFF](#r15-handoff-fechada) | [R15-HANDOFF](#r15-handoff) |
+| R13-BOOT | a direção (b)+(b1), com o PCR de fecho, condicionada às demonstrações | [R13-BOOT](#r13-boot-fechada) | [R13-BOOT](#r13-boot) |
+| AUD-ANEL | (b), com medições, testes preventivos e margens | [AUD-ANEL](#aud-anel-fechada) | [AUD-ANEL](#aud-anel) |
+| AUD-JUNTO | (b3) | [AUD-JUNTO](#aud-junto-fechada) | [AUD-JUNTO](#aud-junto) |
+| AUD-FALHA | (c), no lugar da (a) recomendada | [AUD-FALHA](#aud-falha-fechada) | [AUD-FALHA](#aud-falha) |
+| AUD-CAMPO | (a), com a investigação do resumo dos parâmetros | [AUD-CAMPO](#aud-campo-fechada) | [AUD-CAMPO](#aud-campo) |
+| R12-CERT-RAIZ | (a), com condições | [R12-CERT-RAIZ](#r12-cert-raiz-fechada) | [R12-CERT](#r12-cert) |
+
 ## A ordem recomendada
+
+Em 30/11/2026 o dono decidiu os itens 1 a 5 e, do item 6, a AUD-ANEL, a
+AUD-JUNTO, a AUD-FALHA e a AUD-CAMPO (e, do item 9, a RAIZ da R12-CERT):
+estão marcados **decidida** abaixo, com o link da fechada. O texto de cada
+item é o da recomendação de antes, mantido como registro. O dono pediu a
+ordem de execução por risco, prioridade e dependência, com a DT-1, a
+COTA-SOMA e a AUD-CAMPO à frente. Abertos ficam a P-HISTORIA e a REVOGA da
+R12-CERT, e os itens 7 a 12.
 
 A DE-1 vem antes de tudo: é pequena, o dono já a viu apresentada assim —
 "decidir primeiro" —, e decidi-la não atrasa nenhuma outra. Depois, três
@@ -108,9 +138,9 @@ outra decisão vem depois dela. As [B] não entram na ordem: o coordenador
 as executa pelo roteiro ([As que o coordenador
 executa](#as-que-o-coordenador-executa)).
 
-1. **M-EXEC (DE-1)**, com a **F6** dentro — pequena, e sobre o `exec`; a
+1. **M-EXEC (DE-1)** — **decidida** ([fechada](#m-exec-fechada)) —, com a **F6** dentro — pequena, e sobre o `exec`; a
    F4, do mesmo `exec`, é [B]. A DE-1 destrava, fraco, o handoff.
-2. **DT-1** — a maior exposição real que espera uma decisão: a credencial
+2. **DT-1** — **decidida** ([fechada](#dt-1-fechada)) — a maior exposição real que espera uma decisão: a credencial
    da Pessoa capturada por outro principal, sem registro. E é a base do
    consentimento e do aceite do handoff (a DH-2, "aceite só pela entrada
    dela") — em parte: a recomendação fecha o nome e o foco tomados, a
@@ -118,21 +148,23 @@ executa](#as-que-o-coordenador-executa)).
    quem aperta a sequência de atenção, a que imita o console; mas o aceite
    e a confirmação não são linhas de credencial, e uma janela que os imita
    a DT-1 não impede — a DH-2 e o R13-CONSENT decidem isso.
-3. **COTA-SOMA** — a outra exposição real: a pessoa que entra muitas
+3. **COTA-SOMA** — **decidida** ([fechada](#cota-soma-fechada)) — a outra exposição real: a pessoa que entra muitas
    vezes, a mesma chave em várias sessões, ou alguns titulares juntos
    param a criação de fios da máquina. A decisão é estreita, e as
    correções [B] em volta não esperam.
-4. **R15-HANDOFF — a DH-1, a DH-2 e a DH-3** — o próximo marco da linha em
+4. **R15-HANDOFF — a DH-1, a DH-2 e a DH-3** — **decidida** ([fechada](#r15-handoff-fechada)) — o próximo marco da linha em
    curso — o roteiro já o põe primeiro, e por isso o DN-4 é [B] —, com as
    recomendações que o dono já viu. Depende da DE-1 (fraco) e da DT-1, e
    bloqueia a continuidade.
-5. **R13-BOOT** — fecha, na máquina de referência com o PTT, a exposição
+5. **R13-BOOT** — **decidida** ([fechada](#r13-boot-fechada)) — fecha, na máquina de referência com o PTT, a exposição
    de quem tem a máquina na mão; com um TPM discreto, fica o barramento. É
    o incremento seguinte da fase 13, e a base de custódia que R12-IC-TPM e
    R12-IC-VALOR pedem. Abre o caminho do Secure Boot que a fase 14 deixou
    de fora, mas a recomendação o deixa para depois, como opção do
    operador.
-6. **AUD-ANEL, P-HISTORIA, AUD-JUNTO, AUD-FALHA e AUD-CAMPO** — o lote
+6. **AUD-ANEL, P-HISTORIA, AUD-JUNTO, AUD-FALHA e AUD-CAMPO** — decididas
+   a AUD-ANEL, a AUD-JUNTO, a AUD-FALHA e a AUD-CAMPO ([fechadas](#as-decididas-em-30112026)); a P-HISTORIA, **não aprovada**, segue aberta —
+   o lote
    rápido: exposição baixa, poucas alternativas cada, e recomendações
    pequenas — as duas primeiras, esperar medindo; a AUD-JUNTO, o padrão
    que o armazém já usa; a AUD-FALHA, deixar como está até o NSF pedir o
@@ -162,6 +194,10 @@ executa](#as-que-o-coordenador-executa)).
 ## As propostas completas
 
 ### M-EXEC
+
+> **Decidida em 30/11/2026** — ver [a fechada](#m-exec-fechada). O texto
+> abaixo é o registro da proposta, com as evidências, como estava antes da
+> decisão; a recomendação dele não vale no lugar do que o dono aprovou.
 
 **O `exec` e a malha do processo** — a **DE-1** do relatório da
 continuidade da fase 15, com a **F6** dentro (um achado do adversário do
@@ -301,6 +337,10 @@ some com o processo" (MALHA.md:33-35) —; a (a) acrescenta que acabam
 também quando a imagem dele muda.
 
 ### DT-1
+
+> **Decidida em 30/11/2026** — ver [a fechada](#dt-1-fechada). O texto
+> abaixo é o registro da proposta, com as evidências, como estava antes da
+> decisão; a recomendação dele não vale no lugar do que o dono aprovou.
 
 **O Terminal, o servidor de janelas e o teclado da Pessoa.** Inclui o A3
 (o ritmo da senha nos contadores) e o A5 (o registro por tecla com o foco
@@ -691,6 +731,10 @@ e não uma autorização.
 
 ### COTA-SOMA
 
+> **Decidida em 30/11/2026** — ver [a fechada](#cota-soma-fechada). O texto
+> abaixo é o registro da proposta, com as evidências, como estava antes da
+> decisão; a recomendação dele não vale no lugar do que o dono aprovou.
+
 **A soma das cotas de processos e a cota por sessão** — o que a decisão
 14.1 não fecha.
 
@@ -857,6 +901,10 @@ autoridade de um processo de agente é da chave (a (b), acima).
 
 ### R15-HANDOFF
 
+> **Decidida em 30/11/2026** — ver [a fechada](#r15-handoff-fechada). O
+> texto abaixo é o registro da proposta, com as evidências, como estava antes
+> da decisão; a recomendação dele não vale no lugar do que o dono aprovou.
+
 **O próximo marco da fase 15: o handoff** — as três decisões do marco,
 do relatório da continuidade: a **DH-1** (o que é o handoff), a **DH-2**
 (quem recebe no destino) e a **DH-3** (para onde continuar). O **DN-4** —
@@ -978,6 +1026,10 @@ pareamento (D8). O fluxo é o transporte, e não autoridade (DF-1 a DF-6); o
 aviso só sinaliza (DS-1).
 
 ### R13-BOOT
+
+> **Decidida em 30/11/2026** — ver [a fechada](#r13-boot-fechada). O texto
+> abaixo é o registro da proposta, com as evidências, como estava antes da
+> decisão; a recomendação dele não vale no lugar do que o dono aprovou.
 
 **A cadeia de boot confiável** — o incremento seguinte da fase 13.
 
@@ -1114,6 +1166,10 @@ rodada.
 
 ### AUD-ANEL
 
+> **Decidida em 30/11/2026** — ver [a fechada](#aud-anel-fechada). O texto
+> abaixo é o registro da proposta, com as evidências, como estava antes da
+> decisão; a recomendação dele não vale no lugar do que o dono aprovou.
+
 **Os registros do boot que saem do anel antes do journal** — o achado 4
 do adversário do B4 da auditoria.
 
@@ -1150,6 +1206,11 @@ do adversário do B4 da auditoria.
 - **Destrava.** Nada do roteiro.
 
 ### P-HISTORIA
+
+> **Não aprovada — segue aberta** (30/11/2026). O dono não aprovou a
+> proposta: autorizou a investigação, as medições e a preparação de uma nova
+> proposta [C], sem mudar a semântica da persistência e sem bloquear as outras
+> frentes. A nota abaixo, "O que foi autorizado", diz o que comparar.
 
 **A história da autoridade que cresce sem fim** — do 7.6 e do 7.7.
 
@@ -1191,7 +1252,24 @@ do adversário do B4 da auditoria.
   operação, para saber quando a (a) vira necessária.
 - **Destrava.** A vida longa de uma máquina.
 
+- **O que foi autorizado (30/11/2026).** A investigação, as medições e a
+  preparação de uma nova proposta [C], comparando: (1) manter a arquitetura;
+  (2) aumentar a capacidade; (3) checkpoints verificáveis; (4) histórico
+  segmentado; (5) consolidação do estado, com a preservação integral das
+  lápides.
+- **O que a proposta nova traz.** As evidências de crescimento, de
+  capacidade, de recuperação, de desempenho, de migração e de resistência à
+  restauração indevida de credenciais revogadas (R1 e R6, fechadas).
+  Reinstalar não é solução definitiva.
+- **O que não se autorizou.** Mudar a semântica da persistência: a
+  implementação da alternativa que a proposta nova recomendar é [C], com a
+  aprovação do dono. Nada disso bloqueia as outras frentes.
+
 ### AUD-JUNTO
+
+> **Decidida em 30/11/2026** — ver [a fechada](#aud-junto-fechada). O texto
+> abaixo é o registro da proposta, com as evidências, como estava antes da
+> decisão; a recomendação dele não vale no lugar do que o dono aprovou.
 
 **A decisão de uma mudança no mesmo registro do journal que ela, ou
 antes** — o que a CI 509 mostrou, no pareamento.
@@ -1313,6 +1391,11 @@ antes** — o que a CI 509 mostrou, no pareamento.
 
 ### AUD-FALHA
 
+> **Decidida em 30/11/2026** — ver [a fechada](#aud-falha-fechada). O texto
+> abaixo é o registro da proposta, com as evidências, como estava antes da
+> decisão; a recomendação dele não vale no lugar do que o dono aprovou. Aqui o
+> dono aprovou a (c), e não a (a) que o dossiê recomendava.
+
 **A morte de um processo por uma falha, na auditoria** — do #451, no lote
 B do #448.
 
@@ -1387,6 +1470,10 @@ B do #448.
 - **Destrava.** Nada do roteiro; um sinal novo para o NSF.
 
 ### AUD-CAMPO
+
+> **Decidida em 30/11/2026** — ver [a fechada](#aud-campo-fechada). O texto
+> abaixo é o registro da proposta, com as evidências, como estava antes da
+> decisão; a recomendação dele não vale no lugar do que o dono aprovou.
 
 **A chave de JSON que a Pessoa digita no console, no detalhe da auditoria**
 — do achado A2 do adversário do kernel da rodada 5 de revisão, sobre o
@@ -1654,6 +1741,14 @@ alternativa (b).
 
 ### R12-CERT
 
+> **A RAIZ está decidida; a REVOGA, aprovada só provisoriamente**
+> (30/11/2026). A RAIZ (a) passou às fechadas
+> ([R12-CERT-RAIZ](#r12-cert-raiz-fechada)). A REVOGA (a) — nenhuma revogação,
+> escrita — vale por enquanto, com o risco documentado, e se reavalia antes do
+> mTLS, de certificados de longa duração ou de consumidores comerciais
+> sensíveis; a ausência não é uma característica definitiva, e a decisão da
+> REVOGA segue aberta aqui.
+
 **A gestão de certificados** — "o NTP, a gestão de certificados e o mTLS,
 nessa ordem" ([Roteiro](../README.md#roteiro), fase 12, os incrementos de
 infraestrutura). O tempo está feito; a R12-mTLS espera esta. As linhas de
@@ -1861,6 +1956,13 @@ código desta entrada são as do `69cadac`, e não as do `7564758`.
   chave do kernel seria outro domínio de assinatura **(minha, a
   conferir)**) — é dela. Um servidor do mTLS costuma ter a autoridade do
   operador: pela RAIZ (a), uma autoridade nova, decidida com a R12-mTLS.
+
+- **O que foi decidido e o que segue aberto (30/11/2026).** A RAIZ (a) está
+  nas [fechadas](#r12-cert-raiz-fechada). A REVOGA (a) foi aprovada
+  provisoriamente: o risco da ausência de revogação fica documentado, e a
+  decisão se reavalia antes do mTLS, de certificados de longa duração ou de
+  consumidores comerciais sensíveis. A ausência de revogação não é uma
+  característica definitiva.
 
 ### R12-mTLS
 
@@ -3497,8 +3599,7 @@ pendência #298: o resto do N6.
   `despachar`).
 - **O que se faz.** A (b) da pendência: o comando que existe, sem ninguém
   entrado, gravado sem o resumo, como a linha que não é comando — a regra
-  de que a senha não vai à auditoria, que o N6 aplicou como [B]
-  (README.md:5115-5120). Antes do login, a decisão e o registro não mudam
+  de que a senha não vai à auditoria, que o N6 aplicou como [B](README.md:5115-5120). Antes do login, a decisão e o registro não mudam
   com o parâmetro, nem com a presença dele.
 - **O que não se propõe.** A (c), **(minha)**, um resumo com chave — um
   MAC com uma chave derivada da do Duke —: uma chave nova, e a custódia
@@ -3838,3 +3939,231 @@ propõe de novo; quando uma esbarra numa delas, a fechada é restrição.
   estado anterior.
 - **As decididas pela medida**, que só reabrem com uma medida nova: o gate
   sem cache ([README](../README.md#o-gate-sem-cache)).
+
+### As decididas em 30/11/2026
+
+Em 30 de novembro de 2026 o dono do projeto aprovou, de uma vez, as decisões
+abaixo, observadas as condições que cada uma traz. **As condições são
+requisitos de aceitação**, e não pedidos de aprovação a cada etapa: o
+desenvolvimento segue sem autorização intermediária para o que é [A] e [B],
+e uma mudança [C] que a implementação ainda descobrir volta ao dono,
+isolada, sem parar o resto (5.4).
+
+Valem as ordens gerais dele: executar as frentes aprovadas em conjunto, por
+risco, prioridade e dependência, em paralelo só o que é independente; a
+prioridade é da DT-1 (prioridade crítica de segurança), da COTA-SOMA, da
+AUD-CAMPO e das exposições reais; uma linha oficial só; o roteiro e o dossiê
+atualizados; a política de eficiência vale. E o que não muda: as decisões
+fechadas e as invariantes — nenhuma autoridade paralela, nenhum contorno do
+Gate ou da Policy, nenhuma identidade transferida ou clonada, nenhuma chave
+exportada, nenhuma mudança nas garantias de persistência, nenhuma raiz de
+confiança nova sem autorização, nenhum teste enfraquecido; testes de
+unidade, de integração, de concorrência, adversariais, mutações, as duas
+arquiteturas e a CI.
+
+#### M-EXEC (fechada)
+**O `exec` e a malha do processo (DE-1, com a F6).** Decidida em 30/11/2026.
+- **Decidido.** o `exec` encerra os endpoints, as entregas pendentes e os
+  fluxos associados à imagem anterior — a mesma coisa que o fim do processo
+  —, e zera as janelas de nonces; a imagem nova não alcança o que a anterior
+  mandou. Dentro da v2: muda o comportamento, e nenhum nome do contrato.
+- **A alternativa.** (a). Não foram adotadas a (b), mudar a identidade dos
+  endpoints para a da imagem nova, e a (c), manter como está, documentado.
+- **As condições do dono — requisitos de aceitação.**
+  - Preservar a correção da identidade e da proveniência.
+  - Validar a concorrência, a revogação, as entregas pendentes, a
+    reutilização de identificadores e as transições entre imagens.
+- **O registro.** A proposta completa, com as evidências, está em
+  [M-EXEC](#m-exec).
+
+#### DT-1 (fechada)
+**O caminho seguro da Pessoa: o Terminal, o servidor de janelas e o
+teclado.** Decidida em 30/11/2026.
+- **Decidido.** as cinco partes. Nomes reservados, 1(b): a reserva de
+  `terminal` e `janelas` é uma permissão enumerada, decidida pelo Gate. O
+  controle do foco, 2(a)+2(b)+2(f): o foco muda pelo clique da Pessoa e para
+  a janela que acaba de abrir, não sai de uma linha de credencial, e o foco
+  na abertura é só de quem tem a permissão da 1(b). A sequência de atenção
+  segura, 2(d). As linhas de credenciais, 3(a): são da Pessoa. Os rastros
+  indiretos do teclado, 3(d)+3(c): a versão, o prazo e o `revision` só andam
+  no Enter, e os contadores do `system.read` deixam de andar tecla a tecla.
+  **Prioridade crítica de segurança.**
+- **A alternativa.** as da recomendação do dossiê: 1(b), e não a 1(a), a
+  regra do kernel fora do Gate; 2(a), 2(b) e 2(f); 2(d); 3(a), e não a 3(b);
+  3(d) e 3(c).
+- **As condições do dono — requisitos de aceitação.**
+  - Preservar o Gate e a Policy como os mecanismos de autorização.
+  - Impedir a captura de credenciais por processos não autorizados.
+  - Garantir que a sequência de atenção segura não possa ser sintetizada por
+    aplicações comuns nem por agentes remotos.
+  - Impedir a sobreposição do console seguro por aplicações.
+  - Validar a concorrência, as mudanças de foco, os eventos pendentes e o
+    encerramento inesperado dos serviços.
+  - Investigar os canais laterais do comprimento e do ritmo de digitação.
+  - Documentar os riscos residuais, sem alegar uma proteção absoluta que não
+    se demonstrou.
+- **O registro.** A proposta completa, com as evidências, está em
+  [DT-1](#dt-1).
+
+#### COTA-SOMA (fechada)
+**A soma das cotas de processos e a cota por sessão.** Decidida em
+30/11/2026.
+- **Decidido.** as cotas por identidade, as reservas para o kernel e as
+  reservas delimitadas para os serviços essenciais do sistema.
+- **A alternativa.** (a)+(c)+(d). A (b), encerrar os processos com a sessão,
+  e a (e), aceitar como está, não foram adotadas.
+- **As condições do dono — requisitos de aceitação.**
+  - As reservas são dimensionadas por medições reais.
+  - Preservam a capacidade de administração e de recuperação sob saturação.
+  - Não conferem autoridade adicional.
+  - Não ficam disponíveis, sem critério, a qualquer processo do titular
+    `sistema`.
+  - São protegidas contra o abuso e o esgotamento.
+  - Investigar, sem implementar uma arquitetura nova sem aprovação, a
+    viabilidade futura de trocar a tabela fixa por uma estrutura escalável,
+    com limites de memória.
+- **O registro.** A proposta completa, com as evidências, está em
+  [COTA-SOMA](#cota-soma).
+
+#### R15-HANDOFF (fechada)
+**O handoff, o próximo marco da fase 15 (DH-1 a DH-3).** Decidida em
+30/11/2026.
+- **Decidido.** um protocolo de programas sobre a malha existente, sem
+  autoridade nova no kernel: DH-1(a), só o estado viaja e, na dúvida, a
+  origem não solta; DH-2(a), o acolhedor da Pessoa, com o aceite só pela
+  entrada dela, e o kernel não lança nada por pedido remoto; DH-3(a), o nome
+  que a Pessoa deu no pareamento, sem lista neste marco.
+- **A alternativa.** DH-1(a), DH-2(a) e DH-3(a), as recomendadas. Não foram
+  adotadas a DH-1(b) e (c), a DH-2(b) e (c), e a DH-3(b).
+- **As condições do dono — requisitos de aceitação.**
+  - Transferir estado, nunca identidade, autoridade, credenciais, chaves,
+    sessões nem decisões de autorização.
+  - Reautorizar as operações no destinatário; o estado recebido é uma
+    entrada não confiável.
+  - Usar o caminho seguro da Pessoa (a DT-1) para o aceite confiável, já no
+    primeiro marco.
+  - Validar o replay, a duplicação, a interrupção da conexão, a perda da
+    confirmação e a revogação concorrente.
+  - Restringir o primeiro marco às atividades cujo estado se transfere com
+    segurança.
+  - Não prometer a execução exatamente uma vez diante de falhas
+    distribuídas.
+  - Preservar as dependências da M-EXEC e da DT-1.
+- **O registro.** A proposta completa, com as evidências, está em
+  [R15-HANDOFF](#r15-handoff).
+
+#### R13-BOOT (fechada)
+**A cadeia de boot confiável.** Decidida em 30/11/2026.
+- **Decidido.** a **direção**: o boot medido, (b), com a (b1) — a versão que
+  roda, medida e conferida, sela de novo para a medição da versão armada,
+  dentro da instalação pelo quórum `system.update` —, e o PCR de fecho
+  depois de abrir. É uma direção **condicionada**: a implementação só se
+  consolida depois das demonstrações abaixo. O Secure Boot fica no roteiro
+  como proteção complementar.
+- **A alternativa.** (b)+(b1) com o PCR de fecho. Não foram adotadas a (b2),
+  a política autorizada por uma chave, e a (c); a (a), o Secure Boot, fica
+  no roteiro como proteção complementar, e não como esta direção.
+- **As condições do dono — requisitos de aceitação.**
+  - Demonstrar, antes de consolidar: a cadeia completa de medição e a raiz
+    de confiança dela; a seleção dos PCRs e a política dos selos; a proteção
+    contra a adulteração do iniciador e do kernel; a proteção contra o
+    rollback indevido; a segurança das atualizações e da recuperação; o
+    tratamento dos selos existentes; o comportamento diante de falhas de
+    energia e de alterações de firmware; as diferenças entre as garantias
+    com o `swtpm`, com um TPM físico discreto e com um TPM integrado.
+  - A recuperação não pode ser um bypass.
+  - Se a arquitetura aprovada não bastar, apresentar a limitação como uma
+    nova [C], sem introduzir, por conta própria, uma nova raiz de confiança.
+- **O registro.** A proposta completa, com as evidências, está em
+  [R13-BOOT](#r13-boot).
+
+#### AUD-ANEL (fechada)
+**Os registros do boot que saem do anel antes do journal.** Decidida em
+30/11/2026.
+- **Decidido.** aceitar o limite, como limitação escrita, **com** medições,
+  testes preventivos e margens de segurança que detectem a aproximação da
+  capacidade do anel durante o boot.
+- **A alternativa.** (b). A (a), marcar a perda com uma lacuna de outra
+  numeração, é uma [C] que volta ao dono se a medição mostrar que a margem
+  acabou.
+- **As condições do dono — requisitos de aceitação.**
+  - Medir quantos registros o boot faz antes de o journal ser lido, e cobrir
+    a conta com um teste que reprove perto do anel.
+  - Manter a margem de segurança; a aproximação da capacidade é detectada, e
+    não descoberta depois da perda.
+- **O registro.** A proposta completa, com as evidências, está em
+  [AUD-ANEL](#aud-anel).
+
+#### AUD-JUNTO (fechada)
+**A decisão de uma mudança no mesmo registro do journal que ela.** Decidida
+em 30/11/2026.
+- **Decidido.** cada mudança decidida pelo Gate grava, com a ordem na mão, a
+  execução que cita a decisão, no mesmo registro da mudança — a decisão pode
+  ir antes, a execução nunca —, o padrão do armazém. A gravação exige a
+  execução, e não a decisão, e a documentação passa a dizer isso no lugar da
+  promessa de hoje.
+- **A alternativa.** (b3). Não foram adotadas a (a), só documentar, a (b1),
+  o kernel esperar o journal em toda decisão, a (b2) e a (c), deixar como
+  está.
+- **As condições do dono — requisitos de aceitação.**
+  - Registrar atomicamente a alteração de autoridade e a execução vinculada
+    à decisão.
+  - Preservar as otimizações da auditoria.
+  - Distinguir a autorização da execução persistida.
+- **O registro.** A proposta completa, com as evidências, está em
+  [AUD-JUNTO](#aud-junto).
+
+#### AUD-FALHA (fechada)
+**A morte de um processo por uma falha, na auditoria.** Decidida em
+30/11/2026.
+- **Decidido.** registrar na auditoria as categorias selecionadas de falhas,
+  observáveis pelo Security Fabric (NSF). O NSF continua observação e
+  resposta, nunca uma autoridade paralela.
+- **A alternativa.** (c), **no lugar da (a)** — deixar como está —, que o
+  dossiê recomendava. A (b), um registro para toda morte por falha, não foi
+  adotada.
+- **As condições do dono — requisitos de aceitação.**
+  - Limites de frequência.
+  - A atribuição correta da identidade e do processo.
+  - Um tratamento verificável dos eventos suprimidos.
+  - O registro não pode virar um vetor de indisponibilidade.
+- **O registro.** A proposta completa, com as evidências, está em
+  [AUD-FALHA](#aud-falha).
+
+#### AUD-CAMPO (fechada)
+**A chave de JSON que a Pessoa digita no console, no detalhe da auditoria.**
+Decidida em 30/11/2026.
+- **Decidido.** eliminar a exposição em claro dos campos não declarados que
+  se digitam no console: o `detalhe` diz o que o log diz — o nome que o
+  comando declara, ou `(campo nao declarado)`.
+- **A alternativa.** (a), a do console. A (a′), os três caminhos, e a (b),
+  um resumo da chave, não foram adotadas; a (c), não mudar, tampouco.
+- **As condições do dono — requisitos de aceitação.**
+  - Investigar a inferência por dicionário contra o resumo dos parâmetros.
+  - Se a mitigação exigir uma semântica nova de auditoria ou uma custódia
+    criptográfica, apresentar uma [C] específica.
+  - Preservar a C1 e as decisões fechadas da auditoria.
+- **O registro.** A proposta completa, com as evidências, está em
+  [AUD-CAMPO](#aud-campo).
+
+#### R12-CERT-RAIZ (fechada)
+**Quem admite uma raiz de certificado, e por que critério.** Decidida em
+30/11/2026.
+- **Decidido.** o modelo de hoje, escrito como regra: a imagem leva, por
+  consumidor, as raízes que a cadeia real pede, cada uma fixada pela
+  impressão. A autoridade que uma âncora da imagem já assina de forma
+  cruzada só é [B] se a demonstração abaixo se fizer; uma autoridade nova é
+  [C].
+- **A alternativa.** (a). Não foram adotadas a (b), toda raiz nova [C], a
+  cruzada também, a (c), a lista da Mozilla inteira, e a (d), âncoras
+  instaláveis em execução. A REVOGA não está aqui: foi aprovada só
+  provisoriamente, e segue aberta no [dossiê](#r12-cert).
+- **As condições do dono — requisitos de aceitação.**
+  - A autoridade cruzada só é [B] com a demonstração de que **nenhuma**
+    ampliação efetiva da confiança ocorreu: a identidade criptográfica, a
+    assinatura, as restrições de nomes, os usos de chave, a validade, o
+    escopo e as demais restrições.
+  - A assinatura cruzada, sozinha, não prova a equivalência.
+  - Toda ampliação efetiva da confiança é [C].
+- **O registro.** A proposta completa, com as evidências, está em
+  [R12-CERT](#r12-cert).
