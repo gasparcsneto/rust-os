@@ -20570,6 +20570,22 @@ de fora do repositório ou de outra origem que o crates.io aceitos, e o
 grafo desligado do `invariantes`; e a marca de direção aceita no caminho
 da imagem.
 
+A CI 561 (`c09907f`, o lote HIGIENE-3 e a CI 560) passou verde, 48 de 48, na
+primeira tentativa, em 75,9 minutos e 1142 de máquina. No job de lints, o
+`cargo metadata` dos programas, que desde o lote HIGIENE-3 lê o grafo
+inteiro dos alvos deles, não respondeu sem a rede, como o do kernel, e
+seguiu pela rede antes do cache: a ação do compilador, com as invariantes,
+levou 55 segundos, menos que os 63 da CI 560. Os testes do hospedeiro, 1736;
+os avisos de fora do código do projeto, os mesmos da CI 560 e mais os de
+depreciação do Node.js 24 na ação do cache, que já vinham desde a CI 558 sem
+que o texto os dissesse. O x86 em release, 1083 de 1083, e o ARM, 1069 de
+1069. O holdover da bancada de tempo, na parte 3/3: o x86 a -91 ppm e o ARM
+a -1 ppm, 2056 s em 2056 nos dois, dentro da guarda. Runners mais lentos em
+vários jobs — a 1/3 e a 3/3 do x86 levaram 1,6 vez o tempo da CI 560 — e
+filas de até 41,9 minutos esticaram a duração; o maior job foi o da
+atualização do ARM, com 51,1 minutos; o último, o dos fluxos entre as duas
+arquiteturas, que esperou 40,9 minutos na fila e rodou 30,5.
+
 O lote HIGIENE-4, [B], fechou o que o adversário e o revisor da rodada 16
 acharam no lote HIGIENE-3 (a [CERT-B](docs/DECISOES.md#cert-b), *Feito
 depois, no lote HIGIENE-4*): só o `xtask` e o texto — nada no kernel, na
