@@ -138,7 +138,7 @@ outra decisão vem depois dela. As [B] não entram na ordem: o coordenador
 as executa pelo roteiro ([As que o coordenador
 executa](#as-que-o-coordenador-executa)).
 
-1. **M-EXEC (DE-1)** — **decidida** ([fechada](#m-exec-fechada)) —, com a **F6** dentro — pequena, e sobre o `exec`; a
+1. **M-EXEC (DE-1)** — **decidida** ([fechada](#m-exec-fechada); feita, no lote M-EXEC) —, com a **F6** dentro — pequena, e sobre o `exec`; a
    F4, do mesmo `exec`, é [B]. A DE-1 destrava, fraco, o handoff.
 2. **DT-1** — **decidida** ([fechada](#dt-1-fechada); o sub-lote (a), a 1(b) e a 3(a), e o (b), a 2(a), a 2(b) e a 2(f), feitos) — a maior exposição real que espera uma decisão: a credencial
    da Pessoa capturada por outro principal, sem registro. E é a base do
@@ -4057,6 +4057,51 @@ arquiteturas e a CI.
     reutilização de identificadores e as transições entre imagens.
 - **O registro.** A proposta completa, com as evidências, está em
   [M-EXEC](#m-exec).
+- **O estado.** Feito, no lote M-EXEC.
+  - **Um caminho só.** O fim de um canal da malha
+    (`malha::encerrar_o_canal`) serve à morte (`malha::canal_acabou`) e à
+    troca (`malha::imagem_trocada`, chamada por `trocar_a_imagem`, logo
+    depois do ponto sem volta e antes de a imagem nova rodar), na mesma
+    ordem: as designações e os avisos na fila (o DS-1, antes do resto); os
+    pedidos a outros dispositivos (`enlace::canal_acabou`, sem mudança); os
+    fluxos de que o processo é ponta (`o processo acabou`, `o programa
+    mudou`); o que ele ainda alcançava dos outros fluxos, largado
+    (`fluxo::largar_do_processo`, a F6); a janela de nonces; o que ele
+    mandou, largado (`Malha::largar_as_mandadas`); os endpoints fechados e o
+    que esperava neles anulado, cada um gravado com o motivo — "fechado: o
+    processo que o abriu trocou de imagem", "anulada: o processo do endpoint
+    trocou de imagem" na troca. Nenhum mecanismo novo de encerramento.
+  - **A marca da troca.** A entrega e a lápide guardam se o canal ainda as
+    alcança (`largada`); a ponta de fluxo e a lápide dele, se o processo
+    ainda é ela (`largou`). O `fabric.status`, o `fabric.cancel` e o
+    `stream.status` da imagem nova respondem ao que a anterior mandou como
+    ao que não existe — também na troca para o mesmo programa, que o
+    programa não separaria —, e o que ela mandou segue para o destino com o
+    programa que o mandou: a proveniência não muda. As largadas não contam
+    nas cotas do canal nem do processo: a imagem nova tem as dela.
+  - **A ordem.** O dono de endpoint toma a ordem das gravações na troca,
+    sem esperar, como quem é ponta de fluxo: o fecho de um endpoint acaba
+    os pedidos de fluxo que esperavam nele, e isso se grava (o DN-2). A
+    premissa — ninguém o faz dono de endpoint no meio da chamada — é a da
+    ponta, conferida na suíte. O caso `fluxo: a troca de imagem sem fluxo
+    nao espera a ordem` passou a retirar o endpoint do `fluxos` antes.
+  - **A identidade.** O fio, a autoridade e o titular do processo não
+    mudam; o Gate, a Policy e o manifesto decidem cada pedido da imagem
+    nova, como antes. A F4 (a decisão de novo no ponto sem volta) já estava
+    feita, no `869dc08`, e continua.
+  - **Os testes.** Na `politica`, `a_troca_de_imagem_larga_o_que_o_canal_mandou`,
+    `as_largadas_nao_contam_na_cota_do_canal`,
+    `a_troca_de_imagem_larga_os_fluxos_da_anterior` e
+    `a_ponta_largada_nao_conta_na_cota_do_processo`. Na suíte, os casos
+    `exec:` — a troca para o mesmo programa duas vezes seguidas e para outro
+    (o `fluxos` ganhou as trocas para si e para o `impostor`), o fim do
+    processo como controle, as entregas de outros núcleos durante a troca, a
+    entrega e o pedido de fluxo no meio dela, a revogação no meio e depois,
+    e o dono de endpoint com a ordem com outro fio.
+  - **O que fica.** As mensagens (`mensagens::canal_acabou`) não são da
+    malha, e a janela de nonces delas continua na troca, como antes: o
+    remetente de uma mensagem é o titular, e não o programa. As conexões de
+    rede do processo também continuam (a proposta já as deixava).
 
 #### DT-1 (fechada)
 **O caminho seguro da Pessoa: o Terminal, o servidor de janelas e o

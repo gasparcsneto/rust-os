@@ -140,6 +140,15 @@ na operação seguinte, e o `FIM` no canal de eventos, se designou o fluxo
 o pai colher). A ponta de que ele já **saiu** — fechou — não é
 mais dele: o que escreveu segue legível pela outra até o fim.
 
+Desde a M-EXEC (30/11/2026), o que a imagem anterior ainda alcançava — a
+lápide do fluxo que a troca acabou, e a ponta de que ela saiu e a outra
+ainda lê — deixa de ser dela (a F6): o `stream.status` da imagem nova, no
+mesmo fio, responde como para um fluxo que não existe, a outra ponta segue
+com o dela, e a ponta largada não conta na cota do processo. A morte faz o
+mesmo, pelo mesmo caminho. O dono de endpoint também toma a ordem na
+troca, como quem é ponta: o endpoint fecha, e os pedidos de fluxo que
+esperavam nele acabam (`o endpoint fechou`), gravados dentro dela.
+
 O `exec` de quem é ponta encerra os fluxos dentro da ordem das gravações,
 logo depois do ponto sem volta e antes de a imagem nova rodar — sem
 esperar a ordem dentro da chamada de sistema (o achado AE-1): a chamada a
@@ -176,7 +185,7 @@ mostrou não era da troca nem da ordem: com a gravação pausada, o anel
 transbordou entre duas gravações pedidas — a explicação de antes, o
 coletor sem a vez, estava errada, e o caso passou a medir com o journal
 drenando. Sem inanição nem ruído da troca no ritmo do executor, nada
-mudou. Quem não é ponta não toma a ordem. O `exec` cujo arquivo não se lê,
+mudou. Quem não é ponta nem dono de endpoint não toma a ordem. O `exec` cujo arquivo não se lê,
 ou que falha antes do ponto sem volta, não encerra fluxo nenhum: o
 processo ouve o erro e segue o que era — da leitura,
 `PROGRAMA_DESCONHECIDO`, ou `SEM_MEMORIA` quando faltou heap para ler o

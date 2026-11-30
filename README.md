@@ -2126,10 +2126,11 @@ não compila.
   chamada, e uma revogação que chega durante ela vale como chegada logo
   depois. A troca de imagem (`executar`) é decidida de novo no ponto sem
   volta — com a confiança no editor da imagem nova e o fim pedido de quem
-  chama —: quem é ponta de fluxo, com a ordem na mão, tomada sem esperar —
-  vê a revogação ou vem antes dela inteira —; quem não é, sem a ordem, que
-  dentro de uma chamada de sistema não se espera: a janela fica estreitada
-  à troca, e não fechada (ver *Onde se confere*, em [O código de fora da
+  chama —: quem é ponta de fluxo ou dono de endpoint (a M-EXEC), com a
+  ordem na mão, tomada sem esperar — vê a revogação ou vem antes dela
+  inteira —; quem não é, sem a ordem, que dentro de uma chamada de sistema
+  não se espera: a janela fica estreitada à troca, e não fechada (ver
+  *Onde se confere*, em [O código de fora da
   imagem](#o-código-de-fora-da-imagem)).
 - Sessenta e quatro núcleos no máximo — um por bit da máscara —; oito no
   ARM, pelo GICv2; e no x86 só os de identificador de APIC até 254, sem
@@ -6897,14 +6898,21 @@ duração ou de consumidores comerciais sensíveis; e as demais do dossiê.
   não se infere das invariantes; fica proposto, e não implementado, até
   uma decisão.
 - **O `exec` e a malha do processo** ([`docs/MALHA.md`](docs/MALHA.md),
-  "Revogação e fim"): na troca de imagem, os endpoints do processo
-  continuam abertos com o programa que os ofereceu, o que esperava neles
-  passa à imagem nova, e a janela de nonces do processo continua. Não é
-  autoridade a mais — cada operação da imagem nova passa pelo gate com o
-  manifesto dela —, mas a proveniência do endpoint deixa de ser a do
-  programa que roda. Fechar os endpoints como no fim do processo, ou mudar
-  a identidade deles, muda o ciclo de vida de um objeto da malha: fica
-  para uma decisão.
+  "Revogação e fim") — **decidida** em 30/11/2026, na (a)
+  ([a fechada](docs/DECISOES.md#m-exec-fechada)). **Feito, no lote
+  M-EXEC:** para a malha, o `exec` é o fim do processo, pelo mesmo caminho
+  de código (`malha::imagem_trocada`, ao lado de `malha::canal_acabou`):
+  os endpoints da imagem anterior fecham, o que esperava neles é anulado —
+  o fecho e a anulação vão à auditoria com o motivo da troca —, os fluxos
+  de que ela é ponta acabam (`o programa mudou`), a janela de nonces sai, e
+  o que ela mandou — as entregas, o que ela ainda alcançava dos fluxos (a
+  F6) — segue para o destino, com o programa que o mandou, mas a imagem
+  nova não o alcança: o `fabric.status`, o `fabric.cancel` e o
+  `stream.status` dela respondem como ao que não existe. O dono de endpoint
+  troca com a ordem das gravações, como quem é ponta de fluxo. Antes, na
+  troca de imagem, os endpoints continuavam abertos com o programa que os
+  ofereceu, o que esperava neles passava à imagem nova, e a janela de
+  nonces do processo continuava.
 - **O Terminal, o servidor de janelas e o teclado da Pessoa** (a DT-1; ver
   [Consoles](#consoles)) — **decidida** em 30/11/2026, nas cinco partes
   ([a fechada](docs/DECISOES.md#dt-1-fechada)). **Feito, no sub-lote

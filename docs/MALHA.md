@@ -49,8 +49,9 @@ decidido pelo papel dele, pedido a pedido.
 
 Um endpoint e uma entrega carregam o programa que o kernel carregou — o
 nome do manifesto, o resumo BLAKE2s da imagem e, para o código de fora da
-imagem, a chave do editor que o selou —, e não o que o programa diz ser
-(até a troca de imagem do processo: ver "Revogação e fim").
+imagem, a chave do editor que o selou —, e não o que o programa diz ser.
+É sempre a do programa que roda: a troca de imagem fecha os endpoints da
+anterior (ver "Revogação e fim").
 Dois programas que declaram o mesmo nome aparecem como dois candidatos com
 resumos diferentes; quem procura escolhe pelo que eles **são**. A suíte
 prova isso com o `impostor`, que declara o nome `correio`.
@@ -146,15 +147,30 @@ todo comando.
 - **A sessão que acaba:** a janela de nonces dela sai; os programas da
   pessoa que saiu não pedem mais nada, e o dono que não receberia some da
   descoberta.
-- **A troca de imagem** (`exec`): os endpoints do processo continuam
-  abertos com o programa que os ofereceu — o nome, o resumo e o editor da
-  imagem anterior, que a descoberta mostra —; o que esperava neles passa à
-  imagem nova, que também continua com a janela de nonces do processo.
-  Cada operação dela passa pelo gate com o manifesto dela, no mesmo
-  titular — nenhuma autoridade a mais —, mas a identidade do endpoint
-  deixa de ser a do programa que roda. É um dos limites de
-  [`SDK.md`](SDK.md#limites-conhecidos); a regra é uma decisão pendente
-  (README, "Decisões pendentes").
+- **A troca de imagem** (`exec`; a M-EXEC, decidida em 30/11/2026): para
+  a malha, é o fim do processo, pelo mesmo caminho. Um objeto da malha é do
+  processo **e** da imagem que o criou, e uma troca para o mesmo programa —
+  o mesmo nome, resumo e editor — também é outra imagem. Os endpoints da
+  imagem anterior fecham — gravados `fabric.withdraw`, "fechado: o
+  processo que o abriu trocou de imagem" —, o que esperava neles é anulado
+  (`fabric.void`, "anulada: o processo do endpoint trocou de imagem") e
+  quem mandou vê `voided`; os fluxos de que ela é ponta acabam (`o
+  programa mudou`); a janela de nonces do processo sai. O que ela
+  **mandou** segue para o destino, que vê de que programa veio, mas a
+  imagem nova não o alcança: a entrega fica largada — a marca da troca, e
+  não o programa —, e o `fabric.status` e o `fabric.cancel` dela respondem
+  como para uma entrega que não existe; o mesmo nonce, com o mesmo
+  conteúdo, cria outra entrega, em nome dela; as largadas não contam na
+  cota do canal. Dos fluxos, a lápide do que a troca acabou e o que a
+  anterior fechou e a outra ponta ainda lê deixam de ser dela (a F6): o
+  `stream.status` da nova responde como para um fluxo que não existe, e a
+  outra ponta segue com o dela. A imagem nova oferece de novo — com outro
+  id —, e quem mandou ao endpoint da anterior manda de novo. O fio, a
+  autoridade e o titular não mudam, e cada operação da nova passa pelo
+  gate com o manifesto dela. O dono de endpoint toma a ordem das gravações
+  na troca, sem esperá-la, como quem é ponta de fluxo: o fecho acaba os
+  pedidos de fluxo que esperavam no endpoint, e isso se grava. Os casos
+  `exec:` da suíte.
 
 Não há canal velho com acesso indefinido: cada pedido é decidido de novo.
 

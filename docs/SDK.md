@@ -359,9 +359,11 @@ confirma cada uma, e o aviso se cala (NS41).
 - A troca de imagem (`exec`) larga as designações **antes** do resto, e
   os avisos que ainda esperavam na fila dos canais do processo saem com
   elas: a imagem nova herda os descritores, e não ouve os avisos da
-  anterior (NS17, NS36). Os endpoints persistem, como sempre persistiram
-  (a malha os mantém na troca de imagem); a imagem nova oferece com o
-  aviso de novo, se quiser. Os canais que a imagem anterior escutava
+  anterior (NS17, NS36). Os endpoints da imagem anterior fecham, como no
+  fim do processo (a M-EXEC, desde 30/11/2026; antes, persistiam): o que
+  esperava neles é anulado, o que ela mandou não é mais alcançado pela
+  nova, e a janela de nonces recomeça — a imagem nova oferece de novo, com
+  outro id, se quiser receber. Os nomes do contrato não mudam. Os canais que a imagem anterior escutava
   continuam escutados pelo processo — o mesmo fio — e contam no teto dos
   dois: com os dois ocupados, a imagem nova que quer o seu laço fecha antes
   os que não vai usar, ou o `Laco::novo` ouve `OCUPADO` em todos os nomes.
@@ -1347,8 +1349,10 @@ Os residuais da validação final — nenhum é bypass de autoridade:
   grava o que fez: então ela ainda pode dizer o que a operação acabou de
   mudar — o fim que ela ouviu, o dado que ela leu. Um aviso a mais, sem
   efeito: a operação seguinte diz o que há.
-- **Os endpoints persistem na troca de imagem** (`exec`), como sempre
-  persistiram na malha; as designações e os avisos na fila, não.
+- **Os endpoints não persistem na troca de imagem** (`exec`, a M-EXEC):
+  fecham, como no fim do processo, com as designações, os avisos na fila,
+  os fluxos e a janela de nonces; quem mandou ao endpoint da anterior vê
+  `voided`, e manda de novo ao que a nova oferecer.
 - **O filtro do que é novo é por objeto**: ele guarda o nível inteiro que a
   operação recusada encontrou, e não só os bits dela. Uma entrega que chega
   entre o aviso do pedido e o aceite recusado pela cota só avisa no rearme
