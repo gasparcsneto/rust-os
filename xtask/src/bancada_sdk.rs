@@ -573,8 +573,10 @@ fn nb03(b: &mut Bancada, maquinas: (&Maquina, &Maquina)) -> Result<String, Strin
     b.origem().lancar("conversa")?;
     b.origem()
         .esperar_dito(desde_a, &["conversa: pronta "], ESPERA_PELO_PRONTO)?;
-    // A janela nova tem o foco: o que a pessoa digita vai ao campo dela,
-    // conferido na árvore antes do Enter — ver `digitacao`.
+    // A janela nova abre sem o foco (a 2(f) da DT-1): a pessoa clica no
+    // campo, e o que digita vai a ele, conferido na árvore antes do Enter —
+    // ver `digitacao`.
+    b.origem().clicar_no_campo(maquinas.0, CAMPO_DA_CONVERSA)?;
     b.origem().no_campo(CAMPO_DA_CONVERSA, "ola de a")?;
     b.origem()
         .esperar_dito(desde_a, &["conversa: mandei ola de a"], ESPERA_PELO_PRONTO)?;
@@ -583,6 +585,7 @@ fn nb03(b: &mut Bancada, maquinas: (&Maquina, &Maquina)) -> Result<String, Strin
     esperar_na_arvore(b.destino(), "< ola de a")?;
     esperar_na_arvore(b.origem(), "> ola de a")?;
     // E de volta, pelo mesmo fluxo, enquanto ele corre.
+    b.destino().clicar_no_campo(maquinas.1, CAMPO_DA_CONVERSA)?;
     b.destino().no_campo(CAMPO_DA_CONVERSA, "oi de b")?;
     b.origem()
         .esperar_dito(desde_a, &["conversa: recebi oi de b"], ESPERA_PELA_TROCA)?;

@@ -393,6 +393,33 @@ impl DePe {
         digitacao::no_campo(&mut self.m, &mut self.teclado, rotulo, texto)
     }
 
+    /// A pessoa clica no campo `rotulo` de uma janela, pelo mouse da
+    /// máquina: a janela de um programa abre sem o foco desde a DT-1 (a
+    /// 2(f): só quem a política e o manifesto deixam com `system.listen`
+    /// ganha o foco ao abrir), e só o clique da Pessoa o dá. Antes de
+    /// [`Self::no_campo`] numa janela que acabou de abrir.
+    pub(crate) fn clicar_no_campo(
+        &mut self,
+        maquina: &Maquina,
+        rotulo: &str,
+    ) -> Result<(), String> {
+        let qmp = maquina.na_raiz(|| super::caminho_qmp(self.arch));
+        let arvore = self.m.pedir("ui.tree", "{}")?;
+        let marca = format!(r#""role":"text_field","label":"{rotulo}""#);
+        let (x, y, l, a) = super::moldura_depois(&arvore, &marca).ok_or_else(|| {
+            format!(
+                "{}: a arvore nao mostra o campo `{rotulo}` com a moldura\n  {arvore}",
+                self.papel
+            )
+        })?;
+        super::clicar_em(
+            &qmp,
+            &mut |metodo| self.m.pedir(metodo, "{}"),
+            x + l / 2,
+            y + a / 2,
+        )
+    }
+
     /// O ritmo da digitação nesta máquina, até agora.
     pub(crate) fn ritmo(&self) -> Ritmo {
         self.teclado.ritmo()

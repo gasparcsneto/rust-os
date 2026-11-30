@@ -29639,8 +29639,31 @@ fn sob_formulario(
     }
     println!("  [formulario] ok  os campos editados arrendados ao agente, e soltos por ele");
 
-    // A pessoa: uma letra no campo com o foco — o primeiro —, e o Enter,
-    // pelo teclado da máquina.
+    // A pessoa: um clique no primeiro campo — a janela de um programa abre
+    // sem o foco desde a DT-1 (a 2(f): o `formulario` não declara
+    // `system.listen`), e só o clique da Pessoa o dá —, uma letra nele e o
+    // Enter, pelo mouse e pelo teclado da máquina.
+    let info = pedir("display.info", "{}")?;
+    let dimensao = |chave: &str| -> Result<u32, String> {
+        valor_de(&info, &format!(r#""{chave}":"#))
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| format!("formulario: display.info nao tem `{chave}`\n  {info}"))
+    };
+    let tela = (dimensao("width")?, dimensao("height")?);
+    let a = pedir("ui.tree", "{}")?;
+    let janela = da_janela(&a).unwrap_or_default();
+    let (cx, cy, cl, ca) = moldura_depois(&janela, r#""role":"text_field""#)
+        .ok_or_else(|| format!("formulario: a janela nao tem o primeiro campo\n  {janela}"))?;
+    let (mut qe, mut ql) = qmp_abrir(qmp)?;
+    levar_o_ponteiro(
+        &mut qe,
+        &mut ql,
+        &mut pedir,
+        (cx + cl / 2, cy + ca / 2),
+        tela,
+    )?;
+    botao_do_mouse(&mut qe, &mut ql, true)?;
+    botao_do_mouse(&mut qe, &mut ql, false)?;
     let desde = desde_do_log(&mut pedir, "formulario")?;
     let mut mon = UnixStream::connect(monitor)
         .map_err(|e| format!("formulario: o monitor nao aceitou conexao: {e}"))?;
@@ -29662,18 +29685,10 @@ fn sob_formulario(
     println!("  [formulario] ok  a pessoa digitou no mesmo campo e confirmou com o Enter");
 
     // E fecha pela caixa, com o mouse.
-    let info = pedir("display.info", "{}")?;
-    let dimensao = |chave: &str| -> Result<u32, String> {
-        valor_de(&info, &format!(r#""{chave}":"#))
-            .and_then(|v| v.parse().ok())
-            .ok_or_else(|| format!("formulario: display.info nao tem `{chave}`\n  {info}"))
-    };
-    let tela = (dimensao("width")?, dimensao("height")?);
     let a = pedir("ui.tree", "{}")?;
     let janela = da_janela(&a).unwrap_or_default();
     let (fx, fy, fl, fa) = moldura_depois(&janela, r#""role":"button","label":"Fechar""#)
         .ok_or_else(|| format!("formulario: a janela nao tem o botao Fechar\n  {janela}"))?;
-    let (mut qe, mut ql) = qmp_abrir(qmp)?;
     levar_o_ponteiro(
         &mut qe,
         &mut ql,
