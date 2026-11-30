@@ -6099,7 +6099,7 @@ const PACOTES_DOS_PROGRAMAS: [&str; 8] = [
 /// instável, que montaria o nome sem a palavra; e o código de outro arquivo
 /// ([`onde_traz_outro_arquivo_com`], sem as formas de um atributo montado,
 /// desde a rodada 16) — um `include!` de um `.inc`, um `#[path]`, o `mod`
-/// numa macro —, que esta leitura, só dos `.rs` de `src`, não veria. Cada um,
+/// sem corpo numa macro —, que esta leitura, só dos `.rs` de `src`, não veria. Cada um,
 /// com o arquivo e a linha; nenhum dos oito tem nenhum hoje. A biblioteca de
 /// cada um em `src/lib.rs`, da edição dos programas e sem `build.rs`, é do
 /// grafo do cargo ([`grafo_dos_programas_fora`]). O pacote sem `src` em
@@ -7778,10 +7778,17 @@ fn fecho_do_parentese(codigo: &[char], abre: usize) -> Option<usize> {
     None
 }
 
-/// Os itens `use` do código, do `use` ao `;` que o fecha.
+/// Os itens `use` do código, do `use` ao `;` que o fecha. A captura precisa
+/// da edição 2024 — o `use<…>` de um `impl Trait` — não é um item: um `use`
+/// seguido de `<` não abre um, e o caminho de um item `use` não começa por
+/// `<`. Até a retomada do adversário da rodada 16, ela ia até o primeiro `;`
+/// do corpo da função: o `fn f(x: u32) -> impl Copy + use<> { x as $t }`
+/// de uma macro era um `use … as $…`, e o `let ancoras =
+/// tls::ancoras(ANCORAS);` no corpo, o `ancoras` num `use`.
 fn itens_use(codigo: &[char]) -> Vec<std::ops::Range<usize>> {
     palavras_no_codigo(codigo, "use")
         .into_iter()
+        .filter(|&(_, fim)| proximo_no_codigo(codigo, fim) != Some('<'))
         .filter_map(|(inicio, fim)| {
             let ponto = (fim..codigo.len()).find(|&k| codigo[k] == ';')?;
             Some(inicio..ponto + 1)
@@ -8934,6 +8941,25 @@ mod testes_das_ancoras_dos_programas {
             ),
             Vec::<String>::new()
         );
+        // A captura precisa da edição 2024, `use<…>`, não é um item `use` (a
+        // retomada do adversário da rodada 16): a conversão `as $t` no corpo
+        // da função de uma macro passa, e a leitura das âncoras no corpo de
+        // uma função assim também.
+        assert_eq!(
+            macros_de_formatacao_fora(
+                PROGRAMA,
+                "macro_rules! largura {\n    ($nome:ident, $t:ty) => {\n        fn $nome(x: u32) -> impl Copy + use<> {\n            x as $t\n        }\n    };\n}\nlargura!(em_u64, u64);\n"
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            ancoras_fora_da_imagem(
+                PROGRAMA,
+                "const ANCORAS: &str = \"/dados/tls/bancada.pem\";\nfn conectar() -> impl Sized + use<> {\n    let ancoras = tls::ancoras(ANCORAS);\n    ancoras.is_ok()\n}\n"
+            )
+            .fora,
+            Vec::<String>::new()
+        );
     }
 
     /// O `pedido` da exceção do `gestor` é o que o leitor leu, sem mudança
@@ -9515,7 +9541,9 @@ mod testes_das_ancoras_dos_programas {
     /// nomeia o `Ancoras`, passam; o `#[$a = …] mod $m;` montado por uma
     /// macro reprova pelo `mod` nela; e o outro nome do `Ancoras` num pacote
     /// — pelo `as` de um `use`, pelo `type` —, que levaria o `de_pem` dele a
-    /// outro pacote, que não o nomeia, reprova onde ele é dado.
+    /// outro pacote, que não o nomeia, reprova onde ele é dado. E o módulo
+    /// com corpo montado por uma macro — o de testes por grupo de casos —
+    /// passa; o `mod y;` nos argumentos que a macro põe no corpo, reprova.
     #[test]
     fn os_pacotes_dos_programas_nao_montam_as_ancoras() {
         let dir = Temporario::novo("pacotes-dos-programas");
@@ -9568,6 +9596,14 @@ mod testes_das_ancoras_dos_programas {
                 "toolkit/src/raizes.rs",
                 "pub fn raizes(pem: &[u8]) -> Option<http::Raizes> {\n    http::Raizes::de_pem(pem).ok()\n}\n",
             ),
+            (
+                "http/src/testes.rs",
+                "macro_rules! grupo {\n    ($nome:ident: $($caso:ident => $e:expr;)*) => {\n        mod $nome {\n            $(#[test] fn $caso() { assert!($e); })*\n        }\n    };\n}\ngrupo! { aritmetica: soma => 1 + 1 == 2; }\n",
+            ),
+            (
+                "sigilo/src/grupos.rs",
+                "macro_rules! envolve {\n    ($n:ident, $($t:tt)*) => { mod $n { $($t)* } };\n}\nenvolve!(x, mod y;);\n",
+            ),
         ] {
             std::fs::write(dir.join(arquivo), fonte).unwrap();
         }
@@ -9583,6 +9619,10 @@ mod testes_das_ancoras_dos_programas {
             (
                 "protocolo/src/raizes.rs:1: ",
                 "o `Ancoras` com outro nome, por um `type`",
+            ),
+            (
+                "sigilo/src/grupos.rs:4: ",
+                "um `mod` nos tokens de uma macro",
             ),
             ("sigilo/src/lib.rs:2: ", "`include`, que traz um arquivo"),
             (
@@ -12637,6 +12677,14 @@ fn onde_traz_outro_arquivo(fonte: &str) -> Option<(usize, &'static str)> {
 /// ([`pacotes_dos_programas_fora`]), em que o idioma `$(#[$m:meta])*`, que
 /// leva o doc e o `derive` de cada item por uma macro, é comum (o falso
 /// positivo do adversário da rodada 16); a do grafo do kernel é a inteira.
+///
+/// E, sem `montado`, o `mod` nos tokens de uma macro seguido de um nome — o
+/// `$nome`, o cru — e de `{` passa: o módulo com corpo, o do idioma que monta
+/// um módulo de testes por grupo de casos, não traz arquivo nenhum, e o
+/// `#[path]` num módulo com corpo só muda a pasta dos módulos sem corpo de
+/// dentro dele — um `mod y;`, que estaria nos mesmos tokens, ou nos de outra
+/// macro, e reprova (a retomada do adversário da rodada 16). O `mod $nome;`
+/// e o `mod $nome $corpo`, com o corpo vindo de um fragmento, reprovam.
 fn onde_traz_outro_arquivo_com(fonte: &str, montado: bool) -> Option<(usize, &'static str)> {
     let c = so_o_codigo(fonte);
     let linha_de = |i: usize| 1 + c[..i].iter().filter(|&&x| x == '\n').count();
@@ -12721,12 +12769,28 @@ fn onde_traz_outro_arquivo_com(fonte: &str, montado: bool) -> Option<(usize, &'s
             && (k == 0 || !de_nome(c[k - 1]))
             && !c.get(k + 3).is_some_and(|&x| de_nome(x))
     };
+    // O `mod` seguido de um nome e do `{` do corpo: o módulo com corpo, que
+    // a regra curta deixa passar.
+    let modulo_com_corpo = |k: usize| {
+        let mut j = pular_espacos(k + 3);
+        if c.get(j) == Some(&'$') {
+            j += 1;
+        } else if c.get(j) == Some(&'r') && c.get(j + 1) == Some(&'#') {
+            j += 2;
+        }
+        let de = j;
+        while c.get(j).is_some_and(|&x| de_nome(x)) {
+            j += 1;
+        }
+        j > de && c.get(pular_espacos(j)) == Some(&'{')
+    };
     let mut tokens: Vec<(usize, usize)> = invocacoes_de_macro(&c);
     tokens.extend(definicoes_de_macro(&c));
     if let Some(k) = tokens
         .iter()
         .flat_map(|&(abre, fecha)| abre + 1..fecha.min(c.len()))
         .filter(|&k| palavra_mod(k))
+        .filter(|&k| montado || !modulo_com_corpo(k))
         .min()
     {
         return Some((
