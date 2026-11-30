@@ -150,7 +150,7 @@ executa](#as-que-o-coordenador-executa)).
 
 1. **M-EXEC (DE-1)** — **decidida** ([fechada](#m-exec-fechada); feita, no lote M-EXEC) —, com a **F6** dentro — pequena, e sobre o `exec`; a
    F4, do mesmo `exec`, é [B]. A DE-1 destrava, fraco, o handoff.
-2. **DT-1** — **decidida** ([fechada](#dt-1-fechada); o sub-lote (a), a 1(b) e a 3(a), e o (b), a 2(a), a 2(b) e a 2(f), feitos) — a maior exposição real que espera uma decisão: a credencial
+2. **DT-1** — **decidida** ([fechada](#dt-1-fechada); o sub-lote (a), a 1(b) e a 3(a), o (b), a 2(a), a 2(b) e a 2(f), e o (c), a 2(d), feitos) — a maior exposição real que espera uma decisão: a credencial
    da Pessoa capturada por outro principal, sem registro. E é a base do
    consentimento e do aceite do handoff (a DH-2, "aceite só pela entrada
    dela") — em parte: a recomendação fecha o nome e o foco tomados, a
@@ -4320,12 +4320,14 @@ teclado.** Decidida em 30/11/2026.
       um comando fica até a tecla seguinte dela, ou até vencer — sem editar
       nem confirmar nada: a regra da linha da pessoa recusa o agente nela.
     - O `press` de um agente é conferido quando entra. O que a Pessoa
-      digita depois dele, e o que o Terminal já tirou do canal e ainda não
-      escreveu no pseudo-terminal — microssegundos —, não o recusam: a
-      janela fecha, e o que ela digitar em seguida — uma senha adiantada —
-      vai ao console físico, onde ecoa, aparece na linha que a árvore
-      mostra e entra no histórico do teclado (o A4, a senha no lugar
-      errado). Fecha com a 2(b) e a 2(d).
+      digita depois dele, e o que o Terminal guarda para depois com o
+      pseudo-terminal cheio, não o recusam — a tecla que ele leu do canal e
+      ainda não escreveu conta como a caminho desde o adversário do
+      sub-lote (b) —: a janela fecha, e o que ela digitar em seguida — uma
+      senha adiantada — vai ao console físico, onde ecoa, aparece na linha
+      que a árvore mostra e entra no histórico do teclado (o A4, a senha no
+      lugar errado). Quem aperta a sequência antes (o sub-lote (c)) já
+      digita no físico; quem não aperta, continua exposto.
     - O `press` recusado é só o de um agente: o de uma pessoa pela árvore —
       também a de outra sessão — fecha o Terminal, como antes. As recusas
       do `set_value`, do `cancel` e do `confirm` de um agente numa linha de
@@ -4384,15 +4386,20 @@ teclado.** Decidida em 30/11/2026.
   - **Os riscos residuais** — o que o sub-lote (b) não fecha, e não alega:
     - A janela que se passa pelo Terminal ganha o foco pelo clique; e o que
       a Pessoa digita antes de a linha pedir a credencial vai a quem tem o
-      foco. Fecha com a 2(d).
+      foco. Fecha, para quem aperta a sequência, com a 2(d) (o sub-lote
+      (c)); para quem não aperta, fica.
     - O `press` de um agente no "Sobre", com o servidor no ar e a janela
       fechada, ou no botão Terminal sem um Terminal no ar, faz o servidor
       abrir uma janela que ganha o foco na abertura, pela permissão do
       servidor — a menos que uma linha de credencial o segure. A Pessoa
       digitando um comando no físico continua no "Sobre"; no Terminal novo,
-      a linha de comando dele. Não é captura por outro principal; é o A4 (a
-      senha no lugar errado), se ela digitar a senha adiantada. Fecha com a
-      2(d).
+      a linha de comando dele — e a senha que ela digitar adiantada ali
+      aparece na linha que a árvore mostra a quem tem `ui.read`, como o
+      agente que apertou o botão costuma ter: é captura por outro
+      principal, pela árvore (o achado F do adversário do sub-lote (b); o
+      texto anterior dizia o contrário), além do A4. Com o console por cima
+      depois da sequência (o sub-lote (c)), nada ganha o foco ao abrir; sem
+      ela, fica.
     - O botão Terminal sem um Terminal no ar não dá licença ao servidor (o
       Terminal novo ganha o foco pela abertura); o "Sobre" dá, e ela fica
       até o primeiro pedido do servidor, ou até um clique ou outro aperto
@@ -4400,21 +4407,104 @@ teclado.** Decidida em 30/11/2026.
     - Uma superfície criada e guardada sem pedir o foco, por quem tem
       `system.listen`, pode pedi-lo depois, uma vez, se a Pessoa não clicou
       desde então — quem tem a permissão é o Terminal e o servidor.
-    - O Enter que faz a linha pedir a credencial, já tirado da fila e
-      ainda não tratado, corre com a troca do foco: microssegundos.
+    - O Enter que o console trata segura o foco, e a tecla na mão do
+      Terminal também (os dois do adversário do sub-lote (b)). Ficam as
+      passagens do próprio kernel — o Enter entre sair do pseudo-terminal e
+      ser marcado, e a tecla da janela entre sair da fila das janelas e
+      entrar no canal do Terminal: microssegundos com um pedido só,
+      alargados por uma corrida de muitos fios —, e o que o Terminal guarda
+      para depois com o pseudo-terminal cheio. Com o console por cima,
+      nenhum pedido passa.
     - O clique da Pessoa tira o foco de uma linha de credencial — o clique é
       dela; a 2(b) segura o foco contra o pedido de um processo.
     - O Terminal que cai, ou que um administrador encerra, no meio de uma
       senha devolve o foco ao físico, e o resto do que a Pessoa digita vai
       à linha de comando dele: ecoa, entra no histórico e na árvore (o A4;
-      o achado E do adversário do sub-lote (a)). A 2(b) não segura o foco
-      num console que não existe mais. Fecha com a 2(d).
+      o achado E do adversário do sub-lote (a)) — também o que ela digitou
+      antes da queda e ainda estava na fila das janelas. A 2(b) não segura
+      o foco num console que não existe mais. Quem aperta a sequência antes
+      da senha já digita no físico (o sub-lote (c)); a regra de o físico
+      engolir até o Enter não foi adotada (ver o sub-lote (c)).
     - A política gravada na raiz antes do sub-lote (a), sem
       `system.listen` no `sistema`, deixa o Terminal e o servidor sem os
       nomes e sem o foco na abertura — falha fechada —, e uma atualização
       A/B não a muda (a raiz fica fora dos slots). Ver
       [ATUALIZACAO](ATUALIZACAO.md#o-que-fica-de-fora). O que fazer é a
       [C] [POL-RAIZ](#pol-raiz), com o dono.
+- **Feito, no sub-lote (c)** — a 2(d): a sequência de atenção segura.
+  - **A tecla.** Ctrl+Alt+Del — o `ctrl` e o `alt` de qualquer lado, e o
+    `delete` —, tratada em `teclado::evento`, antes do foco e de qualquer
+    fila, nos três teclados: o PS/2 passa a traduzir três estendidas (o
+    `ctrl` e o `alt` da direita e o `delete`, `0xE0 0x53`) para os números
+    do `evdev`, que o `virtio-input` já entrega; o USB, os bits de `ctrl` e
+    `alt` do byte dos modificadores e o *usage* do `delete`. Ela não vira
+    caractere e não está em fila nenhuma: é um estado
+    (`superficies::trazer_o_console`, na interrupção, como o clique fora
+    das janelas) e um passo que a tarefa do interpretador completa
+    (`interpretador::atender_a_atencao`). Nada que um programa, um agente
+    ou um canal produza chega a `teclado::evento`. O `Esc` de um teclado a
+    desfaz. Não é exigida antes de credencial nenhuma.
+  - **O console por cima.** As camadas de processo deixam de ser compostas
+    e de receber o ponteiro (`compositor::Entrada::na_composicao`): a tela
+    mostra o console, a barra e o cursor, e nenhuma janela — opaca,
+    transparente ou invisível — fica entre ele e a Pessoa, nem a que um
+    processo move, traz para a frente ou deixa opaca depois. O foco vai ao
+    kernel, quem o tinha é avisado, e fica: nenhuma escrita do foco numa
+    janela vale — o pedido de processo é `OCUPADO` antes do gate
+    (`superficies::segurado`), o clique não acha janela, e o que leu a
+    janela antes da sequência não a escreve (`escrever_o_foco`) —; a
+    sequência sobe a versão do foco, e a troca lida antes dela confere de
+    novo. A janela arrastada perde o ponteiro. O `Esc` conta como um clique
+    da Pessoa: o pedido e a janela de antes não ganham o foco depois.
+  - **A linha do físico** (o achado B do adversário do sub-lote (a), a
+    alternativa (b) dele). A sequência solta o arrendamento de outro na
+    linha de comando do físico, gravado em nome dele (`lease.invalidate`,
+    `coordenacao::SOLTO_PELA_ATENCAO`); enquanto o console está por cima, a
+    tecla da Pessoa nessa linha o solta de novo — o agente que renova o
+    `ui.claim` não impede o `login` de quem apertou a sequência. Sem a
+    sequência, a regra de sempre (a alternativa (a) não foi adotada).
+  - **Os eventos pendentes.** O que a Pessoa digitou antes da sequência vai
+    aonde ela o digitou; o de depois, ao físico.
+  - **Os testes.** Oito casos `caminho:` novos — os três teclados e o que
+    não é a sequência; nenhum caminho de fora (`press`, `confirm`,
+    `cancel`, `set_value`, `ui.claim`, o pseudo-terminal, um evento
+    publicado, o caractere no console) que a produza ou desfaça; a janela
+    quase invisível de um agente por cima do Terminal (o achado A do
+    adversário do sub-lote (b)), que some, não recebe o clique, o soltar do
+    botão nem a tecla; nada com o foco ao abrir; a sequência no meio do
+    pedido e contra três núcleos; o `ui.claim` na linha do físico; as
+    teclas a caminho; o Terminal e o servidor que caem com o console por
+    cima. As mutações, uma de cada vez, no relatório do sub-lote.
+  - **Os riscos residuais** — o que o sub-lote (c) não fecha, e não alega:
+    - **Quem não aperta a sequência.** Ela só protege quem a aperta antes
+      de digitar: é um hábito. A janela que imita o Terminal, ou que o
+      cobre quase invisível — `MOVER`, `FRENTE` e `OPACIDADE` não passam
+      pelo gate, e o clique vai à camada de cima com opacidade maior que
+      zero —, recebe o clique e a senha de quem não a apertou. Fechar isso
+      sem a sequência é regra nova de composição ou de autorização: a
+      proposta ao dono, no relatório do sub-lote.
+    - **O `press` que abre uma janela, sem o console por cima**, e a queda
+      do Terminal no meio da senha: como no sub-lote (b), para quem não
+      apertou a sequência. O físico "engolir até o Enter" quando o foco cai
+      de um console que pedia a credencial não foi adotado — regra nova no
+      console físico, com o dono.
+    - **A linha do físico com o console por cima.** A tecla da Pessoa
+      solta o arrendamento de um agente; a edição dele pela árvore — o
+      `set_value` entre as teclas dela — continua possível, e se vê no
+      console. Fazê-la da Pessoa contra a árvore é regra nova da
+      coordenação, com o dono.
+    - **O que aparece nele.** O console por cima é o físico de sempre, e
+      não uma tela à parte: o log é ecoado nele, e a saída de um processo
+      vai ao log — um processo de outro principal escreve linhas acima da
+      linha da Pessoa, que não recebem tecla nenhuma mas podem enganar
+      ("digite a senha de ..."). A linha e o prompt são do kernel. Nenhum
+      indicador fora do console diz que ele está por cima, além de as
+      janelas sumirem.
+    - **A sequência não é exigida**, e um teclado de verdade que não a
+      entregue — um *firmware* que a intercepte, um emulador que a tome
+      para si — a tira da Pessoa. A bancada que a aperta pelo emulador
+      (`sendkey ctrl-alt-delete`) ainda não existe: a suíte a aperta pelos
+      eventos de cada driver.
 - **O registro.** A proposta completa, com as evidências, está em
   [DT-1](#dt-1).
 

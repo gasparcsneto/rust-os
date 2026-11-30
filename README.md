@@ -421,7 +421,7 @@ kernel/src/
 ├── testes/
 │   ├── adocao.rs    os casos da reconstrução da auditoria no boot: a cadeia adotada igual, registro a registro, à da conta de antes — a do journal, refeita do disco, continuada com os eventos que a cadeia do boot tinha logo antes da adoção —, com o journal de poucos registros e o anel pela metade, o anel cheio, o boot de um registro e o boot cheio, depois da compactação, com uma lacuna e no boot seguinte, e o journal de antes no disco byte a byte; nada pedido nem devolvido ao alocador com a trava da auditoria na adoção, nem com a da cadeia refeita na reposição, com os controles das duas travas; o registro do boot que alguém segura, que não muda, com o da adotada copiado; a gravada que troca com a cadeia, que o `audit.head` e o `audit.tail` logo antes da adoção nunca mostram adiante da do boot, e logo depois mostram a da adotada, nunca a de antes; a adotada do journal vazio do primeiro boot, desde a gênese; e produtores em rajada na hora da adoção e um leitor noutros núcleos, sem perder, repetir nem desordenar nada no journal, e sem a cadeia nem a gravada pela metade
 │   ├── aviso.rs     os casos do aviso da malha: o programa `avisado` espera só no canal dele e diz cada aviso — o que o kernel publica, quando e quantas vezes, as recusas do `notify`, a revogação, o fim, a troca de imagem, a morte, o canal cheio, a recusa que consome e espaça o aviso, a vaga, a conta atrasada, o fim por fora na cadeia e a concorrência
-│   ├── caminho.rs   os casos do caminho seguro da Pessoa (a DT-1, o sub-lote (a)): o `usurpador` de um agente e o de um processo do sistema sem a permissão no manifesto, e o Terminal e o servidor lançados por um agente, que não escutam `terminal` nem `janelas` — `system.listen`, recusado e gravado com o nome —, e a barra que não acha a quem entregar; dois servidores ao mesmo tempo, e o servidor e o Terminal que caem, cujo nome órfão só eles retomam; o `ui.claim` recusado e gravado nas linhas de credencial, no físico e no Terminal, e a tecla da Pessoa que solta o arrendamento de outro nelas, e não o dela; o `press` de um agente na caixa de fechar do Terminal com alguém entrado ou com a linha do nome, recusado e gravado, e com a Pessoa digitando nele — algo na linha, ou a tecla a caminho na fila do teclado, no canal do Terminal ou no pseudo-terminal —, também; a senha digitada adiantado num Terminal, fora do histórico do teclado; e a tecla do Terminal coordenada no consumo, que chegou antes da edição a caminho e não é `CONFLICT`; e o foco (o sub-lote (b)): a barra que traz o Terminal com o foco só pela Pessoa, uma vez, e o clique no meio; a linha do nome e a da senha, no Terminal e no físico, e o `login` a caminho, que o seguram; a janela de um agente e a do sistema sem a permissão, que abrem sem ele, pelo gate; o Terminal e o servidor que caem com ele; e o pedido em três núcleos contra o clique e contra a senha
+│   ├── caminho.rs   os casos do caminho seguro da Pessoa (a DT-1, o sub-lote (a)): o `usurpador` de um agente e o de um processo do sistema sem a permissão no manifesto, e o Terminal e o servidor lançados por um agente, que não escutam `terminal` nem `janelas` — `system.listen`, recusado e gravado com o nome —, e a barra que não acha a quem entregar; dois servidores ao mesmo tempo, e o servidor e o Terminal que caem, cujo nome órfão só eles retomam; o `ui.claim` recusado e gravado nas linhas de credencial, no físico e no Terminal, e a tecla da Pessoa que solta o arrendamento de outro nelas, e não o dela; o `press` de um agente na caixa de fechar do Terminal com alguém entrado ou com a linha do nome, recusado e gravado, e com a Pessoa digitando nele — algo na linha, ou a tecla a caminho na fila do teclado, no canal do Terminal ou no pseudo-terminal —, também; a senha digitada adiantado num Terminal, fora do histórico do teclado; e a tecla do Terminal coordenada no consumo, que chegou antes da edição a caminho e não é `CONFLICT`; e o foco (o sub-lote (b)): a barra que traz o Terminal com o foco só pela Pessoa, uma vez, e o clique no meio; a linha do nome e a da senha, no Terminal e no físico, e o `login` a caminho, que o seguram; a janela de um agente e a do sistema sem a permissão, que abrem sem ele, pelo gate; o Terminal e o servidor que caem com ele; e o pedido em três núcleos contra o clique e contra a senha; e a sequência de atenção (o sub-lote (c)): Ctrl+Alt+Del pelos três teclados e o que não é ela, nenhum caminho de fora que a produza ou a desfaça, a janela quase invisível que cobre o Terminal e some com o console por cima, nada com o foco ao abrir, a sequência no meio do pedido e contra três núcleos, o `ui.claim` na linha do físico que ela solta, as teclas a caminho e os serviços que caem com o console por cima
 │   ├── coleta.rs    os casos da cópia da auditoria para o journal: com a trava da auditoria na mão, só a cópia dos ponteiros — nenhum pedido nem devolução ao alocador, pela conta do próprio alocador, e nenhuma entrada montada, com o controle positivo das contas —, e cada copiado montado; o auditado logo depois da cópia, que fica para a gravação seguinte; o anel que transborda no meio da coleta, com o copiado inteiro, devolvido depois por quem o segurava, e a lacuna do resto; um registro do journal cheio de registros mínimos — os cinco textos vazios —, o maior lote de ponteiros que a cópia pode copiar, no lugar reservado, sem nada pedido nem devolvido com a trava; a gravação que falha, sem andar a gravada; produtores em vários núcleos e três coletores ao mesmo tempo, sem perder, repetir nem desordenar, e o boot seguinte com a mesma cadeia; a compactação, que copia o anel do mesmo jeito, numa tomada só; o anel que perde registros antes da tomada dela, com a marca da base a partir do primeiro copiado e o boot seguinte que a adota; a compactação sem nenhum gravado no anel, só com a marca e o elo guardado; produtores sem folga, três coletores e compactações seguidas, com cada base inteira e o journal seguido; e o registro que chega ao teto da auditoria sem passar dele, a conta do que cabe com os dois bytes do tamanho de cada campo
 │   ├── contador.rs  os casos do contador de ciclos fora do anel sem privilégio (o #451): o processo que lê o contador — o `contador` de `usuario/exemplo.rs` — cai em cada núcleo, e a contabilidade das falhas e o log dizem qual falha e em que instrução; e os controles de cada núcleo — o `CR4.TSD` e o `CR4.PCE` no x86, o `CNTKCTL_EL1` e o `PMUSERENR_EL0` no ARM — como o kernel os escreveu; e o kernel que os fecha em cada núcleo depois de um firmware que os deixasse abertos — os controles sujos e a função do boot chamada de novo (o lote B2 do #448)
 │   ├── cota.rs      os casos da COTA-SOMA e do COTA-2: a cota de processos contada pela identidade — a pessoa que entra muitas vezes e a mesma chave em várias sessões dividem uma cota, também pela bifurcação, e a sessão que acaba no meio do lançamento não escapa dela —, a reserva das vagas da tabela de fios — vários titulares a enchem, cada um dentro da cota, e o fio do kernel, o Terminal, o login, o `process.terminate` e o `system.reboot` seguem; o processo comum do sistema, a imagem do servidor com a autoridade de uma pessoa e a imagem com outro resumo não tomam a reserva dos serviços, e o serviço não toma a do kernel; com sete vazias o servidor de janelas diz se o Terminal abriu —, as reservas separadas — com 1, 3 e 6 fios do kernel por demanda na tabela o Terminal abre na linha dos comuns e nenhum comum a toma, passando de seis a dos serviços cai só pelo excedente, os lugares que fazem nascer um fio por demanda o fazem como tal, e os nascimentos de todos os núcleos, com fios por demanda nascendo e saindo ao mesmo tempo, não passam da linha —, os nascimentos de todos os núcleos ao mesmo tempo, que não passam da reserva nem da cota, e a medida das vagas que dimensiona a reserva
@@ -6938,9 +6938,12 @@ duração ou de consumidores comerciais sensíveis; e as demais do dossiê.
   abertura da janela ou pela barra chamada pela Pessoa, só para quem tem
   `system.listen`, decidido pelo gate e gravado (`surface.focus`), e não
   tira o foco de um console cuja linha pede uma credencial (ver
-  [Consoles](#consoles)). A sequência de atenção (2d) e o rastro (3c, 3d)
-  são dos sub-lotes seguintes; o texto abaixo é o da exposição antes da
-  decisão. A barra entrega o `ABRIR` a quem escuta os
+  [Consoles](#consoles)). **Feito, no sub-lote (c):** a sequência de
+  atenção segura (2d) — Ctrl+Alt+Del, só do teclado, traz o console físico
+  por cima de todas as janelas, com o foco segurado nele até o `Esc`, e
+  solta os arrendamentos da linha dele (ver [Consoles](#consoles)). O
+  rastro (3c, 3d) é do sub-lote seguinte; o texto abaixo é o da exposição
+  antes da decisão. A barra entrega o `ABRIR` a quem escuta os
   nomes `terminal` e `janelas`, e `escutar` não reserva nome nenhum; e
   qualquer processo dono de uma superfície, até invisível, pede o foco do
   teclado quando quer. Um processo de outro principal que tomou um desses
@@ -12933,16 +12936,82 @@ agente, o clique no meio, a linha do nome e a da senha no Terminal e no
 físico, o `login` a caminho, a janela do agente e a do sistema sem a
 permissão no manifesto, o Terminal e o servidor que caem com o foco, e o
 foco que sai e volta no meio do pedido, e o pedido em três núcleos contra
-o clique e contra a senha que a Pessoa digita. **O que fica**, sem alegar mais: a janela que se passa pelo
-Terminal ganha o foco pelo clique, e o que a Pessoa digita antes de a
-linha pedir a credencial vai a quem tem o foco — a sequência de atenção, a
-2(d), é que leva a Pessoa ao console de verdade —; a janela que um agente
-faz o servidor abrir — o "Sobre" — ganha o foco na abertura, pela
-permissão do servidor, a menos que uma linha de credencial o segure; o
-Enter que faz a linha pedir a credencial, já tirado da fila e ainda não
-tratado, corre com a troca — microssegundos —; e o Terminal que cai no
-meio de uma senha devolve o foco ao físico, e o resto dela vai à linha de
-comando dele, ao histórico e à árvore (o A4) — fecha com a 2(d).
+o clique e contra a senha que a Pessoa digita.
+
+**A sequência de atenção segura** (a DT-1, o sub-lote (c): a 2(d)).
+**Ctrl+Alt+Del** — o `ctrl` e o `alt` de qualquer lado, e o `delete` —
+leva a Pessoa ao console de verdade: o físico, que o kernel desenha, por
+cima de todas as janelas. O kernel a trata em `teclado::evento`, antes do
+foco e de qualquer fila, nos três teclados — o PS/2 (o `delete` é o
+estendido `0xE0 0x53`), o `virtio-input` e o USB —, e ela não vira
+caractere nem chega a programa nenhum:
+
+- **nada o cobre.** As camadas de processo deixam de ser compostas — a
+  opaca, a transparente e a de opacidade 1 —, e a tela mostra o console, a
+  barra e o cursor. O processo que move a janela, a traz para a frente ou
+  a deixa opaca enquanto ele está por cima não aparece.
+- **nada recebe o clique nem a tecla em cima dele.** O ponteiro não acha
+  janela; o clique que leu uma janela antes da sequência não lhe dá o foco;
+  o botão apertado sobre uma janela antes dela não lhe entrega o soltar. O
+  foco vai ao kernel, quem o tinha é avisado, e nenhum pedido de processo o
+  tira dali — nem o da janela que acaba de abrir, nem o da barra apertada
+  pela Pessoa: `OCUPADO`, antes do gate. A sequência no meio de um pedido
+  sobe a versão do foco, e a troca lida antes dela confere de novo.
+- **a linha do físico é da Pessoa.** A sequência solta o arrendamento de
+  outro na linha de comando do físico, gravado (`lease.invalidate`), e,
+  enquanto o console está por cima, a tecla dela nessa linha o solta de
+  novo — ver [Coordenação](#coordenação).
+- **o `Esc` o desfaz.** As janelas voltam, e o foco fica no console até a
+  Pessoa clicar numa delas; o `Esc` conta como um clique dela: a janela que
+  abriu antes, ou com o console por cima, não ganha o foco ao abrir depois.
+
+As teclas que a Pessoa digitou antes da sequência vão aonde ela as digitou
+— a janela com o foco naquela hora, ou o físico —, e as de depois, ao
+físico. A sequência não concede autoridade nenhuma e não passa pelo gate:
+como o clique fora das janelas, é roteamento da entrada; quem age depois
+dela é a sessão do console, pelo gate. E ela só é do teclado: nada que um
+programa escreve num pseudo-terminal, que um agente pede pela árvore
+(`press`, `confirm`, `cancel`, `set_value`, `ui.claim`), que se publica
+num canal ou que o canal do agente leva ao console a produz, nem a desfaz.
+Ela não é exigida antes de credencial nenhuma: é um hábito, e só protege
+quem a aperta. Os casos `caminho:` da sequência a conferem — os três
+teclados e o que não é ela, os caminhos de fora, a janela que cobre o
+Terminal, nada com o foco ao abrir, a sequência no meio do pedido e contra
+três núcleos, o `ui.claim` na linha do físico, as teclas a caminho e os
+serviços que caem com o console por cima.
+
+**O que fica**, sem alegar mais:
+
+- **quem não aperta a sequência.** A janela que se passa pelo Terminal —
+  ou que o cobre, quase invisível: as chamadas `MOVER`, `FRENTE` e
+  `OPACIDADE` não passam pelo gate, e o clique vai à camada de cima com
+  opacidade maior que zero — ganha o foco pelo clique, e o que a Pessoa
+  digita nela; e o que ela digita antes de a linha pedir a credencial vai a
+  quem tem o foco.
+- **o `press` de um agente que abre uma janela**, sem o console por cima: o
+  "Sobre", ou o Terminal novo que o botão faz o servidor lançar, ganham o
+  foco na abertura, pela permissão do sistema, a menos que uma linha de
+  credencial o segure. A Pessoa que digita a senha adiantada vai à linha
+  de comando do Terminal novo — que a árvore mostra a quem tem `ui.read`,
+  como o agente que apertou o botão: é captura por outro principal, pela
+  árvore.
+- **as passagens do próprio kernel.** O que o Terminal guarda para depois
+  com o pseudo-terminal cheio, e o Enter que o console já tirou do
+  pseudo-terminal e ainda não marcou, ou a tecla da janela entre sair da
+  fila das janelas e entrar no canal do Terminal — microssegundos com um
+  pedido só, alargados por uma corrida de muitos fios —, não seguram o
+  foco.
+- **a queda no meio da senha.** O Terminal que cai no meio de uma senha
+  devolve o foco ao físico, e o resto dela vai à linha de comando dele, ao
+  histórico e à árvore (o A4). Quem apertou a sequência antes já digita no
+  físico e não perde nada na queda; quem não apertou, perde.
+- **a linha do físico com o console por cima.** A tecla da Pessoa solta o
+  arrendamento de um agente, mas a edição dele pela árvore — o
+  `set_value` — continua possível entre as teclas dela, e se vê no console.
+- **o que aparece no console por cima.** Ele é o físico de sempre: o log é
+  ecoado nele, e a saída de um processo vai ao log — linhas de outro
+  principal acima da linha da Pessoa, que não recebem tecla nenhuma mas
+  podem enganar. A linha e o prompt são do kernel.
 
 **A corrida com o Enter da Pessoa.** A regra conferida quando a ação entra
 vê a linha de antes. O Enter da Pessoa num `login` pode já estar a caminho
@@ -13549,7 +13618,17 @@ Pessoa no teclado dele: o `ui.claim` nela é recusado, de qualquer titular
 Pessoa solta antes o arrendamento de outro titular que esteja nela — o
 de um `ui.claim` que passou pela conferência com a linha ainda pedindo um
 comando —, gravado como `lease.invalidate` em nome de quem o tinha. Só
-nessas linhas a Pessoa tem prioridade; no resto, a regra fica. Na janela
+nessas linhas — e na de comando do físico com o console por cima, depois
+da sequência de atenção — a Pessoa tem prioridade; no resto, a regra fica.
+
+**E com o console por cima** (a DT-1, a 2(d)). A sequência de atenção solta
+o arrendamento de outro titular na linha de comando do console físico,
+gravado em nome dele (`lease.invalidate`, "arrendamento solto: a sequencia
+de atencao leva a pessoa ao console"); e, enquanto o console está por cima,
+a tecla da Pessoa nessa linha o solta de novo, como numa linha de
+credencial. Sem isso, o `ui.claim` de um agente na linha sem ninguém,
+renovado, deixava cada tecla do `login` em `CONFLICT`. Sem a sequência, a
+linha de comando sem ninguém fica sob a regra de sempre. Na janela
 de um Terminal, a tecla é coordenada onde o console dele a consome, e não
 quando chega à janela — como a do físico: só ali se sabe o que a linha
 pede. Ela vem antes das edições da árvore que ainda estão a caminho do
@@ -17608,6 +17687,14 @@ do conjunto 1 do AT —, então uma tabela serve os dois. O USB tem numeração
 própria e uma tabela de tradução, e desemboca no mesmo lugar. O que cada
 driver faz é extrair o par `(código, pressionada)` do formato dele.
 
+**Ctrl+Alt+Del: o console de verdade.** Antes de digitar uma senha, a
+Pessoa aperta Ctrl+Alt+Del: o console físico vem por cima de todas as
+janelas, com o foco, e nenhuma janela o cobre nem toma o teclado enquanto
+ele está lá; o `Esc` traz as janelas de volta. Só o teclado a produz: a
+suíte a aperta pelos eventos de cada driver, e, no emulador, o caminho é
+o `sendkey ctrl-alt-delete` do monitor — nenhuma bancada a aperta ainda.
+Ver [Consoles](#consoles).
+
 **O teclado tem dono.** A fila de teclas é consumida pelo interpretador, e só
 por ele. `keyboard.read` lê um histórico paralelo, consumido separado —
 porque um segundo consumidor da mesma fila não observa o que foi digitado,
@@ -21105,9 +21192,9 @@ recomendada, em [`docs/DECISOES.md`](docs/DECISOES.md).
 **O estado das decisões, em 30/11/2026.** Aprovadas, por risco,
 prioridade e dependência. **Feitas:** a AUD-CAMPO; a COTA-SOMA (com o lote
 COTA-2); a M-EXEC; e, da DT-1 (o caminho seguro da Pessoa), os sub-lotes
-(a), os nomes e as linhas de credencial, e (b), o controle do foco.
-**A seguir:** o resto da DT-1 — a
-sequência de atenção segura (2d) e os rastros indiretos do teclado (3c e
+(a), os nomes e as linhas de credencial, (b), o controle do foco, e (c), a
+sequência de atenção segura (2d).
+**A seguir:** o resto da DT-1 — os rastros indiretos do teclado (3c e
 3d); da auditoria, a AUD-JUNTO, a AUD-FALHA e a AUD-ANEL; da gestão de
 certificados, a regra das raízes (R12-CERT-RAIZ); a cadeia de boot medida
 (R13-BOOT), só depois das demonstrações que o dono exigiu — o Secure Boot
