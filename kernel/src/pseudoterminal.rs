@@ -366,6 +366,8 @@ pub fn escrever(chave: Chave, fio: u64, texto: &str) -> Option<usize> {
     if !confere(chave, fio) {
         return None;
     }
+    #[cfg(feature = "modo-teste")]
+    no_escrever();
     let fila = &ENTRADAS[usize::from(chave.indice)];
     let mut aceitos = 0;
     for c in texto.chars() {
@@ -381,6 +383,26 @@ pub fn escrever(chave: Chave, fio: u64, texto: &str) -> Option<usize> {
         crate::teclado::despertar_o_interpretador();
     }
     Some(aceitos)
+}
+
+/// Só para a suíte: o que roda no começo de uma escrita no pseudo-terminal —
+/// uma vez —, como o tique que parasse ali o dono dele: o Terminal já tirou
+/// do canal o que vai escrever, e ainda não o escreveu.
+#[cfg(feature = "modo-teste")]
+static NO_ESCREVER: Mutex<Option<fn()>> = Mutex::new(None);
+
+/// Só para a suíte: põe (ou tira) o que roda no começo da escrita seguinte.
+#[cfg(feature = "modo-teste")]
+pub fn no_escrever_de_teste(gancho: Option<fn()>) {
+    crate::arch::sem_interrupcoes(|| *NO_ESCREVER.lock() = gancho);
+}
+
+/// Roda o gancho do começo da escrita, se há um — e o tira.
+#[cfg(feature = "modo-teste")]
+fn no_escrever() {
+    if let Some(f) = crate::arch::sem_interrupcoes(|| NO_ESCREVER.lock().take()) {
+        f();
+    }
 }
 
 /// Um caractere que o pseudo-terminal deixa chegar ao interpretador.

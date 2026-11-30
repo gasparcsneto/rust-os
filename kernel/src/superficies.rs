@@ -870,8 +870,10 @@ fn console_do_foco(geracao: u64) -> Option<(crate::pessoas::Console, Option<Dest
 /// consome: o Enter do `login` na fila faz a linha pedir o nome depois — e
 /// o foco tirado antes levaria o nome e a senha a outra janela. A caminho
 /// do físico, a fila do teclado; de um Terminal, a fila do teclado para a
-/// janela com o foco, uma tecla no canal da janela e o pseudo-terminal —
-/// como no `press` recusado na caixa de fechar (`ui::conferir_o_fechar`).
+/// janela com o foco, uma tecla no canal da janela — na fila, ou na mão do
+/// Terminal, que a leu e ainda não a escreveu
+/// ([`crate::eventos::tecla_a_caminho`]) — e o pseudo-terminal, como no
+/// `press` recusado na caixa de fechar (`ui::conferir_o_fechar`).
 fn segurado(geracao: u64) -> bool {
     use crate::pessoas::Console;
     let Some((console, destino)) = console_do_foco(geracao) else {
@@ -881,9 +883,9 @@ fn segurado(geracao: u64) -> bool {
         Console::Fisico => crate::teclado::teclas_para_o_console(),
         Console::Terminal(i) => {
             crate::teclado::teclas_para_a_janela()
-                || destino.and_then(|d| d.entrada).is_some_and(|canal| {
-                    crate::eventos::espera_na_fila(canal, protocolo::usuario::evento::tipo::TECLA)
-                })
+                || destino
+                    .and_then(|d| d.entrada)
+                    .is_some_and(crate::eventos::tecla_a_caminho)
                 || crate::pseudoterminal::entrada_a_caminho(usize::from(i))
         }
     };

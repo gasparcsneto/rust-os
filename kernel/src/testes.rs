@@ -42033,6 +42033,10 @@ static CASOS: &[Caso] = &[
         f: caminho::caminho_o_clique_numa_janela_que_fechou_nao_deixa_o_foco_nela,
     },
     Caso {
+        nome: "caminho: o foco nao sai do terminal com a tecla na mao dele",
+        f: caminho::caminho_o_foco_nao_sai_com_a_tecla_na_mao_do_terminal,
+    },
+    Caso {
         nome: "caminho: o foco pedido em varios nucleos, contra o clique e a linha da senha",
         f: caminho::caminho_o_foco_pedido_em_varios_nucleos,
     },

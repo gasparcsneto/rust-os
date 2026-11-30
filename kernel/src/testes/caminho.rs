@@ -1635,6 +1635,112 @@ pub(super) fn caminho_o_clique_numa_janela_que_fechou_nao_deixa_o_foco_nela() ->
     r
 }
 
+/// O pedido de foco que roda dentro da escrita do Terminal no
+/// pseudo-terminal: o Terminal já tirou do canal a tecla da Pessoa, e ainda
+/// não a escreveu — ver `pseudoterminal::no_escrever_de_teste`.
+mod na_mao {
+    use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
+
+    pub static VAGA: AtomicU64 = AtomicU64::new(0);
+    pub static GERACAO: AtomicU64 = AtomicU64::new(0);
+    pub static DONO: AtomicU64 = AtomicU64::new(0);
+    pub static CLIQUES: AtomicU64 = AtomicU64::new(0);
+    /// Zero: o gancho não rodou; 1: o foco saiu; 2: segurado; 3: outra
+    /// recusa.
+    pub static RESULTADO: AtomicU64 = AtomicU64::new(0);
+
+    /// Pede o foco para a janela de [`VAGA`] e [`GERACAO`], de [`DONO`], com
+    /// o clique de [`CLIQUES`].
+    pub fn pedir() {
+        use crate::superficies::{Chave, Motivo, Recusa};
+        let chave = Chave {
+            vaga: VAGA.load(SeqCst) as usize,
+            geracao: GERACAO.load(SeqCst),
+        };
+        let pedido = crate::superficies::pedido_de_teste(Motivo::Barra, CLIQUES.load(SeqCst));
+        let r = match crate::superficies::pedir_o_foco(chave, DONO.load(SeqCst), pedido) {
+            Ok(()) => 1,
+            Err(Recusa::Segurado) => 2,
+            Err(_) => 3,
+        };
+        RESULTADO.store(r, SeqCst);
+    }
+}
+
+/// O foco não sai do Terminal com a tecla da Pessoa na mão dele (a 2(b)): o
+/// Terminal tira do canal o `login` e o Enter que ela digitou, e os escreve
+/// no pseudo-terminal depois, em código de processo — e o tique pode pará-lo
+/// ali. Com a fila das janelas, o canal e o pseudo-terminal vazios e a linha
+/// ainda pedindo um comando, nada via a tecla: o pedido do "Sobre" levava o
+/// foco, e o nome e a senha que ela digitasse em seguida iam a ele. A suíte
+/// põe o pedido ali, no começo da escrita.
+///
+/// A mesma conta vale no `press` de um agente na caixa de fechar
+/// (`ui::conferir_o_fechar`, a 3(a)).
+pub(super) fn caminho_o_foco_nao_sai_com_a_tecla_na_mao_do_terminal() -> Resultado {
+    use crate::interpretador::Modo;
+    use crate::ui::{Acao, ID_DO_BOTAO_SOBRE, Origem};
+    use core::sync::atomic::Ordering::SeqCst;
+    super::pareamento::com_o_terminal_de_verdade(|console, camada, _| {
+        let desde = crate::log::total_emitidos();
+        let terminal = crate::superficies::destino_da_camada(camada)
+            .ok_or("a janela do terminal nao e de processo")?;
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Pessoa)?;
+        super::esperar_ate(|| vezes(desde, "janelas: foco 1") == 1, 600)
+            .map_err(|_| "o sobre nao abriu com o foco")?;
+        let sobre = camada_de("Sobre o Duke").ok_or("o sobre nao esta na tela")?;
+        let (chave, dono) = crate::superficies::chave_da_camada_de_teste(sobre)
+            .ok_or("o sobre nao e de processo")?;
+        crate::superficies::clique_da_pessoa();
+        crate::superficies::focar_pelo_clique(terminal);
+        if !foco_no_terminal(console)
+            || crate::interpretador::linha_de_teste(console) != Some((Modo::Comando, 0))
+        {
+            return Err("o terminal nao ficou com o foco e a linha de comando vazia");
+        }
+        na_mao::VAGA.store(chave.vaga as u64, SeqCst);
+        na_mao::GERACAO.store(chave.geracao, SeqCst);
+        na_mao::DONO.store(dono, SeqCst);
+        na_mao::CLIQUES.store(crate::superficies::cliques_de_teste(), SeqCst);
+        na_mao::RESULTADO.store(0, SeqCst);
+        // O `login` e o Enter chegam inteiros ao canal do Terminal antes de
+        // ele os ler: preso ao núcleo da suíte, com as interrupções
+        // mascaradas, ele não roda no meio da entrega.
+        let fio_do_terminal = o_terminal()?;
+        terminal_parado()?;
+        crate::pseudoterminal::no_escrever_de_teste(Some(na_mao::pedir));
+        let r = (|| -> Resultado {
+            super::prender_no_nucleo_da_suite(fio_do_terminal)?;
+            let entregue = crate::arch::sem_interrupcoes(|| -> Resultado {
+                super::digitar_pelo_teclado("login\n")?;
+                super::so_a_janela();
+                Ok(())
+            });
+            super::soltar_da_suite(fio_do_terminal);
+            entregue?;
+            super::esperar_ate(|| na_mao::RESULTADO.load(SeqCst) != 0, 600)
+                .map_err(|_| "o terminal nao escreveu no pseudo-terminal")
+        })();
+        crate::pseudoterminal::no_escrever_de_teste(None);
+        r?;
+        let resultado = na_mao::RESULTADO.load(SeqCst);
+        if resultado != 2 || !foco_no_terminal(console) {
+            crate::log_error!("teste", "o pedido no meio da escrita: {}", resultado);
+            return Err("um pedido levou o foco do terminal com a tecla da pessoa na mao dele");
+        }
+        super::esperar_ate(
+            || {
+                super::atender_consoles();
+                crate::interpretador::linha_de_teste(console) == Some((Modo::Nome, 0))
+            },
+            600,
+        )
+        .map_err(|_| "o login a caminho nao fez a linha do terminal pedir o nome")?;
+        super::digitar_no_console(console, "\n");
+        Ok(())
+    })
+}
+
 /// A corrida do foco pedido — a troca da `superficies`, direto, sem a
 /// chamada de sistema e sem o gate —, em três fios do kernel, nos outros
 /// núcleos.

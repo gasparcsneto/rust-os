@@ -157,6 +157,10 @@ struct Canal {
     quantos: usize,
     /// O ouvinte está estacionado numa leitura deste canal.
     esperando: bool,
+    /// A última leitura do ouvinte levou uma tecla
+    /// ([`TECLA`](protocolo::usuario::evento::tipo::TECLA)), e ele ainda não
+    /// voltou a ler: está com ela na mão. Ver [`tecla_a_caminho`].
+    tecla_na_mao: bool,
     publicados: u64,
     entregues: u64,
     recusados: u64,
@@ -191,6 +195,7 @@ impl Canal {
         inicio: 0,
         quantos: 0,
         esperando: false,
+        tecla_na_mao: false,
         publicados: 0,
         entregues: 0,
         recusados: 0,
@@ -612,6 +617,9 @@ pub fn colher(chave: Chave, ouvinte: u64, destino: &mut [Evento]) -> Colheita {
         if canal.ouvinte != ouvinte {
             return Colheita::NaoEhSeu;
         }
+        // Ler de novo é ter tratado a leitura de antes: a tecla que ela
+        // levou saiu da mão do ouvinte — ver [`tecla_a_caminho`].
+        canal.tecla_na_mao = false;
         if canal.quantos == 0 {
             canal.esperando = true;
             crate::fios::estacionar_atual();
@@ -622,6 +630,7 @@ pub fn colher(chave: Chave, ouvinte: u64, destino: &mut [Evento]) -> Colheita {
             let posicao = (canal.inicio + i) % CAPACIDADE;
             *alvo = canal.fila[posicao];
             canal.fila[posicao] = EVENTO_ZERADO;
+            canal.tecla_na_mao |= alvo.tipo == protocolo::usuario::evento::tipo::TECLA;
         }
         canal.inicio = (canal.inicio + n) % CAPACIDADE;
         canal.quantos -= n;
@@ -642,17 +651,29 @@ pub fn nome_de(chave: Chave) -> Option<alloc::string::String> {
     Some(alloc::string::String::from_utf8_lossy(&nome[..tamanho]).into_owned())
 }
 
-/// Espera, na fila do canal da `chave`, um evento do `tipo` que o ouvinte
-/// ainda não leu? Para quem confere se a Pessoa digita numa janela antes de
-/// a fechar pela árvore: a tecla publicada antes vai ao dono antes — ver
-/// `ui::conferir_o_fechar`.
-pub fn espera_na_fila(chave: Chave, tipo: u32) -> bool {
+/// Há uma tecla ([`TECLA`](protocolo::usuario::evento::tipo::TECLA)) a
+/// caminho do ouvinte do canal da `chave`: na fila, ainda não lida, ou na mão
+/// dele — a última leitura dele a levou, e ele ainda não voltou a ler.
+///
+/// Para quem confere se a Pessoa digita numa janela: antes de a fechar pela
+/// árvore (`ui::conferir_o_fechar`) e antes de tirar o foco do console que
+/// a tem (`superficies::pedir_o_foco`, a 2(b) da DT-1). A tecla na mão conta
+/// porque o Terminal a tira do canal e só depois a escreve no
+/// pseudo-terminal, em código de processo — que o tique pode parar ali o
+/// tempo que o escalonador quiser: com a fila vazia, o pseudo-terminal vazio
+/// e a linha ainda de antes do Enter, nada a via. O ouvinte que lê de novo
+/// já a tratou: o Terminal lê, digita tudo o que leu e só então lê de novo.
+/// O que fica de fora é o que ele guardou para depois, com o pseudo-terminal
+/// cheio: isso é dele, e a conta do kernel não o vê.
+pub fn tecla_a_caminho(chave: Chave) -> bool {
+    use protocolo::usuario::evento::tipo::TECLA;
     com_canais(|canais| {
         canais
             .get(chave.vaga)
             .filter(|c| c.e_da(chave))
             .is_some_and(|c| {
-                (0..c.quantos).any(|i| c.fila[(c.inicio + i) % CAPACIDADE].tipo == tipo)
+                c.tecla_na_mao
+                    || (0..c.quantos).any(|i| c.fila[(c.inicio + i) % CAPACIDADE].tipo == TECLA)
             })
     })
 }

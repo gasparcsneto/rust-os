@@ -820,10 +820,11 @@ fn conferir_o_fechar(id: u32, origem: Origem) -> Result<(), Recusada> {
     Ok(())
 }
 
-/// A Pessoa digita na janela do elemento `id`, e o dono ainda não leu: há
-/// teclas esperando a vez de ir a ela, com o foco nela, ou uma tecla na fila
-/// do canal de entrada dela. O que vem antes do `press` o dono atende antes
-/// dele — ver [`conferir_o_fechar`].
+/// A Pessoa digita na janela do elemento `id`, e o dono ainda não a
+/// tratou: há teclas esperando a vez de ir a ela, com o foco nela, ou uma
+/// tecla no canal de entrada dela — na fila, ou na mão do dono, que a leu e
+/// ainda não voltou a ler ([`crate::eventos::tecla_a_caminho`]). O que vem
+/// antes do `press` o dono atende antes dele — ver [`conferir_o_fechar`].
 fn teclas_a_caminho_da_janela(id: u32) -> bool {
     let Some((camada, _)) = elemento_de(id) else {
         return false;
@@ -832,9 +833,7 @@ fn teclas_a_caminho_da_janela(id: u32) -> bool {
     (com_o_foco && crate::teclado::teclas_para_a_janela())
         || crate::superficies::destino_da_camada(camada)
             .and_then(|d| d.entrada)
-            .is_some_and(|canal| {
-                crate::eventos::espera_na_fila(canal, protocolo::usuario::evento::tipo::TECLA)
-            })
+            .is_some_and(crate::eventos::tecla_a_caminho)
 }
 
 /// Leva ao processo dono da janela uma ação num campo que ele descreveu:
