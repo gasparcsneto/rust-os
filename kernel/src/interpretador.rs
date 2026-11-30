@@ -1295,28 +1295,56 @@ fn tecla_coordenada(console: Console, c: char) -> bool {
     }
     let recurso = crate::coordenacao::recurso(id);
     let titular = || crate::coordenacao::titular(Origem::Pessoa, console);
-    if pede_a_pessoa(console) {
-        crate::coordenacao::soltar_pela_credencial(&recurso, titular());
+    // A linha que é da Pessoa — a de uma credencial, ou a do físico com o
+    // console por cima —: a tecla dela solta o arrendamento de outro na
+    // mesma seção da tabela em que edita, ou confirma — ver
+    // [`crate::coordenacao::editar_pela_pessoa`].
+    let preempcao = if pede_a_pessoa(console) {
+        Some(crate::coordenacao::SOLTO_PELA_CREDENCIAL)
     } else if console == Console::Fisico && crate::superficies::console_por_cima() {
         // Depois da sequência de atenção, a linha do console de verdade:
         // a tecla da Pessoa solta o arrendamento de outro, como numa linha
         // de credencial — ver [`atender_a_atencao`].
-        crate::coordenacao::soltar_pela_atencao(&recurso, titular());
+        Some(crate::coordenacao::SOLTO_PELA_ATENCAO)
     } else if console != Console::Fisico
         && a_tecla_vem_antes(console, &recurso, titular()) == Some(true)
     {
         return true;
-    }
-    let r = match c {
-        '\n' => {
+    } else {
+        None
+    };
+    let r = match (c, preempcao) {
+        ('\n', _) => {
             let (modo, vazia) =
                 com_estado(console, |e| (e.modo, e.tam == 0)).unwrap_or((Modo::Comando, true));
             if modo != Modo::Comando || vazia {
+                // O Enter que não confirma nada solta o de outro como as
+                // outras teclas da linha.
+                match preempcao {
+                    Some(crate::coordenacao::SOLTO_PELA_CREDENCIAL) => {
+                        crate::coordenacao::soltar_pela_credencial(&recurso, titular());
+                    }
+                    Some(_) => {
+                        crate::coordenacao::soltar_pela_atencao(&recurso, titular());
+                    }
+                    None => {}
+                }
                 return true;
             }
-            crate::coordenacao::confirmar(&recurso, titular(), None, "keyboard")
+            match preempcao {
+                Some(detalhe) => crate::coordenacao::confirmar_pela_pessoa(
+                    &recurso,
+                    titular(),
+                    "keyboard",
+                    detalhe,
+                ),
+                None => crate::coordenacao::confirmar(&recurso, titular(), None, "keyboard"),
+            }
         }
-        _ => crate::coordenacao::editar(&recurso, titular(), None, "keyboard"),
+        (_, Some(detalhe)) => {
+            crate::coordenacao::editar_pela_pessoa(&recurso, titular(), "keyboard", detalhe)
+        }
+        (_, None) => crate::coordenacao::editar(&recurso, titular(), None, "keyboard"),
     };
     if let Err(codigo) = r {
         crate::log_info!(

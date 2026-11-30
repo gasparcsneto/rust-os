@@ -12968,7 +12968,9 @@ caractere nem chega a programa nenhum:
 - **a linha do físico é da Pessoa.** A sequência solta o arrendamento de
   outro na linha de comando do físico, gravado (`lease.invalidate`), e,
   enquanto o console está por cima, a tecla dela nessa linha o solta de
-  novo — ver [Coordenação](#coordenação).
+  novo, na mesma seção da tabela em que edita: o agente que renova o
+  `ui.claim` em laço não a toma entre a soltura e a tecla — ver
+  [Coordenação](#coordenação).
 - **o `Esc` o desfaz.** As janelas voltam, e o foco fica no console até a
   Pessoa clicar numa delas; o `Esc` conta como um clique dela: a janela que
   abriu antes, ou com o console por cima, não ganha o foco ao abrir depois.
@@ -12985,9 +12987,10 @@ Ela não é exigida antes de credencial nenhuma: é um hábito, e só protege
 quem a aperta. Os casos `caminho:` da sequência a conferem — os três
 teclados e o que não é ela, os caminhos de fora, a janela que cobre o
 Terminal, nada com o foco ao abrir, a sequência no meio do pedido e contra
-três núcleos, o `ui.claim` na linha do físico, as teclas a caminho, os
-serviços que caem com o console por cima, e a saída de um processo nele e
-antes dele, e as janelas fora da tela sem a tarefa do console.
+três núcleos, o `ui.claim` na linha do físico — também renovado em laço
+noutro núcleo —, as teclas a caminho, os serviços que caem com o console
+por cima, e a saída de um processo nele e antes dele, e as janelas fora da
+tela sem a tarefa do console.
 
 **O que fica**, sem alegar mais:
 

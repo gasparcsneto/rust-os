@@ -309,23 +309,77 @@ pub fn soltar_pela_atencao(recurso: &str, titular: Option<Titular>) -> bool {
 
 /// Solta o arrendamento de outro que não `titular` em `recurso`, gravado
 /// com `detalhe` — ver [`soltar_pela_credencial`] e [`soltar_pela_atencao`].
+///
+/// Só a soltura — a do instante da sequência, e a do Enter que não confirma
+/// nada —: a tecla que edita ou confirma a linha a faz na mesma seção da
+/// tabela da edição — ver [`editar_pela_pessoa`].
 fn soltar_pela_pessoa(recurso: &str, titular: Option<Titular>, detalhe: &'static str) -> bool {
     let agora = crate::tempo::uptime_ms();
-    let saiu = com_tabela(|t| match t.estado(recurso, agora).arrendamento {
+    let saiu = com_tabela(|t| tirar_o_de_outro(t, recurso, titular, agora));
+    let soltou = saiu.is_some();
+    gravar_a_preempcao(recurso, saiu, Some(detalhe));
+    soltou
+}
+
+/// A preempção da Pessoa, dentro de uma seção da tabela: tira o
+/// arrendamento de outro titular que não `titular`, e o devolve para ser
+/// gravado depois, fora da seção — ver [`gravar_a_preempcao`].
+fn tirar_o_de_outro(
+    t: &mut Tabela,
+    recurso: &str,
+    titular: Option<Titular>,
+    agora: u64,
+) -> Option<Arrendamento> {
+    match t.estado(recurso, agora).arrendamento {
         Some(a) if Some(a.titular) != titular => t.revogar(recurso),
         _ => None,
-    });
-    let Some(a) = saiu else {
-        return false;
-    };
-    gravar(
-        Some(&a.titular),
-        "lease.invalidate",
-        recurso,
-        Codigo::Allow,
-        detalhe,
-    );
-    true
+    }
+}
+
+/// Grava, em nome de quem o tinha, o arrendamento que a preempção da Pessoa
+/// tirou — `lease.invalidate`, com o `detalhe` dela.
+fn gravar_a_preempcao(recurso: &str, saiu: Option<Arrendamento>, detalhe: Option<&'static str>) {
+    if let (Some(a), Some(detalhe)) = (saiu, detalhe) {
+        gravar(
+            Some(&a.titular),
+            "lease.invalidate",
+            recurso,
+            Codigo::Allow,
+            detalhe,
+        );
+    }
+}
+
+/// A tecla da Pessoa numa linha que é dela — a de uma credencial
+/// ([`SOLTO_PELA_CREDENCIAL`]) ou a do físico com o console por cima
+/// ([`SOLTO_PELA_ATENCAO`]) —: [`editar`], com o arrendamento de outro
+/// titular tirado **na mesma seção da tabela** da edição, e a soltura
+/// gravada depois, com `detalhe`.
+///
+/// Em duas seções — soltar e gravar a soltura, e só então editar —, o
+/// `ui.claim` de um agente renovado em laço tomava a linha de novo entre
+/// elas — a gravação, a parte demorada, ficava no meio —, e a tecla da
+/// Pessoa era recusada (`CONFLICT`): com o agente renovando a cada meio
+/// milissegundo, 144 de 150 teclas no console por cima (o adversário do
+/// sub-lote (c)).
+pub fn editar_pela_pessoa(
+    recurso: &str,
+    titular: Option<Titular>,
+    metodo: &str,
+    detalhe: &'static str,
+) -> Result<u64, Codigo> {
+    editar_preemptando(recurso, titular, None, metodo, Some(detalhe)).map(|r| r.depois.versao)
+}
+
+/// O Enter da Pessoa numa linha que é dela: [`confirmar`], com a preempção
+/// na mesma seção da tabela — ver [`editar_pela_pessoa`].
+pub fn confirmar_pela_pessoa(
+    recurso: &str,
+    titular: Option<Titular>,
+    metodo: &str,
+    detalhe: &'static str,
+) -> Result<u64, Codigo> {
+    confirmar_preemptando(recurso, titular, None, metodo, Some(detalhe))
 }
 
 /// `ui.release`: solta o arrendamento, se for de `titular`. Grava.
@@ -483,9 +537,25 @@ pub fn editar_com_rastro(
     esperada: Option<u64>,
     metodo: &str,
 ) -> Result<Rastro, Codigo> {
+    editar_preemptando(recurso, titular, esperada, metodo, None)
+}
+
+/// [`editar_com_rastro`], com a preempção da Pessoa — o detalhe dela — na
+/// mesma seção da tabela: ver [`editar_pela_pessoa`].
+fn editar_preemptando(
+    recurso: &str,
+    titular: Option<Titular>,
+    esperada: Option<u64>,
+    metodo: &str,
+    preempcao: Option<&'static str>,
+) -> Result<Rastro, Codigo> {
     let agora = crate::tempo::uptime_ms();
     let Some(titular) = titular else {
-        let estado = estado(recurso);
+        let (estado, saiu) = com_tabela(|t| {
+            let saiu = preempcao.and_then(|_| tirar_o_de_outro(t, recurso, None, agora));
+            (t.estado(recurso, agora), saiu)
+        });
+        gravar_a_preempcao(recurso, saiu, preempcao);
         if estado.arrendamento.is_some() {
             gravar(
                 None,
@@ -502,7 +572,8 @@ pub fn editar_com_rastro(
             depois: estado,
         });
     };
-    let (implicito, vencido, r) = com_tabela(|t| {
+    let (saiu, implicito, vencido, r) = com_tabela(|t| {
+        let saiu = preempcao.and_then(|_| tirar_o_de_outro(t, recurso, Some(titular), agora));
         let mut vencidos = None;
         let antes = t.estado(recurso, agora);
         let implicito = antes.arrendamento.is_none();
@@ -510,7 +581,7 @@ pub fn editar_com_rastro(
             let (r, v) = t.tomar(recurso, titular, agora, PRAZO_IMPLICITO_MS);
             vencidos = v;
             if let Err(recusa) = r {
-                return (false, vencidos, Err(recusa));
+                return (saiu, false, vencidos, Err(recusa));
             }
         }
         let (r, v) = t.mudar(recurso, titular, esperada, true, agora);
@@ -524,8 +595,9 @@ pub fn editar_com_rastro(
             antes,
             depois: t.estado(recurso, agora),
         });
-        (implicito && r.is_ok(), vencidos.or(v), r)
+        (saiu, implicito && r.is_ok(), vencidos.or(v), r)
     });
+    gravar_a_preempcao(recurso, saiu, preempcao);
     gravar_vencido(recurso, vencido);
     match r {
         Ok(rastro) => {
@@ -678,9 +750,26 @@ pub fn confirmar(
     esperada: Option<u64>,
     metodo: &str,
 ) -> Result<u64, Codigo> {
+    confirmar_preemptando(recurso, titular, esperada, metodo, None)
+}
+
+/// [`confirmar`], com a preempção da Pessoa — o detalhe dela — na mesma
+/// seção da tabela: ver [`editar_pela_pessoa`].
+fn confirmar_preemptando(
+    recurso: &str,
+    titular: Option<Titular>,
+    esperada: Option<u64>,
+    metodo: &str,
+    preempcao: Option<&'static str>,
+) -> Result<u64, Codigo> {
     let agora = crate::tempo::uptime_ms();
     let Some(titular) = titular else {
-        if estado(recurso).arrendamento.is_some() {
+        let (estado, saiu) = com_tabela(|t| {
+            let saiu = preempcao.and_then(|_| tirar_o_de_outro(t, recurso, None, agora));
+            (t.estado(recurso, agora), saiu)
+        });
+        gravar_a_preempcao(recurso, saiu, preempcao);
+        if estado.arrendamento.is_some() {
             gravar(
                 None,
                 metodo,
@@ -690,15 +779,17 @@ pub fn confirmar(
             );
             return Err(Codigo::Conflict);
         }
-        return Ok(estado(recurso).versao);
+        return Ok(estado.versao);
     };
-    let (r, vencido) = com_tabela(|t| {
+    let (saiu, r, vencido) = com_tabela(|t| {
+        let saiu = preempcao.and_then(|_| tirar_o_de_outro(t, recurso, Some(titular), agora));
         let (r, v) = t.mudar(recurso, titular, esperada, true, agora);
         if r.is_ok() {
             let _ = t.soltar(recurso, titular, agora);
         }
-        (r, v)
+        (saiu, r, v)
     });
+    gravar_a_preempcao(recurso, saiu, preempcao);
     gravar_vencido(recurso, vencido);
     match r {
         Ok(versao) => {

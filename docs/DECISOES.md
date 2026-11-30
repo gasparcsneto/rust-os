@@ -4467,9 +4467,11 @@ teclado.** Decidida em 30/11/2026.
     alternativa (b) dele). A sequência solta o arrendamento de outro na
     linha de comando do físico, gravado em nome dele (`lease.invalidate`,
     `coordenacao::SOLTO_PELA_ATENCAO`); enquanto o console está por cima, a
-    tecla da Pessoa nessa linha o solta de novo — o agente que renova o
-    `ui.claim` não impede o `login` de quem apertou a sequência. Sem a
-    sequência, a regra de sempre (a alternativa (a) não foi adotada).
+    tecla da Pessoa nessa linha o solta de novo, na mesma seção da tabela
+    da edição (`coordenacao::editar_pela_pessoa`; o A4 do adversário do
+    sub-lote (c)) — o agente que renova o `ui.claim`, mesmo em laço, não
+    impede o `login` de quem apertou a sequência. Sem a sequência, a regra
+    de sempre (a alternativa (a) não foi adotada).
   - **Os eventos pendentes.** O que a Pessoa digitou antes da sequência vai
     aonde ela o digitou; o de depois, ao físico.
   - **Os testes.** Oito casos `caminho:` novos — os três teclados e o que
@@ -4481,10 +4483,10 @@ teclado.** Decidida em 30/11/2026.
     botão nem a tecla; nada com o foco ao abrir; a sequência no meio do
     pedido e contra três núcleos; o `ui.claim` na linha do físico; as
     teclas a caminho; o Terminal e o servidor que caem com o console por
-    cima. E três do adversário: a saída de um processo no console por
-    cima e antes dele, e as janelas fora da tela sem a tarefa do console.
-    As mutações, uma de cada vez, no relatório do sub-lote e no do
-    adversário.
+    cima. E quatro do adversário: a saída de um processo no console por
+    cima e antes dele, as janelas fora da tela sem a tarefa do console, e
+    o `ui.claim` renovado em laço noutro núcleo. As mutações, uma de cada
+    vez, no relatório do sub-lote e no do adversário.
   - **Os riscos residuais** — o que o sub-lote (c) não fecha, e não alega:
     - **Quem não aperta a sequência.** Ela só protege quem a aperta antes
       de digitar: é um hábito. A janela que imita o Terminal, ou que o

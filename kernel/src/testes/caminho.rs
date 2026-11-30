@@ -3163,3 +3163,134 @@ pub(super) fn caminho_a_sequencia_tira_as_janelas_da_tela_sem_esperar_o_console(
     crate::teclado::esvaziar();
     r
 }
+
+/// Um agente que renova o `ui.claim` da linha de comando do físico em laço,
+/// noutro núcleo — o mesmo [`crate::coordenacao::tomar`] do `ui.claim` —,
+/// para [`caminho_a_tecla_no_console_por_cima_passa_com_o_claim_em_laco`].
+mod agente_em_laco {
+    use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+
+    static PARAR: AtomicBool = AtomicBool::new(false);
+    static PARADO: AtomicBool = AtomicBool::new(true);
+    /// Quantas vezes ele tomou a linha.
+    pub static TOMADOS: AtomicU64 = AtomicU64::new(0);
+
+    extern "C" fn renovar(_: u64) -> ! {
+        let recurso = crate::coordenacao::recurso(crate::ui::ID_DA_LINHA_DE_COMANDO);
+        let agente = politica::arrendamento::Titular::Agente {
+            sessao: 7,
+            chave: Some([7u8; 32]),
+        };
+        while !PARAR.load(SeqCst) {
+            if crate::coordenacao::tomar(&recurso, agente, 60_000).is_ok() {
+                TOMADOS.fetch_add(1, SeqCst);
+            }
+            for _ in 0..256 {
+                core::hint::spin_loop();
+            }
+        }
+        PARADO.store(true, SeqCst);
+        crate::fios::terminar()
+    }
+
+    /// Põe o agente a renovar, e espera a primeira tomada.
+    pub fn soltar() -> super::Resultado {
+        TOMADOS.store(0, SeqCst);
+        PARAR.store(false, SeqCst);
+        PARADO.store(false, SeqCst);
+        if let Err(motivo) = crate::fios::criar("agente-em-laco", renovar, 0) {
+            PARADO.store(true, SeqCst);
+            return Err(motivo);
+        }
+        super::super::esperar_cedendo(|| TOMADOS.load(SeqCst) > 0, 100)
+            .map_err(|_| "o agente em laco nao tomou a linha")
+    }
+
+    /// Para o agente, e espera o fio dele sair do laço.
+    pub fn parar() -> super::Resultado {
+        PARAR.store(true, SeqCst);
+        super::super::esperar_cedendo(|| PARADO.load(SeqCst), 600)
+            .map_err(|_| "o agente em laco nao parou")
+    }
+}
+
+/// Com o console por cima, a tecla da Pessoa na linha do físico passa mesmo
+/// com o `ui.claim` de um agente renovado em laço noutro núcleo (o
+/// adversário do sub-lote (c)): a soltura do arrendamento dele e a edição
+/// acontecem na mesma seção da tabela
+/// ([`crate::coordenacao::editar_pela_pessoa`]). Em duas — soltar e gravar a
+/// soltura, e só então editar —, ele tomava a linha de novo entre elas, e a
+/// tecla era recusada: 144 de 150, com ele renovando a cada meio
+/// milissegundo. Sem ninguém entrado, a tecla não arrenda a linha, e o
+/// agente a toma de novo depois de cada uma: a corrida em toda tecla — e no
+/// Enter, que confirma a linha
+/// ([`crate::coordenacao::confirmar_pela_pessoa`]).
+pub(super) fn caminho_a_tecla_no_console_por_cima_passa_com_o_claim_em_laco() -> Resultado {
+    use core::sync::atomic::Ordering::SeqCst;
+    const TECLAS: u64 = 60;
+    crate::pessoas::esquecer_registradas();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    crate::coordenacao::esquecer();
+    let r = (|| -> Resultado {
+        crate::interpretador::desativar_para_teste();
+        crate::interpretador::abrir_console(Console::Fisico);
+        apertar_a_sequencia();
+        super::atender_consoles();
+        if !crate::superficies::console_por_cima() {
+            return Err("a sequencia nao pos o console por cima");
+        }
+        agente_em_laco::soltar()?;
+        let mut recusadas = 0u64;
+        for _ in 0..TECLAS {
+            // A tecla encontra a linha com o agente: ele a tomou de novo
+            // depois da tecla de antes.
+            let vez = agente_em_laco::TOMADOS.load(SeqCst);
+            super::esperar_cedendo(|| agente_em_laco::TOMADOS.load(SeqCst) > vez, 100)
+                .map_err(|_| "o agente em laco parou de tomar a linha")?;
+            let antes = crate::interpretador::com_valor(|v| v.len());
+            super::teclar(30);
+            super::atender_consoles();
+            if crate::interpretador::com_valor(|v| v.len()) != antes + 1 {
+                recusadas += 1;
+            }
+        }
+        // E o Enter, com o agente ainda renovando: a linha é consumida — a
+        // confirmação com a soltura na mesma seção.
+        let vez = agente_em_laco::TOMADOS.load(SeqCst);
+        super::esperar_cedendo(|| agente_em_laco::TOMADOS.load(SeqCst) > vez, 100)
+            .map_err(|_| "o agente em laco parou de tomar a linha")?;
+        super::teclar(28);
+        super::atender_consoles();
+        let consumida = crate::interpretador::com_valor(|v| v.is_empty());
+        let tomados = agente_em_laco::TOMADOS.load(SeqCst);
+        agente_em_laco::parar()?;
+        crate::log_info!(
+            "teste",
+            "{} de {} teclas recusadas, o Enter consumiu a linha: {}; o agente tomou a linha {} vezes",
+            recusadas,
+            TECLAS,
+            consumida,
+            tomados
+        );
+        if recusadas > 0 {
+            return Err("a tecla da pessoa foi recusada com o agente renovando o arrendamento");
+        }
+        if !consumida {
+            return Err("o Enter da pessoa foi recusado com o agente renovando o arrendamento");
+        }
+        Ok(())
+    })();
+    let _ = agente_em_laco::parar();
+    crate::coordenacao::esquecer();
+    for _ in 0..crate::interpretador::com_valor(|v| v.len()) {
+        super::teclar(14);
+        super::atender_consoles();
+    }
+    sair_do_console_por_cima();
+    crate::interpretador::ativar_para_teste();
+    crate::coordenacao::esquecer();
+    crate::pessoas::esquecer_registradas();
+    crate::teclado::esvaziar();
+    r
+}

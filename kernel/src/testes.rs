@@ -42095,6 +42095,10 @@ static CASOS: &[Caso] = &[
         f: caminho::caminho_a_sequencia_tira_as_janelas_da_tela_sem_esperar_o_console,
     },
     Caso {
+        nome: "caminho: a tecla no console por cima passa com o ui.claim em laco",
+        f: caminho::caminho_a_tecla_no_console_por_cima_passa_com_o_claim_em_laco,
+    },
+    Caso {
         nome: "terminal: so se solta o arrendamento que as edicoes recusadas deixaram",
         f: terminal_so_se_solta_o_das_recusadas,
     },
