@@ -109,6 +109,215 @@ pub const QUANTUM_EM_TIQUES: u32 = 5;
 /// de processos de um papel e aparece em `process.list`.
 pub const NOME_DO_PROCESSO: &str = "usuario";
 
+/// As vagas da tabela que só um fio do kernel toma: a reserva do kernel da
+/// decisão COTA-SOMA (30 de novembro de 2026).
+///
+/// # O que ela salva
+///
+/// O que a máquina faz nascer depois do boot sem que ninguém o lance como
+/// processo: a cerimônia de pareamento (`pareamento`, uma), as sessões de
+/// fluxo que chegam de outro Duke (`fluxo-par`, até
+/// `politica::fluxo::SESSOES_QUE_CHEGAM`) e os fluxos que saem daqui
+/// (`fluxo`, até `politica::fluxo::REMOTOS_QUE_SAEM`), e o fio de
+/// diagnóstico que trava um núcleo — seis, com folga para os mortos deles
+/// que esperam o coletor. O coletor, o `energia` e os serviços do kernel já
+/// nascem no boot; o login, os comandos do canal e o `process.terminate`
+/// correm nas tarefas do fio do boot e não pedem vaga.
+///
+/// # Como ela vale
+///
+/// Como uma linha d'água, na seção crítica que escolhe a vaga: um processo
+/// nasce só se deixa vazias, depois dele, as vagas reservadas abaixo da
+/// classe dele (ver [`Classe`]). A reserva é vaga, e não permissão: o fio
+/// do kernel que a usa faz o que sempre fez, e o processo que um serviço
+/// essencial bifurca passa pelo gate como qualquer outro.
+///
+/// O tamanho saiu da medida — ver "A reserva das vagas", em Coordenação,
+/// no README.
+pub const RESERVA_DO_KERNEL: usize = 6;
+
+/// As vagas, acima das do kernel, que só o filho de um serviço essencial do
+/// sistema toma — a reserva dos serviços da decisão COTA-SOMA (ver
+/// [`ServicoEssencial`]). Delimitada: um serviço essencial usa as vagas de
+/// todos, e estas; as do kernel, nunca.
+///
+/// # O tamanho
+///
+/// Abrir um Terminal pela barra custa duas vagas ao mesmo tempo — a
+/// bifurcação dupla do servidor de janelas: o filho que sai na hora e o
+/// neto que troca de imagem —, e a do filho até o coletor o recolher. Com
+/// quatro, a Pessoa abre um Terminal, ou dois em seguida, com a tabela
+/// cheia de processos de outros titulares. Medido — ver "A reserva das
+/// vagas", em Coordenação, no README.
+pub const RESERVA_DOS_SERVICOS: usize = 4;
+
+/// O motivo de um processo que não nasceu porque as vagas vazias que
+/// restam são as reservadas abaixo da classe dele — ver [`Classe`]. Não é a
+/// cota de ninguém, nem decisão do gate: é falta de vaga, como a tabela
+/// cheia, e quem lança a grava como grava a falta de vaga.
+pub const SO_AS_RESERVADAS: &str = "so restam as vagas reservadas da tabela de fios";
+
+/// A reserva suspensa pela suíte — ver [`suspender_a_reserva_de_teste`].
+#[cfg(feature = "modo-teste")]
+static RESERVA_SUSPENSA: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// A reserva vale. Fora da suíte, sempre.
+#[cfg(not(feature = "modo-teste"))]
+const fn reserva_em_vigor() -> bool {
+    true
+}
+
+/// A reserva vale, a menos que a suíte a tenha suspendido.
+#[cfg(feature = "modo-teste")]
+fn reserva_em_vigor() -> bool {
+    !RESERVA_SUSPENSA.load(Ordering::SeqCst)
+}
+
+/// Só para a suíte: suspende a reserva (`true`) ou a põe de volta
+/// (`false`). Existe para o caso que confere outra coisa com a tabela cheia
+/// até a última vaga — `recolhimento: a tabela cheia da a volta`, em que o
+/// filho de um processo cai na única vaga vazia, a que o coletor acabou de
+/// esvaziar —, e só nele; os casos `cota:` conferem a reserva em vigor.
+#[cfg(feature = "modo-teste")]
+pub fn suspender_a_reserva_de_teste(suspensa: bool) {
+    RESERVA_SUSPENSA.store(suspensa, Ordering::SeqCst);
+}
+
+/// A classe de quem nasce, para a reserva da tabela — a decisão COTA-SOMA.
+///
+/// | Classe | Pode tomar |
+/// |---|---|
+/// | `Kernel` | qualquer vaga vazia |
+/// | `Essencial` | as vazias acima de [`RESERVA_DO_KERNEL`] |
+/// | `Comum` | as vazias acima de [`RESERVA_DO_KERNEL`] + [`RESERVA_DOS_SERVICOS`] |
+///
+/// `Essencial` é só o filho que um serviço essencial reconhecido bifurca
+/// (ver [`ServicoEssencial`]); todo outro processo — lançado, ou bifurcado
+/// por outro programa, também do titular `sistema` — é `Comum`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Classe {
+    Kernel,
+    Essencial,
+    Comum,
+}
+
+impl Classe {
+    /// Quantas vagas vazias têm de sobrar depois de um fio desta classe
+    /// nascer.
+    const fn reservadas_abaixo(self) -> usize {
+        match self {
+            Classe::Kernel => 0,
+            Classe::Essencial => RESERVA_DO_KERNEL,
+            Classe::Comum => RESERVA_DO_KERNEL + RESERVA_DOS_SERVICOS,
+        }
+    }
+}
+
+/// Os serviços essenciais do sistema que a reserva dos serviços atende — a
+/// decisão COTA-SOMA: o servidor de janelas e o Terminal, e mais nenhum.
+///
+/// # Quem é
+///
+/// Pela identidade do programa que o kernel carregou: o nome do manifesto e
+/// o resumo da imagem, sem editor de fora (ver `docs/MALHA.md`, "A
+/// identidade de um programa"), com a autoridade do sistema. O kernel guarda
+/// o resumo quando ele mesmo lança o programa — no boot, o servidor de
+/// janelas e o Terminal —, na última palavra do nascimento; depois do boot,
+/// a última palavra recusa o lançamento do kernel por conta própria
+/// (`autorizacao::reconfirmar_o_lancamento`), e o `xtask` confere quem
+/// nomeia [`reconhecer_servico_essencial`]. O filho que
+/// um processo assim bifurca nasce com a reserva; o servidor de janelas o
+/// faz para abrir o Terminal. Nenhuma permissão nova: a reserva é vaga, e o
+/// `fork` e o `exec` passam pelo gate como sempre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServicoEssencial {
+    /// O servidor de janelas, `janelas`.
+    Janelas = 0,
+    /// O Terminal, `terminal`.
+    Terminal = 1,
+}
+
+impl ServicoEssencial {
+    /// Todos, na ordem do índice.
+    pub const TODOS: [ServicoEssencial; 2] =
+        [ServicoEssencial::Janelas, ServicoEssencial::Terminal];
+
+    /// O nome do manifesto do programa.
+    pub const fn nome(self) -> &'static str {
+        match self {
+            ServicoEssencial::Janelas => "janelas",
+            ServicoEssencial::Terminal => "terminal",
+        }
+    }
+
+    /// O serviço cujo programa declara este nome no manifesto.
+    pub fn do_nome(nome: &str) -> Option<ServicoEssencial> {
+        Self::TODOS.into_iter().find(|s| s.nome() == nome)
+    }
+}
+
+/// Em cuja cota de processos um processo conta — a decisão COTA-SOMA (a):
+/// a identidade, e não a sessão. Antes, cada sessão tinha a sua cota: a
+/// mesma chave de agente nas oito sessões cifradas somava oito, e a pessoa
+/// ganhava uma nova a cada login, com os processos do login anterior ainda
+/// na tabela.
+///
+/// A divisão é a do dono no armazém (`autorizacao::dono_no_armazem`): o
+/// agente pela chave, a pessoa pelo identificador dela; e o outro
+/// dispositivo pela relação, sem a época do boot dele. Quem não tem outra
+/// identidade que a autoridade — o sistema, a serial, um serviço, a porta
+/// sem chave — conta por ela, como sempre contou.
+///
+/// `Copy`, sem nada no heap, como a autoridade: vai dentro de cada fio e é
+/// comparada com a trava do escalonador na mão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentidadeDaCota {
+    /// Um agente, pela chave: todas as sessões dela.
+    Agente([u8; 32]),
+    /// Uma pessoa, pelo identificador: todos os logins dela.
+    Pessoa(sigilo::pessoas::IdPessoa),
+    /// Outro dispositivo, pela relação.
+    Remoto {
+        dispositivo: [u8; 32],
+        relacao: [u8; 16],
+    },
+    /// A própria autoridade: quem não tem outra identidade — e a sessão de
+    /// pessoa que já não se resolve.
+    Autoridade(crate::autorizacao::Autoridade),
+}
+
+impl IdentidadeDaCota {
+    /// A identidade de quem age com `autoridade`, agora.
+    ///
+    /// Pergunta ao registro das pessoas, com a trava dele: **nunca** com a
+    /// do escalonador na mão. A sessão de pessoa que já acabou não se
+    /// resolve, e conta pela autoridade — o gate já não lhe dá papel, e
+    /// nada nasce dela; o processo dela que já existe guarda a identidade
+    /// do nascimento.
+    pub fn de(autoridade: crate::autorizacao::Autoridade) -> IdentidadeDaCota {
+        use crate::autorizacao::Autoridade;
+        match autoridade {
+            Autoridade::Sessao { chave: Some(k), .. } => IdentidadeDaCota::Agente(k),
+            Autoridade::Pessoa { sessao } => match crate::pessoas::dona_da_sessao(sessao) {
+                Some(pessoa) => IdentidadeDaCota::Pessoa(pessoa),
+                None => IdentidadeDaCota::Autoridade(autoridade),
+            },
+            Autoridade::Remoto {
+                dispositivo,
+                relacao,
+                ..
+            } => IdentidadeDaCota::Remoto {
+                dispositivo,
+                relacao,
+            },
+            Autoridade::Sistema
+            | Autoridade::Sessao { chave: None, .. }
+            | Autoridade::Servico(_) => IdentidadeDaCota::Autoridade(autoridade),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Estado {
     /// A vaga foi tomada, mas o fio ainda não tem pilha nem contexto.
@@ -291,6 +500,14 @@ struct Fio {
     /// que um agente lançou é tão desse agente quanto o pai. É `Copy`, sem
     /// nada no heap, porque é copiada com a trava do escalonador na mão.
     autoridade: crate::autorizacao::Autoridade,
+    /// A identidade em cuja cota o fio conta, se é um processo — a decisão
+    /// COTA-SOMA: a chave do agente, a pessoa, e não a sessão (ver
+    /// [`IdentidadeDaCota`]). Resolvida uma vez, quando o processo nasce de
+    /// um lançamento, fora da trava, e herdada numa bifurcação, como a
+    /// autoridade: o processo de uma sessão que acabou continua contando na
+    /// cota da pessoa dela, e a sessão já não se resolveria. Num fio do
+    /// kernel não conta, como a autoridade dele.
+    identidade: IdentidadeDaCota,
     /// O núcleo que está usando este fio, se algum está.
     ///
     /// # Por que o estado não basta
@@ -405,10 +622,16 @@ struct Escalonador {
     /// do último que o recolhimento tirou da tabela. Ver "A ordem do
     /// recolhimento" em [`recolher_terminados`].
     cursor_do_recolhimento: usize,
+    /// O resumo da imagem de cada serviço essencial do sistema que o kernel
+    /// carregou — ver [`reconhecer_servico_essencial`]: o índice é o
+    /// [`ServicoEssencial`]. Sob a trava do escalonador, porque é nela que o
+    /// nascimento pergunta.
+    essenciais: [Option<[u8; 32]>; ServicoEssencial::TODOS.len()],
 }
 
 static ESCALONADOR: Mutex<Escalonador> = Mutex::new(Escalonador {
     fios: [const { None }; MAX_FIOS],
+    essenciais: [None; ServicoEssencial::TODOS.len()],
     atual: [None; MAX_NUCLEOS],
     anterior: [None; MAX_NUCLEOS],
     ociosos: [None; MAX_NUCLEOS],
@@ -624,6 +847,7 @@ pub fn init() {
             colhido: false,
             limpeza: Limpeza::Devida,
             autoridade: crate::autorizacao::Autoridade::Sistema,
+            identidade: IdentidadeDaCota::Autoridade(crate::autorizacao::Autoridade::Sistema),
             na_cpu: Some(cpu),
             // O fio do canal do agente fica no núcleo que recebe as
             // interrupções dos dispositivos e anda o relógio. Solto, ele
@@ -1396,6 +1620,7 @@ fn recolher_um() -> Option<(usize, u64)> {
             colhido: true,
             limpeza: Limpeza::Feita,
             autoridade: crate::autorizacao::Autoridade::NENHUMA,
+            identidade: IdentidadeDaCota::Autoridade(crate::autorizacao::Autoridade::NENHUMA),
             na_cpu: None,
             fixo: None,
             ocioso: false,
@@ -1852,13 +2077,15 @@ pub struct Categorias {
 /// dos casos `zumbis:`.
 #[cfg(feature = "modo-teste")]
 pub fn ocupadas_de_teste(autoridade: crate::autorizacao::Autoridade) -> usize {
-    com_escalonador(|e| e.ocupadas_pela_definicao(autoridade))
+    let identidade = IdentidadeDaCota::de(autoridade);
+    com_escalonador(|e| e.ocupadas_pela_definicao(identidade))
 }
 
 /// As vagas do titular por categoria, sob a trava do escalonador.
 #[cfg(feature = "modo-teste")]
 pub fn ocupadas_por_categoria_de_teste(autoridade: crate::autorizacao::Autoridade) -> Categorias {
-    com_escalonador(|e| e.ocupadas_por_categoria(autoridade))
+    let identidade = IdentidadeDaCota::de(autoridade);
+    com_escalonador(|e| e.ocupadas_por_categoria(identidade))
 }
 
 /// As duas contas sob a mesma trava: a da cota — a que o gate e o
@@ -1866,12 +2093,42 @@ pub fn ocupadas_por_categoria_de_teste(autoridade: crate::autorizacao::Autoridad
 /// `zumbis:` as comparam.
 #[cfg(feature = "modo-teste")]
 pub fn contas_da_cota_de_teste(autoridade: crate::autorizacao::Autoridade) -> (usize, usize) {
+    let identidade = IdentidadeDaCota::de(autoridade);
     com_escalonador(|e| {
         (
-            e.processos_de(autoridade),
-            e.ocupadas_pela_definicao(autoridade),
+            e.processos_de(identidade),
+            e.ocupadas_pela_definicao(identidade),
         )
     })
+}
+
+/// O kernel carregou o serviço essencial `servico` com a imagem de resumo
+/// `resumo`: daqui em diante, o processo do sistema que executa essa imagem
+/// — sem editor de fora — é o serviço, e o filho que ele bifurca nasce com a
+/// reserva dos serviços (ver [`ServicoEssencial`]). Quem chama é o
+/// lançamento do próprio kernel, na última palavra do nascimento — os do
+/// boot; na suíte, os dela —, e mais ninguém: `usuario::lancar_por`. Um
+/// resumo novo para o mesmo serviço toma o lugar do anterior.
+pub fn reconhecer_servico_essencial(servico: ServicoEssencial, resumo: [u8; 32]) {
+    com_escalonador(|e| e.essenciais[servico as usize] = Some(resumo));
+}
+
+/// O tamanho de uma vaga da tabela de fios e o do escalonador inteiro, em
+/// bytes — a medida da investigação de uma tabela escalável (a COTA-SOMA).
+/// Só a suíte pergunta.
+#[cfg(feature = "modo-teste")]
+pub fn tamanhos_de_teste() -> (usize, usize) {
+    (
+        core::mem::size_of::<Option<Fio>>(),
+        core::mem::size_of::<Escalonador>(),
+    )
+}
+
+/// O resumo que o kernel guardou para o serviço essencial, se guardou um.
+/// Só a suíte pergunta.
+#[cfg(feature = "modo-teste")]
+pub fn servico_essencial_de_teste(servico: ServicoEssencial) -> Option<[u8; 32]> {
+    com_escalonador(|e| e.essenciais[servico as usize])
 }
 
 /// Quantas vagas um fio novo ainda acharia — as que `vaga_livre` daria: as
@@ -2215,6 +2472,18 @@ fn nascer(
     // trava, e com a morte solta. Nascer não tira morto nenhum da tabela.
     let id = IdFio(PROXIMO_ID.fetch_add(1, Ordering::Relaxed));
 
+    // A identidade da cota de um processo que um lançamento cria, resolvida
+    // aqui, **fora** da trava do escalonador: a de uma pessoa pergunta ao
+    // registro das pessoas, que tem a trava dele (ver `IdentidadeDaCota::de`).
+    // A de uma bifurcação é a do pai, lida sob a trava, como a autoridade.
+    let identidade_dada = match nascimento {
+        Nascimento::Funcao { autoridade, .. } if cota.is_some() => IdentidadeDaCota::de(autoridade),
+        Nascimento::Funcao { autoridade, .. } => IdentidadeDaCota::Autoridade(autoridade),
+        Nascimento::Bifurcacao { .. } => {
+            IdentidadeDaCota::Autoridade(crate::autorizacao::Autoridade::NENHUMA)
+        }
+    };
+
     // Escolhemos a vaga e a **marcamos** na mesma seção crítica. Marcar é o
     // que impede que outra criação concorrente escolha a mesma vaga no
     // intervalo em que estamos mapeando a pilha lá fora.
@@ -2225,7 +2494,7 @@ fn nascer(
     //
     // Um fio do kernel não herda de ninguém — ele começa com a tabela
     // padrão, que é o que `criar` quer dizer.
-    let (vaga, herdada, pai, vaga_do_pai, autoridade, fixo, programa) = com_escalonador(|e| {
+    let (vaga, herdada, pai, vaga_do_pai, quem, fixo, programa) = com_escalonador(|e| {
         // O parentesco sai da mesma seção crítica que a tabela de
         // descritores, e pelo mesmo motivo: as duas descrevem a relação com
         // quem está chamando, e lê-las em momentos diferentes seria lê-las
@@ -2238,19 +2507,21 @@ fn nascer(
         // criação. Um filho sem pai legível fica com a de sistema só se
         // nasceu de `criar`; de uma bifurcação, sem pai não há o que herdar,
         // e a de sessão nenhuma — a serial sem chave — é a menor que há.
-        let (herdada, pai, vaga_do_pai, autoridade) = match nascimento {
+        let (herdada, pai, vaga_do_pai, autoridade, identidade) = match nascimento {
             Nascimento::Bifurcacao { .. } => match e.fio_atual() {
                 Some(pai) => (
                     pai.descritores.clone(),
                     Some(pai.id),
                     e.atual_aqui(),
                     pai.autoridade,
+                    pai.identidade,
                 ),
                 None => (
                     Default::default(),
                     None,
                     None,
                     crate::autorizacao::Autoridade::NENHUMA,
+                    identidade_dada,
                 ),
             },
             Nascimento::Funcao { autoridade, .. } => (
@@ -2258,7 +2529,21 @@ fn nascer(
                 None,
                 None,
                 autoridade,
+                identidade_dada,
             ),
+        };
+        // A classe do nascimento, para a reserva: um fio do kernel; o filho
+        // de um serviço essencial do sistema reconhecido — o servidor de
+        // janelas que bifurca para abrir o Terminal —; ou um processo comum,
+        // também o de outro programa do sistema (ver `Classe`).
+        let classe = match (cota, &nascimento) {
+            (None, _) => Classe::Kernel,
+            (Some(_), Nascimento::Bifurcacao { .. })
+                if e.fio_atual().is_some_and(|pai| e.e_servico_essencial(pai)) =>
+            {
+                Classe::Essencial
+            }
+            (Some(_), _) => Classe::Comum,
         };
         // O programa: o do pai numa bifurcação — o filho executa a mesma
         // imagem —; nenhum num processo que ainda vai carregar a dele; e o
@@ -2281,7 +2566,7 @@ fn nascer(
         // coletor é chamado — a mitigação (3) da decisão sobre o achado A1
         // —, e quem não nasceu não o espera (ver `COLETOR_CHAMADO`).
         if let Some(cota) = cota
-            && let Some(ocupacao) = e.cota_cheia(autoridade, cota)
+            && let Some(ocupacao) = e.cota_cheia(identidade, cota)
         {
             let cutucar = if ocupacao.mortos_por_recolher > 0 {
                 e.chamar_o_coletor()
@@ -2294,6 +2579,15 @@ fn nascer(
             Ok(vaga) => vaga,
             Err(motivo) => return Err((NaoNasceu::Falha(motivo), e.chamar_o_coletor())),
         };
+        // A reserva, na mesma seção crítica que escolhe a vaga: quem nasce
+        // deixa vazias as vagas reservadas abaixo da classe dele. Contada
+        // aqui, com a trava na mão, ela vale também com nascimentos em
+        // todos os núcleos ao mesmo tempo. A recusa é falta de vaga, e não
+        // uma decisão: chama o coletor, como a tabela cheia, e o gate já
+        // decidiu o que tinha a decidir.
+        if reserva_em_vigor() && e.vagas_vazias() <= classe.reservadas_abaixo() {
+            return Err((NaoNasceu::Falha(SO_AS_RESERVADAS), e.chamar_o_coletor()));
+        }
         e.fios[vaga] = Some(Fio {
             id,
             nome,
@@ -2309,6 +2603,7 @@ fn nascer(
             colhido: false,
             limpeza: Limpeza::Devida,
             autoridade,
+            identidade,
             na_cpu: None,
             fixo,
             ocioso: false,
@@ -2318,7 +2613,15 @@ fn nascer(
             programa,
             terminar: false,
         });
-        Ok((vaga, herdada, pai, vaga_do_pai, autoridade, fixo, programa))
+        Ok((
+            vaga,
+            herdada,
+            pai,
+            vaga_do_pai,
+            (autoridade, identidade),
+            fixo,
+            programa,
+        ))
     })
     .map_err(|(nao, cutucar): (NaoNasceu, crate::nucleos::Mascara)| {
         // Fora da trava, como todo despertar deste módulo: o cutucão não
@@ -2326,6 +2629,7 @@ fn nascer(
         crate::nucleos::cutucar(cutucar);
         nao
     })?;
+    let (autoridade, identidade) = quem;
 
     // Ponto de cessão só para testes: é exatamente aqui que a janela entre
     // escolher a vaga e mapear a pilha fica aberta. Sem forçar a troca, a
@@ -2415,6 +2719,7 @@ fn nascer(
             colhido: false,
             limpeza: Limpeza::Devida,
             autoridade,
+            identidade,
             na_cpu: None,
             fixo,
             ocioso: false,
@@ -2533,6 +2838,7 @@ pub fn preparar_ocioso(cpu: usize) -> Result<(usize, u64), &'static str> {
             colhido: false,
             limpeza: Limpeza::Devida,
             autoridade: crate::autorizacao::Autoridade::Sistema,
+            identidade: IdentidadeDaCota::Autoridade(crate::autorizacao::Autoridade::Sistema),
             na_cpu: None,
             fixo: Some(cpu),
             ocioso: true,
@@ -2642,11 +2948,17 @@ impl Escalonador {
     /// tabela, e a vaga dele guarda um marcador de ninguém
     /// ([`recolher_terminados`]), que não conta: durante uma limpeza, o
     /// titular pode ocupar uma vaga a mais que a cota — uma por recolhedor.
-    fn processos_de(&self, autoridade: crate::autorizacao::Autoridade) -> usize {
+    ///
+    /// # Pela identidade
+    ///
+    /// A conta é da identidade — a chave do agente em todas as sessões
+    /// dela, a pessoa em todos os logins —, e não da autoridade de cada
+    /// sessão: a decisão COTA-SOMA (ver [`IdentidadeDaCota`]).
+    fn processos_de(&self, identidade: IdentidadeDaCota) -> usize {
         self.fios
             .iter()
             .flatten()
-            .filter(|f| f.nome == NOME_DO_PROCESSO && f.autoridade == autoridade)
+            .filter(|f| f.nome == NOME_DO_PROCESSO && f.identidade == identidade)
             .count()
     }
 
@@ -2662,12 +2974,8 @@ impl Escalonador {
     /// de todo `bifurcar` e de todo lançamento não paga nem isso: quem cabe
     /// na cota faz a volta de sempre ("Sem perguntar pelo pai", acima). A
     /// recusa, que não faz nascer nada, faz uma volta só pela tabela.
-    fn cota_cheia(
-        &self,
-        autoridade: crate::autorizacao::Autoridade,
-        cota: usize,
-    ) -> Option<Ocupacao> {
-        let ocupados = self.processos_de(autoridade);
+    fn cota_cheia(&self, identidade: IdentidadeDaCota, cota: usize) -> Option<Ocupacao> {
+        let ocupados = self.processos_de(identidade);
         if ocupados < cota {
             return None;
         }
@@ -2676,7 +2984,7 @@ impl Escalonador {
         for i in 0..MAX_FIOS {
             let do_titular_e_morto = matches!(&self.fios[i], Some(f)
                 if f.nome == NOME_DO_PROCESSO
-                    && f.autoridade == autoridade
+                    && f.identidade == identidade
                     && f.estado == Estado::Terminado);
             if do_titular_e_morto && !self.e_zumbi(i) {
                 mortos_por_recolher += 1;
@@ -2743,13 +3051,13 @@ impl Escalonador {
     /// até o coletor recolhê-los. Só da suíte — é a régua com que ela
     /// confere a conta da cota.
     #[cfg(feature = "modo-teste")]
-    fn ocupadas_por_categoria(&self, autoridade: crate::autorizacao::Autoridade) -> Categorias {
+    fn ocupadas_por_categoria(&self, identidade: IdentidadeDaCota) -> Categorias {
         let mut c = Categorias::default();
         for i in 0..MAX_FIOS {
             let Some(f) = &self.fios[i] else {
                 continue;
             };
-            if f.nome != NOME_DO_PROCESSO || f.autoridade != autoridade {
+            if f.nome != NOME_DO_PROCESSO || f.identidade != identidade {
                 continue;
             }
             if f.estado != Estado::Terminado {
@@ -2765,8 +3073,8 @@ impl Escalonador {
 
     /// A soma de [`Self::ocupadas_por_categoria`].
     #[cfg(feature = "modo-teste")]
-    fn ocupadas_pela_definicao(&self, autoridade: crate::autorizacao::Autoridade) -> usize {
-        let c = self.ocupadas_por_categoria(autoridade);
+    fn ocupadas_pela_definicao(&self, identidade: IdentidadeDaCota) -> usize {
+        let c = self.ocupadas_por_categoria(identidade);
         c.vivos + c.zumbis + c.mortos
     }
 
@@ -2809,6 +3117,43 @@ impl Escalonador {
             .iter()
             .position(|f| f.is_none())
             .ok_or("nao ha vaga livre para outro fio")
+    }
+
+    /// Quantas vagas vazias a tabela tem — as que [`Self::vaga_livre`]
+    /// acharia. Um laço, sem pedir memória: o nascimento a conta sob a
+    /// trava, para a reserva (ver [`Classe`]).
+    fn vagas_vazias(&self) -> usize {
+        let mut n = 0;
+        for f in &self.fios {
+            n += f.is_none() as usize;
+        }
+        n
+    }
+
+    /// O fio é um serviço essencial do sistema reconhecido — ver
+    /// [`ServicoEssencial`]: um processo com a autoridade do sistema que
+    /// executa, sem editor de fora, a imagem que o kernel carregou com o
+    /// nome dela — o nome do manifesto e o resumo que
+    /// [`reconhecer_servico_essencial`] guardou. Outro processo do sistema,
+    /// o mesmo nome com outro resumo, a imagem selada por um editor, ou a
+    /// imagem certa com outra autoridade não são: a reserva não fica com
+    /// qualquer processo do titular `sistema`.
+    fn e_servico_essencial(&self, fio: &Fio) -> bool {
+        if fio.nome != NOME_DO_PROCESSO || fio.autoridade != crate::autorizacao::Autoridade::Sistema
+        {
+            return false;
+        }
+        let crate::autorizacao::Programa::Imagem {
+            manifesto: Some(manifesto),
+            resumo,
+            editor: None,
+            ..
+        } = &fio.programa
+        else {
+            return false;
+        };
+        ServicoEssencial::do_nome(manifesto.nome())
+            .is_some_and(|s| self.essenciais[s as usize] == Some(*resumo))
     }
 
     /// O fio da vaga `i` está esperando ser colhido pelo pai?
@@ -3758,7 +4103,8 @@ pub fn nucleo_de(id: u64) -> Option<usize> {
 /// tomada da trava; esta, sozinha, é a pergunta da suíte.
 #[cfg_attr(not(feature = "modo-teste"), allow(dead_code))]
 pub fn processos_de(autoridade: crate::autorizacao::Autoridade) -> usize {
-    com_escalonador(|e| e.processos_de(autoridade))
+    let identidade = IdentidadeDaCota::de(autoridade);
+    com_escalonador(|e| e.processos_de(identidade))
 }
 
 /// A conta de [`processos_de`] contra a `cota`, numa tomada só da trava:
@@ -3771,7 +4117,8 @@ pub fn ocupacao_na_cota(
     autoridade: crate::autorizacao::Autoridade,
     cota: usize,
 ) -> Option<Ocupacao> {
-    com_escalonador(|e| e.cota_cheia(autoridade, cota))
+    let identidade = IdentidadeDaCota::de(autoridade);
+    com_escalonador(|e| e.cota_cheia(identidade, cota))
 }
 
 /// A conta de [`ocupacao_na_cota`], a do gate em
@@ -3785,8 +4132,9 @@ pub fn ocupacao_na_cota(
 /// espera o coletor. Por isso ela não é uma pergunta: quem só quer saber
 /// pergunta a [`ocupacao_na_cota`].
 pub fn cota_cheia(autoridade: crate::autorizacao::Autoridade, cota: usize) -> Option<Ocupacao> {
+    let identidade = IdentidadeDaCota::de(autoridade);
     let (ocupacao, cutucar) = com_escalonador(|e| {
-        let ocupacao = e.cota_cheia(autoridade, cota);
+        let ocupacao = e.cota_cheia(identidade, cota);
         let cutucar = match ocupacao {
             Some(o) if o.mortos_por_recolher > 0 => e.chamar_o_coletor(),
             _ => 0,

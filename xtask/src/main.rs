@@ -12374,6 +12374,16 @@ const NOMES_PROTEGIDOS: &[(&str, &[&str])] = &[
         "reabrir_os_lancamentos_do_kernel_de_teste",
         &["kernel/src/autorizacao.rs"],
     ),
+    // Quem é serviço essencial do sistema, para a reserva dos serviços da
+    // tabela de fios (a decisão COTA-SOMA): o resumo da imagem que o kernel
+    // carregou, guardado só pelo lançamento do kernel, na última palavra do
+    // nascimento. Fora de `fios/mod.rs`, onde se define, só o
+    // `usuario/mod.rs` o nomeia; e a suíte, que o troca para conferir que
+    // outra imagem não é o serviço.
+    (
+        "reconhecer_servico_essencial",
+        &["kernel/src/fios/mod.rs", "kernel/src/usuario/mod.rs"],
+    ),
     // O embrulho com que a suíte grava o desfecho de um lançamento — o
     // código e o detalhe que quiser, em nome do comando do fio, a única
     // execução gravada fora do fio do comando —, como os outros embrulhos

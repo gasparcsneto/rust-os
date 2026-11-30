@@ -306,10 +306,15 @@ extern "C" fn morre_na_hora(_argumento: u64) -> ! {
 /// uma vez, quando a vaga dele volta; e os mortos do laço saem na volta
 /// seguinte. Com a busca na vaga 0, o filho de A tomava a vaga mais baixa
 /// e era o próximo recolhido.
+///
+/// A reserva das vagas da COTA-SOMA fica suspensa no caso: o filho de A,
+/// um processo comum, não toma as vagas reservadas, e aqui ele tem de cair
+/// na única vazia. A reserva tem os casos dela, `cota:`.
 pub(super) fn tabela_cheia() -> Resultado {
     comecar()?;
     let a = operador(0, "pessoa-do-laco");
     let mut fio = None;
+    crate::fios::suspender_a_reserva_de_teste(true);
     let r = (|| -> Resultado {
         let c = Colhedor::lancar(a)?;
         fio = Some(c.fio);
@@ -382,6 +387,7 @@ pub(super) fn tabela_cheia() -> Resultado {
         uma_vez(&da_tabela)?;
         uma_vez(&do_laco)
     })();
+    crate::fios::suspender_a_reserva_de_teste(false);
     terminar(fio);
     r
 }

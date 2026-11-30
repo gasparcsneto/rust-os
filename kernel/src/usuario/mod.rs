@@ -2368,6 +2368,20 @@ fn lancar_por(
         return Err(NaoLancou::Imagem(motivo));
     }
 
+    // O serviço essencial do sistema que o kernel carrega por conta própria
+    // — no boot, o servidor de janelas e o Terminal —: a identidade da
+    // imagem, o nome do manifesto e o resumo, sem editor de fora, para a
+    // reserva dos serviços (a decisão COTA-SOMA; ver
+    // `fios::ServicoEssencial`). Guardada na última palavra, se o
+    // nascimento passar: depois do boot, a última palavra recusa o
+    // lançamento do kernel por conta própria, e nada mais se guarda.
+    let essencial = (lancador == crate::autorizacao::Lancador::Kernel
+        && autoridade == crate::autorizacao::Autoridade::Sistema
+        && caminho.is_some()
+        && selo.is_none())
+    .then(|| programa::servico_essencial_da_imagem(&imagem))
+    .flatten();
+
     let carga = alloc::boxed::Box::new(Carga {
         imagem,
         editor: selo.as_ref().map(|s| s.editor),
@@ -2452,6 +2466,9 @@ fn lancar_por(
                 .as_ref()
                 .map(|(nome, resumo)| (nome.as_str(), *resumo)),
         );
+        if let Some((servico, resumo)) = essencial {
+            crate::fios::reconhecer_servico_essencial(servico, resumo);
+        }
         Ok(())
     };
     #[cfg(feature = "modo-teste")]

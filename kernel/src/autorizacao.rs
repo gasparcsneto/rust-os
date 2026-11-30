@@ -4416,8 +4416,10 @@ pub fn auditar_aperto_do_pareamento(chave: Option<[u8; 32]>, codigo: Codigo, det
 
 /// Pode nascer mais um processo com a autoridade `autoridade`? A cota de
 /// processos do papel de quem é a autoridade — a linha `processos` da
-/// política —, contada por titular: uma sessão de agente, uma de pessoa, o
-/// sistema. Sem papel, nada nasce. Uma recusa vai para a auditoria, com a
+/// política —, contada pela identidade, e não pela sessão (a decisão
+/// COTA-SOMA): a chave de um agente, em todas as sessões dela; uma pessoa,
+/// em todos os logins; o sistema (ver [`crate::fios::IdentidadeDaCota`]).
+/// Sem papel, nada nasce. Uma recusa vai para a auditoria, com a
 /// contagem.
 ///
 /// A cota conta toda vaga que um processo do titular ocupa na tabela de

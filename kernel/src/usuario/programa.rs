@@ -380,6 +380,19 @@ pub(super) fn conferir_a_imagem(imagem: &[u8]) -> Result<(), &'static str> {
     conferida(imagem).map(|_| ())
 }
 
+/// O serviço essencial do sistema que a imagem é, pelo nome do manifesto, e
+/// o resumo dela — a identidade que o lançamento do kernel guarda para a
+/// reserva dos serviços (ver `fios::ServicoEssencial`). `None` para a
+/// imagem que não se confere, sem manifesto, ou com o nome de outro
+/// programa. Pura, como [`conferir_a_imagem`]: só os bytes.
+pub(super) fn servico_essencial_da_imagem(
+    imagem: &[u8],
+) -> Option<(crate::fios::ServicoEssencial, [u8; 32])> {
+    let manifesto = conferida(imagem).ok()?.manifesto?;
+    let servico = crate::fios::ServicoEssencial::do_nome(manifesto.nome())?;
+    Some((servico, politica::manifesto::resumo_da_imagem(imagem)))
+}
+
 /// O primeiro passo de [`carregar`]: a imagem conferida — a conta pura de
 /// [`conferir_a_imagem`]: o ELF, as faixas de página dos segmentos, o
 /// manifesto —, o programa que ela é, e o espaço novo, criado e ainda não
