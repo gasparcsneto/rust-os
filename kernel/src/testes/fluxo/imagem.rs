@@ -526,6 +526,9 @@ pub(in crate::testes) fn exec_o_fim_do_processo_como_controle() -> Resultado {
 /// recebe nenhuma pelo endpoint dela.
 pub(in crate::testes) fn exec_as_entregas_de_outros_nucleos_durante_a_troca() -> Resultado {
     const FIOS: u64 = 3;
+    // Os três fios juntos mandam uns 20 por segundo, menos da metade dos 50
+    // da taxa do operador: o balde nunca esvazia, e a imagem nova tem ficha.
+    const INTERVALO_MS: u64 = 150;
     static PARAR: AtomicBool = AtomicBool::new(false);
     static PRONTOS: AtomicUsize = AtomicUsize::new(0);
     static ACEITAS: AtomicUsize = AtomicUsize::new(0);
@@ -553,10 +556,16 @@ pub(in crate::testes) fn exec_as_entregas_de_outros_nucleos_durante_a_troca() ->
                         OUTRAS.fetch_add(1, SeqCst)
                     }
                 };
-                // Um envio por tique, de cada fio: carga contínua durante a
-                // troca, sem gastar a taxa do papel de uma vez.
-                let tique = crate::tempo::ticks();
-                while crate::tempo::ticks() == tique && !PARAR.load(SeqCst) {
+                // Um envio a cada `INTERVALO_MS`, de cada fio: carga
+                // contínua durante a troca, abaixo da taxa do papel. Os fios
+                // mandam como processos da bia, e o balde da taxa é o da
+                // pessoa: o mesmo do `oferecer` da imagem nova. Um envio por
+                // tique de cada fio esvaziava o balde, e a imagem nova
+                // ouvia `RATE_LIMIT` (a CI 581, no aarch64).
+                let desde = crate::tempo::uptime_ms();
+                while crate::tempo::uptime_ms().saturating_sub(desde) < INTERVALO_MS
+                    && !PARAR.load(SeqCst)
+                {
                     crate::fios::ceder();
                 }
             }
