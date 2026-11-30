@@ -31,8 +31,9 @@ regressões, hardening, análise de segurança e qualquer outro trabalho.
 - Use múltiplos agentes sempre que isso trouxer ganho real de velocidade,
   cobertura, qualidade ou segurança. Use um agente só quando o trabalho
   for pequeno, indivisível ou estritamente sequencial.
-- O número de agentes não é fixo: 1, 2, 3, 5 ou mais, conforme o
-  paralelismo real e seguro. Nunca crie agentes só para aumentar a conta.
+- O número de agentes não é fixo, conforme o paralelismo real e seguro,
+  até o limite de 6.2: dois ao mesmo tempo, e mais só com ganho
+  demonstrado. Nunca crie agentes só para aumentar a conta.
 - Paraleliza-se **trabalho**, nunca **decisões arquiteturais**
   incompatíveis.
 - Os agentes podem ser muitos. A arquitetura, a linha de desenvolvimento,
@@ -92,8 +93,8 @@ Não inventa arquitetura fora do escopo autorizado.
 
 ### 1.5 Segurança: o agente adversário
 
-Sempre que possível, um agente dedicado tenta **quebrar** o que os outros
-produziram. Ele procura: bypass do Gate; bypass da Policy; autoridade
+Na medida do risco (6.2), um agente dedicado tenta **quebrar** o que os
+outros produziram. Ele procura: bypass do Gate; bypass da Policy; autoridade
 implícita; wildcard de root; confusão entre identidade e sessão; confusão
 entre recurso e autoridade; falhas de revogação; replay; corridas; falhas
 de isolamento; estado inconsistente; falhas de persistência, de
@@ -214,7 +215,8 @@ Antes de dar qualquer trabalho por concluído:
 Estado inicial; tarefas distribuídas; agentes envolvidos; dependências;
 implementação; correções; testes; mutações; problemas encontrados;
 soluções; conflitos de integração; validação de segurança; CI; o
-compilador da validação (ver 4.1); commit final; decisões utilizadas;
+compilador da validação (ver 4.1); o consumo (ver 6.5); commit final;
+decisões utilizadas;
 novas decisões, se houver; decisões que continuam CLOSED; próximos
 trabalhos.
 
@@ -228,6 +230,11 @@ pedido:
 | `duke-especialista` | implementa um escopo definido (código, testes, documentação do escopo) e devolve ao coordenador |
 | `duke-adversario` | tenta quebrar o que os outros produziram — Gate, Policy, autoridade, revogação, replay, corridas, auditoria |
 | `duke-revisor` | confere a documentação contra o código, os testes e os resultados |
+
+O modelo de cada papel vem no frontmatter do arquivo dele (6.1): o
+especialista e o revisor em Sonnet, o adversário em Opus. O coordenador
+escolhe o esforço em cada lançamento, e sobe o modelo quando a tarefa
+pede.
 
 Quando o tipo de agente não estiver disponível na sessão, use um agente
 de propósito geral com o conteúdo do arquivo do papel no pedido.
@@ -442,7 +449,8 @@ bloquear nada.
 A política adotada pelo dono do projeto em 17 de novembro de 2026,
 permanente como o resto deste arquivo: **autonomia por padrão, aprovação
 humana por exceção**. O objetivo é a maior velocidade de desenvolvimento,
-sem afrouxar as invariantes (1.7) nem os critérios de qualidade (5.5).
+dentro do orçamento da seção 6, sem afrouxar as invariantes (1.7) nem os
+critérios de qualidade (5.5).
 
 ### 5.1 O que o coordenador decide sozinho
 
@@ -536,3 +544,84 @@ numa decisão [C]. Nenhuma aprovação redundante. Cada atualização diz:
 Manter o projeto andando, preservar a linha oficial, integrar os
 especialistas e impedir que uma decisão interna de implementação vire,
 sem razão, uma dependência de aprovação humana.
+
+## 6. A eficiência computacional
+
+A política adotada pelo dono do projeto em 30 de novembro de 2026,
+permanente como o resto deste arquivo: a inteligência computacional na
+medida da complexidade e do risco de cada atividade, para que a cota
+semanal dure os sete dias, com o máximo de trabalho validado por unidade
+de consumo. Ela não muda a qualidade (5.5): nenhuma economia justifica
+ignorar uma falha, enfraquecer um teste, reduzir uma garantia de
+segurança, reabrir uma decisão fechada, contornar o Gate ou a Policy, ou
+implementar uma [C] sem aprovação.
+
+### 6.1 O modelo e o esforço
+
+| Atividade | Modelo, esforço |
+|---|---|
+| o coordenador | Opus, alto |
+| uma proposta [C] (5.3) | Opus, máximo |
+| criptografia, custódia, Gate, Policy, identidade, autoridade | Opus, alto ou máximo, pelo risco |
+| a auditoria adversarial crítica | Opus, máximo |
+| a implementação que não é crítica | Sonnet, alto |
+| refatoração simples, documentação, testes comuns, a revisão do texto | Sonnet, médio |
+| pesquisa, localização de código, levantamento estrutural | Haiku ou Sonnet |
+| build, bancada, métrica, operação determinística | um script, sem agente |
+
+O modelo de cada papel está no frontmatter de `.claude/agents/`; o esforço
+e a troca de modelo vão no lançamento de cada agente. Nada se presume
+aplicado: o modelo de cada chamada fica na transcrição (6.5).
+
+### 6.2 Os agentes, com parcimônia
+
+- No máximo dois subagentes ao mesmo tempo; mais, só com ganho
+  demonstrado.
+- O pedido é delimitado: os arquivos, as linhas e o que já se apurou, com
+  referências verificáveis, e não a releitura de documentos inteiros. Este
+  arquivo já vem no contexto de todo agente.
+- Nenhuma investigação repetida: o que um agente apurou chega ao seguinte
+  pelo relatório dele.
+- O contexto enxuto: nenhum log inteiro na conversa — o que importa sai
+  por `grep`, por um script ou por um resumo gravado em arquivo.
+- Uma série longa (o QEMU, as mutações) roda num script desacoplado; o
+  agente não fica horas acordado à espera, e espera numa chamada só.
+- A revisão adversarial na medida do risco (1.5): um adversário para o que
+  toca o Gate, a Policy, a identidade, a autoridade, a criptografia, a
+  custódia, a persistência ou a auditoria; para a suíte, as ferramentas e
+  o texto, o revisor basta. Uma linha de rodadas que só acha o que é baixo
+  se encerra, por escrito.
+
+### 6.3 Quando subir para o máximo
+
+Opus com esforço máximo quando houver incerteza arquitetural relevante,
+uma falha de concorrência complexa, um problema criptográfico ou de
+segurança, resultados contraditórios, uma violação de invariante, ou uma
+falha que os modelos anteriores não resolveram. Nunca por padrão.
+
+### 6.4 O contexto
+
+Este arquivo guarda as regras permanentes e aponta para os documentos
+especializados; nada essencial à segurança sai dele. A busca é dirigida —
+o `grep`, os índices, as linhas citadas. O coordenador lê os logs e os
+relatórios longos por script, e uma sessão longa se compacta nas
+fronteiras de fase (`/compact`): cada chamada relê o contexto inteiro.
+
+### 6.5 A medida
+
+- `python3 -I .claude/medir-consumo.py <pasta do projeto em
+  ~/.claude/projects> <id da sessão>` soma o `usage` de cada transcrição —
+  a do coordenador e a de cada subagente: as chamadas, a entrada, a escrita
+  e a leitura do cache, a saída e o raciocínio, por modelo, por papel e por
+  dia. Nada se estima: o peso de cada tipo de token na cota não aparece nas
+  transcrições, e não se inventa.
+- O relatório de cada grande trabalho (1.12) traz o consumo — as chamadas
+  e os tokens por papel e por modelo, e por entrega validada —, comparado
+  com o de um trabalho de complexidade equivalente.
+
+### 6.6 A continuidade
+
+A autonomia da seção 5 continua: nenhuma aprovação para [A] e [B], e o
+trabalho que não depende de uma [C] segue. O orçamento entra na
+prioridade — o que mais destrava por unidade de consumo vem antes —, e
+nenhum ciclo de revisão roda sem benefício demonstrável.
