@@ -25535,6 +25535,89 @@ fn auditoria_a_execucao_com_varios_nucleos() -> Resultado {
     Ok(())
 }
 
+/// AUD-JUNTO (b3), a atualização A/B: o desfecho do kernel é registrado com
+/// a ordem das gravações na mão, e nenhum outro escritor o leva antes do
+/// registro da mudança. Na janela entre o desfecho e a gravação (um gancho
+/// da suíte), outro fio pede para gravar a auditoria, como o coletor: com
+/// a ordem na mão, ele espera, e a gravação chega ao lugar da escrita — a
+/// falha provocada ali diz isso, e nada fica no journal; sem a ordem, ele
+/// levaria o desfecho num registro só de auditoria, e a gravação o
+/// recusaria como já gravado.
+fn atualizacao_o_desfecho_com_a_ordem_na_mao() -> Resultado {
+    use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    static PEDIDO: AtomicU64 = AtomicU64::new(0);
+    static FEITO: AtomicU64 = AtomicU64::new(0);
+    static COM_A_ORDEM: AtomicU64 = AtomicU64::new(0);
+    static LEVADO: AtomicU64 = AtomicU64::new(0);
+    static NO_MEIO: AtomicU64 = AtomicU64::new(0);
+    extern "C" fn coletor(_: u64) -> ! {
+        while PEDIDO.load(SeqCst) == 0 {
+            crate::fios::ceder();
+        }
+        let _ = crate::persistencia::gravar_auditoria();
+        FEITO.store(1, SeqCst);
+        crate::fios::terminar()
+    }
+    fn no_meio(execucao: u64) {
+        NO_MEIO.store(execucao, SeqCst);
+        COM_A_ORDEM.store(u64::from(crate::persistencia::ordem_na_mao()), SeqCst);
+        PEDIDO.store(1, SeqCst);
+        let levado = esperar_cedendo(
+            || crate::persistencia::auditoria_gravada() >= execucao,
+            1_000,
+        )
+        .is_ok();
+        LEVADO.store(u64::from(levado), SeqCst);
+        // No lugar da escrita: a gravação que passou das recusas falha ali.
+        crate::persistencia::falhar_a_proxima_gravacao_de_teste(true);
+    }
+    let anterior = crate::persistencia::estado();
+    for a in [&PEDIDO, &FEITO, &COM_A_ORDEM, &LEVADO, &NO_MEIO] {
+        a.store(0, SeqCst);
+    }
+    crate::persistencia::gravar_auditoria()?;
+    let antes = todos_do_journal()?.len();
+    let nucleos = (crate::nucleos::ligados() as u64).max(1);
+    crate::fios::criar_no_nucleo("teste-desfecho", coletor, 0, (1 % nucleos) as usize)?;
+    crate::slots::entre_o_desfecho_e_a_gravacao_de_teste(Some(no_meio));
+    let r = crate::slots::registrar_no_journal_de_teste("caso do adversario");
+    crate::slots::entre_o_desfecho_e_a_gravacao_de_teste(None);
+    crate::persistencia::falhar_a_proxima_gravacao_de_teste(false);
+    // O fio acaba — com a persistência indisponível, a gravação dele não
+    // grava nada — antes de ela voltar.
+    PEDIDO.store(1, SeqCst);
+    let acabou = esperar_cedendo(|| FEITO.load(SeqCst) == 1, 6_000);
+    crate::persistencia::forcar_estado_de_teste(anterior);
+    acabou.map_err(|_| "o fio do caso nao acabou")?;
+    let (execucao, com_a_ordem, levado) = (
+        NO_MEIO.load(SeqCst),
+        COM_A_ORDEM.load(SeqCst),
+        LEVADO.load(SeqCst),
+    );
+    if execucao == 0 {
+        crate::log_error!("teste", "{:?}", r);
+        return Err("a janela entre o desfecho e a gravacao nao se abriu");
+    }
+    if levado != 0 || r != Err("falha de gravacao provocada pela suite") {
+        crate::log_error!(
+            "teste",
+            "desfecho {} levado {} com a ordem {}: {:?}",
+            execucao,
+            levado,
+            com_a_ordem,
+            r
+        );
+        return Err("outro fio levou o desfecho da atualizacao antes do registro dela");
+    }
+    if com_a_ordem != 1 {
+        return Err("o desfecho da atualizacao foi registrado sem a ordem das gravacoes");
+    }
+    if todos_do_journal()?.len() != antes {
+        return Err("a gravacao que falhou deixou um registro no journal");
+    }
+    Ok(())
+}
+
 /// A execução que cita a decisão, com um detalhe acima do teto: o texto
 /// encolhe, e a citação fica inteira no fim — o corte do fim a deixaria
 /// pela metade, e um pedaço do número é o número de outro registro. O
@@ -42978,6 +43061,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "auditoria: a execucao vai no registro da mudanca com varios nucleos",
         f: auditoria_a_execucao_com_varios_nucleos,
+    },
+    Caso {
+        nome: "atualizacao: o desfecho do kernel vai com a ordem na mao, e nenhum fio o leva antes",
+        f: atualizacao_o_desfecho_com_a_ordem_na_mao,
     },
     Caso {
         nome: "auditoria: o que sai do anel antes do disco e uma lacuna",

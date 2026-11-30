@@ -595,11 +595,46 @@ fn registrar_no_journal(
             Codigo::Allow,
             &detalhe,
         );
+        #[cfg(feature = "modo-teste")]
+        if let Some(f) =
+            crate::arch::sem_interrupcoes(|| ENTRE_O_DESFECHO_E_A_GRAVACAO.lock().take())
+        {
+            f(execucao);
+        }
         let (ativo, candidato) = campos(novo);
         crate::persistencia::gravar_atualizacao(&ativo, &candidato, motivo, execucao)?;
         com(|s| s.estado = Some(*novo));
         Ok(())
     })
+}
+
+/// Só para a suíte: o que roda uma vez entre o desfecho do kernel — já na
+/// cadeia da auditoria — e a gravação dele no journal
+/// ([`registrar_no_journal`]), com o número do desfecho. É a janela que a
+/// ordem das gravações fecha: nenhum outro escritor leva o desfecho a um
+/// registro anterior ao da mudança.
+#[cfg(feature = "modo-teste")]
+static ENTRE_O_DESFECHO_E_A_GRAVACAO: Mutex<Option<fn(u64)>> = Mutex::new(None);
+
+/// Só para a suíte: põe (ou tira) o que roda na próxima janela — ver
+/// [`ENTRE_O_DESFECHO_E_A_GRAVACAO`].
+#[cfg(feature = "modo-teste")]
+pub fn entre_o_desfecho_e_a_gravacao_de_teste(f: Option<fn(u64)>) {
+    crate::arch::sem_interrupcoes(|| *ENTRE_O_DESFECHO_E_A_GRAVACAO.lock() = f);
+}
+
+/// Só para a suíte: uma linha de base de teste pelo caminho de
+/// [`registrar_no_journal`] — o desfecho na auditoria e a gravação —, e o
+/// estado da atualização em memória como estava, gravada ou não.
+#[cfg(feature = "modo-teste")]
+pub fn registrar_no_journal_de_teste(motivo: &str) -> Result<(), &'static str> {
+    let ativo = Imagem::nova(Slot::A, 1, [0x5a; TAM_RESUMO], "0.0.1-caso")
+        .ok_or("a imagem do caso nao se monta")?;
+    let novo = Estado::novo(ativo, None).ok_or("o estado do caso nao se monta")?;
+    let antes = com(|s| s.estado);
+    let r = registrar_no_journal(&novo, &ativo, "system.update.baseline", motivo);
+    com(|s| s.estado = antes);
+    r
 }
 
 /// Fixa a janela de escrita do slot inativo — uma vez por boot.

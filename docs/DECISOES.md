@@ -4740,7 +4740,12 @@ em 30/11/2026.
   reprovadas: a gravação que aceita a execução já no journal; a que aceita
   zero; o `device.forget` com a decisão no lugar da execução; o código de
   antes no `device.forget` (sem a execução, com a decisão, e a gravação
-  que aceita a já gravada); o `key.destroy` com a decisão.
+  que aceita a já gravada); o `key.destroy` com a decisão; e a
+  atualização A/B sem a ordem (a M6), pelo caso `atualizacao: o desfecho
+  do kernel vai com a ordem na mao, e nenhum fio o leva antes` — um
+  gancho da suíte entre o desfecho e a gravação, em que outro fio pede a
+  gravação da auditoria: com a ordem, ele espera; sem ela, leva o
+  desfecho, e a gravação o recusa.
 - **Os riscos residuais.**
   - A conferência é do registro, e não do conteúdo: `gravar_sozinho` sabe
     que o registro citado foi feito depois da última gravação, e não que
@@ -4757,13 +4762,10 @@ em 30/11/2026.
     ao disco depois, num registro sem a mudança, seguida do registro da
     falha. É anterior a este lote nos desfechos administrativos; nas
     chaves, a execução é registrada depois de a entrada estar pronta.
-  - A atualização A/B grava o desfecho do kernel com a ordem na mão, mas
-    nenhum caso da suíte abre a janela dela: o desfecho e a gravação são
-    do boot, sem o coletor solto entre os dois. Tirar a ordem de
-    `slots::registrar_no_journal` não reprova caso nenhum — a recusa só
-    viria com o coletor gravando entre os dois passos —, e a forma fica
-    vigiada pelo texto e pela revisão; um caso pediria um gancho da suíte
-    entre o desfecho e a gravação, e o estado da atualização de teste.
+  - A janela da atualização A/B se abre na suíte só pelo gancho, com a
+    falha provocada no lugar da escrita: o caso confere que a gravação
+    passou das recusas sem deixar no journal o estado de uma atualização
+    de teste, e não uma gravação inteira dela.
   - As mensagens não entram na regra: não são mudança de autoridade, cada
     transição é registrada com a ordem, e o registro delas leva toda a
     auditoria pendente — junto ou antes, como antes.
