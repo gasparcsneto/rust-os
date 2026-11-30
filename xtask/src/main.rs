@@ -8000,7 +8000,7 @@ mod testes_das_ancoras_dos_programas {
         construtores_das_ancoras, grafo_dos_programas_fora, macros_de_formatacao_fora,
         metadata_com_o_lock, nomes_de_outra_fonte, o_que_a_leitura_nao_ve,
         pacotes_dos_programas_fora, raiz_de_programa, raiz_do_projeto, sem_a_guarda_da_leitura,
-        so_o_codigo,
+        so_o_codigo, trocas_de_pacote_no_manifesto,
     };
     use crate::temporario::Temporario;
 
@@ -9970,6 +9970,135 @@ mod testes_das_ancoras_dos_programas {
                 a.contains("o `cargo metadata` dos programas, com o lock do commit, não respondeu")
             }),
             "{achados:#?}"
+        );
+    }
+
+    /// O `[patch]` e o `[replace]` no `programas/Cargo.toml` reprovam (o B4 do
+    /// adversário da rodada 16): o `[patch.crates-io]`, o `[patch."…"]`, o
+    /// `[patch]` com espaços e entre colchetes duplos, o `[replace]` e as
+    /// chaves `patch.…` e `replace.…` na raiz, antes da primeira tabela,
+    /// cada um na linha dele; o que passa — o `patches`, o `replacer`, um
+    /// comentário, a dependência de nome `patch` numa tabela e o manifesto de
+    /// hoje — não. Pelo `alvos_dos_programas_com`, numa árvore à parte com o
+    /// manifesto de verdade, o `[patch]` acrescentado reprova com o arquivo e
+    /// a linha, e o manifesto que não se lê é um achado.
+    #[test]
+    fn o_patch_no_manifesto_dos_programas_reprova() {
+        for (oque, texto, linha) in [
+            (
+                "o patch do crates.io",
+                "[package]\n[patch.crates-io]\nx = { path = \"../x\" }\n",
+                2,
+            ),
+            (
+                "o patch de um registro entre aspas",
+                "[package]\n[patch.\"https://x\"]\n",
+                2,
+            ),
+            ("o patch so", "[package]\n[patch]\n", 2),
+            (
+                "o patch com espacos",
+                "[package]\n[ patch . crates-io ]\n",
+                2,
+            ),
+            (
+                "o patch entre aspas",
+                "[package]\n[\"patch\".crates-io]\n",
+                2,
+            ),
+            (
+                "o patch entre colchetes duplos",
+                "[package]\n[[patch]]\n",
+                2,
+            ),
+            (
+                "o replace",
+                "[package]\n[replace]\n\"x:1.0.0\" = { path = \"../x\" }\n",
+                2,
+            ),
+            ("o replace com espaco antes", "[package]\n  [replace]\n", 2),
+            (
+                "o patch como chave da raiz",
+                "patch.crates-io.x = { path = \"../x\" }\n[package]\n",
+                1,
+            ),
+            (
+                "o replace como chave da raiz",
+                "# nada\n\nreplace = { \"x:1.0.0\" = { path = \"x\" } }\n[package]\n",
+                3,
+            ),
+        ] {
+            let achados = trocas_de_pacote_no_manifesto(texto);
+            assert!(
+                achados.len() == 1 && achados[0].0 == linha,
+                "{oque}: {achados:?}"
+            );
+        }
+        for (oque, texto) in [
+            ("o manifesto vazio", ""),
+            ("um comentario", "[package]\n# [patch.crates-io]\n"),
+            (
+                "o patches",
+                "[package]\n[patches]\n[replacer]\n[patch_x]\n[patch-x]\n",
+            ),
+            (
+                "a dependencia patch",
+                "[package]\n[dependencies]\npatch = \"1\"\nreplace = \"1\"\n",
+            ),
+            (
+                "o profile do patch",
+                "[package]\n[profile.release.package.patch]\n",
+            ),
+        ] {
+            assert_eq!(
+                trocas_de_pacote_no_manifesto(texto),
+                Vec::<(usize, String)>::new(),
+                "{oque}"
+            );
+        }
+        let projeto = raiz_do_projeto();
+        let manifesto = std::fs::read_to_string(projeto.join("programas/Cargo.toml")).unwrap();
+        assert_eq!(
+            trocas_de_pacote_no_manifesto(&manifesto),
+            Vec::<(usize, String)>::new()
+        );
+        fn sem_dependencias(_: &std::path::Path) -> Result<String, String> {
+            Ok(String::from("{\"packages\":[]}"))
+        }
+        fn do_grafo(_: &std::path::Path) -> Result<String, String> {
+            Err(String::new())
+        }
+        let raiz = Temporario::novo("programas-patch");
+        std::fs::create_dir_all(raiz.join("programas")).unwrap();
+        let destino = raiz.join("programas/Cargo.toml");
+        std::fs::write(&destino, &manifesto).unwrap();
+        let achados = |raiz: &std::path::Path| {
+            alvos_dos_programas_com(raiz, sem_dependencias, do_grafo)
+                .into_iter()
+                .filter(|a| !a.contains("`cargo metadata`"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(achados(&raiz), Vec::<String>::new());
+        let linhas = manifesto.lines().count();
+        std::fs::write(
+            &destino,
+            format!("{manifesto}\n[patch.crates-io]\nspin = {{ path = \"../spin\" }}\n"),
+        )
+        .unwrap();
+        let achados_com = achados(&raiz);
+        assert!(
+            achados_com.len() == 1
+                && achados_com[0].starts_with(&format!(
+                    "programas/Cargo.toml:{}: `[patch.crates-io]`",
+                    linhas + 2
+                )),
+            "{achados_com:#?}"
+        );
+        std::fs::remove_file(&destino).unwrap();
+        let sem_ler = achados(&raiz);
+        assert!(
+            sem_ler.len() == 1 && sem_ler[0].contains("não foi possível ler o manifesto"),
+            "{sem_ler:#?}"
         );
     }
 
@@ -15400,22 +15529,82 @@ fn alvos_dos_programas_conferidos(raiz: &Path) -> Vec<String> {
     })
 }
 
+/// As linhas do `programas/Cargo.toml` que trocam o código de um pacote do
+/// grafo — o `[patch…]` e o `[replace]`, ou as chaves `patch.…` e
+/// `replace.…` na raiz do manifesto, antes da primeira tabela —, cada uma com
+/// o número e o texto (o B4 do adversário da rodada 16). O `cargo metadata`
+/// com o `--filter-platform` avalia o `cfg` de uma dependência de build contra
+/// o alvo, e não contra o hospedeiro: um `[patch]` que trocasse, por uma
+/// pasta, uma dependência de build do hospedeiro de um pacote do crates.io
+/// poria no build um código que o grafo conferido não vê. Nenhum há hoje; o
+/// config do cargo com um `[patch]` já é recusado. Pelo texto: a tabela pelo
+/// nome, com os espaços, as aspas e os pontos que o TOML aceita, e sem a
+/// palavra dentro de outro nome — o `patches`, o `replacer`.
+fn trocas_de_pacote_no_manifesto(texto: &str) -> Vec<(usize, String)> {
+    fn e_troca(chave: &str) -> bool {
+        let chave = chave.trim_start_matches(['"', '\'', ' ', '\t']);
+        ["patch", "replace"].iter().any(|palavra| {
+            chave.strip_prefix(palavra).is_some_and(|resto| {
+                !resto.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            })
+        })
+    }
+    let mut achados = Vec::new();
+    let mut na_raiz = true;
+    for (n, linha) in texto.lines().enumerate() {
+        let linha = linha.trim();
+        if linha.is_empty() || linha.starts_with('#') {
+            continue;
+        }
+        let troca = match linha.strip_prefix('[') {
+            Some(cabecalho) => {
+                na_raiz = false;
+                e_troca(cabecalho.trim_start_matches(['[', ' ', '\t']))
+            }
+            None => na_raiz && e_troca(linha),
+        };
+        if troca {
+            achados.push((n + 1, linha.to_string()));
+        }
+    }
+    achados
+}
+
 /// [`alvos_dos_programas_conferidos`], com os `cargo metadata` dados — a
 /// saída de cada um na pasta `programas/`: o só do pacote, `sem_dependencias`,
-/// e o do grafo inteiro, `do_grafo`.
+/// e o do grafo inteiro, `do_grafo`. E o `programas/Cargo.toml` sem um
+/// `[patch]` nem um `[replace]` ([`trocas_de_pacote_no_manifesto`]); o que
+/// não se lê é um achado.
 fn alvos_dos_programas_com(
     raiz: &Path,
     sem_dependencias: fn(&Path) -> Result<String, String>,
     do_grafo: fn(&Path) -> Result<String, String>,
 ) -> Vec<String> {
     let programas = raiz.join("programas");
-    let mut fora = match sem_dependencias(&programas) {
+    let mut fora = match std::fs::read_to_string(programas.join("Cargo.toml")) {
+        Ok(texto) => trocas_de_pacote_no_manifesto(&texto)
+            .into_iter()
+            .map(|(n, linha)| {
+                format!(
+                    "programas/Cargo.toml:{n}: `{linha}`, que troca o código de um pacote do \
+                     grafo dos programas — por uma pasta, um `git` ou outro registro —: o \
+                     grafo conferido não vê o `build.rs` de uma dependência de build do \
+                     hospedeiro, e o pacote que a troca entraria no build sem conferência"
+                )
+            })
+            .collect(),
+        Err(e) => vec![format!(
+            "programas/Cargo.toml: não foi possível ler o manifesto: {e}: o `[patch]` não se \
+             confere"
+        )],
+    };
+    fora.extend(match sem_dependencias(&programas) {
         Ok(metadata) => alvos_dos_programas_fora(&metadata, raiz),
         Err(e) => vec![format!(
             "programas/Cargo.toml: o `cargo metadata` dos programas não respondeu: {e}: os alvos \
              não se conferem"
         )],
-    };
+    });
     match do_grafo(&programas) {
         Ok(metadata) => fora.extend(grafo_dos_programas_fora(&metadata, raiz)),
         Err(e) => fora.push(format!(
