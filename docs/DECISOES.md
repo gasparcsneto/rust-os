@@ -3894,12 +3894,12 @@ fora](ICP.md#o-que-fica-de-fora)).
     (o F4) e a raiz de outro programa trazida como módulo, recusados; e a
     variável `ancoras` num `matches!` e num `vec!`, aceita (o B2);
   - os pacotes do repositório de que os programas dependem — a lista,
-    conferida pelo grafo do cargo — sem `de_pem`, macro exportada, recurso
-    instável nem outro arquivo, cada um com a biblioteca no `src/lib.rs`,
-    da edição 2024 e sem `build.rs`, e os outros pacotes do grafo só do
-    crates.io, travados pelo `Cargo.lock` (o H-E1); e nenhum outro
-    verificador nem outra configuração das raízes do TLS, também neles (o
-    F6);
+    conferida pelo grafo do cargo — sem o `Ancoras::de_pem`, macro
+    exportada, recurso instável nem outro arquivo, cada um com a biblioteca
+    no `src/lib.rs`, da edição 2024 e sem `build.rs`, e os outros pacotes
+    do grafo só do crates.io, travados pelo `Cargo.lock` (o H-E1); e nenhum
+    outro verificador nem outra configuração das raízes do TLS, também
+    neles (o F6);
   - e, fora das âncoras: o `registro.txt` recusa o caminho da imagem com
     uma marca de direção do Unicode, que mostraria a linha noutra ordem.
 

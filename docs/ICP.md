@@ -854,10 +854,11 @@ da edição 2024; o nome de uma macro dado por um fragmento, o `pedido` do
 `gestor` ligado de novo por uma macro e a raiz de outro programa trazida
 como módulo são recusados; os pacotes do repositório de que os programas
 dependem — a lista, conferida pelo grafo do cargo — não chamam o
-`de_pem`, não exportam macro, não ligam recurso instável nem trazem outro
-arquivo, cada um com a biblioteca no `src/lib.rs`, e os outros pacotes do
-grafo vêm só do crates.io, travados pelo `Cargo.lock`; e nenhum código
-monta outro verificador nem outra configuração das raízes.
+`Ancoras::de_pem`, não exportam macro, não ligam recurso instável nem
+trazem outro arquivo, cada um com a biblioteca no `src/lib.rs`, e os
+outros pacotes do grafo vêm só do crates.io, travados pelo `Cargo.lock`;
+e nenhum código monta outro verificador nem outra configuração das
+raízes.
 
 ### O tamanho
 
