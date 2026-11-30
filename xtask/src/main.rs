@@ -6181,6 +6181,54 @@ fn pacotes_dos_programas_fora(raiz: &Path) -> Result<Vec<String>, String> {
     Ok(fora)
 }
 
+/// Os campos públicos da definição do `Ancoras` — a struct cujo nome acaba
+/// em `fim`, no código `c` da fonte `relativo` de `tls/src` —, cada um com
+/// o arquivo e a linha ([`construtores_das_ancoras`]): o `pub` entre os
+/// parênteses ou as chaves dela, a não ser o de dentro do pacote — o
+/// `pub(crate)`, o `pub(super)`, o `pub(self)` e o `pub(in …)`. O `pub (T)`
+/// de um campo de um tipo entre parênteses é público: o `rustc` só lê como
+/// visibilidade o `pub(` seguido de uma daquelas palavras.
+fn campos_publicos_das_ancoras(relativo: &str, c: &[char], fim: usize) -> Vec<String> {
+    let linha_de = |i: usize| c[..i].iter().filter(|&&x| x == '\n').count() + 1;
+    let Some(abre) = (fim..c.len())
+        .find(|&k| matches!(c[k], '(' | '{' | ';'))
+        .filter(|&k| c[k] != ';')
+    else {
+        return Vec::new();
+    };
+    let fecha = fechamento(c, abre);
+    let pular_espacos = |mut k: usize| {
+        while c.get(k).is_some_and(|x| x.is_whitespace()) {
+            k += 1;
+        }
+        k
+    };
+    let mut fora = Vec::new();
+    for (inicio, depois) in palavras_no_codigo(c, "pub") {
+        if inicio <= abre || inicio >= fecha {
+            continue;
+        }
+        let k = pular_espacos(depois);
+        let do_pacote = c.get(k) == Some(&'(') && {
+            let de = pular_espacos(k + 1);
+            let palavra: String = c[de..]
+                .iter()
+                .take_while(|&&x| x.is_alphanumeric() || x == '_')
+                .collect();
+            matches!(palavra.as_str(), "crate" | "super" | "self" | "in")
+        };
+        if !do_pacote {
+            fora.push(format!(
+                "{relativo}:{}: um campo público no `Ancoras`: um construtor fora do pacote — \
+                 `tls::Ancoras(…)` — e uma troca das raízes depois do `tls::ancoras` — o \
+                 `ancoras.0` —, que a conferência das âncoras dos programas não vê",
+                linha_de(inicio)
+            ));
+        }
+    }
+    fora
+}
+
 /// Os outros nomes do `Ancoras` no código `c` — sem os comentários e os
 /// textos ([`so_o_codigo`]) —: o `Ancoras as X`, de um `use`, também numa
 /// lista, e o `type X = …Ancoras;`, também de um tipo associado. Cada um,
@@ -6233,9 +6281,20 @@ fn outros_nomes_das_ancoras(c: &[char]) -> Vec<(usize, &'static str)> {
 ///   `de_pem` de `tls/src/sessao.rs`;
 /// - o `de_pem` só na definição dele: uma chamada dentro do pacote seria
 ///   outra função pública que leria as âncoras de bytes;
-/// - e nenhum `impl … for Ancoras` — um `From`, um `TryFrom`, um `FromStr`
+/// - nenhum `impl … for Ancoras` — um `From`, um `TryFrom`, um `FromStr`
 ///   seriam um construtor que nenhum programa nomeia pela palavra —, nem
-///   outro nome para ele, por um `type` ou um `as`.
+///   outro nome para ele, por um `type` ou um `as`;
+/// - e, desde a retomada do adversário da rodada 16, os campos dele
+///   privados — um `pub` neles, que não seja o de dentro do pacote
+///   (`pub(crate)`, `pub(super)`, `pub(self)`, `pub(in …)`) —: o campo
+///   público é um construtor fora do pacote, `tls::Ancoras(…)`, e uma troca
+///   das raízes depois do `tls::ancoras` — o `ancoras.0` de um programa, que
+///   acrescenta uma raiz do armazém às da imagem —, sem a palavra `de_pem`
+///   nem outra `ancoras`, que nenhuma conferência dos programas vê; e nada
+///   que o mude depois do `de_pem` — um `&mut` dele, também por um caminho,
+///   e, num `impl Ancoras`, o `&mut self`, o `mut self` e o `&mut Self` —:
+///   o `acrescentar(&mut self, …)` que um programa chamasse depois do
+///   `tls::ancoras` seria a mesma troca, por um método.
 fn construtores_das_ancoras(relativo: &str, fonte: &str) -> (Vec<String>, usize) {
     let c = so_o_codigo(fonte);
     let linha_de = |i: usize| c[..i].iter().filter(|&&x| x == '\n').count() + 1;
@@ -6255,6 +6314,41 @@ fn construtores_das_ancoras(relativo: &str, fonte: &str) -> (Vec<String>, usize)
         corpo_da_funcao_no_codigo(&c, "de_pem")
     } else {
         None
+    };
+    // A palavra antes do nome em `k`, sem os espaços nem os segmentos de um
+    // caminho (`sessao::`, `crate::sessao::`): o `mut` de um `&mut
+    // sessao::Ancoras`.
+    let antes_do_caminho = |mut k: usize| {
+        loop {
+            while k > 0 && c[k - 1].is_whitespace() {
+                k -= 1;
+            }
+            if k >= 2 && c[k - 2..k] == [':', ':'] {
+                k -= 2;
+                while k > 0 && c[k - 1].is_whitespace() {
+                    k -= 1;
+                }
+                while k > 0 && (c[k - 1].is_alphanumeric() || c[k - 1] == '_') {
+                    k -= 1;
+                }
+            } else {
+                break;
+            }
+        }
+        let fim = k;
+        while k > 0 && (c[k - 1].is_alphanumeric() || c[k - 1] == '_') {
+            k -= 1;
+        }
+        c[k..fim].iter().collect::<String>()
+    };
+    let mudado = |inicio: usize| {
+        format!(
+            "{relativo}:{}: o `Ancoras` mudado — um `&mut` dele, ou um `mut self` num `impl \
+             Ancoras` —: uma raiz acrescentada ou tirada depois do `de_pem`, sem a palavra \
+             `de_pem` nem outra `ancoras` no programa, que a conferência das âncoras dos programas \
+             não vê",
+            linha_de(inicio)
+        )
     };
     let mut fora = Vec::new();
     let mut no_de_pem = 0;
@@ -6284,7 +6378,8 @@ fn construtores_das_ancoras(relativo: &str, fonte: &str) -> (Vec<String>, usize)
                 .collect()
         };
         match antes.as_str() {
-            "struct" => {}
+            _ if antes_do_caminho(inicio) == "mut" => fora.push(mudado(inicio)),
+            "struct" => fora.extend(campos_publicos_das_ancoras(relativo, &c, fim)),
             "impl" => {
                 if let Some(abre) = (fim..c.len()).find(|&k| c[k] == '{') {
                     blocos_do_impl.push(abre..fechamento(&c, abre));
@@ -6312,6 +6407,15 @@ fn construtores_das_ancoras(relativo: &str, fonte: &str) -> (Vec<String>, usize)
                 && !seta
             {
                 construtor(inicio, &mut fora);
+            }
+        }
+        // E nenhum método que o mude: o `&mut self`, o `mut self`, o
+        // `self: &mut Self`.
+        for palavra in ["self", "Self"] {
+            for (inicio, _) in palavras_no_codigo(&c, palavra) {
+                if bloco.contains(&inicio) && antes_do_caminho(inicio) == "mut" {
+                    fora.push(mudado(inicio));
+                }
             }
         }
     }
@@ -9258,7 +9362,12 @@ mod testes_das_ancoras_dos_programas {
     /// for Ancoras` — o `From`, o `FromStr` —, outro construtor num `impl
     /// Ancoras` — pelo nome ou pelo `Self` —, a struct montada por um
     /// caminho, o `de_pem` chamado dentro do pacote e outro nome para ela —
-    /// por um `type` ou um `as` — reprovam, cada um na linha dele.
+    /// por um `type` ou um `as` — reprovam, cada um na linha dele. E, desde a
+    /// retomada do adversário da rodada 16, o campo público — da tupla, com o
+    /// tipo entre parênteses, da struct com chaves —, que seria um construtor
+    /// e uma troca das raízes fora do pacote, reprova; o de dentro do pacote,
+    /// `pub(crate)`, passa. E o que muda o `Ancoras` — o `&mut self` e o `mut
+    /// self` num `impl Ancoras`, o `&mut` dele por um caminho — reprova.
     #[test]
     fn as_ancoras_se_montam_so_no_de_pem() {
         let projeto = raiz_do_projeto();
@@ -9329,7 +9438,57 @@ mod testes_das_ancoras_dos_programas {
                 1,
                 "por um `as`",
             ),
+            (
+                "o campo publico",
+                "tls/src/sessao.rs",
+                "#[derive(Clone)]\npub struct Ancoras(pub Arc<RootCertStore>);\n",
+                2,
+                "um campo público no `Ancoras`",
+            ),
+            (
+                "o campo publico de um tipo entre parenteses",
+                "tls/src/sessao.rs",
+                "pub struct Ancoras(pub (Arc<RootCertStore>));\n",
+                1,
+                "um campo público no `Ancoras`",
+            ),
+            (
+                "o campo publico com chaves",
+                "tls/src/sessao.rs",
+                "pub struct Ancoras {\n    pub raizes: Arc<RootCertStore>,\n}\n",
+                2,
+                "um campo público no `Ancoras`",
+            ),
+            (
+                "o metodo que muda",
+                "tls/src/sessao.rs",
+                "impl Ancoras {\n    pub fn acrescentar(&mut self, r: CertificateDer<'_>) {\n        let _ = r;\n    }\n}\n",
+                2,
+                "o `Ancoras` mudado",
+            ),
+            (
+                "o mut self",
+                "tls/src/lib.rs",
+                "impl Ancoras {\n    pub fn com(mut self) -> Ancoras {\n        self\n    }\n}\n",
+                2,
+                "o `Ancoras` mudado",
+            ),
+            (
+                "o mut por um caminho",
+                "tls/src/lib.rs",
+                "pub fn acrescentar(a: &mut sessao::Ancoras) {\n    let _ = a;\n}\n",
+                1,
+                "o `Ancoras` mudado",
+            ),
         ];
+        // O campo de dentro do pacote passa.
+        assert_eq!(
+            construtores_das_ancoras(
+                "tls/src/sessao.rs",
+                "pub struct Ancoras(pub(crate) Arc<RootCertStore>);\n"
+            ),
+            (Vec::<String>::new(), 0)
+        );
         let mut abertos = Vec::new();
         for (oque, arquivo, fonte, linha, diz) in &casos {
             let (achados, _) = construtores_das_ancoras(arquivo, fonte);
@@ -14245,7 +14404,10 @@ fn e_biblioteca(tipos: &[&str]) -> bool {
 /// - um pacote do grafo que não vem do crates.io nem do repositório;
 /// - um pacote do repositório com `build.rs`, ou de macros procedurais; e,
 ///   desde o lote A9, com a biblioteca fora do `src/` dele — um `[lib]
-///   path` —, que [`pacotes_do_repositorio_fora`] não leria.
+///   path` —, que [`pacotes_do_repositorio_fora`] não leria; e, desde o
+///   adversário da rodada 16, com a biblioteca noutro arquivo que não o
+///   `src/lib.rs` — um `[lib] path = "src/lib.txt"` —, que aquela leitura,
+///   só dos `.rs`, também não lê.
 ///
 /// E as pastas dos pacotes do repositório no grafo, fora o kernel,
 /// relativas à raiz: o que [`pacotes_do_repositorio_fora`] lê.
@@ -14557,20 +14719,26 @@ fn dependencias_fora(metadata: &str, raiz: &Path) -> (Vec<String>, Vec<String>) 
                         p.nome, p.tipos
                     ));
                 }
-                // Desde o lote A9, a biblioteca dentro do `src/` dele, que
+                // Desde o lote A9, a biblioteca no `src/` dele, que
                 // [`pacotes_do_repositorio_fora`] lê: um `[lib] path` a
-                // levaria para fora (o A4 do adversário do lote A8).
-                let src = format!("{raiz_texto}/{pasta}/src/");
+                // levaria para fora (o A4 do adversário do lote A8). E, desde
+                // o adversário da rodada 16, no `src/lib.rs` dele: aquela
+                // leitura só lê os `.rs`, e um `[lib] path = "src/lib.txt"`
+                // levava o código da biblioteca — uma macro exportada, um
+                // recurso instável — para um arquivo de dentro do `src/` que
+                // nenhuma guarda lê, como [`grafo_dos_programas_fora`] já
+                // recusa nos pacotes dos programas.
+                let biblioteca = format!("{raiz_texto}/{pasta}/src/lib.rs");
                 for (tipos, raiz_do_alvo) in &p.alvos {
                     let raiz_do_alvo = raiz_do_alvo.map(|r| r.replace('\\', "/"));
                     if tipos.iter().any(|t| *t == "lib" || t.ends_with("lib"))
-                        && !raiz_do_alvo.as_deref().is_some_and(|r| r.starts_with(&src))
+                        && raiz_do_alvo.as_deref() != Some(biblioteca.as_str())
                     {
                         fora.push(format!(
                             "kernel/Cargo.toml: a biblioteca do pacote do repositório `{}` está \
-                             em `{}`, fora de `{pasta}/src/`, que as guardas dos pacotes do \
-                             repositório leem: um `[lib] path` a leva para um arquivo que \
-                             nenhuma lê",
+                             em `{}`, e não em `{pasta}/src/lib.rs`, que as guardas dos pacotes \
+                             do repositório leem — só os `.rs` do `src/` —: um `[lib] path` \
+                             a leva para um arquivo que nenhuma lê",
                             p.nome,
                             raiz_do_alvo.as_deref().unwrap_or("(o cargo não a diz)")
                         ));
@@ -15158,8 +15326,8 @@ fn conferir_as_dependencias_do_kernel() -> Result<ExitCode, String> {
              pacotes de macros procedurais da lista ({}), cada um com quem o usa, e só pacotes \
              do crates.io e do repositório; o kernel sem `build.rs`, com a raiz em \
              `kernel/src/main.rs` e só as features da lista, sem uma padrão; e os pacotes do \
-             repositório sem `build.rs`, com a biblioteca no `src/` deles, sem macro exportada, \
-             sem recurso instável e sem trazer outro arquivo",
+             repositório sem `build.rs`, com a biblioteca no `src/lib.rs` deles, sem macro \
+             exportada, sem recurso instável e sem trazer outro arquivo",
             DEPENDENCIAS_DO_KERNEL.len(),
             MACROS_PROCEDURAIS_DO_GRAFO
                 .iter()
@@ -18018,7 +18186,8 @@ mod testes_dos_nomes_protegidos {
     /// o nome de uma dependência com `_`, como o cargo o escreve; o binário
     /// com a raiz fora do `kernel/src/main.rs` — um `[[bin]] path` —, ou sem a
     /// raiz no grafo, a biblioteca de um pacote do repositório fora do `src/`
-    /// dele, as features — uma padrão, uma nova, uma da lista que liga outra
+    /// dele — e, desde o adversário da rodada 16, num `src/lib.txt` —, as
+    /// features — uma padrão, uma nova, uma da lista que liga outra
     /// coisa, uma que sumiu — e a dependência renomeada para `core` reprovam,
     /// cada uma com a mensagem dela.
     #[test]
@@ -18048,7 +18217,7 @@ mod testes_dos_nomes_protegidos {
         fn features(lista: &[(&str, &[&str])]) -> String {
             format!("\"features\":{}", features_de_mentira(lista))
         }
-        let casos: [(&str, &str, String, &str); 8] = [
+        let casos: [(&str, &str, String, &str); 9] = [
             (
                 "o bin path",
                 do_kernel,
@@ -18067,7 +18236,14 @@ mod testes_dos_nomes_protegidos {
                 do_diario,
                 String::from("\"src_path\":\"/projeto/diario/fonte/lib.rs\""),
                 "a biblioteca do pacote do repositório `diario` está em \
-                 `/projeto/diario/fonte/lib.rs`, fora de `diario/src/`",
+                 `/projeto/diario/fonte/lib.rs`, e não em `diario/src/lib.rs`",
+            ),
+            (
+                "o lib path no src",
+                do_diario,
+                String::from("\"src_path\":\"/projeto/diario/src/lib.txt\""),
+                "a biblioteca do pacote do repositório `diario` está em \
+                 `/projeto/diario/src/lib.txt`, e não em `diario/src/lib.rs`",
             ),
             (
                 "a feature padrão",
