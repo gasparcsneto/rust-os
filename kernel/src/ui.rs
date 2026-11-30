@@ -796,7 +796,14 @@ fn conferir_o_fechar(id: u32, origem: Origem) -> Result<(), Recusada> {
     let Some(console) = caixa_de_fechar_do_terminal(id) else {
         return Ok(());
     };
-    if let Err(motivo) = crate::interpretador::pode_fechar_pela_arvore(console, origem) {
+    let recusa = crate::interpretador::pode_fechar_pela_arvore(console, origem).and_then(|()| {
+        if matches!(origem, Origem::Agente(_)) && teclas_a_caminho_da_janela(id) {
+            Err(crate::interpretador::FECHAR_COM_A_PESSOA_DIGITANDO)
+        } else {
+            Ok(())
+        }
+    });
+    if let Err(motivo) = recusa {
         crate::autorizacao::auditar_execucao(
             &crate::coordenacao::recurso(id),
             politica::Codigo::Conflict,
@@ -808,6 +815,23 @@ fn conferir_o_fechar(id: u32, origem: Origem) -> Result<(), Recusada> {
         });
     }
     Ok(())
+}
+
+/// A Pessoa digita na janela do elemento `id`, e o dono ainda não leu: há
+/// teclas esperando a vez de ir a ela, com o foco nela, ou uma tecla na fila
+/// do canal de entrada dela. O que vem antes do `press` o dono atende antes
+/// dele — ver [`conferir_o_fechar`].
+fn teclas_a_caminho_da_janela(id: u32) -> bool {
+    let Some((camada, _)) = elemento_de(id) else {
+        return false;
+    };
+    let com_o_foco = crate::superficies::janela_com_foco().is_some_and(|j| j.camada == camada);
+    (com_o_foco && crate::teclado::teclas_para_a_janela())
+        || crate::superficies::destino_da_camada(camada)
+            .and_then(|d| d.entrada)
+            .is_some_and(|canal| {
+                crate::eventos::espera_na_fila(canal, protocolo::usuario::evento::tipo::TECLA)
+            })
 }
 
 /// Leva ao processo dono da janela uma ação num campo que ele descreveu:

@@ -392,6 +392,13 @@ fn e_digitavel(c: char) -> bool {
         || veio_da_arvore(c).is_some()
 }
 
+/// Há o que o dono do pseudo-terminal `indice` digitou e o console dele ainda
+/// não consumiu? Para quem confere se a Pessoa digita no Terminal antes de o
+/// fechar pela árvore — ver `interpretador::pode_fechar_pela_arvore`.
+pub fn entrada_a_caminho(indice: usize) -> bool {
+    ENTRADAS.get(indice).is_some_and(|fila| !fila.vazia())
+}
+
 /// O próximo caractere digitado em algum pseudo-terminal, com o console de
 /// onde veio. Uma volta pelas instâncias, a partir da seguinte à da última
 /// vez: um Terminal que digita muito não deixa os outros esperando. As

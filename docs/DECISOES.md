@@ -4101,7 +4101,13 @@ teclado.** Decidida em 30/11/2026.
     nela (`lease.invalidate`, "a linha pede uma credencial"); o `press` de
     um agente na caixa de fechar de um Terminal com alguém entrado, ou com
     a linha pedindo uma credencial, é recusado — `CONFLICT` — e gravado
-    como a execução do `ui.act`. A tecla do Terminal é coordenada, e entra
+    como a execução do `ui.act`; e também com o que a Pessoa digitou nele
+    ainda a caminho do console — na fila do teclado para a janela, na do
+    canal do Terminal ou no pseudo-terminal —, porque o `press` é
+    conferido quando entra e o
+    Terminal o atende depois do que ela digitou antes (o Enter do `login`
+    a caminho fazia a linha pedir o nome antes de a janela fechar; achado
+    do adversário do sub-lote). A tecla do Terminal é coordenada, e entra
     no histórico do teclado, onde o console dele a consome: a senha
     digitada adiantado na janela fica de fora, e a tecla que chegou antes
     de uma edição da árvore a caminho não é `CONFLICT` contra o
@@ -4130,6 +4136,15 @@ teclado.** Decidida em 30/11/2026.
       um `ui.claim` que passou pela conferência com a linha ainda pedindo
       um comando fica até a tecla seguinte dela, ou até vencer — sem editar
       nem confirmar nada: a regra da linha da pessoa recusa o agente nela.
+    - O `press` de um agente é conferido quando entra. O que a Pessoa
+      digita depois dele, e o que o Terminal já tirou do canal e ainda não
+      escreveu no pseudo-terminal — microssegundos —, não o recusam: a
+      janela fecha, e o que ela digitar em seguida — uma senha adiantada —
+      vai ao console físico, onde ecoa, aparece na linha que a árvore
+      mostra e entra no histórico do teclado (o A4, a senha no lugar
+      errado). Com algo já na linha e nada a caminho — o `login bia` antes
+      do Enter —, o `press` passa: a linha pede um comando. Fecha com a
+      2(b) e a 2(d).
     - O `press` recusado é só o de um agente: o de uma pessoa pela árvore —
       também a de outra sessão — fecha o Terminal, como antes. As recusas
       do `set_value`, do `cancel` e do `confirm` de um agente numa linha de

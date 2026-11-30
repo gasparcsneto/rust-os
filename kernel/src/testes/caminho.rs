@@ -651,6 +651,192 @@ pub(super) fn caminho_o_press_do_agente_no_terminal_da_pessoa() -> Resultado {
     })
 }
 
+/// O `press` de um agente na caixa de fechar do Terminal em que a Pessoa
+/// digita é recusado — `CONFLICT`, com o motivo, e gravado como a execução
+/// do `ui.act` —, e o Terminal fica: o `press` é conferido quando entra, e
+/// o Terminal o atende depois do que ela digitou antes.
+///
+/// - O `login` e o Enter já escritos pelo Terminal no pseudo-terminal, e o
+///   console sem consumi-los: com o Terminal preso ao núcleo da suíte e as
+///   interrupções mascaradas, o `press` entra, e o console consome logo
+///   depois — como a tarefa do interpretador, de volta ao executor. A linha
+///   pede o nome, e a janela não fecha.
+/// - Uma tecla na fila do canal do Terminal, que ele ainda não leu.
+/// - Uma tecla na fila do teclado para a janela, ainda não decidida.
+/// - A linha vazia, e nada a caminho: o `press` fecha, como antes.
+///
+/// No código de antes, o `press` entrava com o `login` e o Enter a caminho,
+/// e o Terminal fechava com a linha já pedindo o nome. O resto do que a
+/// Pessoa digitava — a senha adiantada — ia ao console físico: ecoava,
+/// ficava na linha que a árvore mostra e entrava no histórico do teclado.
+pub(super) fn caminho_o_press_do_agente_com_a_pessoa_digitando() -> Resultado {
+    use crate::interpretador::{FECHAR_COM_A_PESSOA_DIGITANDO, Modo};
+    use crate::ui::{Acao, Origem};
+    crate::pessoas::esquecer_registradas();
+    crate::teclado::esvaziar();
+    let r = super::com_agentes_de_teste(|| {
+        super::pareamento::com_o_terminal_de_verdade(|console, camada, _| {
+            let fechar =
+                crate::ui::id_do_elemento(camada, 0).ok_or("id de elemento fora da faixa")?;
+            let terminal = crate::pseudoterminal::donos()
+                .into_iter()
+                .flatten()
+                .find(|f| crate::fios::vivo(*f))
+                .ok_or("o terminal no ar nao tem pseudo-terminal")?;
+            let linha = || crate::interpretador::linha_de_teste(console);
+            let desde = crate::log::total_emitidos();
+            let (mut agente, mut sessao) = super::conectado(1)?;
+            let mut apertar = || {
+                super::pela_porta(
+                    &mut agente,
+                    &mut sessao,
+                    "ui.act",
+                    &format!(r#"{{"id":{fechar},"action":"press"}}"#),
+                )
+            };
+            let recusado = |r: &str, seq: u64| {
+                r.contains(r#""ok":false"#)
+                    && r.contains(r#""code":"CONFLICT""#)
+                    && r.contains(FECHAR_COM_A_PESSOA_DIGITANDO)
+                    && super::registros_depois(seq, |e| {
+                        e.metodo == "ui.act"
+                            && e.recurso == format!("ui:{fechar}")
+                            && e.codigo == Codigo::Conflict
+                            && e.detalhe.contains(FECHAR_COM_A_PESSOA_DIGITANDO)
+                            && e.titular == politica::auditoria::Titular::Agente
+                    })
+                    .len()
+                        == 1
+            };
+            let parado = || {
+                super::esperar_ate(
+                    || {
+                        crate::eventos::estado(CANAL_DO_TERMINAL)
+                            .is_some_and(|e| e.na_fila == 0 && e.esperando)
+                    },
+                    600,
+                )
+                .map_err(|_| "o terminal nao voltou a esperar o canal")
+            };
+
+            // O `login` e o Enter no pseudo-terminal, sem o console consumi-los.
+            let digitados = crate::pseudoterminal::digitados_de_teste();
+            super::digitar_pelo_teclado("login\n")?;
+            super::so_a_janela();
+            super::esperar_ate(
+                || crate::pseudoterminal::digitados_de_teste() >= digitados + 6,
+                600,
+            )
+            .map_err(|_| "o terminal nao escreveu o login no pseudo-terminal")?;
+            parado()?;
+            super::prender_no_nucleo_da_suite(terminal)?;
+            let (aceito, depois) = crate::arch::sem_interrupcoes(|| {
+                let aceito =
+                    crate::ui::agir(fechar, Acao::Pressionar, None, Origem::Agente(1)).is_ok();
+                while let Some((c, ch)) = crate::pseudoterminal::proxima_entrada(|_| false) {
+                    crate::interpretador::tratar(c, ch);
+                }
+                (aceito, linha())
+            });
+            super::soltar_da_suite(terminal);
+            let _ = super::esperar_ate(|| disse(desde, "terminal: fechado"), 100);
+            if aceito || disse(desde, "terminal: fechado") {
+                crate::log_error!("teste", "a linha logo depois do press: {:?}", depois);
+                return Err("o press do agente com o login a caminho fechou o terminal");
+            }
+            if depois != Some((Modo::Nome, 0)) {
+                crate::log_error!("teste", "a linha ficou {:?}", depois);
+                return Err("o login a caminho nao fez a linha pedir o nome");
+            }
+            super::digitar_no_console(console, "\n");
+            if linha() != Some((Modo::Comando, 0)) {
+                return Err("o nome vazio nao desistiu do login");
+            }
+
+            // Uma tecla na fila do canal do Terminal, que ele ainda não leu:
+            // preso ao núcleo da suíte, com as interrupções mascaradas, ele não
+            // roda entre a entrega e o `press`.
+            parado()?;
+            super::prender_no_nucleo_da_suite(terminal)?;
+            let recusa = crate::arch::sem_interrupcoes(|| -> Result<_, &'static str> {
+                super::digitar_pelo_teclado("x")?;
+                super::so_a_janela();
+                Ok(crate::ui::agir(
+                    fechar,
+                    Acao::Pressionar,
+                    None,
+                    Origem::Agente(1),
+                ))
+            });
+            super::soltar_da_suite(terminal);
+            match recusa? {
+                Err(r) if r.motivo == FECHAR_COM_A_PESSOA_DIGITANDO => {}
+                outro => {
+                    crate::log_error!("teste", "{:?}", outro);
+                    return Err(
+                        "o press do agente com uma tecla na fila do terminal nao foi recusado",
+                    );
+                }
+            }
+            super::esperar_ate(
+                || {
+                    super::atender_consoles();
+                    linha() == Some((Modo::Comando, 1))
+                },
+                600,
+            )
+            .map_err(|_| "a tecla na fila do terminal nao chegou a linha")?;
+            super::digitar_no_console(console, "\u{8}");
+            if disse(desde, "terminal: fechado") || linha() != Some((Modo::Comando, 0)) {
+                return Err("o press recusado fechou o terminal, ou o apagar nao esvaziou a linha");
+            }
+
+            // Uma tecla na fila do teclado para a janela, ainda não decidida.
+            super::digitar_pelo_teclado("l")?;
+            let seq = super::seq_da_auditoria();
+            let r = apertar()?;
+            if !recusado(&r, seq) {
+                crate::log_error!("teste", "{}", r);
+                return Err(
+                    "o press do agente com uma tecla para a janela nao foi recusado e gravado",
+                );
+            }
+            super::so_a_janela();
+            super::esperar_ate(
+                || {
+                    super::atender_consoles();
+                    linha() == Some((Modo::Comando, 1))
+                },
+                600,
+            )
+            .map_err(|_| "a tecla para a janela nao chegou a linha")?;
+
+            // A linha vazia, e nada a caminho: fecha.
+            super::digitar_no_console(console, "\u{8}");
+            parado()?;
+            if linha() != Some((Modo::Comando, 0)) {
+                return Err("o apagar nao esvaziou a linha");
+            }
+            let r = apertar()?;
+            if !r.contains(r#""ok":true"#) {
+                crate::log_error!("teste", "{}", r);
+                return Err("o press do agente sem ninguem e sem nada digitado foi recusado");
+            }
+            super::esperar_ate(
+                || {
+                    super::atender_consoles();
+                    disse(desde, "terminal: fechado")
+                },
+                600,
+            )
+            .map_err(|_| "o press do agente sem ninguem e sem nada digitado nao fechou o terminal")
+        })
+    });
+    crate::pessoas::esquecer_registradas();
+    crate::teclado::esvaziar();
+    r
+}
+
 /// A senha digitada adiantado na janela de um Terminal não entra no
 /// histórico do teclado: a tecla do Terminal entra quando o console dele a
 /// consome, já sabendo se a linha pede uma senha. Com o `login`, o nome e a

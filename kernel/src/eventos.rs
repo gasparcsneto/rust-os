@@ -642,6 +642,21 @@ pub fn nome_de(chave: Chave) -> Option<alloc::string::String> {
     Some(alloc::string::String::from_utf8_lossy(&nome[..tamanho]).into_owned())
 }
 
+/// Espera, na fila do canal da `chave`, um evento do `tipo` que o ouvinte
+/// ainda não leu? Para quem confere se a Pessoa digita numa janela antes de
+/// a fechar pela árvore: a tecla publicada antes vai ao dono antes — ver
+/// `ui::conferir_o_fechar`.
+pub fn espera_na_fila(chave: Chave, tipo: u32) -> bool {
+    com_canais(|canais| {
+        canais
+            .get(chave.vaga)
+            .filter(|c| c.e_da(chave))
+            .is_some_and(|c| {
+                (0..c.quantos).any(|i| c.fila[(c.inicio + i) % CAPACIDADE].tipo == tipo)
+            })
+    })
+}
+
 /// A `chave` é de um canal aberto que o `ouvinte` escuta?
 pub fn e_ouvinte(chave: Chave, ouvinte: u64) -> bool {
     com_canais(|canais| {

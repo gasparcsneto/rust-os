@@ -41976,6 +41976,10 @@ static CASOS: &[Caso] = &[
         f: caminho::caminho_o_press_do_agente_no_terminal_da_pessoa,
     },
     Caso {
+        nome: "caminho: o press do agente com a pessoa digitando no terminal e recusado",
+        f: caminho::caminho_o_press_do_agente_com_a_pessoa_digitando,
+    },
+    Caso {
         nome: "caminho: a senha digitada adiantado num terminal nao entra no historico",
         f: caminho::caminho_a_senha_adiantada_no_terminal_fora_do_historico,
     },

@@ -538,6 +538,13 @@ pub fn despertar_o_interpretador() {
     despertar();
 }
 
+/// Há teclas esperando a vez de ir à janela com o foco: a tarefa do
+/// interpretador ainda não as decidiu. Para quem confere se a Pessoa digita
+/// numa janela antes de a fechar pela árvore — ver `ui::conferir_o_fechar`.
+pub fn teclas_para_a_janela() -> bool {
+    !PARA_JANELAS.vazia()
+}
+
 /// Tira a próxima tecla para a janela com o foco, se houver.
 pub fn ler_para_janela() -> Option<char> {
     PARA_JANELAS.desenfileirar()
