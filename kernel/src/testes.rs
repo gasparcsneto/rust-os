@@ -19744,7 +19744,10 @@ fn nenhum_registro_cortado(registros: &[RegistroDoLog]) -> Resultado {
 ///   recusa na auditoria, e nenhum `executado:`;
 /// - o parâmetro inválido: `parametro invalido:`, com o campo que o comando
 ///   declara; o que ele não declara — texto de quem digitou — vai como o
-///   marcador, e não fica no log;
+///   marcador, e não fica no log nem no `detalhe` do registro da auditoria
+///   (a AUD-CAMPO): nem a chave do caso, nem as senhas da suíte digitadas
+///   como chave, com e sem ninguém entrado, ficam na auditoria, no log, nos
+///   relatórios ou no journal;
 /// - o comando permitido (`log.tail`): `executado:` uma vez, com a decisão
 ///   gravada, e o próprio handler já vê a linha no anel — ela sai antes de
 ///   executar;
@@ -19815,6 +19818,11 @@ fn consoles_o_executado_sai_depois_da_decisao() -> Resultado {
     };
     crate::interpretador::abrir_console(console);
     let _ = tela();
+    // As senhas da suíte, como texto: a sonda as digita como chave.
+    let senhas: alloc::vec::Vec<&str> = SENHAS_DA_SUITE
+        .iter()
+        .filter_map(|(_, s)| core::str::from_utf8(s).ok())
+        .collect();
     let resultado = (|| -> Resultado {
         // Sem ninguém entrado: a recusa do gate, com o método da auditoria.
         for (linha, metodo) in [
@@ -19837,6 +19845,25 @@ fn consoles_o_executado_sai_depois_da_decisao() -> Resultado {
             if !tela().contains("negado: DENY_NOT_AUTHENTICATED; `login` para entrar") {
                 return Err("sem ninguem entrado, a frase da recusa na tela mudou");
             }
+        }
+        // A sonda das senhas da suite digitadas como chave de JSON: sem
+        // ninguem entrado, a recusa e a do gate, e a chave nao vai a lugar
+        // nenhum — conferido no fim do caso, com a das de depois do login.
+        for senha in &senhas {
+            let antes = crate::autorizacao::ultimo_registro();
+            let marca = crate::log::total_emitidos();
+            crate::interpretador::confirmar_de_teste(
+                console,
+                &alloc::format!(r#"log.tail {{"{senha}":1}}"#),
+            );
+            let gravados = registros_depois(antes, |e| e.metodo == "log.tail");
+            if gravados.len() != 1 || gravados[0].1.codigo != Codigo::DenyNotAuthenticated {
+                return Err("sem ninguem entrado, a sonda da senha nao foi a recusa do gate");
+            }
+            if !nada_que_se_digitou(marca, senha)? {
+                return Err("sem ninguem entrado, a senha digitada como chave foi ao log");
+            }
+            let _ = tela();
         }
 
         let id = crate::interpretador::entrar_para_teste(
@@ -19906,10 +19933,59 @@ fn consoles_o_executado_sai_depois_da_decisao() -> Resultado {
             if !nada_que_se_digitou(marca, CHAVE_DE_QUEM_DIGITOU)? {
                 return Err("a chave que o comando nao declara foi ao log");
             }
+            // A auditoria diz o que o log diz (a AUD-CAMPO): o campo que o
+            // comando declara, ou o marcador — nunca a chave como veio.
+            if gravados[0].1.detalhe != campo {
+                let detalhe = sem_segredo(&gravados[0].1.detalhe, DIGITADOS);
+                crate::log_error!("teste", "detalhe: {}", detalhe);
+                return Err("o detalhe do parametro invalido nao diz o que o log diz");
+            }
             if !tela().contains(&alloc::format!("parametro invalido: {dito}")) {
                 return Err("a frase do parametro invalido na tela mudou");
             }
         }
+
+        // A sonda, com a pessoa entrada: cada senha da suite digitada como
+        // chave e gravada como o marcador, e em lugar nenhum mais.
+        for senha in &senhas {
+            let antes = crate::autorizacao::ultimo_registro();
+            let marca = crate::log::total_emitidos();
+            crate::interpretador::confirmar_de_teste(
+                console,
+                &alloc::format!(r#"log.tail {{"{senha}":1}}"#),
+            );
+            let gravados = registros_depois(antes, |e| e.metodo == "log.tail");
+            if gravados.len() != 1
+                || gravados[0].1.codigo != Codigo::InvalidArgument
+                || gravados[0].1.detalhe != CAMPO_NAO_DECLARADO
+            {
+                return Err("a senha digitada como chave nao foi gravada como o marcador");
+            }
+            // O que fica no registro, medido: o `parametros` e o BLAKE2s sem
+            // chave do que se digitou, como veio — o que a investigacao do
+            // dicionario da AUD-CAMPO adivinha, e a proposta [C] dela
+            // trataria. Se uma decisao nova o mudar, esta conferencia muda.
+            let digitado = alloc::format!(r#"{{"{senha}":1}}"#);
+            if gravados[0].1.parametros
+                != politica::auditoria::resumo_dos_parametros(digitado.as_bytes())
+            {
+                return Err("o parametros da senha digitada como chave nao e o resumo dela");
+            }
+            if !nada_que_se_digitou(marca, senha)? {
+                return Err("a senha digitada como chave foi ao log");
+            }
+            let _ = tela();
+        }
+        // Em lugar nenhum: nem a chave do caso nem as senhas, digitadas
+        // com e sem login — a auditoria, o log do caso, os relatorios e o
+        // journal, que nao se reescreve.
+        let digitadas: alloc::vec::Vec<&str> = senhas
+            .iter()
+            .copied()
+            .chain(DIGITADOS.iter().copied())
+            .collect();
+        nenhum_segredo_na_auditoria_nem_nos_relatorios(&digitadas, &[])?;
+        nenhum_segredo_no_journal(&digitadas)?;
 
         // O permitido: `executado:` uma vez, com a decisão gravada — e o
         // handler do `log.tail` já vê a linha no anel: ela saiu antes de
