@@ -666,8 +666,12 @@ Um certificado não autoriza nada, e o nome do servidor não é recurso:
   leitor dele leu, que só as aceita de lá —; e, em execução, o
   `tls::ancoras` recusa, antes de qualquer `fs.read`, o caminho que não é
   um arquivo direto de `/dados/tls` (`TLS_ANCHORS_OUTSIDE_IMAGE`), pela
-  mesma regra do leitor do pedido: o que a leitura do texto não visse para
-  ali.
+  mesma regra do leitor do pedido: a leitura pelo `tls::ancoras` que o
+  texto não mostrasse para ali. A conferência é uma guarda contra o engano,
+  e não contra o código escrito para se esconder dela — o
+  `Ancoras::de_pem`, público no pacote `tls`, chamado por fora de
+  propósito, não passa pela guarda —; o limite de verdade é o do processo:
+  o que um programa lê, o gate decide.
 - **A sessão não autoriza o que vem depois do aperto.** Cada `net.send` e
   cada `net.recv` é decidido de novo: a política que tira o destino, o
   processo isolado e a regra do firewall valem no pedido seguinte, no meio
@@ -679,11 +683,12 @@ TLS com o código delas — `DENY_RESOURCE`, `DENY_CONTAINED`,
 código do TLS; as do TLS têm os seus — `TLS_UNTRUSTED`,
 `TLS_NAME_MISMATCH`, `TLS_EXPIRED`, `TLS_NOT_YET_VALID`,
 `TLS_HANDSHAKE_FAILED`, `TLS_TAMPERED`, `TLS_INTERRUPTED`; e as locais —
-sem entropia, sem relógio, um pedido malformado — os seus
-(`ENTROPY_UNAVAILABLE`, `CLOCK_UNAVAILABLE`, `INVALID_REQUEST`,
-`TECHNICAL_ERROR`). Uma sessão que falhou fica quebrada com a falha que a
-quebrou: o registro que não saiu já gastou o número dele, e a seguinte
-mentiria.
+sem entropia, sem relógio, um pedido malformado, as âncoras que não se leem
+ou que não são da imagem — os seus (`ENTROPY_UNAVAILABLE`,
+`CLOCK_UNAVAILABLE`, `INVALID_REQUEST`, `TLS_ANCHORS_INVALID`,
+`TLS_ANCHORS_OUTSIDE_IMAGE`, `TECHNICAL_ERROR`). Uma sessão que falhou fica
+quebrada com a falha que a quebrou: o registro que não saiu já gastou o
+número dele, e a seguinte mentiria.
 
 O NSF vê do TLS o que vê de qualquer conexão: as decisões do gate — a
 conexão, cada envio e cada leitura, com o destino —, e nada de dentro

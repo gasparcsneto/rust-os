@@ -115,10 +115,10 @@ pub fn hora() -> Result<Hora, Falha> {
 /// arquivo do armazém compartilhado, outra pessoa escolheria as raízes.
 ///
 /// O `cargo xtask invariantes` prende cada programa a um arquivo de
-/// `/dados/tls` escrito nele; esta guarda prende, em execução, o que a
-/// leitura do texto não vê. E a conferência dela é do `invariantes`
-/// também: o corpo começa por ela, e o `caminho` só aparece de novo como o
-/// `path` do `fs.read`.
+/// `/dados/tls` escrito nele, e confere esta guarda, que prende em execução a
+/// leitura por aqui que o texto não mostra. O `Ancoras::de_pem`, chamado por
+/// fora daqui de propósito, não passa por ela: ela é contra o engano, e o
+/// limite de verdade é o do processo — o que o programa lê, o gate decide.
 pub fn ancoras(caminho: &str) -> Result<Ancoras, Falha> {
     if !::web3::icp::gestor::ancoras_da_imagem(caminho) {
         return Err(Falha::AncorasForaDaImagem);

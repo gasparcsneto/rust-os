@@ -2149,7 +2149,7 @@ como [C].
 | [DN-4](#dn-4) | o handoff como o próximo marco da fase 15 | decidido pelo roteiro |
 | [SDK-CANAL](#sdk-canal) (DC-1′) | o canal sem nome | documentado, até um consumidor pedir |
 | [R12-IC-NOS](#r12-ic-nos) | os nós da rede principal achados pela árvore de estado, e escritos na política pelo administrador | no roteiro da fase 12, quando houver um consumidor |
-| [CERT-B](#cert-b) | a gestão das âncoras conferida: as recusas da fixação, a raiz vencida, os usos e as restrições presos por testes; as âncoras que se leem pela metade ou com um bloco de outro tipo recusadas; as âncoras do `gestor` só da imagem; e o texto | feito, no lote CERT-B; a CERT-B7, o caso da suíte do `failed_anchors` e a conferência das âncoras dos programas, no lote HIGIENE-1; a regra das âncoras também em execução, no `tls::ancoras`, e as fugas da conferência que o adversário da rodada 14 achou, no lote HIGIENE-2; fica o teto de 16 KiB das âncoras, sem caso, e, da conferência, uma macro de outro pacote, que a regra em execução cobre |
+| [CERT-B](#cert-b) | a gestão das âncoras conferida: as recusas da fixação, a raiz vencida, os usos e as restrições presos por testes; as âncoras que se leem pela metade ou com um bloco de outro tipo recusadas; as âncoras do `gestor` só da imagem; e o texto | feito, no lote CERT-B; a CERT-B7, o caso da suíte do `failed_anchors` e a conferência das âncoras dos programas, no lote HIGIENE-1; a regra das âncoras também em execução, no `tls::ancoras`, e as fugas da conferência que o adversário da rodada 14 achou, no lote HIGIENE-2; as que o adversário da rodada 15 achou, e o que a conferência promete, no lote HIGIENE-3; fica o teto de 16 KiB das âncoras, sem caso, e, da conferência, o que ela não promete — o código escrito para se esconder dela: o `Ancoras::de_pem` chamado por fora do `tls::ancoras`, uma macro de um pacote de fora do repositório, o `unsafe` —; a regra em execução cobre o que chega ao `tls::ancoras`, e o limite de verdade é o do processo |
 
 ### A1-4
 
@@ -3689,11 +3689,17 @@ fora](ICP.md#o-que-fica-de-fora)).
   retoma — repetido, é recusado; outro texto que muda alguma coisa,
   bloqueado por ele —, e a saída está no [ICP](ICP.md#o-gestor-de-canisters-uso-real)
   (*As proteções*). E, desde o lote HIGIENE-2, o limite da conferência das
-  âncoras dos programas, que lê o texto: uma macro de outro pacote — os de
-  que os programas dependem — que definisse a constante lida ou montasse a
-  chamada ela não vê; para isso, e para o que mais a leitura deixar
-  passar, a regra vale em execução, no `tls::ancoras`
-  (`TLS_ANCHORS_OUTSIDE_IMAGE`; no `gestor`, `failed_anchors`).
+  âncoras dos programas, que lê o texto — e, desde o lote HIGIENE-3, o que
+  ela promete: uma guarda contra o engano nos programas do produto, e não
+  contra o código escrito para se esconder dela. A regra vale em execução
+  para o que passa pelo `tls::ancoras` (`TLS_ANCHORS_OUTSIDE_IMAGE`; no
+  `gestor`, `failed_anchors`): a constante lida que uma macro de outro
+  pacote definisse, ou a chamada que ela montasse, ela cobre; um
+  `Ancoras::de_pem` — público no pacote `tls` — chamado por fora dele, de
+  propósito, por um programa ou por uma macro de um pacote de fora do
+  repositório, e o que o `unsafe` montasse na memória, nem a leitura nem a
+  regra veem. O limite de verdade é o do processo: o que um programa lê, o
+  gate decide.
 - **Feito depois, no lote HIGIENE-1.** O resto do que ficava:
   - a CERT-B7: o `registro.txt` do operador diz cada arquivo do pacote do
     slot, lido da imagem conferida — `pacote dados/tls/publicas.pem
@@ -3728,11 +3734,37 @@ fora](ICP.md#o-que-fica-de-fora)).
     M1 a M7) —, sem recusar o que um programa comum escreve: o número de
     raízes e o caminho no log, numa macro de formatação (o B1); e o alvo
     dos programas com o `path` de outro arquivo, pelo grafo do cargo (a M8);
-  - o leitor de todas as conferências tira o shebang como o `rustc` (a I1),
-    e o `Ancoras` do pacote `tls` só se monta pelo `de_pem` (a I4);
+  - o leitor que as conferências compartilham tira o shebang como o `rustc`
+    (a I1), e o `Ancoras` do pacote `tls` só se monta pelo `de_pem` (a I4);
   - e, fora das âncoras: a guarda dos temporários dos testes recusa o nome
     com barra e não segue um link (a B3), e o `registro.txt` recusa o
     caminho da imagem com uma quebra de linha ou outro controle (a I2).
+- **Feito depois, no lote HIGIENE-3.** O que o adversário e o revisor da
+  rodada 15 acharam no lote HIGIENE-2, [B]:
+  - o que a conferência promete, escrito (o H-E1 do revisor e o B1 do
+    adversário): uma guarda contra o engano nos programas do produto, e não
+    contra o código escrito para se esconder dela; a guarda em execução vale
+    para o que passa pelo `tls::ancoras`; o limite de verdade é o do
+    processo — neste dossiê, no README, no ICP, no SEGURANCA, na mensagem
+    do `invariantes`, no doc de `ancoras_dos_programas` e no do
+    `tls::ancoras`;
+  - a leitura como a do `rustc`: o sufixo de um literal (o F1) e o
+    frontmatter (o F2), no leitor que as conferências compartilham — na
+    árvore de verdade, ele lê cada fonte como antes —, e todo alvo dos
+    programas da edição 2024 (o F5);
+  - o nome de uma macro dado por um fragmento (o F3: o `macro_rules! $n` e
+    o `use x as $n;`), o `pedido` do `gestor` ligado de novo por uma macro
+    (o F4) e a raiz de outro programa trazida como módulo, recusados; e a
+    variável `ancoras` num `matches!` e num `vec!`, aceita (o B2);
+  - os pacotes do repositório de que os programas dependem — a lista,
+    conferida pelo grafo do cargo — sem `de_pem`, macro exportada, recurso
+    instável nem outro arquivo, cada um com a biblioteca no `src/lib.rs`,
+    da edição 2024 e sem `build.rs`, e os outros pacotes do grafo só do
+    crates.io, travados pelo `Cargo.lock` (o H-E1); e nenhum outro
+    verificador nem outra configuração das raízes do TLS, também neles (o
+    F6);
+  - e, fora das âncoras: o `registro.txt` recusa o caminho da imagem com
+    uma marca de direção do Unicode, que mostraria a linha noutra ordem.
 
 ## As fechadas que não se reabrem
 

@@ -4615,11 +4615,12 @@ pelo TLS com o código de quem recusou — `DENY_RESOURCE`, `DENY_CONTAINED`,
 `FIREWALL_BLOCKED` —, sem virar um código do TLS; as do TLS têm os seus
 (`TLS_UNTRUSTED`, `TLS_NAME_MISMATCH`, `TLS_EXPIRED`, `TLS_NOT_YET_VALID`,
 `TLS_HANDSHAKE_FAILED`, `TLS_TAMPERED`, `TLS_INTERRUPTED`), e as locais
-também (`ENTROPY_UNAVAILABLE`, `CLOCK_UNAVAILABLE`). Quando o programa
-recusa o certificado, o servidor ouve por quê — o alerta sai antes de a
-conexão fechar. Uma sessão que falhou fica quebrada com a falha que a
-quebrou: o registro que não saiu já gastou o número dele, e o seguinte
-sairia com o número errado.
+também (`ENTROPY_UNAVAILABLE`, `CLOCK_UNAVAILABLE`, `INVALID_REQUEST`,
+`TLS_ANCHORS_INVALID`, `TLS_ANCHORS_OUTSIDE_IMAGE`, `TECHNICAL_ERROR`).
+Quando o programa recusa o certificado, o servidor ouve por quê — o alerta
+sai antes de a conexão fechar. Uma sessão que falhou fica quebrada com a
+falha que a quebrou: o registro que não saiu já gastou o número dele, e o
+seguinte sairia com o número errado.
 
 **O perfil é estreito, de propósito.** Só TLS 1.3; três suítes; dois
 grupos; as assinaturas que as cadeias das autoridades públicas usam —
@@ -4646,20 +4647,36 @@ imagem. Ninguém as escreve em execução: o único sistema de arquivos
 gravável é o armazém, e um `fs.write` fora dele é recusado mesmo que a
 política o desse — a padrão não dá. O `gestor`, o único programa em que o
 pedido diz o arquivo, só o aceita de `/dados/tls`. A regra vale em
-execução: o `tls::ancoras` da biblioteca dos programas recusa, antes de
-qualquer `fs.read`, o caminho que não é um arquivo direto de `/dados/tls`,
-na forma normal (`TLS_ANCHORS_OUTSIDE_IMAGE`) — a mesma regra do leitor do
-pedido, uma só, `web3::icp::gestor::ancoras_da_imagem`. E o `cargo xtask
-invariantes` confere no texto o que a leitura dele alcança: que todo outro
-programa lê as âncoras de um arquivo de `/dados/tls` escrito nele — de um
-argumento, de uma variável ou de uma constante de fora, recusado com o
-arquivo e a linha —; que a exceção do `gestor` vale só para o pedido que o
-leitor dele devolveu, sem mudança; que nada nas fontes dos programas esconde
-do texto o que o `rustc` compila — um shebang, um `include!`, um recurso
-instável, um caractere fora do ASCII, a palavra `ancoras` numa macro que não é de
-formatação, um método `ancoras`, a constante definida noutra fonte, o alvo
-com outro `path` —; e que o `tls::ancoras` começa pela guarda. Uma macro de
-outro pacote a leitura do texto não vê; a guarda em execução, sim. O pedido
+execução para o que passa pelo `tls::ancoras` da biblioteca dos programas:
+ele recusa, antes de qualquer `fs.read`, o caminho que não é um arquivo
+direto de `/dados/tls`, na forma normal (`TLS_ANCHORS_OUTSIDE_IMAGE`) — a
+mesma regra do leitor do pedido, uma só,
+`web3::icp::gestor::ancoras_da_imagem`. E o `cargo xtask invariantes`
+confere no texto o que a leitura dele alcança: que todo outro programa lê as
+âncoras de um arquivo de `/dados/tls` escrito nele — de um argumento, de uma
+variável ou de uma constante de fora, recusado com o arquivo e a linha —;
+que a exceção do `gestor` vale só para o pedido que o leitor dele devolveu,
+sem mudança; que nenhuma das formas que escondiam do texto o que o `rustc`
+compila está nas fontes dos programas — um shebang, um frontmatter, o sufixo
+de um literal, um `include!`, um recurso instável, um caractere fora do
+ASCII no código, a palavra `ancoras` numa macro que não é de formatação, um
+método `ancoras`, a constante definida noutra fonte, a raiz de outro
+programa trazida como módulo, o alvo com outro `path` ou de outra edição —;
+que os pacotes de que os programas dependem, pelo grafo do cargo, vêm do
+crates.io, travados pelo `Cargo.lock`, ou são os do repositório da lista,
+que não chamam o `Ancoras::de_pem`, não exportam macro nem trazem outro
+arquivo; e que o `tls::ancoras` começa pela guarda. **O que isso promete.**
+A conferência é uma guarda contra o engano nos programas do produto — o
+programa que, sem querer, leria as âncoras de um argumento, de uma variável
+ou do armazém —, e não contra o código escrito para se esconder dela: o
+programa é do produto, revisado, e quem o escreve pode mudar a própria
+conferência. A guarda em execução vale para o que passa pelo `tls::ancoras`;
+o `Ancoras::de_pem` é público no pacote `tls`, e o código que o chame por
+fora — de propósito — não passa por ela. Uma macro de um pacote de fora do
+repositório a leitura do texto não vê, e a guarda só vê o que ela levar ao
+`tls::ancoras` — a constante que definisse, a chamada que montasse —, e não
+um `Ancoras::de_pem` que ela chamasse por fora dele. O limite de verdade é o
+do processo: o que um programa lê, o gate decide. O pedido
 que aponta um arquivo de `/dados/tls` que não existe para nas âncoras
 (`failed_anchors`), antes de qualquer conexão e da chave. Trocar,
 acrescentar ou tirar uma raiz é uma
@@ -20207,24 +20224,27 @@ conferência das âncoras do lote HIGIENE-1 (a
 - **as fugas da leitura do texto** (as M1 a M8, a I1, a I4 e o B1): nas
   fontes dos programas, o shebang — o `rustc` o descarta, e um `/*` nele
   escondia o resto do arquivo —, o `include!`, um recurso instável, um
-  caractere fora do ASCII, a palavra `ancoras` numa macro que não é de
-  formatação, um método `ancoras`, outra função `ancoras` na biblioteca e a
-  constante lida definida noutra fonte são recusados, com o arquivo e a
+  caractere fora do ASCII no código, a palavra `ancoras` numa macro que não
+  é de formatação, um método `ancoras`, outra função `ancoras` na biblioteca
+  e a constante lida definida noutra fonte são recusados, com o arquivo e a
   linha, e, pelo grafo do cargo, o alvo dos programas com o `path` de outro
-  arquivo; o leitor de todas as conferências tira o shebang como o `rustc`,
-  e o `Ancoras` do pacote `tls` só se monta pelo `de_pem`. O que um
-  programa comum escreve continua passando: o caminho das âncoras e o
-  número de raízes no log, num `escreverln!`;
+  arquivo; o leitor que as conferências compartilham tira o shebang como o
+  `rustc`, e o `Ancoras` do pacote `tls` só se monta pelo `de_pem`. O que um
+  programa comum escreve continua passando: o caminho das âncoras e o número
+  de raízes no log, num `escreverln!`;
 - **a guarda dos temporários** (a B3): o nome com barra reprova antes de
   criar qualquer coisa, e o diretório sai do `create_dir`, que não segue um
   link no lugar dele;
 - **o `registro.txt` da imagem de produção** (a I2): o caminho da imagem,
   os nomes e a versão com uma quebra de linha ou outro controle são
   recusados antes de o registro sair, e não forjam uma linha dele;
-- e o texto (o B2 e o P6 do revisor): este README, o [ICP](docs/ICP.md), a
-  [segurança](docs/SEGURANCA.md), a CERT-B e a mensagem do `invariantes`
-  dizem o que a conferência do texto alcança e o que fica para a regra em
-  execução — uma macro de outro pacote.
+- e o texto (o B2 do adversário e o P6 do revisor da rodada 14): este
+  README, o [ICP](docs/ICP.md), a [segurança](docs/SEGURANCA.md), a CERT-B,
+  a mensagem do `invariantes` e o doc de `ancoras_dos_programas` dizem o que
+  a conferência do texto alcança e o que fica para a regra em execução — o
+  que uma macro de outro pacote levar ao `tls::ancoras`; um
+  `Ancoras::de_pem` que ela chamasse por fora dele, não (o lote HIGIENE-3,
+  abaixo, escreveu isso).
 
 As provas: os testes do `xtask`, do `tls`, do `web3` e do `http` — 423, 15
 e 44, 200 e 2 ignorados, 165 e 11 —, no temporário padrão, com o `/tmp`
@@ -20239,8 +20259,8 @@ conferência de antes, recusado — e o `cargo` compilava o `.txt`: um
 núcleos, em depuração, filtrada aos 89 casos que lançam um programa que lê
 âncoras: 96 de 96 no x86 e 95 de 95 no ARM, com a cauda, e o `gestor` com os
 987048 bytes de antes do lote (94% do teto). As mutações, uma de cada vez e
-restauradas com o SHA-256 conferido, foram trinta, e todas reprovam pelo
-caso novo do que elas abrem: no hospedeiro, a guarda tirada do
+restauradas com o SHA-256 conferido, foram trinta, e todas reprovam: as do
+hospedeiro, pelo caso novo do que elas abrem — a guarda tirada do
 `tls::ancoras`, a regra sem o ASCII visível ou só com o prefixo, e a
 conferência da guarda que aceita sem conferir; o que a leitura não vê
 desligado da conferência, os nomes de outra fonte desligados, a exceção do
@@ -20255,12 +20275,105 @@ vírgulas; o leitor sem tirar o shebang, e o `/**` de documentação tomado por
 um comentário comum; o alvo com outro `path`; o `impl` de um trait para
 `Ancoras` e o `de_pem` chamado dentro do pacote; o `create_dir_all` de volta
 e o nome com barra aceito; o caminho da imagem sem conferir, e só as
-separadoras do Unicode recusadas; e, na suíte do x86 filtrada ao caso do
-`failed_anchors`, com a cauda (7 de 8), o `gestor` que resolve o endereço
-antes de ler as âncoras — ele foi à rede, e o caso reprova pelo
-`net.connect` ao DNS — e o que segue com as âncoras padrão sem as do pedido
-— ele saiu com `failed_connect`, pelo `TLS_UNTRUSTED`, e não com
-`failed_anchors`.
+separadoras do Unicode recusadas —; e, na suíte do x86 filtrada ao caso do
+`failed_anchors`, o do lote HIGIENE-1, com a cauda (7 de 8), as duas do
+adversário para ele: o `gestor` que resolve o endereço antes de ler as
+âncoras — ele foi à rede, e o caso reprova pelo `net.connect` ao DNS — e o
+que segue com as âncoras padrão sem as do pedido — ele saiu com
+`failed_connect`, pelo `TLS_UNTRUSTED`, e não com `failed_anchors`.
+
+O lote HIGIENE-3, [B], fechou o que o adversário e o revisor da rodada 15
+acharam no lote HIGIENE-2 (a [CERT-B](docs/DECISOES.md#cert-b), *Feito
+depois, no lote HIGIENE-3*). O centro dele é o que a conferência das
+âncoras promete: ela é uma guarda contra o engano nos programas do
+produto, e não contra o código escrito para se esconder dela. O adversário
+achou, todas escritas de propósito e todas compilando, formas de um
+programa ler as âncoras do armazém com o `invariantes` passando — quatro
+delas pelo `Ancoras::de_pem` e uma por outro verificador no pacote `tls`,
+por fora da guarda em execução, que só vale para o que passa pelo
+`tls::ancoras` —, e o texto — este README, o [ICP](docs/ICP.md), a
+[segurança](docs/SEGURANCA.md), a CERT-B, a mensagem do `invariantes`, o doc
+de `ancoras_dos_programas` e o do `tls::ancoras` — passou a dizer o que ela
+confere, sem as promessas absolutas que as rodadas 14 e 15 desmentiram.
+Mesmo assim, as formas baratas e estruturais se fecharam:
+
+- **a leitura como a do `rustc`**: o leitor que as conferências
+  compartilham come o sufixo de todo literal — o `"a"r"\" x"` é um texto
+  com o sufixo `r`, e não um texto cru que engolia o código até a aspa de
+  um `'"'` (o F1) — e tira o frontmatter, os `---` do começo, que a fonte
+  dos programas não tem (o F2); e todo alvo dos programas é da edição 2024,
+  em que o `cr"…"` é um texto cru (o F5). Na árvore de verdade, o leitor
+  novo lê cada fonte do repositório como o de antes: nenhuma conferência
+  muda de veredito;
+- **o nome de uma macro dado por um fragmento** (o F3): o `macro_rules!
+  $n` e o `use x as $n;` numa macro davam a uma macro o nome de uma de
+  formatação, cujos argumentos a conferência lê como código;
+- **o `pedido` do `gestor` ligado de novo por uma macro** (o F4): entre a
+  ligação e a leitura, o nome `pedido` nos tokens de uma macro que não é de
+  formatação reprova;
+- **os pacotes de que os programas dependem** (o H-E1 do revisor): os
+  oito do repositório — a lista, que o `invariantes` confere contra o grafo
+  do cargo — não chamam o `Ancoras::de_pem`, não exportam macro, não ligam
+  recurso instável nem trazem outro arquivo, e cada um tem a biblioteca em
+  `src/lib.rs`, da edição 2024, sem `build.rs`: um `[lib] path` levava o
+  código do `http` para um `.txt`, e um `include!`, para um `.inc`, que a
+  leitura não lê; e, como no grafo do kernel, os outros pacotes do grafo
+  vêm só do crates.io, travados pelo `Cargo.lock` — um `[patch]` ou um
+  `git` trocariam um deles, também o `rustls`, que confere o certificado;
+- **o TLS sem atalho** (o F6): nenhum verificador montado à mão
+  (`WebPkiServerVerifier`, `builder_with_provider`,
+  `with_webpki_verifier`) e nenhuma outra configuração das raízes — o
+  `with_root_certificates` uma vez só, em `tls/src/sessao.rs`, também pelo
+  caminho completo, que a conta de antes não via —, também nos pacotes de
+  que os programas dependem;
+- **a raiz de outro programa como módulo**: o `mod y;` sem corpo na raiz
+  de um programa de um arquivo só, e o `mod bin` na biblioteca;
+- **um falso positivo** (o B2): a variável `ancoras` num `matches!` e num
+  `vec!` passa, como num `escreverln!`;
+- e, fora das âncoras, **o `registro.txt`**: o caminho da imagem com uma
+  marca de direção do Unicode, que mostraria o resumo da imagem invertido,
+  é recusado.
+
+Fica de fora, escrito: o código que chame o `Ancoras::de_pem` de
+propósito, uma macro de um pacote de fora do repositório e o que o
+`unsafe` monte na memória — o limite de verdade é o do processo: o que um
+programa lê, o gate decide.
+
+As provas: os 429 testes do `xtask` — os 423 de antes e seis novos —, no
+temporário padrão, com o `/tmp` listado antes e depois de cada rodada e
+depois das mutações, sem nenhuma entrada nova; o `invariantes` na árvore de
+verdade; os ataques do adversário — o sufixo no `livro`, o frontmatter no
+`buscador`, a macro gerada no `pausado`, o `pedido` ligado de novo no
+`gestor`, a edição 2018 no `vazao`, a macro exportada do `http` e o segundo
+verificador no `tls`, que ele não tinha rodado, e que compila e passava na
+conferência de antes — e os da revisão, que passavam no patch dele — o `use
+x as $n`, a configuração das raízes pelo caminho completo, o `[lib] path` e
+o `include!` no `http`, que compilam, a raiz de outro programa como módulo e
+um pacote novo no grafo, com o lock refeito —, cada um recusado pelo
+`invariantes` na linha e pela razão dele; o `matches!` e o `vec!` com a
+variável `ancoras` aceitos, também pelo Clippy; uma comparação do leitor
+novo com o de antes, fora do patch, em cada um dos 472 `.rs` do repositório
+— 171 do kernel —, sem nenhuma diferença; os 57 executáveis dos programas no
+x86, em release, os mesmos, byte a byte, com o doc novo do `tls::ancoras`; e
+o Clippy e o doc do `xtask` e dos programas, estes nas duas arquiteturas. As
+mutações, uma de cada vez e restauradas com o SHA-256 conferido, foram
+trinta e seis, e todas reprovam pelo caso do que elas abrem — também as
+quatro que sobreviviam ao primeiro patch do adversário, por falta dos casos:
+o leitor sem comer o sufixo ou sem tirar o frontmatter, o frontmatter aceito
+nos programas ou fechado em qualquer linha, o `macro_rules! $n` e o `use x
+as $n` aceitos, o `pedido` nos tokens de uma macro aceito ou procurado só
+nas definições, a edição de outro alvo aceita; nos pacotes dos programas, o
+`de_pem`, a macro exportada, o recurso instável e o código de outro arquivo
+aceitos, o `http` fora da lista e a conferência deles desligada; cada
+palavra do verificador montado à mão fora dos proibidos, a configuração das
+raízes noutro arquivo aceita ou contada pelo `.with_root_certificates(`, e
+os pacotes fora da conferência do TLS; o `matches!` e o `vec!` fora da
+lista; o `mod y;` e o `mod bin` aceitos; no grafo, um pacote fora da lista,
+um da lista que saiu dele, a biblioteca de outro arquivo ou de outra edição,
+o `build.rs` e a macro procedural, as dependências de desenvolvimento
+contadas, um pacote de fora do repositório ou de outra origem que o
+crates.io aceitos, e o grafo desligado do `invariantes`; e a marca de
+direção aceita no caminho da imagem.
 
 Os runners variam — o mesmo trabalho levou de 0,6 a 1,6 vez entre as CI
 505 e 506, e a mesma parte 2/3 da persistência do x86 levou 44 minutos na

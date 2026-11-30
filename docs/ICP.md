@@ -834,10 +834,30 @@ ASCII no código — dois textos, um nome só para o `rustc` —, a palavra
 `ident` fazia dela a função chamada —, um método `ancoras`, outra função
 `ancoras` na biblioteca e o nome de uma constante lida noutra fonte — uma
 macro da biblioteca a definia —; e, pelo grafo do cargo, o alvo dos
-programas com o `path` de outro arquivo. O leitor de todas as conferências
-tira o shebang como o `rustc`, e o `Ancoras` do pacote `tls` só se monta
-pelo `de_pem`. Fica de fora o que nenhuma leitura do texto vê — uma macro
-de outro pacote —, e para isso há a regra em execução.
+programas com o `path` de outro arquivo. O leitor que as conferências
+compartilham tira o shebang como o `rustc`, e o `Ancoras` do pacote `tls`
+só se monta pelo `de_pem`. Fica de fora o que nenhuma leitura do texto vê —
+uma macro de outro pacote —: a regra em execução cobre o que ela levar ao
+`tls::ancoras`, e não um `Ancoras::de_pem` chamado por ela, por fora dele.
+
+O lote HIGIENE-3 (o adversário e o revisor da rodada 15) escreveu o que a
+conferência promete: ela é uma guarda contra o engano nos programas do
+produto — o programa que, sem querer, leria as âncoras de um argumento, de
+uma variável ou do armazém —, e não contra o código escrito para se
+esconder dela; a guarda em execução vale para o que passa pelo
+`tls::ancoras`, e o `Ancoras::de_pem`, público no pacote `tls`, chamado
+por fora — de propósito — não passa por ela. O limite de verdade é o do
+processo: o que um programa lê, o gate decide. E fechou as formas baratas
+e estruturais que o adversário achou: a leitura come o sufixo de um
+literal e tira o frontmatter, como o `rustc`, e todo alvo dos programas é
+da edição 2024; o nome de uma macro dado por um fragmento, o `pedido` do
+`gestor` ligado de novo por uma macro e a raiz de outro programa trazida
+como módulo são recusados; os pacotes do repositório de que os programas
+dependem — a lista, conferida pelo grafo do cargo — não chamam o
+`de_pem`, não exportam macro, não ligam recurso instável nem trazem outro
+arquivo, cada um com a biblioteca no `src/lib.rs`, e os outros pacotes do
+grafo vêm só do crates.io, travados pelo `Cargo.lock`; e nenhum código
+monta outro verificador nem outra configuração das raízes.
 
 ### O tamanho
 
