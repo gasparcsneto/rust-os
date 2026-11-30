@@ -231,19 +231,52 @@ pub fn registrar(nivel: Level, subsistema: &'static str, args: fmt::Arguments) -
     //
     // Por cima da linha de comando, e não no meio dela: ver
     // [`crate::interpretador::por_cima`].
-    crate::interpretador::por_cima(|| {
+    let agora = crate::tempo::uptime_ms();
+    let ecoar = || {
         crate::serial_println!(
             "[{:>5}] {:>8}ms {:<5} {:<8} {}",
             seq,
-            crate::tempo::uptime_ms(),
+            agora,
             nivel.nome(),
             subsistema,
             args
         )
-    });
+    };
+    if subsistema == DOS_PROCESSOS {
+        // O que os processos escrevem: com o console por cima, só na porta
+        // — ver [`DOS_PROCESSOS`].
+        crate::interpretador::por_cima_do_processo(
+            || {
+                crate::serial::_print_na_porta(format_args!(
+                    "[{:>5}] {:>8}ms {:<5} {:<8} {}\n",
+                    seq,
+                    agora,
+                    nivel.nome(),
+                    subsistema,
+                    args
+                ))
+            },
+            ecoar,
+        );
+    } else {
+        crate::interpretador::por_cima(ecoar);
+    }
 
     guardados
 }
+
+/// O subsistema do que os processos escrevem no log — a saída deles, pelos
+/// descritores 1 e 2 que todo processo recebe ao nascer, sem o gate
+/// (`usuario::escrever`) —, e do que o kernel diz deles.
+///
+/// Com o console por cima — a sequência de atenção (a DT-1, a 2(d)) —, estas
+/// linhas não são ecoadas na tela: vão ao anel e à porta serial, e o console
+/// de verdade mostra só o que o kernel escreve. Ecoadas, com apagares e
+/// quebras de linha, a saída de um processo de qualquer principal apagava o
+/// que o console mostrava e forjava nele uma linha do kernel — "digite a
+/// senha de ..." — logo acima da linha da Pessoa (o adversário do sub-lote
+/// (c)). Ver [`crate::interpretador::por_cima_do_processo`].
+pub const DOS_PROCESSOS: &str = "usuario";
 
 /// Percorre os registros mais recentes, do mais antigo para o mais novo.
 ///

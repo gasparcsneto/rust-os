@@ -150,6 +150,20 @@ pub unsafe fn destravar() {
     }
 }
 
+/// Escreve só na porta do console humano — a COM1 —, e não na tela: o que
+/// um processo escreve no log com o console por cima (a sequência de
+/// atenção, a DT-1, a 2(d)) — ver
+/// [`crate::interpretador::por_cima_do_processo`]. Quem lê a porta continua
+/// vendo tudo, e o anel do log guarda o registro como sempre.
+pub fn _print_na_porta(args: fmt::Arguments) {
+    use fmt::Write as _;
+    arch::sem_interrupcoes(|| {
+        if let Some(porta) = CONSOLE.lock().as_mut() {
+            let _ = porta.write_fmt(args);
+        }
+    });
+}
+
 /// Implementação por trás de [`serial_print!`]. Não chame diretamente.
 #[doc(hidden)]
 pub fn _print(args: fmt::Arguments) {

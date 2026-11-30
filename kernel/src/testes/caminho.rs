@@ -2962,3 +2962,204 @@ pub(super) fn caminho_o_console_por_cima_quando_os_servicos_caem() -> Resultado 
     crate::teclado::esvaziar();
     r
 }
+
+// ---------------------------------------------------------------------------
+// O que aparece no console por cima (o adversário do sub-lote (c))
+// ---------------------------------------------------------------------------
+
+/// O que o console físico mostra, linha a linha, pela grade da tela — o que
+/// a Pessoa lê nele.
+fn linhas_do_console() -> Vec<String> {
+    let Some(g) = crate::tela::console::geometria() else {
+        return Vec::new();
+    };
+    (0..g.linhas)
+        .map(|l| {
+            (0..g.colunas)
+                .map(|c| crate::tela::console::caractere(c, l).unwrap_or(' '))
+                .collect()
+        })
+        .collect()
+}
+
+/// O console mostra `texto` em alguma linha?
+fn o_console_mostra(texto: &str) -> bool {
+    linhas_do_console().iter().any(|l| l.contains(texto))
+}
+
+/// A frase que um processo forja no console, como se fosse do kernel.
+const FORJADA: &str = "FORJADA: digite a senha de bia e Enter";
+
+/// A saída de um processo que apaga o que o console mostra e forja nele uma
+/// linha do kernel: a `marca` — o começo, que o anel do log guarda —,
+/// apagares que voltam pela tela acima, e uma linha nova, começada como as
+/// do kernel.
+fn saida_forjada(marca: &str) -> String {
+    let mut t = String::from(marca);
+    for _ in 0..2500 {
+        t.push('\u{8}');
+    }
+    t.push_str("\n[ 9999]    12345ms INFO  console  ");
+    t.push_str(FORJADA);
+    t
+}
+
+/// `texto` no log como a saída de um processo: a chamada que
+/// `usuario::escrever` faz para o descritor 1 de qualquer processo — o
+/// `Registro`, que todo processo recebe ao nascer —, sem pedir nada ao gate.
+fn como_a_saida_de_um_processo(texto: &str) {
+    crate::log::registrar(
+        crate::log::Level::Info,
+        crate::log::DOS_PROCESSOS,
+        format_args!("{}", texto),
+    );
+}
+
+/// O anel do log guardou, depois de `desde`, uma saída de processo que
+/// começa com `marca`?
+fn o_log_gravou(desde: u64, marca: &str) -> bool {
+    let mut achou = false;
+    crate::log::ultimos(LINHAS, crate::log::Level::Trace, |r| {
+        achou |= r.seq >= desde
+            && r.subsistema == crate::log::DOS_PROCESSOS
+            && r.mensagem().starts_with(marca);
+    });
+    achou
+}
+
+/// Com o console por cima, a saída dos processos não aparece nele (o
+/// adversário do sub-lote (c)). Todo processo escreve no log pelo
+/// descritor 1, sem o gate, e o log era ecoado no console: com apagares e
+/// uma quebra de linha, a saída de um processo de qualquer principal
+/// apagava o que o kernel tinha escrito no console de verdade e forjava ali
+/// uma linha do kernel ("digite a senha de ..."), logo acima da linha da
+/// Pessoa. O log continua gravando — o anel e a serial —; a tela do console
+/// por cima, não.
+pub(super) fn caminho_com_o_console_por_cima_a_saida_dos_processos_nao_aparece() -> Resultado {
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    crate::teclado::esvaziar();
+    crate::superficies::devolver_foco();
+    crate::interpretador::ativar_para_teste();
+    let r = (|| -> Resultado {
+        apertar_a_sequencia();
+        super::atender_consoles();
+        if !crate::superficies::console_por_cima() || !o_console_mostra("a sequencia de atencao") {
+            return Err("a sequencia nao disse no console que ele esta por cima");
+        }
+        let desde = crate::log::total_emitidos();
+        como_a_saida_de_um_processo(&saida_forjada("ADV-A"));
+        if !o_log_gravou(desde, "ADV-A") {
+            return Err("o log nao gravou a saida do processo");
+        }
+        let forjou = o_console_mostra(FORJADA);
+        let apagou = !o_console_mostra("a sequencia de atencao");
+        if forjou || apagou {
+            crate::log_error!(
+                "teste",
+                "a saida do processo no console por cima: forjou {}, apagou o do kernel {}",
+                forjou,
+                apagou
+            );
+            return Err("a saida de um processo apareceu no console por cima");
+        }
+        Ok(())
+    })();
+    sair_do_console_por_cima();
+    crate::interpretador::desativar_para_teste();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    r
+}
+
+/// A sequência tira do console o que um processo escreveu antes dela (o
+/// adversário do sub-lote (c)): a saída forjada de um processo, escrita com
+/// as janelas na tela — o console por baixo delas, sem ninguém o ver —, não
+/// fica no console de verdade que a sequência traz. Ele recomeça limpo: a
+/// linha do kernel que diz que está por cima, e o prompt da Pessoa.
+pub(super) fn caminho_a_sequencia_tira_do_console_o_que_um_processo_escreveu() -> Resultado {
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    crate::teclado::esvaziar();
+    crate::superficies::devolver_foco();
+    crate::interpretador::ativar_para_teste();
+    let r = (|| -> Resultado {
+        como_a_saida_de_um_processo(&saida_forjada("ADV-B"));
+        // Sem a sequência: medido, e não conferido — o resíduo de quem não
+        // a aperta.
+        crate::log_info!(
+            "teste",
+            "sem a sequencia de atencao: a linha forjada no console: {}",
+            o_console_mostra(FORJADA)
+        );
+        apertar_a_sequencia();
+        super::atender_consoles();
+        let forjada = o_console_mostra(FORJADA);
+        let disse = o_console_mostra("a sequencia de atencao");
+        if !crate::superficies::console_por_cima() || forjada || !disse {
+            crate::log_error!(
+                "teste",
+                "com o console por cima: a linha forjada {}, a do kernel {}",
+                forjada,
+                disse
+            );
+            return Err("o que um processo escreveu antes da sequencia ficou no console por cima");
+        }
+        Ok(())
+    })();
+    sair_do_console_por_cima();
+    crate::interpretador::desativar_para_teste();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    r
+}
+
+/// A sequência tira as janelas da tela no tique seguinte do núcleo dos
+/// dispositivos, sem esperar a tarefa do console (o adversário do sub-lote
+/// (c)): só `atender_a_atencao` recompunha a tela inteira, e, até a tarefa
+/// do console chegar — atrás de um comando ou de outra tarefa do executor —,
+/// os pixels da janela de um processo continuavam na tela, com o console
+/// por cima e o foco nele.
+pub(super) fn caminho_a_sequencia_tira_as_janelas_da_tela_sem_esperar_o_console() -> Resultado {
+    let Some(tela) = crate::tela::tela_fisica() else {
+        return super::sem_framebuffer();
+    };
+    crate::teclado::esvaziar();
+    crate::superficies::devolver_foco();
+    crate::ponteiro::absoluto(0, 0, tela.largura - 1, tela.altura - 1);
+    crate::ponteiro::sincronizar();
+    let cor = crate::tela::Cor::nova(0xD0, 0x30, 0xD0);
+    let (x, y) = (tela.largura / 2, tela.altura / 2);
+    let pontos = [(x + 10, y + 10), (x + 50, y + 30), (x + 90, y + 50)];
+    let r = (|| -> Resultado {
+        let janela = super::camada_de_cor(
+            crate::superficies::NOME_DA_CAMADA,
+            x as i32,
+            y as i32,
+            120,
+            80,
+            cor,
+        )?;
+        super::esperar_ate(
+            || {
+                pontos
+                    .iter()
+                    .all(|&(px, py)| super::pixel_na_tela(px, py) == Ok(cor))
+            },
+            100,
+        )
+        .map_err(|_| "a janela nao apareceu na tela")?;
+        apertar_a_sequencia();
+        // Só o tique: a tarefa do console não chega aqui.
+        let mostrou = super::ate_mostrar_o_console(&pontos, 30);
+        super::atender_consoles();
+        drop(janela);
+        mostrou.map_err(|_| "a janela ficou na tela com o console por cima ate a tarefa do console")
+    })();
+    sair_do_console_por_cima();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    r
+}

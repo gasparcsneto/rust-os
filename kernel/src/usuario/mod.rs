@@ -520,7 +520,8 @@ fn escrever(descritor: u64, ponteiro: u64, tamanho: u64) -> i64 {
     // Uma escrita curta é a resposta certa, e é o que todo `write` faz: quem
     // chamou repete com o resto. Aqui isso produz um registro por pedaço, que
     // é o desfecho útil — nada se perde e cada pedaço fica datado.
-    let guardados = crate::log::registrar(nivel, "usuario", format_args!("{}", texto));
+    let guardados =
+        crate::log::registrar(nivel, crate::log::DOS_PROCESSOS, format_args!("{}", texto));
 
     // Quando o texto não era UTF-8 o que foi ao registro é um marcador, não o
     // texto: aí o que se consumiu foi o buffer inteiro, e o tamanho pedido é a

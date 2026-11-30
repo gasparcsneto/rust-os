@@ -12949,7 +12949,15 @@ caractere nem chega a programa nenhum:
 - **nada o cobre.** As camadas de processo deixam de ser compostas — a
   opaca, a transparente e a de opacidade 1 —, e a tela mostra o console, a
   barra e o cursor. O processo que move a janela, a traz para a frente ou
-  a deixa opaca enquanto ele está por cima não aparece.
+  a deixa opaca enquanto ele está por cima não aparece. O console vem
+  limpo — o prompt e a linha que estava sendo digitada, e nada do que se
+  escreveu nele antes —, e a tela se recompõe já, na interrupção do
+  teclado, ou no tique seguinte, sem esperar a tarefa do console.
+- **nada escreve nele.** O que um processo escreve no log — a saída de
+  qualquer um, pelos descritores 1 e 2, e as linhas do kernel sobre eles —
+  vai ao anel e à porta serial, e não à tela, enquanto ele está por cima:
+  com apagares e quebras de linha, ela apagava o que o kernel escreveu e
+  forjava ali uma linha dele ("digite a senha de ...").
 - **nada recebe o clique nem a tecla em cima dele.** O ponteiro não acha
   janela; o clique que leu uma janela antes da sequência não lhe dá o foco;
   o botão apertado sobre uma janela antes dela não lhe entrega o soltar. O
@@ -12977,8 +12985,9 @@ Ela não é exigida antes de credencial nenhuma: é um hábito, e só protege
 quem a aperta. Os casos `caminho:` da sequência a conferem — os três
 teclados e o que não é ela, os caminhos de fora, a janela que cobre o
 Terminal, nada com o foco ao abrir, a sequência no meio do pedido e contra
-três núcleos, o `ui.claim` na linha do físico, as teclas a caminho e os
-serviços que caem com o console por cima.
+três núcleos, o `ui.claim` na linha do físico, as teclas a caminho, os
+serviços que caem com o console por cima, e a saída de um processo nele e
+antes dele, e as janelas fora da tela sem a tarefa do console.
 
 **O que fica**, sem alegar mais:
 
@@ -13008,10 +13017,12 @@ serviços que caem com o console por cima.
 - **a linha do físico com o console por cima.** A tecla da Pessoa solta o
   arrendamento de um agente, mas a edição dele pela árvore — o
   `set_value` — continua possível entre as teclas dela, e se vê no console.
-- **o que aparece no console por cima.** Ele é o físico de sempre: o log é
-  ecoado nele, e a saída de um processo vai ao log — linhas de outro
-  principal acima da linha da Pessoa, que não recebem tecla nenhuma mas
-  podem enganar. A linha e o prompt são do kernel.
+- **o que aparece no console por cima.** Só o que o kernel escreve: as
+  linhas dele continuam ecoadas, e o eco não filtra caracteres de controle
+  — uma linha do kernel que um dia carregar um texto de processo sem o
+  filtrar reabre o caminho. Os avisos de uma cerimônia de pareamento
+  escritos acima da linha somem com a limpeza da sequência; a linha e o
+  prompt da cerimônia ficam.
 
 **A corrida com o Enter da Pessoa.** A regra conferida quando a ação entra
 vê a linha de antes. O Enter da Pessoa num `login` pode já estar a caminho

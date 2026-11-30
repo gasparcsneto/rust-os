@@ -1412,13 +1412,15 @@ fn apagar_em(console: Console, e: &mut Estado) {
 /// Limpa o console físico e recomeça do topo, com a linha que estava sendo
 /// digitada redesenhada no prompt.
 ///
-/// É o que o botão da barra superior faz. O que estava digitado não se
-/// perde: limpar a tela não é desistir do comando, e uma pessoa que apertou
-/// o botão no meio de uma linha espera encontrá-la ali.
+/// É o que o botão da barra superior faz — e a sequência de atenção, na
+/// interrupção do teclado (a 2(d); ver [`crate::teclado`]). O que estava
+/// digitado não se perde: limpar a tela não é desistir do comando, e uma
+/// pessoa que apertou o botão no meio de uma linha espera encontrá-la ali.
 ///
 /// Tudo na seção crítica, pelo motivo escrito junto de [`ESTADOS`]: um
 /// registro que chegasse entre a limpeza e o prompt seria desenhado por
-/// [`por_cima`] contando com um prompt que ainda não existe.
+/// [`por_cima`] contando com um prompt que ainda não existe. E a mesma em
+/// que [`por_cima_do_processo`] confere o console por cima.
 pub fn limpar() {
     com_fisico(|e| {
         crate::tela::banner();
@@ -2864,21 +2866,49 @@ fn entrar_passo(console: Console) {
 /// `escrever` roda com a linha na mão, então não pode registrar nada no log
 /// — e não registra: quem chama é o eco do próprio log.
 pub fn por_cima(escrever_o_registro: impl FnOnce()) {
-    com_fisico(|e| {
-        if e.inicio.is_none() {
-            escrever_o_registro();
-            return;
-        }
-        let prompt = e.modo.prompt().len();
-        let digitado = if e.modo.secreto() { 0 } else { e.tam };
-        for _ in 0..prompt + digitado {
-            crate::serial_print!("\u{8} \u{8}");
-        }
-        escrever_o_registro();
-        prompt_em(Console::Fisico, e);
-        redesenhar(e);
-    });
+    com_fisico(|e| escrever_por_cima(e, escrever_o_registro));
     crate::ui::mudou();
+}
+
+/// [`por_cima`], com a linha do físico na mão.
+fn escrever_por_cima(e: &mut Estado, escrever_o_registro: impl FnOnce()) {
+    if e.inicio.is_none() {
+        escrever_o_registro();
+        return;
+    }
+    let prompt = e.modo.prompt().len();
+    let digitado = if e.modo.secreto() { 0 } else { e.tam };
+    for _ in 0..prompt + digitado {
+        crate::serial_print!("\u{8} \u{8}");
+    }
+    escrever_o_registro();
+    prompt_em(Console::Fisico, e);
+    redesenhar(e);
+}
+
+/// [`por_cima`], para o que um processo escreve no log — ver
+/// [`crate::log::DOS_PROCESSOS`]: com o console por cima — a sequência de
+/// atenção (a DT-1, a 2(d)) —, `na_porta` escreve o registro só na porta
+/// serial, e a tela não muda; sem ele, `escrever_o_registro` o escreve por
+/// cima da linha, como os outros.
+///
+/// O console por cima mostra só o que o kernel escreve. A conferência é
+/// feita com a linha do físico na mão — a mesma seção em que a sequência
+/// limpa o console ([`limpar`], chamada por [`crate::teclado`]) —: o
+/// registro que leu o console por baixo antes da sequência já está na tela
+/// quando ela a limpa, e o que vem depois dela não chega à tela.
+pub fn por_cima_do_processo(na_porta: impl FnOnce(), escrever_o_registro: impl FnOnce()) {
+    let na_tela = com_fisico(|e| {
+        if crate::superficies::console_por_cima() {
+            na_porta();
+            return false;
+        }
+        escrever_por_cima(e, escrever_o_registro);
+        true
+    });
+    if na_tela {
+        crate::ui::mudou();
+    }
 }
 
 /// Destrava os consoles à força, para uso exclusivo do caminho de falha

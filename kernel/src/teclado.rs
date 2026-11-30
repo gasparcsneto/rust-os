@@ -324,8 +324,20 @@ static SAIDAS: AtomicU64 = AtomicU64::new(0);
 /// Ctrl+Alt+Del, de um teclado: o console por cima, com o foco, já — aqui,
 /// na interrupção, como o clique fora das janelas devolve o foco —, e o
 /// resto na vez da tarefa do interpretador.
+///
+/// E o console limpo, também já ([`crate::interpretador::limpar`], o botão
+/// Limpar da barra): o console de verdade recomeça com o prompt e a linha
+/// que estava sendo digitada, e nada do que se escreveu nele antes da
+/// sequência — a saída forjada de um processo, escrita com as janelas por
+/// cima dele — fica na tela; o que um processo escreve depois não chega a
+/// ela ([`crate::interpretador::por_cima_do_processo`]). A limpeza suja a
+/// tela inteira, e a composição dela — já, ou no tique seguinte do núcleo
+/// dos dispositivos, se outro núcleo estiver compondo — tira as janelas da
+/// tela sem esperar a tarefa do interpretador, que pode estar atrás de um
+/// comando ou de outra tarefa do executor (o adversário do sub-lote (c)).
 fn sequencia_de_atencao() {
     crate::superficies::trazer_o_console();
+    crate::interpretador::limpar();
     crate::ponteiro::soltar_a_captura();
     SEQUENCIAS.fetch_add(1, Ordering::Relaxed);
     ATENCAO.fetch_or(APERTADA, Ordering::Release);

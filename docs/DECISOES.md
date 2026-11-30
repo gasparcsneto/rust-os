@@ -4455,7 +4455,14 @@ teclado.** Decidida em 30/11/2026.
     janela antes da sequência não a escreve (`escrever_o_foco`) —; a
     sequência sobe a versão do foco, e a troca lida antes dela confere de
     novo. A janela arrastada perde o ponteiro. O `Esc` conta como um clique
-    da Pessoa: o pedido e a janela de antes não ganham o foco depois.
+    da Pessoa: o pedido e a janela de antes não ganham o foco depois. O
+    console vem limpo, na interrupção (`interpretador::limpar`, o do botão
+    Limpar), e a limpeza suja a tela inteira: a composição sai já, ou no
+    tique seguinte, sem esperar a tarefa do console; e, enquanto ele está
+    por cima, o que os processos escrevem no log (`log::DOS_PROCESSOS`) vai
+    ao anel e à porta serial, e não à tela
+    (`interpretador::por_cima_do_processo`) — os achados A1 a A3 do
+    adversário do sub-lote (c).
   - **A linha do físico** (o achado B do adversário do sub-lote (a), a
     alternativa (b) dele). A sequência solta o arrendamento de outro na
     linha de comando do físico, gravado em nome dele (`lease.invalidate`,
@@ -4474,7 +4481,10 @@ teclado.** Decidida em 30/11/2026.
     botão nem a tecla; nada com o foco ao abrir; a sequência no meio do
     pedido e contra três núcleos; o `ui.claim` na linha do físico; as
     teclas a caminho; o Terminal e o servidor que caem com o console por
-    cima. As mutações, uma de cada vez, no relatório do sub-lote.
+    cima. E três do adversário: a saída de um processo no console por
+    cima e antes dele, e as janelas fora da tela sem a tarefa do console.
+    As mutações, uma de cada vez, no relatório do sub-lote e no do
+    adversário.
   - **Os riscos residuais** — o que o sub-lote (c) não fecha, e não alega:
     - **Quem não aperta a sequência.** Ela só protege quem a aperta antes
       de digitar: é um hábito. A janela que imita o Terminal, ou que o
@@ -4493,13 +4503,14 @@ teclado.** Decidida em 30/11/2026.
       `set_value` entre as teclas dela — continua possível, e se vê no
       console. Fazê-la da Pessoa contra a árvore é regra nova da
       coordenação, com o dono.
-    - **O que aparece nele.** O console por cima é o físico de sempre, e
-      não uma tela à parte: o log é ecoado nele, e a saída de um processo
-      vai ao log — um processo de outro principal escreve linhas acima da
-      linha da Pessoa, que não recebem tecla nenhuma mas podem enganar
-      ("digite a senha de ..."). A linha e o prompt são do kernel. Nenhum
-      indicador fora do console diz que ele está por cima, além de as
-      janelas sumirem.
+    - **O que aparece nele.** Só o que o kernel escreve: a saída dos
+      processos não chega à tela enquanto ele está por cima, e a sequência
+      o limpa. As linhas do kernel continuam ecoadas, e o eco não filtra
+      caracteres de controle: uma linha do kernel que um dia carregar um
+      texto de processo sem o filtrar reabre o caminho. Os avisos de uma
+      cerimônia de pareamento escritos acima da linha somem com a limpeza
+      (a linha e o prompt dela ficam). Nenhum indicador fora do console diz
+      que ele está por cima, além de as janelas sumirem.
     - **A sequência não é exigida**, e um teclado de verdade que não a
       entregue — um *firmware* que a intercepte, um emulador que a tome
       para si — a tira da Pessoa. A bancada que a aperta pelo emulador

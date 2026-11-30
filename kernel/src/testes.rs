@@ -42083,6 +42083,18 @@ static CASOS: &[Caso] = &[
         f: caminho::caminho_o_console_por_cima_quando_os_servicos_caem,
     },
     Caso {
+        nome: "caminho: com o console por cima a saida dos processos nao aparece nele",
+        f: caminho::caminho_com_o_console_por_cima_a_saida_dos_processos_nao_aparece,
+    },
+    Caso {
+        nome: "caminho: a sequencia tira do console o que um processo escreveu antes",
+        f: caminho::caminho_a_sequencia_tira_do_console_o_que_um_processo_escreveu,
+    },
+    Caso {
+        nome: "caminho: a sequencia tira as janelas da tela sem esperar o console",
+        f: caminho::caminho_a_sequencia_tira_as_janelas_da_tela_sem_esperar_o_console,
+    },
+    Caso {
         nome: "terminal: so se solta o arrendamento que as edicoes recusadas deixaram",
         f: terminal_so_se_solta_o_das_recusadas,
     },
