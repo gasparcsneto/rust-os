@@ -41,6 +41,13 @@
 //!   titular e anula as entregas vivas dele, na hora ([`anular_titular`]).
 //!   O fim de um processo fecha os endpoints dele e anula o que esperava
 //!   neles; o que ele mandou continua ([`canal_acabou`]).
+//! - **A troca de imagem** (`process.exec`) é, para a malha, o fim do
+//!   processo, pelo mesmo caminho ([`imagem_trocada`], a M-EXEC): um objeto
+//!   da malha é do processo **e** da imagem que o criou. Os endpoints fecham
+//!   — a identidade de um endpoint é sempre a do programa que roda —, o que
+//!   esperava neles é anulado, os fluxos acabam, a janela de nonces sai; e o
+//!   que a imagem anterior mandou continua para o destino, mas a nova não o
+//!   alcança — nem as entregas, nem os fluxos.
 //! - **O corpo não é interpretado nem gravado.** Vai para a tabela e volta
 //!   para quem lê. A auditoria grava os ids, as intenções, os programas e
 //!   os estados — nunca o texto nem a resposta.
@@ -1130,21 +1137,103 @@ pub fn anular_relacao(chave: &[u8; 32], relacao: &[u8; 16], motivo: &str) -> usi
 /// esperava neles é anulado. O que ele mandou continua: quem recebe ainda
 /// lê e confirma.
 pub fn canal_acabou(canal: Canal) {
-    // O processo que acabou não ouve mais aviso nenhum.
-    if let Canal::Processo(f) = canal {
-        crate::aviso::largar_do_processo(f);
+    encerrar_o_canal(canal, Fim::Acabou);
+}
+
+/// O processo `fio` trocou de imagem (`process.exec`, a M-EXEC): o mesmo fim
+/// de [`canal_acabou`], pelo mesmo caminho, para tudo o que era da imagem
+/// anterior — as designações e os avisos na fila, os pedidos a outros
+/// dispositivos, os fluxos de que ele é ponta (`o programa mudou`), os
+/// endpoints e o que esperava neles (anulado, com o motivo, na auditoria),
+/// a janela de nonces —; e o que ele mandou, que continua para o destino,
+/// fica largado: a imagem nova não o alcança
+/// ([`politica::malha::Malha::largar_as_mandadas`],
+/// [`crate::fluxo::largar_do_processo`]). A identidade do processo — o fio,
+/// a autoridade — não muda, e o que foi mandado continua dizendo de que
+/// programa veio.
+///
+/// Chamada pelo `process.exec`, logo depois do ponto sem volta e antes de a
+/// imagem nova rodar, dentro do handler da chamada de sistema: o que grava
+/// — o fim dos fluxos de quem é `ponta`, os pedidos de fluxo que esperavam
+/// num endpoint que fecha — precisa da ordem das gravações **já na mão**,
+/// tomada sem esperar antes do ponto sem volta, e o `process.exec` a toma
+/// para quem é ponta de fluxo ou dono de endpoint ([`processo_tem_endpoint`]).
+/// Quem não é nenhum dos dois não grava nada aqui, e não a toma.
+pub fn imagem_trocada(fio: u64, ponta: bool) {
+    encerrar_o_canal(Canal::Processo(fio), Fim::Trocou { ponta });
+}
+
+/// Se o processo `fio` tem um endpoint aberto: a troca de imagem dele o
+/// fecharia, e o `process.exec` toma a ordem das gravações para isso — ver
+/// [`imagem_trocada`]. Só ele abre um endpoint dele, e ele está na chamada:
+/// a resposta não muda no meio dela, a não ser para menos — a revogação.
+pub fn processo_tem_endpoint(fio: u64) -> bool {
+    se_ha_tabela(|t| t.malha.endpoints().iter().any(|e| e.processo == fio)).unwrap_or(false)
+}
+
+/// Como um canal acaba.
+#[derive(Clone, Copy)]
+enum Fim {
+    /// A sessão fechou, o processo morreu.
+    Acabou,
+    /// O processo trocou de imagem; `ponta`, se era ponta de algum fluxo —
+    /// e então chegou com a ordem das gravações na mão.
+    Trocou { ponta: bool },
+}
+
+impl Fim {
+    /// O motivo do fecho de um endpoint, na auditoria.
+    const fn fechado(self) -> &'static str {
+        match self {
+            Fim::Acabou => "fechado: o processo que o abriu acabou",
+            Fim::Trocou { .. } => "fechado: o processo que o abriu trocou de imagem",
+        }
     }
-    // Os pedidos dele a outros dispositivos saem também, e os fluxos de que
-    // ele é ponta acabam.
-    crate::enlace::canal_acabou(canal);
-    crate::fluxo::canal_acabou(canal);
+
+    /// O motivo da anulação do que esperava num endpoint que fechou.
+    const fn anulada(self) -> &'static str {
+        match self {
+            Fim::Acabou => "anulada: o processo do endpoint acabou",
+            Fim::Trocou { .. } => "anulada: o processo do endpoint trocou de imagem",
+        }
+    }
+}
+
+/// O fim de um canal — [`canal_acabou`] e [`imagem_trocada`]: um caminho só.
+fn encerrar_o_canal(canal: Canal, fim: Fim) {
     let fio = match canal {
         Canal::Processo(f) => Some(f),
         _ => None,
     };
+    // O processo que acabou não ouve mais aviso nenhum; o que trocou de
+    // imagem também não ouve os da anterior — as designações saem, e os
+    // avisos que esperavam na fila dos canais dele também (a imagem nova
+    // herda os descritores). Antes de os fluxos acabarem: o DS-1.
+    if let Some(f) = fio {
+        match fim {
+            Fim::Acabou => crate::aviso::largar_do_processo(f),
+            Fim::Trocou { .. } => crate::aviso::trocou_de_imagem(f),
+        }
+    }
+    // Os pedidos dele a outros dispositivos saem também, e os fluxos de que
+    // ele é ponta acabam — `o processo acabou`, `o programa mudou` —; o que
+    // ele ainda alcançava dos outros fluxos fica largado.
+    crate::enlace::canal_acabou(canal);
+    match fim {
+        Fim::Acabou => crate::fluxo::canal_acabou(canal),
+        Fim::Trocou { ponta } => {
+            if let (true, Some(f)) = (ponta, fio) {
+                crate::fluxo::programa_mudou(f);
+            }
+        }
+    }
+    if let Some(f) = fio {
+        crate::fluxo::largar_do_processo(f);
+    }
     let feito = se_ha_tabela(|t| {
         t.malha.canal_acabou(canal);
         let fio = fio?;
+        t.malha.largar_as_mandadas(canal);
         let fechados: Vec<u64> = t
             .malha
             .endpoints()
@@ -1162,17 +1251,27 @@ pub fn canal_acabou(canal: Canal) {
     let Some((epoca, fechados, anuladas, wakers)) = feito else {
         return;
     };
+    // Na troca, os pedidos de fluxo que esperavam nos endpoints acabam
+    // dentro da ordem das gravações, que o `process.exec` trouxe: sem ela,
+    // esperá-la aqui seria esperar dentro do handler.
+    #[cfg(feature = "modo-teste")]
+    if matches!(fim, Fim::Trocou { .. }) {
+        assert!(
+            crate::persistencia::ordem_na_mao(),
+            "a troca de imagem fechou endpoints sem a ordem das gravacoes na mao"
+        );
+    }
     acordar(wakers);
     for n in fechados {
         crate::autorizacao::auditar_do_kernel(
             "fabric.withdraw",
             &recurso_do_endpoint(&epoca, n),
             Codigo::Allow,
-            "fechado: o processo que o abriu acabou",
+            fim.fechado(),
         );
         crate::fluxo::endpoint_acabou(n);
     }
-    auditar_do_kernel(&epoca, &anuladas, "anulada: o processo do endpoint acabou");
+    auditar_do_kernel(&epoca, &anuladas, fim.anulada());
 }
 
 /// As que venceram saem, e vão para a auditoria. Chamada pelo coletor de

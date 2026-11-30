@@ -1475,10 +1475,24 @@ unsafe fn bifurcar(quadro: *mut core::ffi::c_void) -> i64 {
 /// ao fim não grava execução: a imagem nova roda, e é o que a decisão
 /// permitiu.
 ///
-/// Quem não é ponta de fluxo nenhum não toma a ordem: não há fim a gravar.
-/// E não vira ponta no meio da chamada — abrir e aceitar um fluxo são
-/// pedidos do próprio processo, e ele está aqui. Na suíte, que pede como o
-/// processo de outro fio, a premissa é conferida depois da troca.
+/// Quem não é ponta de fluxo nenhum nem dono de endpoint não toma a ordem:
+/// não há fim a gravar. E não vira nenhum dos dois no meio da chamada —
+/// abrir e aceitar um fluxo, e oferecer um endpoint, são pedidos do próprio
+/// processo, e ele está aqui. Na suíte, que pede como o processo de outro
+/// fio, a premissa é conferida depois da troca.
+///
+/// # A malha da imagem anterior (a M-EXEC)
+///
+/// Para a malha, a troca é o fim do processo, pelo mesmo caminho
+/// ([`crate::malha::imagem_trocada`]), dentro da mesma tomada da ordem: as
+/// designações e os avisos na fila saem, os fluxos de que ele é ponta
+/// acabam (`o programa mudou`), os endpoints fecham e o que esperava neles
+/// é anulado — o fecho e a anulação vão à auditoria com o motivo —, a
+/// janela de nonces sai, e o que a imagem anterior mandou — as entregas, o
+/// que ela ainda lia dos fluxos — segue para o destino, mas a nova não o
+/// alcança. O dono de endpoint toma a ordem como quem é ponta: fechar um
+/// endpoint acaba os pedidos de fluxo que esperavam nele, e isso se grava.
+/// O fio, a autoridade e a proveniência do que foi mandado não mudam.
 ///
 /// # Safety
 ///
@@ -1525,7 +1539,10 @@ unsafe fn executar(quadro: *mut core::ffi::c_void, ponteiro: u64, tamanho: u64) 
     // decide nem se grava a cada volta da espera.
     let fio = crate::fios::id_atual();
     let ponta = crate::fluxo::processo_e_ponta(fio);
-    if ponta && crate::persistencia::ordem_com_outro() {
+    // O dono de endpoint também: o fecho dele, na troca, acaba os pedidos de
+    // fluxo que esperavam nele, e grava — ver "A malha da imagem anterior".
+    let com_a_ordem = ponta || crate::malha::processo_tem_endpoint(fio);
+    if com_a_ordem && crate::persistencia::ordem_com_outro() {
         return adiar_a_troca();
     }
 
@@ -1664,19 +1681,19 @@ unsafe fn executar(quadro: *mut core::ffi::c_void, ponteiro: u64, tamanho: u64) 
 
     // O ponto sem volta: a decisão do gate, feita de novo agora — ver "A
     // decisão de novo, no ponto sem volta", no cabeçalho —, e a troca. Para
-    // quem é ponta de fluxo, as duas com a ordem das gravações na mão —
-    // tomada sem esperar — até os fluxos acabarem; para quem não é, sem a
-    // ordem, e sem esperá-la.
+    // quem é ponta de fluxo ou dono de endpoint, as duas com a ordem das
+    // gravações na mão — tomada sem esperar — até a malha da imagem
+    // anterior acabar; para quem não é, sem a ordem, e sem esperá-la.
     #[cfg(feature = "modo-teste")]
     pausa_da_troca_de_teste::talvez_pausar(fio);
-    let trocada = if ponta {
+    let trocada = if com_a_ordem {
         // Recusada, a preparada sai ali mesmo: é só o espaço novo, ainda
         // vazio — os segmentos são mapeados depois da troca —, e que nunca
         // esteve ativo; largá-lo não tem o tamanho de nada que o processo
         // mapeou nem que a imagem pede.
         match crate::persistencia::em_ordem_sem_esperar(|| {
             match decisao.reconfirmar_com_o_codigo(editor.as_ref()) {
-                Ok(()) => Ok(trocar_a_imagem(preparada, fio, true)),
+                Ok(()) => Ok(trocar_a_imagem(preparada, fio, ponta)),
                 Err(recusa) => {
                     drop(preparada);
                     Err(recusa)
@@ -1720,7 +1737,8 @@ unsafe fn executar(quadro: *mut core::ffi::c_void, ponteiro: u64, tamanho: u64) 
         // chamada — em produção, só pedidos dele o fariam, e ele está aqui.
         // A suíte pede como o processo, de outro fio: se um caso a quebrar,
         // a imagem nova estaria com o fluxo da anterior, e o erro aparece
-        // aqui, na hora.
+        // aqui, na hora. A de quem não era dono de endpoint é conferida no
+        // fecho deles, na malha.
         #[cfg(feature = "modo-teste")]
         assert!(
             !crate::fluxo::processo_e_ponta(fio),
@@ -1770,13 +1788,16 @@ unsafe fn executar(quadro: *mut core::ffi::c_void, ponteiro: u64, tamanho: u64) 
 }
 
 /// O ponto sem volta de [`executar`] e o que vem com ele: a imagem nova no
-/// lugar da anterior, o espaço dela ativo e ainda vazio; as designações da
-/// malha da anterior fora, e os avisos que ainda esperavam na fila dos
-/// canais do processo com elas — antes de os fluxos acabarem: a imagem nova
-/// não ouve os avisos da anterior —; e, se o processo é `ponta`, os fluxos
-/// dele encerrados: a outra ponta de cada um viu outro programa — ver
-/// `fluxo::programa_mudou`. A ponta chega aqui com a ordem das gravações na
-/// mão, e é só isto que ela segura: o resto da carga
+/// lugar da anterior, o espaço dela ativo e ainda vazio; e a malha da
+/// anterior acabada, como no fim do processo
+/// ([`crate::malha::imagem_trocada`]): as designações fora, e os avisos que
+/// ainda esperavam na fila dos canais do processo com elas — antes de os
+/// fluxos acabarem: a imagem nova não ouve os avisos da anterior —; se o
+/// processo é `ponta`, os fluxos dele encerrados — a outra ponta de cada um
+/// viu outro programa (`fluxo::programa_mudou`) —; os endpoints fechados,
+/// com o que esperava neles; a janela de nonces fora; e o que a anterior
+/// mandou largado. A ponta e o dono de endpoint chegam aqui com a ordem das
+/// gravações na mão, e é só isto que eles a seguram: o resto da carga
 /// ([`programa::Trocada::mapear`]) vem depois de soltá-la.
 fn trocar_a_imagem<'a>(
     preparada: programa::Preparada<'a>,
@@ -1784,10 +1805,7 @@ fn trocar_a_imagem<'a>(
     ponta: bool,
 ) -> programa::Trocada<'a> {
     let trocada = preparada.trocar();
-    crate::aviso::trocou_de_imagem(fio);
-    if ponta {
-        crate::fluxo::programa_mudou(fio);
-    }
+    crate::malha::imagem_trocada(fio, ponta);
     trocada
 }
 

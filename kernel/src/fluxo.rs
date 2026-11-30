@@ -1377,7 +1377,8 @@ pub fn canal_acabou(canal: politica::mensagens::Canal) {
 }
 
 /// O processo `fio` trocou de imagem: a outra ponta viu outro programa, e
-/// os fluxos dele acabam. Chamada pelo `process.exec`, logo depois do ponto
+/// os fluxos dele acabam. Chamada pelo `process.exec`, pelo fim do canal da
+/// malha ([`crate::malha::imagem_trocada`]), logo depois do ponto
 /// sem volta — antes de a imagem nova ser mapeada, e de rodar —, dentro do
 /// handler da chamada de sistema e com a ordem das gravações já na mão: quem
 /// é ponta ([`processo_e_ponta`]) a toma sem esperar antes do ponto sem
@@ -1398,6 +1399,17 @@ pub fn programa_mudou(fio: u64) {
         core::sync::atomic::Ordering::Release,
     );
     encerrar_por_fora(|f| f.processo_acabou(fio, motivo::PROGRAMA));
+}
+
+/// O processo `fio` acabou ou trocou de imagem, e os fluxos de que ele era
+/// ponta já acabaram ([`canal_acabou`], [`programa_mudou`]): o que ele ainda
+/// alcançava — a ponta de que saiu e a outra ainda lê, as lápides — deixa
+/// de ser dele, e a imagem nova não vê nada disso (a F6, na M-EXEC; ver
+/// [`politica::fluxo::Fluxos::largar_o_processo`]). Nenhum fluxo acaba
+/// aqui, e nada se grava: não precisa da ordem das gravações. Chamada pela
+/// malha, no fim do canal ([`crate::malha::imagem_trocada`]).
+pub fn largar_do_processo(fio: u64) {
+    se_ha_tabela(|t| t.fluxos.largar_o_processo(fio));
 }
 
 /// Se o processo `fio` é ponta de algum fluxo vivo: se a troca de imagem ou

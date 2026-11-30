@@ -4522,10 +4522,10 @@ const CHAMADAS_PROTEGIDAS: &[(&str, &[&str])] = &[
     // A tabela de fluxos (ver `kernel/src/fluxo.rs`): só os handlers dos
     // comandos `stream.*` abrem, aceitam, escrevem, leem, terminam e fecham
     // — depois do gate —; e os ganchos, só por quem os dispara: a malha (o
-    // titular anulado, o canal e o endpoint que acabam), o carregador (a
-    // troca de imagem), o coletor, o enlace (o dispositivo e a relação que
-    // saem) e o gate (a recusa de uma leitura ou escrita). Mais ninguém
-    // mexe nela.
+    // titular anulado, o canal e o endpoint que acabam, e a troca de imagem,
+    // que o carregador lhe passa pelo mesmo caminho do fim do canal — a
+    // M-EXEC), o coletor, o enlace (o dispositivo e a relação que saem) e o
+    // gate (a recusa de uma leitura ou escrita). Mais ninguém mexe nela.
     ("fluxo::abrir(", &["kernel/src/agent/commands.rs"]),
     ("fluxo::abrir_no_par(", &["kernel/src/agent/commands.rs"]),
     ("fluxo::aceitar(", &["kernel/src/agent/commands.rs"]),
@@ -4539,7 +4539,9 @@ const CHAMADAS_PROTEGIDAS: &[(&str, &[&str])] = &[
     ("fluxo::anular_titular(", &["kernel/src/malha.rs"]),
     ("fluxo::canal_acabou(", &["kernel/src/malha.rs"]),
     ("fluxo::endpoint_acabou(", &["kernel/src/malha.rs"]),
-    ("fluxo::programa_mudou(", &["kernel/src/usuario/mod.rs"]),
+    ("fluxo::programa_mudou(", &["kernel/src/malha.rs"]),
+    ("fluxo::largar_do_processo(", &["kernel/src/malha.rs"]),
+    ("malha::imagem_trocada(", &["kernel/src/usuario/mod.rs"]),
     ("fluxo::passada_do_coletor(", &["kernel/src/fios/mod.rs"]),
     ("fluxo::anular_dispositivo(", &["kernel/src/enlace.rs"]),
     ("fluxo::anular_relacao(", &["kernel/src/enlace.rs"]),

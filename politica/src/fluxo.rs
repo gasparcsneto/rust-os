@@ -465,6 +465,10 @@ struct Fluxo {
     volta: Sentido,
     /// Cada ponta que fechou e saiu: `[abridor, aceitante]`.
     saiu: [bool; 2],
+    /// Cada ponta cujo processo acabou ou trocou de imagem: ele não a
+    /// alcança mais ([`Fluxos::largar_o_processo`]) — `[abridor,
+    /// aceitante]`.
+    largou: [bool; 2],
     criado_ms: u64,
     /// O prazo do aceite, enquanto é pedido.
     vence_ms: u64,
@@ -485,10 +489,13 @@ impl Fluxo {
 
     /// A ponta que `q` é. O aceitante só é ponta depois do aceite: antes, o
     /// pedido não é dele.
+    ///
+    /// A ponta que o processo largou — ele acabou ou trocou de imagem — não é
+    /// de ninguém: a imagem nova, no mesmo fio, não a alcança.
     fn lado_de(&self, q: Quem) -> Option<Lado> {
-        if self.abridor.quem() == q {
+        if self.abridor.quem() == q && !self.largou[0] {
             Some(Lado::Abridor)
-        } else if self.aceitante.quem() == q && self.estado == Estado::Aberto {
+        } else if self.aceitante.quem() == q && self.estado == Estado::Aberto && !self.largou[1] {
             Some(Lado::Aceitante)
         } else {
             None
@@ -538,9 +545,13 @@ impl Fluxo {
 
     /// Se `q` é do processo `fio`: as pontas dele contam na cota dele — a
     /// que abriu sempre, a que aceitou depois do aceite.
+    /// A ponta largada não conta: a imagem nova tem a cota dela, como um
+    /// processo novo.
     fn conta_para(&self, fio: u64) -> bool {
-        self.abridor.quem() == Quem::Processo(fio)
-            || (self.estado == Estado::Aberto && self.aceitante.quem() == Quem::Processo(fio))
+        (self.abridor.quem() == Quem::Processo(fio) && !self.largou[0])
+            || (self.estado == Estado::Aberto
+                && self.aceitante.quem() == Quem::Processo(fio)
+                && !self.largou[1])
     }
 
     /// Se o processo `fio` ainda é ponta deste fluxo: abriu, ou aceitou — e
@@ -581,6 +592,23 @@ struct Lapide {
     versao: u64,
     /// Cada ponta que já soube: `[abridor, aceitante]`.
     sabem: [bool; 2],
+    /// Cada ponta cujo processo acabou ou trocou de imagem — ver
+    /// [`Fluxo::largou`].
+    largou: [bool; 2],
+}
+
+impl Lapide {
+    /// A ponta que `q` é nesta lápide — a que o processo largou não é de
+    /// ninguém, como em [`Fluxo::lado_de`].
+    fn lado_de(&self, q: Quem) -> Option<Lado> {
+        if self.abridor == q && !self.largou[0] {
+            Some(Lado::Abridor)
+        } else if self.aceitante == q && !self.largou[1] {
+            Some(Lado::Aceitante)
+        } else {
+            None
+        }
+    }
 }
 
 /// O que o aviso da malha diz de uma ponta — ver [`Fluxos::prontidao`].
@@ -771,13 +799,7 @@ impl Fluxos {
             .lapides
             .iter_mut()
             .find(|l| l.id == id && l.titular == titular)?;
-        let lado = if l.abridor == quem {
-            Lado::Abridor
-        } else if l.aceitante == quem {
-            Lado::Aceitante
-        } else {
-            return None;
-        };
+        let lado = l.lado_de(quem)?;
         l.sabem[lado.indice()] = true;
         let r = Recusa::Encerrado(l.motivo.clone());
         self.lapides.retain(|l| !(l.sabem[0] && l.sabem[1]));
@@ -899,6 +921,7 @@ impl Fluxos {
             ida: Sentido::novo(),
             volta: Sentido::novo(),
             saiu: [false; 2],
+            largou: [false; 2],
             criado_ms: agora_ms,
             vence_ms: agora_ms.saturating_add(PRAZO_DO_ACEITE_MS),
             ultimo_ms: agora_ms,
@@ -938,6 +961,7 @@ impl Fluxos {
             ida: Sentido::novo(),
             volta: Sentido::novo(),
             saiu: [false; 2],
+            largou: [false; 2],
             criado_ms: agora_ms,
             vence_ms: agora_ms.saturating_add(PRAZO_DO_ACEITE_REMOTO_MS),
             ultimo_ms: agora_ms,
@@ -1077,6 +1101,7 @@ impl Fluxos {
                 volta: (f.volta.escritos, f.volta.lidos),
                 versao: e.versao,
                 sabem,
+                largou: f.largou,
             });
         }
         e
@@ -1273,14 +1298,13 @@ impl Fluxos {
                 versao: f.versao,
             });
         }
-        let l = self
+        let (l, lado) = self
             .lapides
             .iter()
-            .find(|l| {
-                l.id == id && l.titular == titular && (l.abridor == quem || l.aceitante == quem)
-            })
+            .filter(|l| l.id == id && l.titular == titular)
+            .find_map(|l| Some((l, l.lado_de(quem)?)))
             .ok_or(Recusa::NaoExiste)?;
-        let abridor = l.abridor == quem;
+        let abridor = lado == Lado::Abridor;
         let (escritos, lidos) = if abridor {
             (l.ida.0, l.volta.1)
         } else {
@@ -1493,9 +1517,8 @@ impl Fluxos {
         }
         self.lapides
             .iter()
-            .find(|l| {
-                l.id == id && l.titular == titular && (l.abridor == quem || l.aceitante == quem)
-            })
+            .filter(|l| l.id == id && l.titular == titular)
+            .find(|l| l.lado_de(quem).is_some())
             .map(|l| l.intencao.as_str())
     }
 
@@ -1577,13 +1600,13 @@ impl Fluxos {
             return Prontidao::Vivo(b);
         }
         match self.lapides.iter().find(|l| l.id == id) {
-            Some(l) if l.abridor == quem => Prontidao::Acabou {
-                ja_sabe: l.sabem[0],
+            Some(l) => match l.lado_de(quem) {
+                Some(lado) => Prontidao::Acabou {
+                    ja_sabe: l.sabem[lado.indice()],
+                },
+                None => Prontidao::Acabou { ja_sabe: true },
             },
-            Some(l) if l.aceitante == quem => Prontidao::Acabou {
-                ja_sabe: l.sabem[1],
-            },
-            _ => Prontidao::Acabou { ja_sabe: true },
+            None => Prontidao::Acabou { ja_sabe: true },
         }
     }
 
@@ -1726,6 +1749,34 @@ impl Fluxos {
     /// pela outra, até o fim do sentido, como no fecho.
     pub fn processo_acabou(&mut self, fio: u64, motivo: &str) -> Vec<Encerramento> {
         self.abortar_onde(motivo, |f| f.do_processo(fio))
+    }
+
+    /// O processo `fio` acabou ou trocou de imagem, e os fluxos de que ele
+    /// ainda era ponta já acabaram ([`processo_acabou`](Self::processo_acabou)):
+    /// o que ele ainda alcançava deixa de ser dele — a ponta de que ele saiu
+    /// e a outra ainda lê, e as lápides. A imagem nova, no mesmo fio, não vê
+    /// nada disso: o `stream.status` dela responde como para um fluxo que não
+    /// existe (a F6, na M-EXEC). Nada acaba aqui, e nada muda para a outra
+    /// ponta — ela ainda lê o que ficou, vê o fim e consulta a lápide como
+    /// antes, que fica até sair pelo teto, como a de um processo que acabou
+    /// —; a ponta largada não conta mais na cota do processo.
+    pub fn largar_o_processo(&mut self, fio: u64) {
+        let q = Quem::Processo(fio);
+        for f in &mut self.vivos {
+            if f.abridor.quem() == q {
+                f.largou[Lado::Abridor.indice()] = true;
+            }
+            if f.estado == Estado::Aberto && f.aceitante.quem() == q {
+                f.largou[Lado::Aceitante.indice()] = true;
+            }
+        }
+        for l in &mut self.lapides {
+            for (lado, quem) in [(Lado::Abridor, l.abridor), (Lado::Aceitante, l.aceitante)] {
+                if quem == q {
+                    l.largou[lado.indice()] = true;
+                }
+            }
+        }
     }
 
     /// Se o processo `fio` é ponta de algum fluxo vivo: se
@@ -2766,5 +2817,96 @@ mod testes {
         assert_eq!(t.prontidao(q(10), 999), Prontidao::Acabou { ja_sabe: true });
         // O bit FIM não é da conta daqui: é o aviso que o diz.
         let _ = FIM;
+    }
+
+    /// A F6, na M-EXEC: o processo 20 troca de imagem — o mesmo fio. Do
+    /// fluxo que a troca acabou fica a lápide, e do que ele tinha fechado a
+    /// outra ponta ainda lê; a imagem nova não vê nenhum dos dois — o
+    /// `stream.status` responde como para um fluxo que não existe —, e a
+    /// outra ponta segue vendo o dela: o motivo do fim, e o que ficou para
+    /// ler. As pontas largadas não contam na cota da imagem nova.
+    #[test]
+    fn a_troca_de_imagem_larga_os_fluxos_da_anterior() {
+        let mut t = Fluxos::nova();
+        // Um aberto, de que 20 é ponta: a troca o acaba.
+        let vivo = aberto(&mut t);
+        // Outro, de que ninguém pergunta antes da troca.
+        let calado = aberto(&mut t);
+        // Um que 20 fechou, com o que escreveu ainda por ler do lado de 10.
+        let fechado = aberto(&mut t);
+        t.escrever(P1, q(20), fechado, b"volta", 1).unwrap();
+        assert_eq!(t.fechar(P1, q(20), fechado, 1), Ok(None));
+        assert_eq!(t.estado(P1, q(20), fechado).unwrap().estado, "closed");
+        // A troca: o mesmo que o kernel faz — os fluxos de que ainda é
+        // ponta acabam, e o processo larga o resto.
+        let e = t.processo_acabou(20, motivo::PROGRAMA);
+        assert_eq!(e.len(), 2);
+        assert!(e.iter().any(|e| e.id == vivo) && e.iter().any(|e| e.id == calado));
+        // Antes de largar, a imagem nova veria a lápide — a F6.
+        assert_eq!(
+            t.estado(P1, q(20), vivo).unwrap().motivo.as_deref(),
+            Some(motivo::PROGRAMA)
+        );
+        t.largar_o_processo(20);
+        for id in [vivo, calado, fechado] {
+            assert_eq!(t.estado(P1, q(20), id), Err(Recusa::NaoExiste));
+            assert_eq!(t.intencao_para(P1, q(20), id), None);
+            assert_eq!(
+                t.ler(P1, q(20), id, 10, 2).map(|_| ()),
+                Err(Recusa::NaoExiste)
+            );
+            // O aviso não tem o que dizer a ela: nem do vivo, nem do fim.
+            assert!(matches!(
+                t.prontidao(q(20), id),
+                Prontidao::Vivo(0) | Prontidao::Acabou { ja_sabe: true }
+            ));
+        }
+        // A outra ponta segue: o motivo do fim do vivo, e o que o fechado
+        // ainda tem para ler, até o fim.
+        assert_eq!(
+            t.estado(P1, q(10), vivo).unwrap().motivo.as_deref(),
+            Some(motivo::PROGRAMA)
+        );
+        // A lápide de que a ponta largada nunca soube fica para a outra, como
+        // a de um processo que acabou: ela consulta de novo e ouve o mesmo.
+        for _ in 0..2 {
+            assert_eq!(
+                t.estado(P1, q(10), calado).unwrap().motivo.as_deref(),
+                Some(motivo::PROGRAMA)
+            );
+        }
+        let v = t.estado(P1, q(10), fechado).unwrap();
+        assert_eq!(v.estado, "open");
+        assert_eq!(v.outra, Some(processo(20)));
+        let (l, e) = t.ler(P1, q(10), fechado, 100, 3).unwrap();
+        assert_eq!((&*l.dados, l.fim), (&b"volta"[..], true));
+        assert_eq!(e.expect("o fluxo acaba no fim").motivo, motivo::FECHADO);
+        assert_eq!(t.estado(P1, q(20), fechado), Err(Recusa::NaoExiste));
+        assert!(t.coerente());
+    }
+
+    /// A ponta largada não conta na cota do processo: a imagem nova abre os
+    /// [`FLUXOS_POR_PROCESSO`] dela, como um processo novo, enquanto a
+    /// outra ponta ainda lê os da anterior.
+    #[test]
+    fn a_ponta_largada_nao_conta_na_cota_do_processo() {
+        let mut t = Fluxos::nova();
+        let mut ids = Vec::new();
+        for _ in 0..FLUXOS_POR_PROCESSO {
+            let id = t
+                .abrir(P1, processo(20), 7, processo(10), "a.b", 0)
+                .unwrap();
+            t.aceitar(P1, 10, id, 0).unwrap();
+            t.escrever(P1, q(20), id, b"x", 1).unwrap();
+            assert_eq!(t.fechar(P1, q(20), id, 1), Ok(None));
+            ids.push(id);
+        }
+        assert!(matches!(
+            t.abrir(P1, processo(20), 7, processo(10), "a.b", 1),
+            Err(Recusa::Cota(_))
+        ));
+        t.largar_o_processo(20);
+        assert!(t.abrir(P1, processo(20), 7, processo(10), "a.b", 1).is_ok());
+        assert!(t.coerente());
     }
 }

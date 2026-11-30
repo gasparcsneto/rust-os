@@ -1875,12 +1875,15 @@ fn toda_encolhida(programa: &str) -> bool {
     }
 }
 
-/// A troca de imagem de quem não é ponta de fluxo nenhum não toma a ordem
-/// das gravações: com ela nas mãos de outro fio, a troca acontece sem
-/// esperar e sem adiar — não há fluxo a encerrar. Esperar a ordem ali seria
-/// esperar dentro do handler da chamada de sistema: no x86, com as
-/// interrupções mascaradas pelo `SFMask`; no ARM, na pilha de exceção do
-/// núcleo, de onde não se cede a CPU.
+/// A troca de imagem de quem não é ponta de fluxo nenhum nem dono de
+/// endpoint não toma a ordem das gravações: com ela nas mãos de outro fio,
+/// a troca acontece sem esperar e sem adiar — não há fim a gravar. Esperar
+/// a ordem ali seria esperar dentro do handler da chamada de sistema: no
+/// x86, com as interrupções mascaradas pelo `SFMask`; no ARM, na pilha de
+/// exceção do núcleo, de onde não se cede a CPU. O `fluxos` oferece um
+/// endpoint ao começar, e o retira antes (pela suíte, como ele): o dono de
+/// endpoint troca com a ordem, desde a M-EXEC — ver o caso `exec: o dono de
+/// endpoint troca com a ordem das gravacoes`.
 ///
 /// Com um fluxo vivo entre dois outros processos, do começo ao fim: a
 /// pergunta é se **este** processo é ponta de algum, e não se há fluxo na
@@ -1896,6 +1899,15 @@ pub(super) fn fluxo_a_troca_sem_fluxo_nao_espera_a_ordem() -> Resultado {
         let r = (|| -> Resultado {
             aberto(&a, &b)?;
             let c = Ponta::lancar(bia)?;
+            let retirado = fs_pedir(
+                c.quem(),
+                "fabric.withdraw",
+                &format!(r#"{{"endpoint":"{}"}}"#, c.endpoint),
+            );
+            if !fs_ok(&retirado) || crate::malha::processo_tem_endpoint(c.fio()) {
+                crate::log_error!("teste", "{}", retirado);
+                return encerrar_todas(Err("o processo do caso nao retirou o endpoint"), &[&c]);
+            }
             let trocas = trocas_feitas();
             let adiadas = crate::usuario::trocas_adiadas_de_teste();
             let presa = match OrdemPresa::prender(None) {
