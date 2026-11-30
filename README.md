@@ -424,7 +424,7 @@ kernel/src/
 │   ├── caminho.rs   os casos do caminho seguro da Pessoa (a DT-1, o sub-lote (a)): o `usurpador` de um agente e o de um processo do sistema sem a permissão no manifesto, e o Terminal e o servidor lançados por um agente, que não escutam `terminal` nem `janelas` — `system.listen`, recusado e gravado com o nome —, e a barra que não acha a quem entregar; dois servidores ao mesmo tempo, e o servidor e o Terminal que caem, cujo nome órfão só eles retomam; o `ui.claim` recusado e gravado nas linhas de credencial, no físico e no Terminal, e a tecla da Pessoa que solta o arrendamento de outro nelas, e não o dela; o `press` de um agente na caixa de fechar do Terminal com alguém entrado ou com a linha do nome, recusado e gravado, e com a Pessoa digitando nele — algo na linha, ou a tecla a caminho na fila do teclado, no canal do Terminal ou no pseudo-terminal —, também; a senha digitada adiantado num Terminal, fora do histórico do teclado; e a tecla do Terminal coordenada no consumo, que chegou antes da edição a caminho e não é `CONFLICT`
 │   ├── coleta.rs    os casos da cópia da auditoria para o journal: com a trava da auditoria na mão, só a cópia dos ponteiros — nenhum pedido nem devolução ao alocador, pela conta do próprio alocador, e nenhuma entrada montada, com o controle positivo das contas —, e cada copiado montado; o auditado logo depois da cópia, que fica para a gravação seguinte; o anel que transborda no meio da coleta, com o copiado inteiro, devolvido depois por quem o segurava, e a lacuna do resto; um registro do journal cheio de registros mínimos — os cinco textos vazios —, o maior lote de ponteiros que a cópia pode copiar, no lugar reservado, sem nada pedido nem devolvido com a trava; a gravação que falha, sem andar a gravada; produtores em vários núcleos e três coletores ao mesmo tempo, sem perder, repetir nem desordenar, e o boot seguinte com a mesma cadeia; a compactação, que copia o anel do mesmo jeito, numa tomada só; o anel que perde registros antes da tomada dela, com a marca da base a partir do primeiro copiado e o boot seguinte que a adota; a compactação sem nenhum gravado no anel, só com a marca e o elo guardado; produtores sem folga, três coletores e compactações seguidas, com cada base inteira e o journal seguido; e o registro que chega ao teto da auditoria sem passar dele, a conta do que cabe com os dois bytes do tamanho de cada campo
 │   ├── contador.rs  os casos do contador de ciclos fora do anel sem privilégio (o #451): o processo que lê o contador — o `contador` de `usuario/exemplo.rs` — cai em cada núcleo, e a contabilidade das falhas e o log dizem qual falha e em que instrução; e os controles de cada núcleo — o `CR4.TSD` e o `CR4.PCE` no x86, o `CNTKCTL_EL1` e o `PMUSERENR_EL0` no ARM — como o kernel os escreveu; e o kernel que os fecha em cada núcleo depois de um firmware que os deixasse abertos — os controles sujos e a função do boot chamada de novo (o lote B2 do #448)
-│   ├── cota.rs      os casos da COTA-SOMA: a cota de processos contada pela identidade — a pessoa que entra muitas vezes e a mesma chave em várias sessões dividem uma cota, também pela bifurcação —, a reserva das vagas da tabela de fios — vários titulares a enchem, cada um dentro da cota, e o fio do kernel, o Terminal, o login, o `process.terminate` e o `system.reboot` seguem; o processo comum do sistema e a imagem com outro resumo não tomam a reserva dos serviços, e o serviço não toma a do kernel —, os nascimentos de todos os núcleos ao mesmo tempo, que não passam da reserva nem da cota, e a medida das vagas que dimensiona a reserva
+│   ├── cota.rs      os casos da COTA-SOMA e do COTA-2: a cota de processos contada pela identidade — a pessoa que entra muitas vezes e a mesma chave em várias sessões dividem uma cota, também pela bifurcação, e a sessão que acaba no meio do lançamento não escapa dela —, a reserva das vagas da tabela de fios — vários titulares a enchem, cada um dentro da cota, e o fio do kernel, o Terminal, o login, o `process.terminate` e o `system.reboot` seguem; o processo comum do sistema, a imagem do servidor com a autoridade de uma pessoa e a imagem com outro resumo não tomam a reserva dos serviços, e o serviço não toma a do kernel; com sete vazias o servidor de janelas diz se o Terminal abriu —, as reservas separadas — com 1, 3 e 6 fios do kernel por demanda na tabela o Terminal abre na linha dos comuns e nenhum comum a toma, passando de seis a dos serviços cai só pelo excedente, os lugares que fazem nascer um fio por demanda o fazem como tal, e os nascimentos de todos os núcleos, com fios por demanda nascendo e saindo ao mesmo tempo, não passam da linha —, os nascimentos de todos os núcleos ao mesmo tempo, que não passam da reserva nem da cota, e a medida das vagas que dimensiona a reserva
 │   ├── enlace.rs    os casos dos dispositivos relacionados e do enlace entre eles
 │   ├── excecoes.rs  os casos das exceções que um processo provoca (o lote B2 do #448): um programa mínimo por caso — os de `exemplo::Excecao`, em `usuario/exemplo.rs` —, em cada núcleo ligado, morre da exceção — o do `NT`, que não provoca nenhuma, troca de imagem e sai pelo `filho` —, com a falha contada, a linha no log, o processo fora da tabela e o núcleo seguindo; no x86, o `ud2`, a divisão por zero, o `int1`, o `TF` ligado com um `nop` e com a `syscall`, o `int3` e o `push` com o `rsp` não canônico, e o `NT` ligado nas chamadas e na troca de imagem, com um companheiro que só gira no mesmo núcleo; no ARM, o `brk` com os imediatos do estouro de propósito e com outro qualquer; e os do lote B3: no x86, o seletor do LDT (`mov ds` e `lsl`), a falha de página do supervisor pelo LDT de teste, o SSE e o x87 no `#NM` — o SSE duas vezes por núcleo, pelo canal —, o passo no anel 0 e o do `mov ss`, o `#NP` e o `#SS` do descritor ausente, o `sysenter` e a pilha da IST do `#MC`; no ARM, o FP/SIMD na classe 0x07, duas vezes por núcleo, o `msr daif` e o `wfi`; e, nas duas, o regime de cada núcleo — o `CR0`, o `CR4`, o `DR7` e o `sysenter`; o `SCTLR_EL1` e o `CPACR_EL1` — como o kernel o escreve, também depois de sujo; e os do lote B4: nas duas, o estado por fio — o canal, duas rodadas por núcleo, e o par, um receptor e um emissor presos ao mesmo núcleo, entrados juntos e cedendo um ao outro —, os registradores da primeira entrada, zerados, e o `fork`, que passa o do pai ao filho, e a troca de imagem, que o zera; no x86, o `str`, o `sldt`, o `smsw`, o `sgdt` e o `sidt` no `#GP` do UMIP e o `fwait` no `#NM`; no ARM, o canal do depurador; e o regime conferido bit a bit — no x86, contra o CPUID, com o `XCR0` e os `DR0` a `DR3`; no ARM, com o `MDSCR_EL1` e o `TPIDRRO_EL0`; e, dos achados do adversário do lote B4, a troca de imagem com as flags ligadas — o `filho` confere as de um processo novo —, o regime sujo conferido inteiro, com as bases do `FS` e do `GS`, e o par que confere a vez
 │   ├── fluxo.rs     os casos do fluxo da malha: dois programas `fluxos` com a autoridade de uma pessoa, a suíte ditando os passos — os bytes nos dois sentidos, o fim, as cotas, a contrapressão, as corridas e os ganchos; e a troca de imagem para a imagem que não se confere — o que não é ELF e o manifesto que não se lê —, que ouve `PROGRAMA_DESCONHECIDO`, e a memória que falta, `SEM_MEMORIA` (o #471, no lote A4)
@@ -7272,9 +7272,15 @@ duração ou de consumidores comerciais sensíveis; e as demais do dossiê.
   fios tem 6 vagas que só os fios do kernel tomam e, acima delas, 4 que só
   o filho de um serviço essencial do sistema reconhecido — o servidor de
   janelas, que bifurca para abrir o Terminal — toma; nenhum outro processo,
-  também do `sistema`, as toma (ver *A cota pela identidade e a reserva das
-  vagas*, em [Coordenação](#coordenação), e a
-  [fechada](docs/DECISOES.md#cota-soma-fechada)). Os casos `cota:` — a
+  também do `sistema`, as toma — e, no lote COTA-2, as duas reservas são
+  **separadas**: cada fio do kernel por demanda na tabela gasta uma das 6, e
+  não uma das 4 (ver *A cota pela identidade e a reserva das vagas*, em
+  [Coordenação](#coordenação), e a
+  [fechada](docs/DECISOES.md#cota-soma-fechada)). Um risco que a COTA-SOMA
+  deixou, e que o adversário dela mostrou: o processo de quem saiu **não é
+  encerrado** pelo gate depois que a sessão acaba, e fica na cota da pessoa
+  até sair sozinho ou até o reboot — a correção é uma decisão **[C]
+  pendente com o dono** (M1). Os casos `cota:` — a
   pessoa em vários logins, a chave em várias sessões, vários titulares que
   enchem a tabela com o kernel, o Terminal, o login, o `process.terminate`
   e o `system.reboot` de pé, a reserva dos serviços só deles e delimitada,
@@ -13540,21 +13546,54 @@ não foram adotadas — ver [`docs/DECISOES.md`](docs/DECISOES.md#cota-soma-fech
   resolvida no nascimento de um lançamento, fora da trava do escalonador, e
   herdada numa bifurcação, como a autoridade; o processo de uma sessão que
   acabou continua na cota da pessoa dela, e o login novo não ganha cota
-  nova. A conta e a conferência são as de sempre — a do gate, a resposta
+  nova. **O risco que fica:** esse processo **não é encerrado** depois que a
+  sessão acaba — o `process.terminate`, do sistema ou do administrador,
+  dá `DENY_RESOURCE` ("processo sem papel"): o alcance de uma
+  contenção é o papel da sessão que lançou, e a sessão já não existe. Ele
+  fica na cota da pessoa e na tabela até **sair sozinho ou até o reboot**
+  (`system.reboot`); a suspensão da pessoa também não o alcança. Não é
+  `ALLOW(*)` nem autoridade nova — é o que falta —, e a correção muda o
+  alcance de uma decisão do gate: é uma decisão **[C] pendente com o dono**
+  (o achado M1 do adversário da COTA-SOMA; a recomendada é o alcance pelo
+  papel de agora da pessoa guardada no fio). Nada dela está implementado. A conta e a conferência são as de sempre — a do gate, a resposta
   rápida, e a do nascimento, sob a trava, na seção crítica que reserva a
   vaga, a que vale. A linha `processos <papel> <n>` é a mesma, com a mesma
   gramática; o `n` passa a ser de cada identidade do papel.
-- **A reserva das vagas.** Uma linha d'água, na mesma seção crítica que
-  escolhe a vaga: um fio do kernel toma qualquer vaga vazia; o filho de um
-  serviço essencial do sistema, as vazias acima das 6 do kernel
-  (`fios::RESERVA_DO_KERNEL`); todo outro processo, as vazias acima das 6
-  do kernel e das 4 dos serviços (`fios::RESERVA_DOS_SERVICOS`). O
-  processo que não acha vaga acima da reserva não nasce: `so restam as
-  vagas reservadas da tabela de fios` — falta de vaga, como a tabela cheia,
-  que chama o coletor e vai ao desfecho do `user.run` como `ERROR`; o
-  `fork` ouve `SEM_VAGA_DE_FIO`. A reserva é vaga, e não permissão: o fio
-  do kernel faz o que sempre fez, e o `fork` e o `exec` de um serviço
-  passam pelo gate como os de qualquer processo.
+- **A reserva das vagas, em duas partes separadas.** Uma linha d'água, na
+  mesma seção crítica que escolhe a vaga: um fio do kernel toma qualquer
+  vaga vazia; o filho de um serviço essencial do sistema, as vazias acima
+  do que resta das 6 do kernel (`fios::RESERVA_DO_KERNEL`); todo outro
+  processo, as vazias acima disso e das 4 dos serviços
+  (`fios::RESERVA_DOS_SERVICOS`). As 6 do kernel são **só** do kernel e as 4
+  acima são **só** dos serviços: cada fio do kernel que a máquina faz nascer
+  por demanda depois do boot — a cerimônia de pareamento (`pareamento`), as
+  sessões de fluxo que chegam (`fluxo-par`, que um par sem chave faz nascer
+  no primeiro quadro, antes do aperto) e as que saem (`fluxo`), o travamento
+  de diagnóstico (`travado`) — ocupa uma das 6 enquanto está na tabela, e
+  baixa as linhas dos outros por ele. Com `k` deles na tabela, o filho de um
+  serviço essencial precisa de mais de `6 − min(k, 6)` vazias, e o processo
+  comum, de mais disso mais 4. Sem a separação, cada um desses fios comia
+  uma das 4 dos serviços antes da dele, e o Terminal deixava de abrir com a
+  tabela na linha dos comuns (o achado B1 do adversário da COTA-SOMA, feito
+  no lote COTA-2).
+  Passando de 6 fios por demanda, o excedente come as vagas dos serviços — e
+  só ele: o comum continua parando 4 vazias acima do fim. Quem entra na
+  conta é o fio criado por `fios::criar_por_demanda_como` ou
+  `fios::criar_no_nucleo_por_demanda` — os três lugares do `enlace` e o do
+  `travado`; os ociosos dos núcleos (`preparar_ocioso`) e os fios do boot
+  ficam fora, e nenhum processo conta. A conta, com as vazias, é de um laço só,
+  sob a trava, na mesma seção crítica que escolhe a vaga: um fio por
+  demanda que nasce ou sai noutro núcleo muda as duas juntas, e nenhum processo
+  comum toma uma vaga abaixo da linha dele. O morto por recolher ainda ocupa a vaga, e
+  ainda conta. O processo que não acha vaga acima da linha dele não nasce:
+  `so restam as vagas reservadas da tabela de fios` — falta de vaga, como a
+  tabela cheia, que chama o coletor e vai ao desfecho do `user.run` como
+  `ERROR`; o `fork` ouve `SEM_VAGA_DE_FIO`. A reserva é vaga, e não
+  permissão: o fio do kernel faz o que sempre fez, e o `fork` e o `exec` de
+  um serviço passam pelo gate como os de qualquer processo.
+  Quando o servidor de janelas não consegue a segunda bifurcação — o neto,
+  que vira o Terminal —, ele diz `janelas: o terminal nao foi lancado: <erro>`,
+  e não mais `terminal lancado` sem Terminal (o achado B2).
 - **Quem é serviço essencial.** O servidor de janelas e o Terminal, e mais
   nenhum (`fios::ServicoEssencial`), pela identidade do programa que o
   kernel carregou: um processo com a autoridade do sistema que executa,
@@ -14136,6 +14175,42 @@ reprovadas, nenhuma sobrevivente:
 | MS6 | o resumo da imagem não é conferido, só o nome | `a reserva dos servicos e so deles…` |
 | MS7 | a linha d'água deixa uma vaga a menos (`<` por `<=`) | `varios titulares enchem a tabela…`, `a reserva dos servicos e so deles…`, `os nascimentos de todos os nucleos…` |
 | MS8 | o fio do kernel não toma a reserva dele | `a reserva dos servicos e so deles…` |
+
+### As mutações do lote COTA-2
+
+Onze mutações contra as regras novas das reservas separadas (*A cota pela
+identidade e a reserva das vagas*, em [Coordenação](#coordenação)), uma de
+cada vez em `kernel/src/fios/mod.rs` — as duas últimas em `enlace.rs` e
+`nucleos.rs` —, restaurada com o SHA-256 conferido e `touch`, contra os dez
+casos `cota:` que conferem a reserva, com `DUKE_NUCLEOS=4`, no x86_64 em
+debug. Todas reprovadas, nenhuma sobrevivente. Os casos novos rodam também
+no aarch64 em debug, e passam.
+
+| Mutação | O que ela faz | Reprovada por |
+|---|---|---|
+| MB1 | o filho do serviço ignora os fios por demanda: a linha aninhada de antes | `com fios do kernel por demanda, o terminal abre na linha dos comuns`, `com mais de seis…` |
+| MB2 | o comum ignora os fios por demanda (a linha fixa em 10) | `com fios do kernel por demanda…` e `com mais de seis…` ("um comum nao nasceu acima da linha"), `os nascimentos com fios por demanda entrando e saindo…` |
+| MB3 | o comum sem as 4 dos serviços (toma a reserva dela) | `varios titulares enchem a tabela…`, `a reserva dos servicos e so deles…`, `os nascimentos de todos os nucleos…`, `a imagem do servidor com a autoridade de uma pessoa…`, e os três casos novos de linha |
+| MB4 | o teto dos fios por demanda em 3, e não 6 | `com fios do kernel por demanda…` e `com mais de seis…` |
+| MB5 | passando de 6, a linha do comum cai pelo excedente (10 − k) | `com mais de seis fios do kernel por demanda, a reserva dos servicos cai so pelo excedente` |
+| MB6 | o ocioso de cada núcleo conta como fio por demanda | os casos que supõem a tabela sem fios por demanda, e `a imagem do servidor com a autoridade de uma pessoa…` |
+| MB7 | todo fio do kernel conta, não só o por demanda | os mesmos |
+| MB8 | o fio do kernel não toma a última vaga | `com fios do kernel por demanda…` (com seis, restando uma): "um fio do kernel nao nasceu" |
+| MB9 | a conta dos fios por demanda de outro momento, fora da seção crítica da vaga (a do nascimento anterior) | `os nascimentos com fios por demanda entrando e saindo respeitam a linha` |
+| MB10 | a sessão de fluxo que chega nasce sem ser por demanda | `os fios por demanda do enlace e do diagnostico contam na reserva do kernel` |
+| MB11 | o travamento de diagnóstico nasce sem ser por demanda | o mesmo |
+
+Duas equivalências, explicadas, não rodadas: o teto de seis sobre a conta
+(`6 - min(k, 6)`) é o mesmo que `6.saturating_sub(k)` — com `k` acima de
+seis as duas dão zero —, e o morto por recolher que deixasse de contar só
+deixaria as linhas mais altas por um instante, até o coletor — o lado seguro.
+Fica sem caso o lugar que lança a cerimônia de pareamento
+(`enlace::lancar_o_pareamento`): é a mesma chamada dos outros do enlace, e o
+fio dele conduz o protocolo, que a suíte não dispara só para contar um
+nascimento; foi conferido por leitura.
+A MB9 só foi reprovada pelo caso do giro (os nascimentos de todos os núcleos
+com fios por demanda nascendo e saindo): é o caso que faz as duas contas
+mudarem entre uma e outra.
 
 ### As mutações do ponto sem volta e de quem pede
 

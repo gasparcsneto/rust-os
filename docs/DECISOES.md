@@ -4210,7 +4210,34 @@ teclado.** Decidida em 30/11/2026.
   - **Os riscos que ficam.** A soma de muitos titulares registrados, cada
     um dentro da cota, ainda enche as vagas de todos; com muitos núcleos as
     vagas de todos são poucas; a reserva dos serviços se gasta se o
-    servidor de janelas bifurcar sem parar — fica a do kernel.
+    servidor de janelas bifurcar sem parar — fica a do kernel. E o processo
+    de uma pessoa que saiu — o `logout`, o console que fecha, a sessão
+    revogada — **não é encerrado**: continua na cota da pessoa (é o que
+    fecha "uma cota nova a cada login"), mas o `process.terminate` e o
+    `process.isolate` do sistema e do administrador dão `DENY_RESOURCE`
+    ("processo sem papel"), porque o alcance é o papel da sessão que lançou,
+    e a sessão acabou; a suspensão da pessoa também não o alcança. Ele fica
+    até **sair sozinho ou até o reboot**. A entrega dizia "até sair ou ser
+    encerrado": estava errado, e o adversário o mostrou (M1). A correção
+    muda o alcance de uma decisão do gate e é uma **[C] pendente com o
+    dono**, sem nada implementado — a recomendada é o alcance pelo papel de
+    agora da pessoa guardada no fio, enumerado, sem curinga; as outras
+    são encerrar os processos com a sessão (a (b) desta decisão, que o dono
+    não escolheu) e o papel do nascimento guardado no fio.
+  - **O lote COTA-2.** Depois, no lote COTA-2, fechou-se o que o adversário
+    da COTA-SOMA achou, fora o M1 (a [C] acima): as reservas **separadas**
+    (B1) — cada fio do kernel por demanda na tabela (`fios::criar_por_demanda_como`,
+    `fios::criar_no_nucleo_por_demanda`: a cerimônia, as sessões e os
+    fluxos do enlace, o travamento de diagnóstico) gasta uma das 6 do kernel
+    e baixa as linhas dos outros por ele, até o teto de 6; passando de 6, o
+    excedente come as vagas dos serviços, e só ele —, o servidor de janelas
+    que diz `o terminal nao foi lancado` quando o neto não nasce (B2), o
+    reconhecimento do serviço pela autoridade do sistema com caso e
+    mutação (I1), e a sessão que acaba no meio do lançamento. A semântica
+    aprovada — 6 só para o kernel, 4 acima só para os serviços, sem
+    autoridade — não mudou. O canal do Terminal de quem escutar primeiro
+    (I4) já está fechado pelo `system.listen` da DT-1 (a). Ver *As
+    mutações do lote COTA-2*, no [README](../README.md#as-mutações-do-lote-cota-2).
   - **A tabela escalável**, investigada sem implementar: a vaga custa 1 232
     bytes no x86_64 e 1 504 no aarch64 (o escalonador inteiro, 117 e 143
     KiB), e o fio vivo, 60 KiB de pilha de kernel; `MAX_FIOS` dimensiona
