@@ -1859,6 +1859,7 @@ pub fn acordar_o_coletor_de_teste() {
 pub fn esquecer_o_chamado_de_teste() {
     COLETOR_CHAMADO.store(false, Ordering::SeqCst);
     CHAMADO_ANOTADO.store(NENHUM_CHAMADO_ANOTADO, Ordering::SeqCst);
+    CHAMADO_OCIOSOS.store(0, Ordering::SeqCst);
 }
 
 /// Só na suíte: o último chamado que saiu para cutucar o [`coletor`] — o
@@ -1872,6 +1873,20 @@ static CHAMADO_ANOTADO: AtomicU64 = AtomicU64::new(NENHUM_CHAMADO_ANOTADO);
 
 #[cfg(feature = "modo-teste")]
 const NENHUM_CHAMADO_ANOTADO: u64 = u64::MAX;
+
+/// Só na suíte: os núcleos ociosos que o último chamado anotado viu — os
+/// ligados, menos o de quem chamou, que o cutucão não alcança —, lidos pelo
+/// próprio chamado, com a trava na mão. É o alvo do cutucão quando o
+/// coletor espera a vez; vazio, ninguém é cutucado, e o coletor roda quando
+/// um dos núcleos ocupados escolher de novo — o que a CI 569 viu no ARM.
+#[cfg(feature = "modo-teste")]
+static CHAMADO_OCIOSOS: AtomicU64 = AtomicU64::new(0);
+
+/// Só para a suíte: [`CHAMADO_OCIOSOS`].
+#[cfg(feature = "modo-teste")]
+pub fn ociosos_do_chamado_de_teste() -> crate::nucleos::Mascara {
+    CHAMADO_OCIOSOS.load(Ordering::SeqCst)
+}
 
 /// Só para a suíte: o último chamado que saiu para cutucar o [`coletor`]:
 /// o fio que chamou, e o núcleo em que o coletor estava — `Some(n)`,
@@ -3164,10 +3179,20 @@ impl Escalonador {
         for fio in self.fios.iter().flatten() {
             if fio.id.numero() == id {
                 #[cfg(feature = "modo-teste")]
-                CHAMADO_ANOTADO.store(
-                    (id_atual_sem_trava() << 8) | fio.na_cpu.map_or(0, |n| n as u64 + 1),
-                    Ordering::SeqCst,
-                );
+                {
+                    CHAMADO_ANOTADO.store(
+                        (id_atual_sem_trava() << 8) | fio.na_cpu.map_or(0, |n| n as u64 + 1),
+                        Ordering::SeqCst,
+                    );
+                    // Os ociosos lidos à parte da volta abaixo, para que uma
+                    // mutação nela não mude também o que a suíte confere.
+                    CHAMADO_OCIOSOS.store(
+                        self.nucleos_ociosos()
+                            & crate::nucleos::mascara_dos_ligados()
+                            & !crate::nucleos::bit(crate::nucleos::atual()),
+                        Ordering::SeqCst,
+                    );
+                }
                 return match fio.na_cpu {
                     Some(cpu) => crate::nucleos::bit(cpu),
                     None => self.nucleos_ociosos(),

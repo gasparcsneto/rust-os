@@ -2096,7 +2096,14 @@ extern "C" fn sonda_do_cutucao(_argumento: u64) -> ! {
 /// o caso reprovava. Foi o que a CI 528 viu no ARM, na máquina da
 /// virtio-gpu: o coletor lido no núcleo 2, nenhum cutucão nele, um no
 /// sistema.
-fn rodada_da_sonda(pedido: u64, qual: &str) -> Resultado {
+///
+/// A rodada em que o coletor esperava a vez sem nenhum núcleo ocioso —
+/// fora o de quem chamou — não decide: o alvo do cutucão é vazio, e o
+/// coletor roda quando um núcleo ocupado escolher de novo. Ela devolve
+/// `Ok(false)`, e quem a chama tenta outra. Foi o que a CI 569 viu no ARM,
+/// na máquina da virtio-gpu: o coletor esperando a vez, nenhum cutucão no
+/// sistema. A rodada que decide continua reprovando sem o cutucão.
+fn rodada_da_sonda(pedido: u64, qual: &str) -> Result<bool, &'static str> {
     crate::fios::esquecer_o_chamado_de_teste();
     SONDA_RECUSOU.store(false, SeqCst);
     SONDA.store(pedido, SeqCst);
@@ -2107,11 +2114,13 @@ fn rodada_da_sonda(pedido: u64, qual: &str) -> Resultado {
         |c: usize| SONDA_POR_NUCLEO[1][c].load(SeqCst) - SONDA_POR_NUCLEO[0][c].load(SeqCst);
     let no_total = SONDA_NO_TOTAL[1].load(SeqCst) - SONDA_NO_TOTAL[0].load(SeqCst);
     let nucleo = chamado.and_then(|(_, n)| n);
+    let ociosos = crate::fios::ociosos_do_chamado_de_teste();
     crate::log_info!(
         "teste",
-        "zumbis: {}: o coletor no nucleo {:?} no chamado; cutucoes nele {:?}, no sistema {}",
+        "zumbis: {}: o coletor no nucleo {:?} no chamado; ociosos {:#x}; cutucoes nele {:?}, no sistema {}",
         qual,
         nucleo,
+        ociosos,
         nucleo.map(no_nucleo),
         no_total
     );
@@ -2123,13 +2132,31 @@ fn rodada_da_sonda(pedido: u64, qual: &str) -> Resultado {
             return Err("o chamado anotado nao e o do pedido da sonda");
         }
         Some((_, Some(c))) => no_nucleo(c) >= 1,
+        Some((_, None)) if ociosos == 0 => return Ok(false),
         Some((_, None)) => no_total >= 1,
         None => false,
     };
     if !cutucou {
         return Err("o chamado do coletor nao cutucou o nucleo dele");
     }
-    Ok(())
+    Ok(true)
+}
+
+/// Três rodadas da sonda que decidem ([`rodada_da_sonda`]), em até doze
+/// tentativas: as que não decidem — o coletor esperando a vez sem núcleo
+/// ocioso — são contadas e repetidas; uma que decide sem o cutucão reprova
+/// na hora.
+fn tres_rodadas_da_sonda(pedido: u64, qual: &str) -> Resultado {
+    let mut decididas = 0;
+    for _ in 0..12 {
+        if rodada_da_sonda(pedido, qual)? {
+            decididas += 1;
+            if decididas == 3 {
+                return Ok(());
+            }
+        }
+    }
+    Err("rodadas demais da sonda sem nucleo ocioso: o cutucao nao foi decidido")
 }
 
 /// O cutucão da mitigação (3) da decisão sobre o achado A1: o chamado
@@ -2163,9 +2190,7 @@ pub(super) fn zumbis_o_chamado_cutuca_o_nucleo_do_coletor() -> Resultado {
     let resultado = (|| -> Resultado {
         // Pelo nascimento sem vaga.
         let mortos = encher_de_mortos()?;
-        for _ in 0..3 {
-            rodada_da_sonda(SONDA_NASCE, "o nascimento sem vaga")?;
-        }
+        tres_rodadas_da_sonda(SONDA_NASCE, "o nascimento sem vaga")?;
         drop(segurado.take());
         esperar_ate(|| recolhidos(&mortos), 600)
             .map_err(|_| "o coletor solto nao recolheu os mortos da tabela cheia")?;
@@ -2185,9 +2210,7 @@ pub(super) fn zumbis_o_chamado_cutuca_o_nucleo_do_coletor() -> Resultado {
             esperar_ate(|| parado(id), 600).map_err(|_| "o ola nao saiu")?;
             olas.push(id);
         }
-        for _ in 0..3 {
-            rodada_da_sonda(SONDA_COTA, "a conta do gate com mortos")?;
-        }
+        tres_rodadas_da_sonda(SONDA_COTA, "a conta do gate com mortos")?;
         drop(segurado.take());
         esperar_ate(|| recolhidos(&olas), 600)
             .map_err(|_| "o coletor solto nao recolheu os ola mortos")
