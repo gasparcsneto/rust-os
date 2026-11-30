@@ -65672,6 +65672,20 @@ static DENTRO_DE_RODAR_UM_CASO: AtomicU64 = AtomicU64::new(0);
 /// dois jeitos de falhar que ele exerce, sozinhos e juntos: pelo resultado,
 /// o caso instável, e pela conferência, por cada motivo dela.
 ///
+/// Os seis pegam também a retentativa de toda falha do resultado; a da
+/// falha limpa — a do caso que reprova pelo resultado sem deixar estado, o
+/// conserto de quem acha que a falha que deixa estado é defeito, e a que
+/// não deixa, instabilidade — só o instável pega: sem ele, ela passava, e a
+/// suíte também, com o caso que reprovou dito `ok` (o adversário do kernel
+/// da rodada 15).
+///
+/// E a restrita aos outros motivos com o resultado `Ok` — a do caso que
+/// passa e deixa o estado mudado por um motivo que não o do shift — só os
+/// cinco disparam, e só a conta das chamadas deles a vê: rodado de novo, o
+/// caso de cada motivo sai com o motivo dele; sem a conta, ela passava, e a
+/// suíte também, com o caso que deixou o estado mudado só na primeira
+/// chamada dito `ok` (o mesmo adversário).
+///
 /// Ele prova as condições dos casos dele, e não vê a retentativa restrita
 /// a uma classe de falha que eles não têm: um prazo — o `Err` que o diz,
 /// ou o relógio, e os casos daqui são instantâneos —; uma lista de
