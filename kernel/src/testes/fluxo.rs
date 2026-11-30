@@ -24,6 +24,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use politica::Codigo;
 
+pub(in crate::testes) mod imagem;
 pub(in crate::testes) mod par;
 pub(in crate::testes) mod troca;
 

@@ -45262,6 +45262,38 @@ static CASOS: &[Caso] = &[
         nome: "troca: a decisao de novo so vale no fio que decidiu e sobre um allow",
         f: fluxo::troca::troca_a_decisao_de_novo_so_vale_no_fio_que_decidiu_e_sobre_um_allow,
     },
+    // A M-EXEC (a DE-1, com a F6): para a malha, o `exec` é o fim do
+    // processo — os endpoints, as entregas pendentes, os fluxos e a janela
+    // de nonces da imagem anterior acabam, e a nova não alcança o que ela
+    // mandou.
+    Caso {
+        nome: "exec: a troca para o mesmo programa, duas vezes seguidas",
+        f: fluxo::imagem::exec_a_troca_para_o_mesmo_programa_duas_vezes,
+    },
+    Caso {
+        nome: "exec: a troca para outro programa",
+        f: fluxo::imagem::exec_a_troca_para_outro_programa,
+    },
+    Caso {
+        nome: "exec: o fim do processo, como controle",
+        f: fluxo::imagem::exec_o_fim_do_processo_como_controle,
+    },
+    Caso {
+        nome: "exec: as entregas de outros nucleos durante a troca",
+        f: fluxo::imagem::exec_as_entregas_de_outros_nucleos_durante_a_troca,
+    },
+    Caso {
+        nome: "exec: a entrega e o pedido de fluxo no meio da troca",
+        f: fluxo::imagem::exec_a_entrega_e_o_pedido_no_meio_da_troca,
+    },
+    Caso {
+        nome: "exec: a revogacao no meio e depois da troca",
+        f: fluxo::imagem::exec_a_revogacao_no_meio_e_depois_da_troca,
+    },
+    Caso {
+        nome: "exec: o dono de endpoint troca com a ordem das gravacoes",
+        f: fluxo::imagem::exec_o_dono_de_endpoint_troca_com_a_ordem,
+    },
     Caso {
         nome: "fluxo: a revogacao e a politica nova encerram",
         f: fluxo::fluxo_a_revogacao_e_a_politica_nova,

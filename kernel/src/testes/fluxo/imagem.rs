@@ -1,0 +1,944 @@
+//! Os casos da M-EXEC: a troca de imagem e a malha do processo (a DE-1,
+//! com a F6).
+//!
+//! Para a malha, o `exec` é o fim do processo, pelo mesmo caminho
+//! (`malha::imagem_trocada`): os endpoints da imagem anterior fecham, o que
+//! esperava neles é anulado — o fecho e a anulação vão à auditoria com o
+//! motivo —, os fluxos de que ela era ponta acabam (`o programa mudou`), a
+//! janela de nonces sai; e o que ela mandou segue para o destino, mas a
+//! imagem nova não o alcança: o `fabric.status`, o `fabric.cancel` e o
+//! `stream.status` dela respondem como para o que não existe. A identidade
+//! do processo — o fio, a autoridade — não muda, e o que foi mandado
+//! continua dizendo de que programa veio.
+//!
+//! O `fluxos` troca para ele mesmo (o passo [`TROCAR`] com [`PARA_SI`]: o
+//! mesmo nome, resumo e editor — só a marca da troca separa as duas
+//! imagens) ou para o `impostor` ([`PARA_O_IMPOSTOR`], outro programa da
+//! malha), e as duas imagens novas ficam vivas: a suíte pede **como** elas,
+//! pelo fio e pelo programa que o kernel deu ao processo depois da troca.
+
+use super::*;
+use crate::testes::{CANAL_DO_IMPOSTOR, SAIDA_DO_IMPOSTOR, mandar_na_malha};
+use crate::usuario::pausa_da_troca_de_teste as pausa;
+
+/// O `b` do passo [`TROCAR`] para o próprio `fluxos`.
+const PARA_SI: i64 = 3;
+
+/// O `b` do passo [`TROCAR`] para o `impostor`.
+const PARA_O_IMPOSTOR: i64 = 4;
+
+/// O `b` do passo [`TROCAR`] para o `ola`, que sai logo.
+const PARA_O_OLA: i64 = 0;
+
+/// O motivo do fecho de um endpoint pela troca, na auditoria.
+const FECHADO_NA_TROCA: &str = "fechado: o processo que o abriu trocou de imagem";
+
+/// O motivo da anulação do que esperava nele.
+const ANULADA_NA_TROCA: &str = "anulada: o processo do endpoint trocou de imagem";
+
+/// A imagem nova de uma troca.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Imagem {
+    /// O próprio `fluxos`.
+    Mesma,
+    /// O `impostor`, que se diz `correio`.
+    Outra,
+}
+
+/// `fabric.<metodo>` de `quem` sobre a entrega `id`: `fabric.status`,
+/// `fabric.cancel`.
+fn sobre_a_entrega(quem: Chamador, metodo: &str, id: &str) -> String {
+    fs_pedir(quem, metodo, &format!(r#"{{"id":"{id}"}}"#))
+}
+
+/// O estado de uma entrega para quem a mandou, ou o desfecho da recusa.
+fn estado_da_entrega(quem: Chamador, id: &str) -> String {
+    let r = sobre_a_entrega(quem, "fabric.status", id);
+    if fs_ok(&r) {
+        return fs_texto(&r, "state").unwrap_or_default();
+    }
+    desfecho_na_malha(&r)
+}
+
+/// `fabric.recv` de `quem` no `endpoint`, sem esperar: a resposta inteira.
+fn receber(quem: Chamador, endpoint: &str) -> String {
+    fs_pedir(
+        quem,
+        "fabric.recv",
+        &format!(r#"{{"endpoint":"{endpoint}","max":16}}"#),
+    )
+}
+
+/// As entregas que uma leitura trouxe: o id, o programa de quem mandou e o
+/// resumo dele.
+fn lidas(r: &str) -> Vec<(String, String, String)> {
+    let raiz = Json(r.as_bytes());
+    let entregas = raiz.member("result").and_then(|r| r.member("deliveries"));
+    (0..)
+        .map_while(|i| entregas.and_then(|l| l.item(i)))
+        .filter_map(|e| {
+            let texto = |j: Option<Json>, campo: &str| {
+                j.and_then(|j| j.member(campo))
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .unwrap_or_default()
+            };
+            let id = e.member("id").and_then(|v| v.as_str())?;
+            let de = e.member("from");
+            Some((String::from(id), texto(de, "program"), texto(de, "digest")))
+        })
+        .collect()
+}
+
+/// `fabric.discover` de `quem`, com a intenção dos casos: a resposta.
+fn descobertos(quem: Chamador) -> String {
+    fs_pedir(
+        quem,
+        "fabric.discover",
+        &format!(r#"{{"intent":"{INTENCAO}"}}"#),
+    )
+}
+
+/// Manda `corpo` de `quem` ao `endpoint`, com `nonce`: o id e se foi o
+/// reenvio de uma anterior.
+fn mandado(
+    quem: Chamador,
+    endpoint: &str,
+    corpo: &str,
+    nonce: u64,
+    erro: &'static str,
+) -> Result<(String, bool), &'static str> {
+    let r = mandar_na_malha(quem, endpoint, corpo, nonce);
+    match fs_texto(&r, "id") {
+        Some(id) if fs_ok(&r) => Ok((id, r.contains(r#""duplicate":true"#))),
+        _ => {
+            crate::log_error!("teste", "{}", r);
+            Err(erro)
+        }
+    }
+}
+
+/// Um id de entrega desta época que nunca existiu: o de `id` com outro
+/// número.
+fn que_nunca_existiu(id: &str) -> String {
+    format!("{}:999999999", id.split(':').next().unwrap_or(""))
+}
+
+/// Quantos registros depois de `antes` têm `metodo` sobre `recurso`.
+fn gravados(antes: u64, metodo: &str, recurso: &str) -> usize {
+    registros_depois(antes, |e| e.metodo == metodo && e.recurso == recurso).len()
+}
+
+/// O endpoint de `quem` — a imagem nova — para a intenção dos casos, pelo
+/// `fabric.offer` dela.
+fn oferecido(quem: Chamador) -> Result<String, &'static str> {
+    let r = fs_pedir(
+        quem,
+        "fabric.offer",
+        &format!(r#"{{"intent":"{INTENCAO}"}}"#),
+    );
+    fs_texto(&r, "endpoint").ok_or_else(|| {
+        crate::log_error!("teste", "{}", r);
+        "a imagem nova nao ofereceu de novo"
+    })
+}
+
+/// O que a imagem anterior deixou antes de uma troca: a entrega que
+/// esperava no endpoint dela, a que ela mandou ao `b`, e os dois fluxos com
+/// o `b` — o vivo, de que ela é ponta, e o que ela fechou com bytes que o
+/// `b` ainda lê.
+struct Deixado {
+    endpoint: String,
+    para_ela: String,
+    dela: String,
+    resumo_dela: String,
+    vivo: String,
+    fechado: String,
+}
+
+/// Monta o [`Deixado`] da imagem que roda agora no processo `fio`, com o
+/// endpoint `endpoint`: `s` manda a ela com `nonce_de_s`.
+fn deixar(
+    b: &Ponta,
+    fio: u64,
+    endpoint: &str,
+    s: Chamador,
+    nonce_de_s: u64,
+) -> Result<Deixado, &'static str> {
+    let anterior = chamador_de(fio).ok_or("o processo do caso nao esta vivo")?;
+    let resumo_dela = match anterior {
+        Chamador::Processo {
+            programa: crate::autorizacao::Programa::Imagem { resumo, .. },
+            ..
+        } => sigilo::hex(&resumo),
+        _ => return Err("o processo do caso nao tem imagem"),
+    };
+    let (para_ela, _) = mandado(
+        s,
+        endpoint,
+        "para-a-anterior",
+        nonce_de_s,
+        "a entrega para a imagem anterior nao entrou",
+    )?;
+    let (dela, _) = mandado(
+        anterior,
+        &b.endpoint,
+        "da-anterior",
+        1,
+        "a imagem anterior nao mandou",
+    )?;
+    // Antes da troca, a janela existe: o mesmo nonce, com o mesmo
+    // conteúdo, é o reenvio.
+    let (de_novo, duplicata) = mandado(
+        anterior,
+        &b.endpoint,
+        "da-anterior",
+        1,
+        "o reenvio da imagem anterior foi recusado",
+    )?;
+    if de_novo != dela || !duplicata {
+        return Err("antes da troca, o mesmo nonce nao foi o reenvio");
+    }
+    // O fluxo vivo: o `b` abre, a imagem anterior aceita.
+    let vivo =
+        fs_texto(&abrir(b.quem(), endpoint), "stream").ok_or("o b nao abriu o fluxo vivo")?;
+    feito(
+        &aceitar(anterior, endpoint),
+        "a imagem anterior nao aceitou",
+    )?;
+    // O fechado: a imagem anterior escreve e sai; o `b` ainda lê.
+    let fechado = fs_texto(&abrir(b.quem(), endpoint), "stream")
+        .ok_or("o b nao abriu o fluxo que vai fechar")?;
+    feito(
+        &aceitar(anterior, endpoint),
+        "a imagem anterior nao aceitou o segundo",
+    )?;
+    escrito(
+        &escrever(anterior, &fechado, b"resto"),
+        5,
+        "a imagem anterior nao escreveu",
+    )?;
+    feito(
+        &sobre(anterior, "stream.close", &fechado),
+        "a imagem anterior nao fechou",
+    )?;
+    Ok(Deixado {
+        endpoint: String::from(endpoint),
+        para_ela,
+        dela,
+        resumo_dela,
+        vivo,
+        fechado,
+    })
+}
+
+/// Confere, depois da troca do processo `fio` para `imagem` — registrada
+/// depois de `antes` —, o que a imagem anterior deixou em `d`; a imagem nova
+/// oferece `novo`, e `s` manda a ela com `nonce_de_s`.
+#[allow(clippy::too_many_arguments)]
+fn conferir_a_troca(
+    b: &Ponta,
+    fio: u64,
+    imagem: Imagem,
+    antes: u64,
+    d: &Deixado,
+    novo: &str,
+    s: Chamador,
+    nonce_de_s: u64,
+) -> Resultado {
+    let nova = chamador_de(fio).ok_or("a imagem nova nao esta viva")?;
+    let velho = format!("endpoint:{}", d.endpoint);
+    // O endpoint da anterior fechou, gravado uma vez, com o motivo; e o que
+    // esperava nele foi anulado, gravado uma vez, com o motivo.
+    let fechos = registros_depois(antes, |e| {
+        e.metodo == "fabric.withdraw" && e.recurso == velho
+    });
+    if fechos.len() != 1 || !fechos[0].1.detalhe.contains(FECHADO_NA_TROCA) {
+        crate::log_error!("teste", "{:?}", fechos);
+        return Err("o endpoint da imagem anterior nao fechou uma vez, com o motivo da troca");
+    }
+    let para_ela = format!("entrega:{}", d.para_ela);
+    let anuladas = registros_depois(antes, |e| {
+        e.metodo == "fabric.void" && e.recurso == para_ela
+    });
+    if anuladas.len() != 1 || !anuladas[0].1.detalhe.contains(ANULADA_NA_TROCA) {
+        crate::log_error!("teste", "{:?}", anuladas);
+        return Err("a entrega pendente da imagem anterior nao foi anulada, com o motivo da troca");
+    }
+    if estado_da_entrega(s, &d.para_ela) != "voided" {
+        return Err("quem mandou a imagem anterior nao viu a entrega anulada");
+    }
+    // A descoberta não mostra o endpoint da anterior, e mostra o da nova.
+    let vistos = descobertos(s);
+    if vistos.contains(&format!(r#""{}""#, d.endpoint)) || !vistos.contains(&format!(r#""{novo}""#))
+    {
+        crate::log_error!("teste", "{}", vistos);
+        return Err("a descoberta nao mostra o programa que roda");
+    }
+    // O id do endpoint novo não é o da anterior, e o da anterior não
+    // resolve para a nova.
+    if novo == d.endpoint {
+        return Err("a imagem nova recebeu o endpoint da anterior");
+    }
+    recusado(
+        &receber(nova, &d.endpoint),
+        "DENY_RESOURCE",
+        "a imagem nova leu o endpoint da anterior",
+    )?;
+    // A nova recebe pelo dela, e só o que foi mandado a ela.
+    let (para_a_nova, _) = mandado(
+        s,
+        novo,
+        "para-a-nova",
+        nonce_de_s,
+        "a entrega para a imagem nova nao entrou",
+    )?;
+    let r = receber(nova, novo);
+    let ids: Vec<String> = lidas(&r).into_iter().map(|(id, ..)| id).collect();
+    if ids != [para_a_nova.clone()] {
+        crate::log_error!("teste", "{}", r);
+        return Err("a imagem nova nao recebeu so o que foi mandado a ela");
+    }
+    // O que a anterior mandou: a nova não o acha — a mesma resposta de uma
+    // entrega que nunca existiu —, e ele segue para o destino, que vê de
+    // que programa veio.
+    let nunca = que_nunca_existiu(&d.dela);
+    for metodo in ["fabric.status", "fabric.cancel"] {
+        let da_anterior = desfecho_na_malha(&sobre_a_entrega(nova, metodo, &d.dela));
+        let inexistente = desfecho_na_malha(&sobre_a_entrega(nova, metodo, &nunca));
+        if da_anterior != "DENY_RESOURCE" || inexistente != da_anterior {
+            crate::log_error!("teste", "{}: {} e {}", metodo, da_anterior, inexistente);
+            return Err("a imagem nova alcancou uma entrega da anterior");
+        }
+    }
+    let r = receber(b.quem(), &b.endpoint);
+    let nome = "fluxos";
+    if !lidas(&r)
+        .iter()
+        .any(|(id, p, resumo)| *id == d.dela && p == nome && *resumo == d.resumo_dela)
+    {
+        crate::log_error!("teste", "{}", r);
+        return Err("a entrega da imagem anterior nao chegou ao destino com o programa dela");
+    }
+    // A janela zerada: o mesmo nonce e o mesmo conteúdo da anterior criam
+    // outra entrega, em nome da nova.
+    let (dela_nova, duplicata) = mandado(
+        nova,
+        &b.endpoint,
+        "da-anterior",
+        1,
+        "a imagem nova nao mandou com o nonce da anterior",
+    )?;
+    if duplicata || dela_nova == d.dela {
+        return Err("o nonce da imagem anterior devolveu a entrega dela a nova");
+    }
+    // A F6: o fluxo que a troca acabou e o que a anterior fechou. O `b`
+    // segue: o motivo do fim de um, e o resto do outro, até o fim.
+    if estado(b.quem(), &d.vivo).1.as_deref() != Some("o programa mudou") {
+        return Err("o b nao viu o fluxo vivo acabar com a troca");
+    }
+    ler_e_conferir(
+        b.quem(),
+        &d.fechado,
+        100,
+        b"resto",
+        true,
+        "o b nao leu o que a imagem anterior deixou no fluxo fechado",
+    )?;
+    // A nova, que pode pedir `stream.status`, não vê nenhum dos dois: a
+    // mesma resposta de um fluxo que nunca existiu. O `impostor` não tem
+    // `fabric.stream`, e o gate já o recusa pelo manifesto.
+    if imagem == Imagem::Mesma {
+        for id in [&d.vivo, &d.fechado] {
+            recusado(
+                &sobre(nova, "stream.status", id),
+                "DENY_RESOURCE",
+                "a imagem nova viu um fluxo da anterior",
+            )?;
+        }
+    }
+    if !crate::malha::coerente() || !crate::fluxo::coerente() {
+        return Err("a malha ou os fluxos ficaram incoerentes depois da troca");
+    }
+    Ok(())
+}
+
+/// A troca do `c` para `imagem`, com o que a imagem anterior deixou, e o
+/// que se confere depois: devolve o endpoint da imagem nova.
+fn uma_troca(
+    b: &Ponta,
+    c: &Ponta,
+    imagem: Imagem,
+    endpoint: &str,
+    s: Chamador,
+    nonce_de_s: &mut u64,
+) -> Result<String, &'static str> {
+    *nonce_de_s += 1;
+    let d = deixar(b, c.fio(), endpoint, s, *nonce_de_s)?;
+    let trocas = trocas_feitas();
+    let antes = crate::autorizacao::ultimo_registro();
+    let novo = match imagem {
+        Imagem::Mesma => {
+            let desde = c.ditar(TROCAR, PARA_SI)?;
+            dito_na_malha(desde, "fluxos: pronto ")?
+        }
+        Imagem::Outra => {
+            let desde = c.ditar(TROCAR, PARA_O_IMPOSTOR)?;
+            dito_na_malha(desde, "impostor: pronto")?;
+            oferecido(chamador_de(c.fio()).ok_or("o impostor nao esta vivo")?)?
+        }
+    };
+    if trocas_feitas() != trocas + 1 {
+        return Err("a troca nao foi contada uma vez");
+    }
+    *nonce_de_s += 1;
+    conferir_a_troca(b, c.fio(), imagem, antes, &d, &novo, s, *nonce_de_s)?;
+    Ok(novo)
+}
+
+/// A troca para o mesmo programa — o mesmo nome, resumo e editor —, duas
+/// vezes seguidas: a cada uma, o endpoint da imagem anterior some da
+/// descoberta e fecha, gravado com o motivo; a entrega que esperava nele
+/// fica `voided`, gravada com o motivo; a imagem nova oferece de novo, com
+/// outro id, e recebe só o que foi mandado a ela; o `fabric.status` e o
+/// `fabric.cancel` dela respondem a uma entrega da anterior como a uma que
+/// nunca existiu, e a entrega segue para o destino, com o programa que a
+/// mandou; o nonce que a anterior usou cria outra entrega; e o
+/// `stream.status` dela não vê o fluxo que a troca acabou nem o que a
+/// anterior fechou, que a outra ponta ainda lê até o fim.
+pub(in crate::testes) fn exec_a_troca_para_o_mesmo_programa_duas_vezes() -> Resultado {
+    com_os_fluxos(|| {
+        let (_, bia) = pessoa("bia", 341);
+        let b = Ponta::lancar(bia)?;
+        let c = match Ponta::lancar(bia) {
+            Ok(c) => c,
+            Err(e) => return encerrar_todas(Err(e), &[&b]),
+        };
+        let r = (|| -> Resultado {
+            let s = simulado_na_malha(7_897_100, bia, "fabric.send");
+            let mut nonce_de_s = 0;
+            let segundo = uma_troca(&b, &c, Imagem::Mesma, &c.endpoint, s, &mut nonce_de_s)?;
+            uma_troca(&b, &c, Imagem::Mesma, &segundo, s, &mut nonce_de_s)?;
+            Ok(())
+        })();
+        // O `c` roda o `fluxos` de novo, no mesmo canal.
+        encerrar_todas(r, &[&c, &b])
+    })
+}
+
+/// A troca para outro programa da malha: o `impostor`, que se diz
+/// `correio`. O mesmo que na troca para o mesmo programa — o endpoint, a
+/// entrega pendente, a janela, o que a anterior mandou, os fluxos —, e a
+/// entrega da anterior chega ao destino com o programa que a mandou, o
+/// `fluxos`, e não com o que roda agora.
+pub(in crate::testes) fn exec_a_troca_para_outro_programa() -> Resultado {
+    com_os_fluxos(|| {
+        let (_, bia) = pessoa("bia", 342);
+        let b = Ponta::lancar(bia)?;
+        let c = match Ponta::lancar(bia) {
+            Ok(c) => c,
+            Err(e) => return encerrar_todas(Err(e), &[&b]),
+        };
+        let s = simulado_na_malha(7_897_200, bia, "fabric.send");
+        let mut nonce_de_s = 0;
+        let r = uma_troca(&b, &c, Imagem::Outra, &c.endpoint, s, &mut nonce_de_s).map(|_| ());
+        let trocou = crate::fios::processo(c.fio()).is_some_and(|(_, p)| p != c.p.programa);
+        let fim_do_impostor = if trocou {
+            encerrar_na_malha(CANAL_DO_IMPOSTOR, SAIDA_DO_IMPOSTOR)
+        } else {
+            c.encerrar()
+        };
+        encerrar_todas(r.and(fim_do_impostor), &[&b])
+    })
+}
+
+/// O fim do processo, como controle: o mesmo caminho da troca, com o motivo
+/// do fim — o endpoint fecha, o que esperava nele é anulado, e o que ele
+/// mandou segue para o destino. Os motivos dizem qual dos dois foi.
+pub(in crate::testes) fn exec_o_fim_do_processo_como_controle() -> Resultado {
+    com_os_fluxos(|| {
+        let (_, bia) = pessoa("bia", 343);
+        let b = Ponta::lancar(bia)?;
+        let r = (|| -> Resultado {
+            let c = Ponta::lancar(bia)?;
+            let s = simulado_na_malha(7_897_300, bia, "fabric.send");
+            let d = match deixar(&b, c.fio(), &c.endpoint, s, 1) {
+                Ok(d) => d,
+                Err(e) => return encerrar_todas(Err(e), &[&c]),
+            };
+            let antes = crate::autorizacao::ultimo_registro();
+            c.encerrar()?;
+            let velho = format!("endpoint:{}", d.endpoint);
+            let para_ela = format!("entrega:{}", d.para_ela);
+            esperar_ate(
+                || {
+                    gravado_na_malha(
+                        antes,
+                        "fabric.withdraw",
+                        &velho,
+                        Codigo::Allow,
+                        "fechado: o processo que o abriu acabou",
+                    ) && gravado_na_malha(
+                        antes,
+                        "fabric.void",
+                        &para_ela,
+                        Codigo::Allow,
+                        "anulada: o processo do endpoint acabou",
+                    )
+                },
+                TETO_DA_MALHA,
+            )
+            .map_err(|_| "o fim do processo nao fechou o endpoint nem anulou a entrega")?;
+            if gravados(antes, "fabric.withdraw", &velho) != 1
+                || gravados(antes, "fabric.void", &para_ela) != 1
+            {
+                return Err("o fim do processo gravou o fecho ou a anulacao mais de uma vez");
+            }
+            if estado_da_entrega(s, &d.para_ela) != "voided" {
+                return Err("quem mandou ao processo que acabou nao viu a entrega anulada");
+            }
+            let r = receber(b.quem(), &b.endpoint);
+            if !lidas(&r).iter().any(|(id, ..)| *id == d.dela) {
+                crate::log_error!("teste", "{}", r);
+                return Err("o que o processo mandou nao chegou depois do fim dele");
+            }
+            if estado(b.quem(), &d.vivo).1.as_deref() != Some("o processo acabou") {
+                return Err("o b nao viu o fluxo acabar com o processo");
+            }
+            ler_e_conferir(
+                b.quem(),
+                &d.fechado,
+                100,
+                b"resto",
+                true,
+                "o b nao leu o que o processo deixou no fluxo fechado",
+            )
+        })();
+        encerrar_todas(r, &[&b])
+    })
+}
+
+/// As entregas chegando de outros núcleos durante a troca: fios do kernel
+/// mandam sem parar ao endpoint da imagem anterior, como processos
+/// simulados, antes, durante e depois do `exec`. Cada uma aceita tem um fim
+/// só — anulada, com o motivo da troca —; as que chegam depois do fecho
+/// ouvem que o endpoint não existe; nenhuma fica viva, e a imagem nova não
+/// recebe nenhuma pelo endpoint dela.
+pub(in crate::testes) fn exec_as_entregas_de_outros_nucleos_durante_a_troca() -> Resultado {
+    const FIOS: u64 = 3;
+    static PARAR: AtomicBool = AtomicBool::new(false);
+    static PRONTOS: AtomicUsize = AtomicUsize::new(0);
+    static ACEITAS: AtomicUsize = AtomicUsize::new(0);
+    static INEXISTENTE: AtomicUsize = AtomicUsize::new(0);
+    static OUTRAS: AtomicUsize = AtomicUsize::new(0);
+    static ENDPOINT: crate::trava::Mutex<String> = crate::trava::Mutex::new(String::new());
+    static AUTORIDADE: crate::trava::Mutex<Option<Autoridade>> = crate::trava::Mutex::new(None);
+    extern "C" fn mandar(qual: u64) -> ! {
+        let endpoint = crate::arch::sem_interrupcoes(|| ENDPOINT.lock().clone());
+        let autoridade = crate::arch::sem_interrupcoes(|| *AUTORIDADE.lock());
+        if let Some(autoridade) = autoridade {
+            let quem = simulado_na_malha(7_897_400 + qual, autoridade, "fabric.send");
+            let mut nonce = 0;
+            while !PARAR.load(SeqCst) {
+                nonce += 1;
+                let r = mandar_na_malha(quem, &endpoint, "no meio da troca", nonce);
+                match desfecho_na_malha(&r).as_str() {
+                    "ALLOW" => ACEITAS.fetch_add(1, SeqCst),
+                    "DENY_RESOURCE" => INEXISTENTE.fetch_add(1, SeqCst),
+                    // A cota do endpoint cheia, antes da troca; e a taxa
+                    // de pedidos do papel, que o gate recusa sob a carga.
+                    "DENY_POLICY" | "RATE_LIMIT" => 0,
+                    _ => {
+                        crate::log_error!("teste", "{}", r);
+                        OUTRAS.fetch_add(1, SeqCst)
+                    }
+                };
+                // Um envio por tique, de cada fio: carga contínua durante a
+                // troca, sem gastar a taxa do papel de uma vez.
+                let tique = crate::tempo::ticks();
+                while crate::tempo::ticks() == tique && !PARAR.load(SeqCst) {
+                    crate::fios::ceder();
+                }
+            }
+        }
+        PRONTOS.fetch_add(1, SeqCst);
+        crate::fios::terminar()
+    }
+    com_os_fluxos(|| {
+        let (_, bia) = pessoa("bia", 344);
+        let c = Ponta::lancar(bia)?;
+        let mut novo = None;
+        let r = (|| -> Resultado {
+            crate::arch::sem_interrupcoes(|| {
+                *ENDPOINT.lock() = c.endpoint.clone();
+                *AUTORIDADE.lock() = Some(bia);
+            });
+            for x in [&PRONTOS, &ACEITAS, &INEXISTENTE, &OUTRAS] {
+                x.store(0, SeqCst);
+            }
+            PARAR.store(false, SeqCst);
+            let antes = crate::autorizacao::ultimo_registro();
+            for qual in 0..FIOS {
+                crate::fios::criar("teste-exec", mandar, qual)?;
+            }
+            let r = (|| -> Resultado {
+                esperar_ate(|| ACEITAS.load(SeqCst) >= 3, TETO_DA_MALHA)
+                    .map_err(|_| "os fios nao mandaram antes da troca")?;
+                let trocas = trocas_feitas();
+                let desde = c.ditar(TROCAR, PARA_SI)?;
+                novo = Some(dito_na_malha(desde, "fluxos: pronto ")?);
+                if trocas_feitas() != trocas + 1 {
+                    return Err("a troca com as entregas chegando nao aconteceu");
+                }
+                // Os fios seguem mandando depois do fecho: ouvem que ele não
+                // existe.
+                let inexistentes = INEXISTENTE.load(SeqCst);
+                esperar_ate(|| INEXISTENTE.load(SeqCst) > inexistentes, TETO_DA_MALHA)
+                    .map_err(|_| "os fios nao mandaram depois da troca")
+            })();
+            PARAR.store(true, SeqCst);
+            esperar_cedendo(|| PRONTOS.load(SeqCst) == FIOS as usize, TETO_DA_MALHA)
+                .map_err(|_| "os fios das entregas nao terminaram")?;
+            r?;
+            if OUTRAS.load(SeqCst) != 0 {
+                return Err("um envio durante a troca teve um desfecho inesperado");
+            }
+            let velho = format!("endpoint:{}", c.endpoint);
+            let aceitas = registros_depois(antes, |e| {
+                e.metodo == "fabric.send"
+                    && e.codigo == Codigo::Allow
+                    && e.detalhe.contains("aceita, pendente")
+                    && e.recurso.ends_with(&velho)
+            });
+            if aceitas.len() != ACEITAS.load(SeqCst) || aceitas.is_empty() {
+                crate::log_error!(
+                    "teste",
+                    "{} gravadas, {} aceitas",
+                    aceitas.len(),
+                    ACEITAS.load(SeqCst)
+                );
+                return Err("as entregas aceitas antes da troca nao foram todas gravadas");
+            }
+            for (_, e) in &aceitas {
+                let entrega = e.recurso.split(" ; ").next().unwrap_or("");
+                let fins = registros_depois(antes, |f| {
+                    f.recurso == entrega
+                        && matches!(
+                            f.metodo.as_str(),
+                            "fabric.void" | "fabric.ack" | "fabric.recv" | "fabric.expire"
+                        )
+                });
+                if fins.len() != 1
+                    || fins[0].1.metodo != "fabric.void"
+                    || !fins[0].1.detalhe.contains(ANULADA_NA_TROCA)
+                {
+                    crate::log_error!("teste", "{}: {:?}", entrega, fins);
+                    return Err("uma entrega aceita antes da troca nao foi anulada uma vez");
+                }
+            }
+            if gravados(antes, "fabric.withdraw", &velho) != 1 {
+                return Err("o endpoint da imagem anterior nao fechou uma vez");
+            }
+            // Nada vivo: só o endpoint da imagem nova, sem nada esperando.
+            if crate::malha::contagem() != (1, 0) || !crate::malha::coerente() {
+                crate::log_error!("teste", "{:?}", crate::malha::contagem());
+                return Err("depois da troca, a malha ficou com algo vivo ou incoerente");
+            }
+            let novo = novo.as_deref().ok_or("sem o endpoint da imagem nova")?;
+            let nova = chamador_de(c.fio()).ok_or("a imagem nova nao esta viva")?;
+            // A taxa do papel, que os fios gastaram, volta em pouco.
+            let mut r = receber(nova, novo);
+            let _ = esperar_ate(
+                || {
+                    if desfecho_na_malha(&r) == "RATE_LIMIT" {
+                        r = receber(nova, novo);
+                    }
+                    desfecho_na_malha(&r) != "RATE_LIMIT"
+                },
+                TETO_DA_MALHA,
+            );
+            if !lidas(&r).is_empty() || !fs_ok(&r) {
+                crate::log_error!("teste", "{}", r);
+                return Err("a imagem nova recebeu algo mandado a anterior");
+            }
+            Ok(())
+        })();
+        crate::arch::sem_interrupcoes(|| *AUTORIDADE.lock() = None);
+        encerrar_todas(r, &[&c])
+    })
+}
+
+/// A entrega e o pedido de fluxo que chegam no meio da troca: o processo
+/// para dentro do `exec`, decidido e com a imagem preparada, antes do ponto
+/// sem volta; outro processo manda uma entrega ao endpoint dele e pede um
+/// fluxo por ele — os dois aceitos: o endpoint ainda é da imagem anterior.
+/// Solto, a troca os acaba: a entrega anulada, o pedido de fluxo encerrado
+/// (`o endpoint fechou`, gravado dentro da ordem que o `exec` trouxe), cada
+/// um uma vez; e o par que manda de novo, depois, ouve que o endpoint não
+/// existe.
+pub(in crate::testes) fn exec_a_entrega_e_o_pedido_no_meio_da_troca() -> Resultado {
+    let Some(nucleo) = crate::testes::outro_nucleo() else {
+        crate::log_info!(
+            "teste",
+            "um nucleo so: a pausa no handler precisa de outro nucleo"
+        );
+        return Ok(());
+    };
+    com_os_fluxos(|| {
+        let (_, bia) = pessoa("bia", 345);
+        let b = Ponta::lancar(bia)?;
+        let c = match Ponta::lancar(bia) {
+            Ok(c) => c,
+            Err(e) => return encerrar_todas(Err(e), &[&b]),
+        };
+        let r = (|| -> Resultado {
+            let s = simulado_na_malha(7_897_500, bia, "fabric.send");
+            if !crate::fios::fixar(c.fio(), Some(nucleo)) {
+                return Err("o processo nao foi preso a outro nucleo");
+            }
+            let antes = crate::autorizacao::ultimo_registro();
+            pausa::armar(c.fio());
+            let desde = match c.ditar(TROCAR, PARA_SI) {
+                Ok(d) => d,
+                Err(e) => {
+                    pausa::soltar();
+                    return Err(e);
+                }
+            };
+            if esperar_cedendo(pausa::parada, TETO_DA_MALHA).is_err() {
+                pausa::soltar();
+                return Err("a troca nao parou antes do ponto sem volta");
+            }
+            // No meio: a entrega e o pedido de fluxo, de outros processos.
+            let no_meio = mandado(s, &c.endpoint, "no-meio", 1, "a entrega do meio nao entrou");
+            let pedido = fs_texto(&abrir(b.quem(), &c.endpoint), "stream");
+            pausa::soltar();
+            let (no_meio, _) = no_meio?;
+            let pedido = pedido.ok_or("o pedido de fluxo do meio nao entrou")?;
+            let novo = dito_na_malha(desde, "fluxos: pronto ")?;
+            let entrega = format!("entrega:{no_meio}");
+            let anuladas =
+                registros_depois(antes, |e| e.metodo == "fabric.void" && e.recurso == entrega);
+            if anuladas.len() != 1 || !anuladas[0].1.detalhe.contains(ANULADA_NA_TROCA) {
+                crate::log_error!("teste", "{:?}", anuladas);
+                return Err("a entrega do meio nao foi anulada uma vez pela troca");
+            }
+            if estado_da_entrega(s, &no_meio) != "voided" {
+                return Err("quem mandou no meio nao viu a entrega anulada");
+            }
+            fim_gravado_com(antes, &pedido, politica::fluxo::motivo::ENDPOINT)?;
+            if gravados(antes, "stream.end", &format!("fluxo:{pedido}")) != 1 {
+                return Err("o pedido de fluxo do meio nao acabou uma vez");
+            }
+            if estado(b.quem(), &pedido).1.as_deref() != Some(politica::fluxo::motivo::ENDPOINT) {
+                return Err("quem pediu o fluxo no meio nao viu o endpoint fechar");
+            }
+            // Depois: o endpoint da anterior não existe, o da nova recebe.
+            recusado(
+                &mandar_na_malha(s, &c.endpoint, "depois", 2),
+                "DENY_RESOURCE",
+                "o par mandou ao endpoint da imagem anterior depois da troca",
+            )?;
+            mandado(s, &novo, "depois", 3, "o par nao mandou a imagem nova")?;
+            Ok(())
+        })();
+        pausa::soltar();
+        let _ = crate::fios::fixar(c.fio(), None);
+        encerrar_todas(r, &[&c, &b])
+    })
+}
+
+/// A revogação e a troca, no meio e depois. No meio — o processo parado
+/// dentro do `exec`, antes do ponto sem volta —, a revogação fecha o
+/// endpoint dele e anula o que esperava nele, e a troca, decidida de novo,
+/// não acontece: o fecho e a anulação são gravados uma vez só, com o motivo
+/// da revogação. Depois — a troca já feita —, a revogação fecha o endpoint
+/// da imagem nova, e o da anterior continua gravado uma vez só, com o
+/// motivo da troca.
+pub(in crate::testes) fn exec_a_revogacao_no_meio_e_depois_da_troca() -> Resultado {
+    const NO_MEIO: [u8; 32] = [0x6f; 32];
+    const DEPOIS: [u8; 32] = [0x70; 32];
+    fn agente(semente: &[u8; 32], nome: &str) -> Autoridade {
+        let chave = sigilo::publica_de(semente);
+        crate::identidade::registrar_agente_de_teste(chave, nome, "operador");
+        Autoridade::Sessao {
+            sessao: 3,
+            chave: Some(chave),
+        }
+    }
+    let r = com_os_fluxos(|| {
+        // No meio, com outro núcleo para o processo parar.
+        if let Some(nucleo) = crate::testes::outro_nucleo() {
+            let k = agente(&NO_MEIO, "exec-meio");
+            let c = Ponta::lancar(k)?;
+            let r = (|| -> Resultado {
+                let s = simulado_na_malha(7_897_600, k, "fabric.send");
+                let (pendente, _) = mandado(
+                    s,
+                    &c.endpoint,
+                    "pendente",
+                    1,
+                    "a entrega pendente nao entrou",
+                )?;
+                if !crate::fios::fixar(c.fio(), Some(nucleo)) {
+                    return Err("o processo nao foi preso a outro nucleo");
+                }
+                let trocas = trocas_feitas();
+                let antes = crate::autorizacao::ultimo_registro();
+                pausa::armar(c.fio());
+                let desde = c.ditar(TROCAR, PARA_O_OLA)?;
+                esperar_cedendo(pausa::parada, TETO_DA_MALHA)
+                    .map_err(|_| "a troca nao parou antes do ponto sem volta")?;
+                let revogada = crate::identidade::revogar(&sigilo::publica_de(&NO_MEIO));
+                pausa::soltar();
+                revogada.map_err(|_| "a chave do agente nao foi revogada")?;
+                dito_na_malha(desde, "fluxos: trocar devolveu ")?;
+                if trocas_feitas() != trocas {
+                    return Err("a troca aconteceu com a chave revogada no meio");
+                }
+                let velho = format!("endpoint:{}", c.endpoint);
+                let fechos = registros_depois(antes, |e| {
+                    e.metodo == "fabric.withdraw" && e.recurso == velho
+                });
+                let entrega = format!("entrega:{pendente}");
+                let anuladas =
+                    registros_depois(antes, |e| e.metodo == "fabric.void" && e.recurso == entrega);
+                if fechos.len() != 1
+                    || fechos[0].1.detalhe.contains(FECHADO_NA_TROCA)
+                    || anuladas.len() != 1
+                    || anuladas[0].1.detalhe.contains(ANULADA_NA_TROCA)
+                {
+                    crate::log_error!("teste", "{:?} {:?}", fechos, anuladas);
+                    return Err("a revogacao no meio nao fechou e anulou uma vez, so ela");
+                }
+                Ok(())
+            })();
+            pausa::soltar();
+            let _ = crate::fios::fixar(c.fio(), None);
+            encerrar_todas(r, &[&c])?;
+        } else {
+            crate::log_info!("teste", "um nucleo so: a revogacao no meio fica de fora");
+        }
+        // Depois da troca.
+        let k = agente(&DEPOIS, "exec-depois");
+        let c = Ponta::lancar(k)?;
+        let r = (|| -> Resultado {
+            let s = simulado_na_malha(7_897_700, k, "fabric.send");
+            let (pendente, _) = mandado(
+                s,
+                &c.endpoint,
+                "pendente",
+                1,
+                "a entrega pendente nao entrou",
+            )?;
+            let antes = crate::autorizacao::ultimo_registro();
+            let desde = c.ditar(TROCAR, PARA_SI)?;
+            let novo = dito_na_malha(desde, "fluxos: pronto ")?;
+            crate::identidade::revogar(&sigilo::publica_de(&DEPOIS))
+                .map_err(|_| "a chave do agente nao foi revogada")?;
+            let velho = format!("endpoint:{}", c.endpoint);
+            let do_novo = format!("endpoint:{novo}");
+            esperar_ate(
+                || gravados(antes, "fabric.withdraw", &do_novo) == 1,
+                TETO_DA_MALHA,
+            )
+            .map_err(|_| "a revogacao nao fechou o endpoint da imagem nova")?;
+            let fechos = registros_depois(antes, |e| {
+                e.metodo == "fabric.withdraw" && e.recurso == velho
+            });
+            let entrega = format!("entrega:{pendente}");
+            let anuladas =
+                registros_depois(antes, |e| e.metodo == "fabric.void" && e.recurso == entrega);
+            if fechos.len() != 1
+                || !fechos[0].1.detalhe.contains(FECHADO_NA_TROCA)
+                || anuladas.len() != 1
+                || !anuladas[0].1.detalhe.contains(ANULADA_NA_TROCA)
+            {
+                crate::log_error!("teste", "{:?} {:?}", fechos, anuladas);
+                return Err("a revogacao depois da troca mexeu no que a troca fechou");
+            }
+            if crate::malha::contagem() != (0, 0) || !crate::malha::coerente() {
+                crate::log_error!("teste", "{:?}", crate::malha::contagem());
+                return Err("depois da revogacao, a malha ficou com algo vivo");
+            }
+            Ok(())
+        })();
+        encerrar_todas(r, &[&c])
+    });
+    crate::identidade::esquecer_registrados();
+    r
+}
+
+/// O dono de um endpoint troca de imagem com a ordem das gravações nas mãos
+/// de outro fio: o fecho do endpoint acaba os pedidos de fluxo que
+/// esperavam nele, e grava; então o `exec` toma a ordem como quem é ponta
+/// de fluxo — sem esperá-la no handler: dá a vez e roda de novo, adiado,
+/// enquanto ela está com o outro —, e troca quando ela é solta, com o
+/// endpoint fechado e a entrega que esperava nele anulada.
+pub(in crate::testes) fn exec_o_dono_de_endpoint_troca_com_a_ordem() -> Resultado {
+    com_os_fluxos(|| {
+        let (_, bia) = pessoa("bia", 346);
+        let c = Ponta::lancar(bia)?;
+        let r = (|| -> Resultado {
+            if crate::fluxo::processo_e_ponta(c.fio()) {
+                return Err("o processo do caso e ponta de um fluxo");
+            }
+            let s = simulado_na_malha(7_897_800, bia, "fabric.send");
+            let (pendente, _) = mandado(
+                s,
+                &c.endpoint,
+                "pendente",
+                1,
+                "a entrega pendente nao entrou",
+            )?;
+            let trocas = trocas_feitas();
+            let adiadas = crate::usuario::trocas_adiadas_de_teste();
+            let antes = crate::autorizacao::ultimo_registro();
+            let presa = OrdemPresa::prender(None)?;
+            let desde = match c.ditar(TROCAR, PARA_SI) {
+                Ok(d) => d,
+                Err(e) => {
+                    drop(presa);
+                    return Err(e);
+                }
+            };
+            // Adiada, e de novo: com a ordem presa, não troca.
+            let adiou = esperar_cedendo(
+                || crate::usuario::trocas_adiadas_de_teste() >= adiadas + 2,
+                TETO_DA_MALHA,
+            );
+            let trocou_com_a_ordem_presa = trocas_feitas() != trocas;
+            let presa_o_tempo_todo = presa.presa();
+            drop(presa);
+            adiou.map_err(|_| "a troca do dono de endpoint nao foi adiada com a ordem presa")?;
+            if trocou_com_a_ordem_presa {
+                return Err("o dono de endpoint trocou de imagem sem a ordem das gravacoes");
+            }
+            if !presa_o_tempo_todo {
+                return Err("a ordem das gravacoes nao ficou presa durante a troca");
+            }
+            dito_na_malha(desde, "fluxos: pronto ")?;
+            if trocas_feitas() != trocas + 1 {
+                return Err("solta a ordem, a troca do dono de endpoint nao aconteceu");
+            }
+            let entrega = format!("entrega:{pendente}");
+            if !gravado_na_malha(
+                antes,
+                "fabric.withdraw",
+                &format!("endpoint:{}", c.endpoint),
+                Codigo::Allow,
+                FECHADO_NA_TROCA,
+            ) || !gravado_na_malha(
+                antes,
+                "fabric.void",
+                &entrega,
+                Codigo::Allow,
+                ANULADA_NA_TROCA,
+            ) {
+                return Err("a troca adiada nao fechou o endpoint nem anulou a entrega");
+            }
+            Ok(())
+        })();
+        encerrar_todas(r, &[&c])
+    })
+}

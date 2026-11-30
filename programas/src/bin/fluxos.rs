@@ -23,6 +23,11 @@
 //!   medida da troca sob escritas sem parar. Com `b` 2, para o código de
 //!   fora da imagem que a suíte gravou no armazém — [`SELADO`], o `ola`
 //!   selado por um editor —: a confiança no editor tirada no meio da troca.
+//!   Com `b` 3, para ele mesmo — [`FLUXOS`], o mesmo programa: o mesmo
+//!   nome, resumo e editor —, depois de fechar o canal dos passos, que a
+//!   imagem nova abre de novo com o mesmo nome; com `b` 4, para o
+//!   [`IMPOSTOR`], outro programa da malha que fica vivo: as transições
+//!   entre imagens da M-EXEC.
 //! - [`BIFURCAR`]: duplica o processo; o pai diz `fluxos: filho <id>`, e o
 //!   filho escuta o canal dele.
 //! - [`COLHER`] o filho `b`: espera ele (`esperar`) e diz `fluxos: colhi
@@ -84,6 +89,20 @@ const OLA: &str = "/programas/aarch64/ola";
 const GRANDE: &str = "/programas/x86_64/livro";
 #[cfg(target_arch = "aarch64")]
 const GRANDE: &str = "/programas/aarch64/livro";
+
+/// O próprio `fluxos`, do disco dos programas: a troca para o mesmo
+/// programa.
+#[cfg(target_arch = "x86_64")]
+const FLUXOS: &str = "/programas/x86_64/fluxos";
+#[cfg(target_arch = "aarch64")]
+const FLUXOS: &str = "/programas/aarch64/fluxos";
+
+/// O `impostor`, do disco dos programas: a troca para outro programa da
+/// malha, que escuta o canal dele e fica vivo até a suíte o encerrar.
+#[cfg(target_arch = "x86_64")]
+const IMPOSTOR: &str = "/programas/x86_64/impostor";
+#[cfg(target_arch = "aarch64")]
+const IMPOSTOR: &str = "/programas/aarch64/impostor";
 
 /// O código selado da troca: o `ola` que a suíte sela com o editor do caso
 /// e grava no armazém, onde mora o código instalado — fora da imagem, ele
@@ -260,12 +279,22 @@ fn escutar(meu: &str) -> i64 {
                 RECEBER => receber(meu, e.b),
                 TROCAR => {
                     escreverln!("fluxos: trocando");
+                    // Para si mesmo, o canal dos passos sai antes: a imagem
+                    // nova o abre de novo, com o mesmo nome.
+                    if e.b == 3 {
+                        let _ = sistema::fechar(canal as u64);
+                    }
                     let r = sistema::executar(match e.b {
                         1 => GRANDE,
                         2 => SELADO,
+                        3 => FLUXOS,
+                        4 => IMPOSTOR,
                         _ => OLA,
                     });
                     escreverln!("fluxos: trocar devolveu {}", r);
+                    if e.b == 3 {
+                        return 4;
+                    }
                 }
                 BIFURCAR => match sistema::bifurcar() {
                     0 => {
