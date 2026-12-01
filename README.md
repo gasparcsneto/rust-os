@@ -12922,7 +12922,12 @@ ocupado ou com a máquina carregada — fica de fora. Num Terminal também,
 desde a DT-1 (a 3(a)): a tecla da janela dele entra quando o console dele
 a consome, e a senha digitada adiantado na janela fica de fora (o X3 do
 adversário ξ); numa janela que não é de Terminal, a tecla entra quando a
-tarefa do interpretador a decide, e não mais na interrupção. Um agente não edita — nem
+tarefa do interpretador a decide, e não mais na interrupção. E a senha
+digitada junto do comando, por engano — `senha segredo` numa linha de
+comando, que o console recusa no Enter —: enquanto a linha começa por
+`senha ` (a palavra e o espaço, conferidos no consumo de cada tecla), o que
+vem depois não entra no histórico, no físico e num Terminal; o `senha `
+entra (a DT-1, o sub-lote (d)). Um agente não edita — nem
 para esvaziar — nem confirma a linha que pede nome ou senha, e não
 confirma `login` nem `logout`: o login é de quem está no teclado. Vale
 para a linha do console físico e para a de cada Terminal, que a árvore

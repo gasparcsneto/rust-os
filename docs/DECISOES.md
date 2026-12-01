@@ -4561,10 +4561,21 @@ teclado.** Decidida em 30/11/2026.
     com uma linha secreta: fora dela, os relatórios são os de antes, dados
     a quem eram — nada se restringiu ao `sistema`, nenhuma permissão nova.
   - **A pendência do histórico.** O texto depois de `senha ` numa linha de
-    comando entra no histórico tecla a tecla, antes de o Enter mostrar que
-    a linha leva uma senha. Tirá-lo pede regra nova — o histórico gravar a
-    linha no Enter, ou apagar o que já gravou, que um leitor pode já ter
-    lido —: ficou como proposta [C] ao dono, no relatório do sub-lote.
+    comando entrava no histórico tecla a tecla, antes de o Enter mostrar que
+    a linha leva uma senha. O especialista a levantou como [C]; o
+    coordenador a fez como [B] dentro da DT-1 aprovada — a condição do dono
+    de impedir a captura de credenciais —, pela alternativa mais estreita,
+    sem nada retroativo nem leitor novo: enquanto a linha de comando começa
+    por `senha ` (a palavra e o espaço, conferidos no consumo de cada
+    tecla), o que vem depois não entra no histórico, como a tecla de uma
+    linha secreta — no físico e num Terminal; o `senha ` entra, e outra
+    palavra que começa por `senha` não muda nada. Não foram adotadas gravar
+    a linha no Enter (mudaria o momento de todo registro) nem apagar o que
+    já se gravou (não alcança quem já leu). O caso `consoles: a senha junto
+    do comando nao entra no historico`; as duas mutações (sem a conferência
+    no físico, sem a no Terminal) o reprovam. O resto: a senha como
+    argumento de outro comando (um nome digitado com a senha junto, por
+    exemplo) entra como antes.
   - **Os testes.** Quatro casos `rastro:` — a sonda no físico e no
     Terminal, no login e na troca, com o Enter que anda a versão uma vez;
     fora da linha secreta, tudo como antes (a linha de comando arrenda e
