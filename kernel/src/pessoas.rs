@@ -187,7 +187,7 @@ pub enum EstadoDaSessao {
 struct Tabela {
     pessoas: Vec<Pessoa>,
     sessoes: Vec<Sessao>,
-    encerradas: VecDeque<(IdSessao, Encerramento)>,
+    encerradas: VecDeque<(IdSessao, IdPessoa, Encerramento)>,
     /// A janela de tentativas de cada console, e quantas foram recusadas
     /// desde a última que passou.
     tentativas: Vec<(Console, Janela, u64)>,
@@ -490,7 +490,7 @@ pub fn autenticar(console: Console, nome: &str, senha: &[u8]) -> Result<IdSessao
         if t.sessoes.len() >= MAIOR_NUMERO_DE_SESSOES {
             return Err(RecusaDeLogin::Cheio);
         }
-        if t.sessoes.iter().any(|s| s.id == id) || t.encerradas.iter().any(|(e, _)| *e == id) {
+        if t.sessoes.iter().any(|s| s.id == id) || t.encerradas.iter().any(|(e, _, _)| *e == id) {
             // Oito bytes sorteados repetindo: improvável a ponto de ser um
             // gerador quebrado, e um gerador quebrado não abre sessão.
             return Err(RecusaDeLogin::SemEntropia);
@@ -546,7 +546,7 @@ fn tirar(t: &mut Tabela, id: IdSessao, motivo: Encerramento) -> Option<Sessao> {
     if t.encerradas.len() >= ENCERRADAS_LEMBRADAS {
         t.encerradas.pop_front();
     }
-    t.encerradas.push_back((id, motivo));
+    t.encerradas.push_back((id, sessao.pessoa, motivo));
     Some(sessao)
 }
 
@@ -604,8 +604,8 @@ pub fn sessao(id: IdSessao) -> EstadoDaSessao {
                 _ => EstadoDaSessao::Encerrada(Encerramento::PessoaRevogada),
             };
         }
-        match t.encerradas.iter().find(|(e, _)| *e == id) {
-            Some((_, motivo)) => EstadoDaSessao::Encerrada(*motivo),
+        match t.encerradas.iter().find(|(e, _, _)| *e == id) {
+            Some((_, _, motivo)) => EstadoDaSessao::Encerrada(*motivo),
             None => EstadoDaSessao::Desconhecida,
         }
     })
@@ -1108,6 +1108,21 @@ pub fn papel_ativo(id: IdPessoa) -> Option<String> {
 /// De quem é uma sessão aberta.
 pub fn dona_da_sessao(id: IdSessao) -> Option<IdPessoa> {
     com_tabela(|t| t.sessoes.iter().find(|s| s.id == id).map(|s| s.pessoa))
+}
+
+/// A dona de uma sessão que já acabou, enquanto a tabela a lembra — as
+/// últimas `ENCERRADAS_LEMBRADAS`. Só para dizer, na auditoria, quem
+/// lançou um processo cujo registro chega depois do fim da sessão — a
+/// morte por falha, que o coletor grava depois dela (a AUD-FALHA). Não é
+/// autoridade: quem decide pergunta por [`sessao`] e por
+/// [`dona_da_sessao`], que não a acham.
+pub fn dona_da_encerrada(id: IdSessao) -> Option<IdPessoa> {
+    com_tabela(|t| {
+        t.encerradas
+            .iter()
+            .find(|(e, _, _)| *e == id)
+            .map(|(_, p, _)| *p)
+    })
 }
 
 /// Uma pessoa, para o relatório: sem a credencial.

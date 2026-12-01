@@ -284,7 +284,10 @@ pontos onde acontece — não num canal paralelo:
   contador ou uma instrução privilegiada, as sondagens do que o kernel
   guarda para si (a AUD-FALHA, a alternativa (c), decidida em 30/11/2026)
   —: `process.fault`, em nome de quem lançou o processo — o mesmo `Quem`
-  de uma decisão dele, com `pelo processo N (programa)` no detalhe —, com
+  de uma decisão dele, com `pelo processo N (programa)` no detalhe; se a
+  sessão da pessoa acabou antes de o coletor gravar, o titular é o da
+  hora do registro, anônimo, e o agente, a pessoa que a tabela ainda
+  lembra (`pessoas::dona_da_encerrada`) —, com
   a categoria no recurso (`contador` ou `instrucao-privilegiada`), o
   código `ERROR` e `morto em pc=P`. O tratador da exceção só põe a morte
   no fio; o coletor a grava depois, fora de toda trava, e com limite: por

@@ -718,3 +718,62 @@ pub(super) fn um_pedido_com_o_metodo_da_morte_nao_e_uma_morte() -> Resultado {
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// A morte gravada depois de a sessão acabar
+// ---------------------------------------------------------------------------
+
+/// O coletor grava a morte depois dela — o fio sai de circulação primeiro —,
+/// e a sessão da pessoa que lançou o processo pode acabar no meio: ela sai,
+/// é revogada, o console fecha. O registro diz a pessoa que lançou o
+/// processo, com a sessão, e não um anônimo sem nome. Segurar o coletor
+/// põe a saída ali, de propósito.
+pub(super) fn a_morte_gravada_depois_da_saida_diz_a_pessoa() -> Resultado {
+    use crate::pessoas::Console;
+    crate::autorizacao::esquecer_mortes_de_teste();
+    crate::pessoas::esquecer_registradas();
+    let sessao = crate::pessoas::sessao_de_teste(Console::Fisico, "bia", "operador");
+    let r = a_morte_depois_da_saida_por_dentro(sessao);
+    crate::fios::soltar_o_coletor_de_teste();
+    crate::pessoas::esquecer_registradas();
+    r
+}
+
+fn a_morte_depois_da_saida_por_dentro(sessao: crate::pessoas::IdSessao) -> Resultado {
+    let pessoa = crate::pessoas::dona_da_sessao(sessao).ok_or("a sessao de teste nao tem dona")?;
+    let desde = super::seq_da_auditoria();
+    crate::fios::segurar_o_coletor_de_teste();
+    let id = crate::fios::criar_no_nucleo_como_de_teste(
+        "teste-morte",
+        hospedar,
+        1,
+        0,
+        Autoridade::Pessoa { sessao },
+    )?
+    .numero();
+    // Morto, e ainda na tabela: o coletor está seguro.
+    esperar_ate(|| !crate::fios::vivo(id), 400).map_err(|_| "o processo nao morreu")?;
+    if !crate::fios::na_tabela_de_teste(id) {
+        return Err("o morto saiu da tabela com o coletor seguro");
+    }
+    // A pessoa sai antes de o coletor gravar a morte.
+    if !crate::pessoas::sair(sessao) {
+        return Err("a sessao de teste nao estava aberta");
+    }
+    crate::fios::soltar_o_coletor_de_teste();
+    esperar_ate(
+        || !crate::fios::na_tabela_de_teste(id) && !crate::fios::recolhendo_de_teste(),
+        400,
+    )
+    .map_err(|_| "o morto nao foi recolhido")?;
+    let r = morte_do(id, desde).ok_or("a morte selecionada nao foi registrada")?;
+    let e = &r.evento;
+    if e.recurso != Categoria::InstrucaoPrivilegiada.recurso()
+        || e.sessao_de_pessoa != Some(sessao.0)
+        || e.agente != pessoa.texto()
+    {
+        crate::log_error!("teste", "registro {}: {:?}", r.seq, e);
+        return Err("a morte gravada depois da saida nao diz a pessoa que lancou o processo");
+    }
+    Ok(())
+}

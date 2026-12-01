@@ -5771,6 +5771,17 @@ pub fn auditar_morte_por_falha(
     morte: crate::traps::MorteSelecionada,
 ) {
     let mut quem = quem_do_processo(autoridade);
+    // A sessão da pessoa pode ter acabado entre a morte e o coletor — ela
+    // saiu, foi revogada, o console fechou —: o registro diz quem lançou
+    // o processo, como a tabela ainda a lembra, e não um anônimo sem
+    // nome. O titular é o da hora do registro: a sessão não autentica
+    // mais, e o principal do limite continua o da sessão.
+    if let Autoridade::Pessoa { sessao } = autoridade
+        && quem.agente.is_empty()
+        && let Some(pessoa) = crate::pessoas::dona_da_encerrada(sessao)
+    {
+        quem.agente = pessoa.texto();
+    }
     quem.processo = Some(pelo_processo(fio, &programa));
     let dono = principal_da_capacidade(&quem);
     let mut sem_o_processo = quem.clone();

@@ -46819,6 +46819,10 @@ static CASOS: &[Caso] = &[
         f: morte::a_enxurrada_nao_enche_o_anel,
     },
     Caso {
+        nome: "morte: a morte gravada depois de a pessoa sair diz a pessoa que lancou o processo, com a sessao",
+        f: morte::a_morte_gravada_depois_da_saida_diz_a_pessoa,
+    },
+    Caso {
         nome: "contador: em cada nucleo, o acesso do usuario ao contador esta como o kernel o escreveu",
         f: contador::contador_os_controles_em_cada_nucleo,
     },
