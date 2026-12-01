@@ -981,8 +981,30 @@ pub fn tratar_tecla(c: char) {
 ///
 /// Um caminho só para a produção e para a suíte, como o de [`separar`].
 fn consumir_do_teclado(c: char) {
-    crate::teclado::consumida(c);
+    if !leva_a_senha_na_linha(Console::Fisico) {
+        crate::teclado::consumida(c);
+    }
     tratar(Console::Fisico, c);
+}
+
+/// A linha de comando do `console` começa por `senha ` — o comando e o
+/// espaço —: o que vier depois é a senha digitada junto do comando, por
+/// engano, e não entra no histórico do teclado, como a tecla de uma linha
+/// secreta. O console recusa a linha no Enter (`senha` não recebe nada na
+/// linha), mas o histórico a gravava antes, tecla a tecla. Conferido no
+/// consumo de cada tecla, com a linha como está: o `senha ` entra; o resto,
+/// o Enter e o apagar, não. A DT-1, a captura de credenciais.
+fn leva_a_senha_na_linha(console: Console) -> bool {
+    com_estado(console, |e| {
+        e.modo == Modo::Comando && comeca_pela_senha(&e.bytes[..e.tam.min(LINHA_MAX)])
+    })
+    .unwrap_or(false)
+}
+
+/// A linha começa, depois dos espaços, pela palavra `senha` e um espaço.
+fn comeca_pela_senha(linha: &[u8]) -> bool {
+    let inicio = linha.iter().position(|&b| b != b' ').unwrap_or(linha.len());
+    linha[inicio..].starts_with(b"senha ")
 }
 
 /// O que um caractere faz num console.
@@ -1044,7 +1066,10 @@ pub fn tratar(console: Console, c: char) {
     // senha digitada adiantado na janela fica de fora (a DT-1, a 3(a); o X3
     // do adversário ξ). Só o que um teclado produz: o Enter, o apagar e o
     // texto.
-    if console != Console::Fisico && (c == '\n' || c == '\u{8}' || aceito(c)) {
+    if console != Console::Fisico
+        && (c == '\n' || c == '\u{8}' || aceito(c))
+        && !leva_a_senha_na_linha(console)
+    {
         crate::teclado::consumida(c);
     }
     // O resto de uma senha cuja cerimônia acabou no meio: descartado até o
