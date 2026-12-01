@@ -4968,14 +4968,18 @@ em 30/11/2026.
 - **O estado.** Feito, no lote AUD-FALHA. A seleção é a da (c): a leitura
   de um contador e a instrução privilegiada, pela instrução que falhou e não
   só pela exceção — no x86, os bytes da instrução do `#GP` do anel 3
-  (`traps::categoria_x86`: o `rdtsc`, o `rdtscp`, o `rdpmc`; o `hlt`, o
+  (`traps::categoria_x86`: o `rdtsc`, o `rdtscp`, o `rdpmc`, o `rdpru`; o
+  `hlt`, o
   `cli`, o `sti`, a E/S, as tabelas do processador, os registradores de
   controle e de depuração, os MSR, o `swapgs`, o `sysret`, o `sysexit`, o
-  `clts`, o `invd`, o `wbinvd`, o `invlpg`, e o que o UMIP prende); no ARM,
+  `clts`, o `invd`, o `wbinvd`, o `invlpg`, o `xsetbv`, o `invpcid`, o
+  `xsaves`, o `xrstors`, o `pconfig`, o `wrmsrns`, o `invlpgb`, o
+  `tlbsync`, o `lkgs`, e o que o UMIP prende); no ARM,
   a classe (`traps::categoria_arm`: a 0x18, contador se o registro é do
   temporizador, da PMU ou dos monitores de atividade, e privilegiada
   senão; a 0x01, o `wfi` e o `wfe`; a 0x00 só com uma palavra de sistema,
-  o `eret`, o `hvc` ou o `smc`). O tratador só põe a morte no fio
+  o `eret`, o `eretaa`, o `eretab`, o `drps`, o `hvc` ou o `smc`). O
+  tratador só põe a morte no fio
   (`fios::marcar_morto_por_falha`); o coletor a grava, fora de toda trava,
   na passada dos zumbis ou no recolhimento, com a autoridade e o programa
   do fio (`autorizacao::auditar_morte_por_falha`): `process.fault`

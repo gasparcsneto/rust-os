@@ -347,22 +347,30 @@ pub struct MorteSelecionada {
 /// Os prefixos legados e o REX são pulados — no máximo 14, o resto do
 /// teto de 15 bytes de uma instrução —; o opcode decide:
 ///
-/// - **contador**: o `rdtsc` (`0F 31`), o `rdpmc` (`0F 33`) e o `rdtscp`
-///   (`0F 01 F9`);
+/// - **contador**: o `rdtsc` (`0F 31`), o `rdpmc` (`0F 33`), o `rdtscp`
+///   (`0F 01 F9`) e o `rdpru` (`0F 01 FD`), que o `CR4.TSD` também prende;
 /// - **instrução privilegiada**: o `hlt` (`F4`), o `cli` e o `sti` (`FA`,
 ///   `FB`), o `in`, o `out`, o `ins` e o `outs` (`E4`–`E7`, `EC`–`EF`,
-///   `6C`–`6F`); o `sldt`, o `str`, o `lldt` e o `ltr` (`0F 00 /0`–`/3`); o
+///   `6C`–`6F`); o `sldt`, o `str`, o `lldt`, o `ltr` e o `lkgs` (`0F 00 /0`–`/3`,
+///   `/6`); o
 ///   `sgdt`, o `sidt`, o `lgdt`, o `lidt`, o `smsw`, o `lmsw` e o `invlpg`
 ///   (`0F 01 /0`–`/4`, `/6`, `/7` com memória; o `smsw` e o `lmsw` com
 ///   registrador, e o `swapgs`, `0F 01 F8`); o `clts`, o `sysret`, o `invd`
 ///   e o `wbinvd` (`0F 06`–`0F 09`); o `mov` de e para os registradores de
 ///   controle e de depuração (`0F 20`–`0F 23`); o `wrmsr` e o `rdmsr`
-///   (`0F 30`, `0F 32`); e o `sysexit` (`0F 35`).
+///   (`0F 30`, `0F 32`); o `sysexit` (`0F 35`); o `xsetbv`, o `pconfig`, o
+///   `wrmsrns` — e o `rdmsrlist` e o `wrmsrlist`, os dois com o prefixo —,
+///   o `invlpgb` e o `tlbsync` (`0F 01 D1`, `C5`, `C6`, `FE`, `FF`); o
+///   `invpcid` (`66 0F 38 82`); e o `xrstors` e o `xsaves` (`0F C7 /3`,
+///   `/5`, com memória). Estas últimas o `qemu64` da bancada não tem — são
+///   `#UD` nele, e a suíte as confere pela regra —; num processador que
+///   as tem, o anel 3 as executa com o `#GP` do CPL.
 ///
 /// Fora: o `sysenter`, que não é privilegiado (o `#GP` dele num Intel é o do
 /// `IA32_SYSENTER_CS` em zero, e o `#UD` num AMD), o `int n` do portão de
 /// DPL 0 e todo `#GP` de memória ou de seletor — o `verr` e o `verw`
-/// (`0F 00 /4`, `/5`) são do anel 3.
+/// (`0F 00 /4`, `/5`), o `xsavec` (`0F C7 /4`), o `cmpxchg8b` e o
+/// `rdrand` são do anel 3.
 #[cfg_attr(
     not(any(target_arch = "x86_64", feature = "modo-teste")),
     allow(dead_code)
@@ -382,20 +390,29 @@ pub fn categoria_x86(bytes: &[u8]) -> Option<Categoria> {
         0x0F => match *bytes.get(i + 1)? {
             0x31 | 0x33 => Some(Categoria::Contador),
             0x00 => {
-                let modrm = *bytes.get(i + 2)?;
-                ((modrm >> 3) & 7 <= 3).then_some(Categoria::InstrucaoPrivilegiada)
+                let reg = (*bytes.get(i + 2)? >> 3) & 7;
+                (reg <= 3 || reg == 6).then_some(Categoria::InstrucaoPrivilegiada)
             }
             0x01 => {
                 let modrm = *bytes.get(i + 2)?;
                 let reg = (modrm >> 3) & 7;
-                if modrm == 0xF9 {
+                if modrm == 0xF9 || modrm == 0xFD {
                     Some(Categoria::Contador)
                 } else if modrm >> 6 == 3 {
-                    (reg == 4 || reg == 6 || modrm == 0xF8)
-                        .then_some(Categoria::InstrucaoPrivilegiada)
+                    (reg == 4
+                        || reg == 6
+                        || matches!(modrm, 0xC5 | 0xC6 | 0xD1 | 0xF8 | 0xFE | 0xFF))
+                    .then_some(Categoria::InstrucaoPrivilegiada)
                 } else {
                     (reg != 5).then_some(Categoria::InstrucaoPrivilegiada)
                 }
+            }
+            0x38 => (*bytes.get(i + 2)? == 0x82).then_some(Categoria::InstrucaoPrivilegiada),
+            0xC7 => {
+                let modrm = *bytes.get(i + 2)?;
+                let reg = (modrm >> 3) & 7;
+                (modrm >> 6 != 3 && (reg == 3 || reg == 5))
+                    .then_some(Categoria::InstrucaoPrivilegiada)
             }
             0x06..=0x09 | 0x20..=0x23 | 0x30 | 0x32 | 0x35 => privilegiada,
             _ => None,
@@ -420,8 +437,8 @@ pub fn categoria_x86(bytes: &[u8]) -> Option<Categoria> {
 /// - A classe 0x00 — a instrução desconhecida —: **instrução
 ///   privilegiada** só se a palavra é uma de sistema (`mrs`, `msr`, `sys`,
 ///   `sysl`: os bits 31–22 em `1101010100`) — o registro do EL1 lido ou
-///   escrito do EL0 —, ou o `eret`, o `hvc` ou o `smc`. O `udf` e o lixo
-///   ficam de fora, como o `ud2`.
+///   escrito do EL0 —, ou o `eret`, o `eretaa`, o `eretab`, o `drps`, o
+///   `hvc` ou o `smc`. O `udf` e o lixo ficam de fora, como o `ud2`.
 #[cfg_attr(
     not(any(target_arch = "aarch64", feature = "modo-teste")),
     allow(dead_code)
@@ -444,7 +461,7 @@ pub fn categoria_arm(ec: u64, iss: u64, palavra: Option<u32>) -> Option<Categori
         0x00 => palavra
             .filter(|&w| {
                 w & 0xFFC0_0000 == 0xD500_0000
-                    || w == 0xD69F_03E0
+                    || matches!(w, 0xD69F_03E0 | 0xD69F_0BFF | 0xD69F_0FFF | 0xD6BF_03E0)
                     || w & 0xFFE0_001F == 0xD400_0002
                     || w & 0xFFE0_001F == 0xD400_0003
             })

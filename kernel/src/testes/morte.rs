@@ -81,7 +81,24 @@ pub(super) fn a_regra_de_selecao() -> Resultado {
         (&[0x0F, 0x09], Some(P)),             // wbinvd
         (&[0x0F, 0x07], Some(P)),             // sysret
         (&[0x0F, 0x35], Some(P)),             // sysexit
+        // As do anel 0 que o processador de verdade tem e o `qemu64` não:
+        // no anel 3, o #GP do CPL — ou do `CR4.TSD`, no `rdpru`.
+        (&[0x0F, 0x01, 0xD1], Some(P)),             // xsetbv
+        (&[0x0F, 0x01, 0xC6], Some(P)),             // wrmsrns
+        (&[0xF2, 0x0F, 0x01, 0xC6], Some(P)),       // rdmsrlist
+        (&[0xF3, 0x0F, 0x01, 0xC6], Some(P)),       // wrmsrlist
+        (&[0x0F, 0x01, 0xC5], Some(P)),             // pconfig
+        (&[0x0F, 0x01, 0xFE], Some(P)),             // invlpgb
+        (&[0x0F, 0x01, 0xFF], Some(P)),             // tlbsync
+        (&[0x0F, 0x01, 0xFD], Some(C)),             // rdpru
+        (&[0x66, 0x0F, 0x38, 0x82, 0x08], Some(P)), // invpcid rcx, [rax]
+        (&[0x0F, 0xC7, 0x28], Some(P)),             // xsaves [rax]
+        (&[0x48, 0x0F, 0xC7, 0x18], Some(P)),       // xrstors64 [rax]
+        (&[0xF2, 0x0F, 0x00, 0xF0], Some(P)),       // lkgs ax
         // De fora: o que dá #GP sem ser contador nem privilegiada.
+        (&[0x0F, 0xC7, 0x20], None), // xsavec [rax]: do anel 3, o #GP é do alinhamento
+        (&[0x0F, 0xC7, 0x08], None), // cmpxchg8b [rax]
+        (&[0x0F, 0xC7, 0xF0], None), // rdrand eax
         (&[0x0F, 0x34], None),       // sysenter
         (&[0xCC], None),             // int3, pelo portão de DPL 0
         (&[0xCD, 0x80], None),       // int 0x80
@@ -119,6 +136,10 @@ pub(super) fn a_regra_de_selecao() -> Resultado {
         (0x00, 0, Some(0xD69F_03E0), Some(P)),      // eret
         (0x00, 0, Some(0xD400_0002), Some(P)),      // hvc #0
         (0x00, 0, Some(0xD400_0003), Some(P)),      // smc #0
+        (0x00, 0, Some(0xD69F_0BFF), Some(P)),      // eretaa
+        (0x00, 0, Some(0xD69F_0FFF), Some(P)),      // eretab
+        (0x00, 0, Some(0xD6BF_03E0), Some(P)),      // drps
+        (0x00, 0, Some(0xD65F_0BFF), None),         // retaa: do EL0
         (0x00, 0, Some(0x0000_0000), None),         // udf #0
         (0x00, 0, Some(0xD400_0001), None),         // svc #0
         (0x00, 0, None, None),                      // sem a palavra
