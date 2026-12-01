@@ -9,7 +9,11 @@
 //! do Terminal e do servidor de janelas em `threads.list` e `process.list`,
 //! os despertares das tarefas, as trocas de contexto, as chamadas de
 //! sistema. Cada tecla anda com eles, também a de uma senha: quem os lê em
-//! laço tem o comprimento dela e o ritmo da digitação (o A3).
+//! laço tem o comprimento dela e o ritmo da digitação (o A3). O
+//! `keyboard.read`, que só o `sistema` tem, também: o histórico dele deixa a
+//! senha de fora de propósito, e a conta das teclas — `pressed`, `dropped`,
+//! `device_events`, `usb_reports` — dava ao mesmo leitor o comprimento e o
+//! ritmo dela, ao vivo (o A4 do adversário do sub-lote (d)).
 //!
 //! # A regra
 //!
@@ -17,13 +21,32 @@
 //! resto de uma senha que ele engole, o mesmo bit que tira a tecla do
 //! histórico do teclado ([`crate::teclado::pedindo_alguma_senha`]) —, os
 //! contadores desses relatórios ficam **retidos**: cada um mostra o valor
-//! que mostrou na última leitura de antes, ou, se ninguém o leu desde a
-//! última retenção, o da primeira leitura durante ela, e não anda até a
-//! linha sair do modo secreto — o Enter. Então volta a ser o de agora, com
-//! tudo o que se acumulou no meio. Os relatórios dizem `"held": true`
-//! enquanto retêm. Numa lista cujo elemento aparece com a atividade — a
-//! linha de interrupção que dispara pela primeira vez —, o que não
-//! aparecia não aparece durante a retenção.
+//! que mostrou na última leitura de antes da linha, e não anda até a linha
+//! sair do modo secreto — o Enter. Então volta a ser o de agora, com tudo o
+//! que se acumulou no meio. Os relatórios dizem `"held": true` enquanto
+//! retêm. Numa lista cujo elemento aparece com a atividade — a linha de
+//! interrupção que dispara pela primeira vez —, o que não aparecia não
+//! aparece durante a retenção.
+//!
+//! # A primeira leitura não é de dentro da linha
+//!
+//! "A última leitura de antes" existe para todo contador, e quem lê durante
+//! a linha não escolhe a hora em que um valor se fixa (o A5 do adversário
+//! do sub-lote (d) da DT-1):
+//!
+//! - **os contadores globais** e os elementos que existem no boot — os
+//!   fios e os processos de então, as linhas de interrupção que já
+//!   dispararam, os dispositivos virtio, as contas do teclado — são lidos
+//!   uma vez no fim do boot, antes de o primeiro console abrir
+//!   (`agent::commands::semear_o_rastro`): ficam na tabela desde então, e
+//!   cada leitura de fora da retenção os atualiza. Antes, o que ninguém
+//!   tinha lido desde o boot se fixava na primeira leitura durante a linha,
+//!   na hora que o leitor escolhesse;
+//! - **um fio ou um processo que a lista não mostrou** antes da linha —
+//!   nascido depois da última leitura dela, como um Terminal aberto depois
+//!   — aparece, durante a retenção, com o valor do nascimento, zero
+//!   ([`mostrado_desde_o_nascimento`]), e não com o do instante da primeira
+//!   leitura.
 //!
 //! É a opção "dobrá-los com a versão" da proposta: como a versão, o prazo e
 //! o `revision` de uma linha de credencial (a 3(d)), os contadores só
@@ -39,8 +62,12 @@
 //!   senha —, e o ritmo, não.
 //! - A senha digitada adiantado, antes de a linha pedir a senha: o
 //!   console ainda não sabe, e os contadores andam com ela.
-//! - O tempo: quanto a linha secreta durou, e o tempo de CPU que cada
-//!   tecla toma de quem roda no mesmo núcleo.
+//! - O tempo: quanto a linha secreta durou, e o tempo que cada tecla toma
+//!   de quem roda — no mesmo núcleo, a CPU; noutro, a trava do escalonador
+//!   e a do heap, que a tecla também toma: um fio que cronometra a si mesmo
+//!   vê o ritmo, sem ler relatório nenhum.
+//! - Um contador de um elemento que aparece durante a própria linha — um
+//!   dispositivo, uma lista nova —: a primeira leitura o fixa.
 //!
 //! Ver a fechada da DT-1, em `docs/DECISOES.md`.
 
@@ -60,7 +87,8 @@ pub fn retidos() -> bool {
 /// O valor que os relatórios mostram do contador `nome` do número `id`, que
 /// vale `vivo` agora: ele mesmo, fora da retenção — e fica guardado —; o
 /// guardado, dentro dela — ou `vivo`, que passa a ser o guardado, se não
-/// há nenhum.
+/// há nenhum: o de um contador que a semeadura do boot não alcançou, que
+/// nasceu durante a linha.
 ///
 /// A retenção é conferida com a tabela na mão: a primeira leitura que a vê
 /// fixa o valor, e nenhuma outra, noutro núcleo, que a conferiu antes e
@@ -75,6 +103,50 @@ pub fn mostrado(nome: &'static str, id: u64, vivo: u64) -> u64 {
             vivo
         }
     })
+}
+
+/// [`mostrado`], para o contador de um elemento que nasce com ele em zero —
+/// o `scheduled` de um fio ou de um processo: dentro da retenção, o
+/// elemento que a tabela não guarda — nascido depois da última leitura da
+/// lista, antes ou durante a linha — mostra o valor do nascimento, zero, e
+/// não o do instante da primeira leitura, que o leitor escolheria (o A5 do
+/// adversário do sub-lote (d) da DT-1). O zero fica guardado até o Enter,
+/// como o de qualquer outro.
+pub fn mostrado_desde_o_nascimento(nome: &'static str, id: u64, vivo: u64) -> u64 {
+    crate::arch::sem_interrupcoes(|| {
+        let mut m = MOSTRADOS.lock();
+        if retidos() {
+            *m.entry((nome, id)).or_insert(0)
+        } else {
+            m.insert((nome, id), vivo);
+            vivo
+        }
+    })
+}
+
+/// A tabela já foi semeada com os contadores do boot — ver
+/// `agent::commands::semear_o_rastro`.
+static SEMEADA: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Marca que a tabela foi semeada: chamada por
+/// `agent::commands::semear_o_rastro`, depois de ler cada contador retido.
+pub fn marcar_semeada() {
+    SEMEADA.store(true, core::sync::atomic::Ordering::SeqCst);
+}
+
+/// A tabela foi semeada no boot? Só para a suíte, que confere que o boot a
+/// semeou antes de o primeiro console abrir.
+#[cfg(feature = "modo-teste")]
+pub fn semeada() -> bool {
+    SEMEADA.load(core::sync::atomic::Ordering::SeqCst)
+}
+
+/// Esquece tudo o que a tabela guarda, como no boot antes da semeadura. Só
+/// para a suíte, fora da retenção: o caso da primeira leitura refaz o boot
+/// — a tabela vazia, e a semeadura.
+#[cfg(feature = "modo-teste")]
+pub fn esquecer_de_teste() {
+    crate::arch::sem_interrupcoes(|| MOSTRADOS.lock().clear());
 }
 
 /// O número que marca, na tabela, que a lista do campo foi lida — o que

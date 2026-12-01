@@ -883,3 +883,226 @@ pub(super) fn rastro_a_linha_nao_some_numa_leitura_cortada() -> Resultado {
     crate::teclado::esvaziar();
     r
 }
+
+// ---------------------------------------------------------------------------
+// O sub-lote (e): a primeira leitura e as contas do teclado
+// ---------------------------------------------------------------------------
+
+/// O fio do caso da primeira leitura: dorme e acorda sem parar, e o
+/// escalonamento dele anda sozinho.
+mod girante {
+    use core::sync::atomic::AtomicBool;
+    use core::sync::atomic::Ordering::SeqCst;
+
+    pub static PARAR: AtomicBool = AtomicBool::new(false);
+    pub static FEITO: AtomicBool = AtomicBool::new(false);
+
+    pub extern "C" fn girar(_: u64) -> ! {
+        // Dorme um pouco a cada volta: sozinho num núcleo, o `ceder` volta
+        // a ele mesmo sem uma troca, e o `scheduled` não anda.
+        while !PARAR.load(SeqCst) {
+            crate::fios::bloquear_em(crate::tarefas::relogio::por_ms(10));
+        }
+        FEITO.store(true, SeqCst);
+        crate::fios::terminar()
+    }
+}
+
+/// Quantas vezes o fio `id` foi escalonado, pelo escalonador.
+fn escalonamentos_de(id: u64) -> u64 {
+    let mut n = 0;
+    crate::fios::com_inscricoes(|i| {
+        if i.id == id {
+            n = i.escalonamentos;
+        }
+    });
+    n
+}
+
+/// O que o `threads.list` diz do `scheduled` do fio `id`.
+fn escalonamentos_relatados(id: u64) -> Result<u64, &'static str> {
+    let j = super::chamar("threads.list", "{}")?;
+    let r = Json(j.as_bytes());
+    let fios = r
+        .member("threads")
+        .ok_or("o threads.list nao tem os fios")?;
+    let mut i = 0;
+    while let Some(f) = fios.item(i) {
+        if f.member("id").and_then(|v| v.as_u64()) == Some(id) {
+            return f
+                .member("scheduled")
+                .and_then(|v| v.as_u64())
+                .ok_or("o fio nao diz o scheduled");
+        }
+        i += 1;
+    }
+    Err("o threads.list nao mostra o fio")
+}
+
+/// O `total` que o `irq.stats` mostra agora.
+fn total_relatado() -> Result<u64, &'static str> {
+    let j = super::chamar("irq.stats", "{}")?;
+    Json(j.as_bytes())
+        .member("total")
+        .and_then(|v| v.as_u64())
+        .ok_or("o irq.stats nao diz o total")
+}
+
+/// Com a linha secreta, a primeira leitura de um contador não mostra o
+/// valor de dentro da linha: quem escolhe quando lê não fixa a conta das
+/// teclas na hora que quer (o A5 do adversário do sub-lote (d) da DT-1).
+/// O caso refaz o boot — a tabela vazia, nenhum contador lido, e a
+/// semeadura do fim do boot —; então um contador global que ninguém leu
+/// desde ela mostra o valor semeado, e um fio que nasceu depois da última
+/// leitura da lista mostra o do nascimento, zero. Sem a semeadura, o total
+/// das interrupções se fixava no da primeira leitura, com as da linha; sem
+/// o zero do nascimento, o `scheduled` do fio também.
+pub(super) fn rastro_a_primeira_leitura_nao_mostra_o_de_dentro() -> Resultado {
+    use core::sync::atomic::Ordering::SeqCst;
+    if !crate::rastro::semeada() {
+        return Err("o boot nao semeou a tabela do rastro");
+    }
+    crate::teclado::esvaziar();
+    crate::interpretador::abrir_console(Console::Fisico);
+    if crate::rastro::retidos() {
+        return Err("os contadores ja estavam retidos");
+    }
+    crate::rastro::esquecer_de_teste();
+    crate::agent::commands::semear_o_rastro();
+    girante::PARAR.store(false, SeqCst);
+    girante::FEITO.store(false, SeqCst);
+    let mut id = None;
+    let r = (|| -> Resultado {
+        let fio = crate::fios::criar("teste-rastro-girante", girante::girar, 0)?.numero();
+        id = Some(fio);
+        super::esperar_ate(|| escalonamentos_de(fio) > 2, 600)
+            .map_err(|_| "o fio girante nao rodou")?;
+        super::digitar_no_fisico_pelo_teclado("login\nninguem\n")?;
+        if !crate::rastro::retidos() {
+            return Err("a linha da senha nao reteve os contadores");
+        }
+        // As interrupções de dentro da linha: a semeada ficou antes delas.
+        let vivo = crate::irq::total();
+        for _ in 0..3 {
+            crate::irq::contabilizar(LINHA_DO_TECLADO);
+        }
+        let mostrado = total_relatado()?;
+        // O fio: o que ele tinha quando a linha virou secreta, e o que ele
+        // anda dentro dela.
+        let no_comeco = escalonamentos_de(fio);
+        super::esperar_ate(|| escalonamentos_de(fio) > no_comeco + 20, 600)
+            .map_err(|_| "o fio girante parou de rodar")?;
+        let relatado = escalonamentos_relatados(fio)?;
+        crate::log_info!(
+            "teste",
+            "primeira leitura: total {} (vivo {} antes das da linha); fio {}: no comeco {} relatado {} agora {}",
+            mostrado,
+            vivo,
+            fio,
+            no_comeco,
+            relatado,
+            escalonamentos_de(fio)
+        );
+        if mostrado > vivo {
+            return Err("a primeira leitura com a linha secreta mostrou o valor de dentro dela");
+        }
+        if relatado > no_comeco {
+            return Err(
+                "a primeira leitura da lista com a linha secreta fixou um valor de dentro dela",
+            );
+        }
+        // E fica: a leitura seguinte, ainda na linha, não o troca.
+        crate::irq::contabilizar(LINHA_DO_TECLADO);
+        if total_relatado()? != mostrado || escalonamentos_relatados(fio)? != relatado {
+            return Err("o valor retido andou numa segunda leitura dentro da linha");
+        }
+        // O zero do nascimento, direto: um elemento que a tabela não guarda.
+        const NASCIDO: &str = "teste.rastro.nascido";
+        let a = crate::rastro::mostrado_desde_o_nascimento(NASCIDO, 77, 50);
+        let b = crate::rastro::mostrado_desde_o_nascimento(NASCIDO, 77, 60);
+        if a != 0 || b != 0 {
+            return Err("o elemento nascido depois da lista nao mostrou o zero do nascimento");
+        }
+        // Fora da linha, tudo volta a ser o de agora.
+        crate::interpretador::abrir_console(Console::Fisico);
+        if crate::rastro::mostrado_desde_o_nascimento(NASCIDO, 77, 61) != 61
+            || total_relatado()? < vivo + 4
+        {
+            return Err("fora da linha secreta o contador nao voltou ao de agora");
+        }
+        Ok(())
+    })();
+    girante::PARAR.store(true, SeqCst);
+    let parou = id.map_or(Ok(()), |_| {
+        super::esperar_ate(|| girante::FEITO.load(SeqCst), 600)
+            .map_err(|_| "o fio girante nao parou")
+    });
+    crate::interpretador::abrir_console(Console::Fisico);
+    crate::teclado::esvaziar();
+    r.and(parou)
+}
+
+/// O que o `keyboard.read` diz agora: se retém, e quantas teclas contou.
+fn teclado_relatado() -> Result<(bool, u64), &'static str> {
+    let j = super::chamar("keyboard.read", "{\"max\":1}")?;
+    let r = Json(j.as_bytes());
+    let retido = r
+        .member("held")
+        .and_then(|v| v.as_bool())
+        .ok_or("o keyboard.read nao diz se retem")?;
+    let teclas = r
+        .member("pressed")
+        .and_then(|v| v.as_u64())
+        .ok_or("o keyboard.read nao diz pressed")?;
+    Ok((retido, teclas))
+}
+
+/// O `keyboard.read` com a linha secreta: o histórico não guarda a senha, e
+/// a conta das teclas que ele dá também não anda com ela — era o
+/// comprimento e o ritmo da senha, ao vivo, para quem lê o teclado (o A4 do
+/// adversário do sub-lote (d) da DT-1). Fora dela, a conta de agora, com
+/// as teclas da linha.
+pub(super) fn rastro_o_teclado_nao_conta_a_senha() -> Resultado {
+    crate::teclado::esvaziar();
+    crate::interpretador::abrir_console(Console::Fisico);
+    let r = (|| -> Resultado {
+        let (retido, vivo) = teclado_relatado()?;
+        if retido || vivo != crate::teclado::pressionadas() {
+            return Err("antes da linha secreta o keyboard.read nao mostra a conta de agora");
+        }
+        super::digitar_no_fisico_pelo_teclado("login\nninguem\n")?;
+        if !crate::rastro::retidos() {
+            return Err("a linha da senha nao reteve os contadores");
+        }
+        let (retido, antes) = teclado_relatado()?;
+        if !retido {
+            return Err("com a linha secreta o keyboard.read nao diz que retem");
+        }
+        let vivo_antes = crate::teclado::pressionadas();
+        super::digitar_no_fisico_pelo_teclado("abc")?;
+        let (_, depois) = teclado_relatado()?;
+        crate::log_info!(
+            "teste",
+            "keyboard.read com a linha secreta: antes {} depois {} vivo {} -> {}",
+            antes,
+            depois,
+            vivo_antes,
+            crate::teclado::pressionadas()
+        );
+        if crate::teclado::pressionadas() < vivo_antes + 3 {
+            return Err("as teclas da senha nao chegaram ao teclado");
+        }
+        if depois != antes {
+            return Err("o keyboard.read conta as teclas da senha");
+        }
+        crate::interpretador::abrir_console(Console::Fisico);
+        let (retido, vivo) = teclado_relatado()?;
+        if retido || vivo != crate::teclado::pressionadas() || vivo < vivo_antes + 3 {
+            return Err("fora da linha secreta o keyboard.read nao mostra a conta de agora");
+        }
+        Ok(())
+    })();
+    crate::interpretador::abrir_console(Console::Fisico);
+    crate::teclado::esvaziar();
+    r
+}

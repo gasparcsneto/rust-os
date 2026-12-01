@@ -608,6 +608,13 @@ pub fn inicio_comum(canal_agente: bool) -> ! {
         arch::init_interrupcao_serial();
     }
 
+    // O rastro da tecla: cada contador que os relatórios retêm durante uma
+    // linha secreta é lido uma vez aqui, antes de o primeiro console abrir —
+    // a tarefa do console, ou a suíte —, e "o valor de antes da linha"
+    // existe para todos: ninguém o fixa na hora que escolhe, dentro dela.
+    // Ver `rastro` (a DT-1, a 3(c)).
+    agent::commands::semear_o_rastro();
+
     // Em modo de teste o kernel não atende ninguém: roda a suíte, imprime o
     // relatório e encerra o emulador com um código que o CI interpreta.
     #[cfg(feature = "modo-teste")]

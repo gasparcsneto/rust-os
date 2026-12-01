@@ -42872,6 +42872,14 @@ static CASOS: &[Caso] = &[
         f: rastro::rastro_a_linha_nao_some_numa_leitura_cortada,
     },
     Caso {
+        nome: "rastro: a primeira leitura na linha secreta nao mostra o de dentro dela",
+        f: rastro::rastro_a_primeira_leitura_nao_mostra_o_de_dentro,
+    },
+    Caso {
+        nome: "rastro: o keyboard.read nao conta as teclas da senha",
+        f: rastro::rastro_o_teclado_nao_conta_a_senha,
+    },
+    Caso {
         nome: "terminal: so se solta o arrendamento que as edicoes recusadas deixaram",
         f: terminal_so_se_solta_o_das_recusadas,
     },

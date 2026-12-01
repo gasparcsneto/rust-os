@@ -3897,14 +3897,7 @@ fn system_info(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     // Depois de uma falha fatal: quais núcleos pararam a pedido do caminho
     // de falha, e quais não responderam — como máscaras de bits.
     // Quantas vezes um núcleo acordou outro que dormia sem trabalho.
-    w.field_u64(
-        "core_wakeups_sent",
-        crate::rastro::mostrado(
-            "system.info.core_wakeups_sent",
-            0,
-            crate::nucleos::cutucoes(),
-        ),
-    )?;
+    w.field_u64("core_wakeups_sent", cutucoes_mostradas())?;
     let (parados, sem_resposta) = crate::nucleos::parada_do_fim();
     w.field_u64("fatal_stopped_mask", parados)?;
     w.field_u64("fatal_unanswered_mask", sem_resposta)?;
@@ -6090,9 +6083,13 @@ fn keyboard_read(params: Json, w: &mut JsonWriter) -> fmt::Result {
         .unwrap_or(TECLAS_PADRAO)
         .clamp(1, TECLAS_MAX);
 
+    // As contas das teclas, retidas enquanto um console pede uma senha —
+    // ver `contas_do_teclado`.
+    let contas = contas_do_teclado();
     w.begin_object()?;
-    w.field_u64("pressed", crate::teclado::pressionadas())?;
-    w.field_u64("dropped", crate::teclado::descartados())?;
+    w.field_bool("held", crate::rastro::retidos())?;
+    w.field_u64("pressed", contas.pressionadas)?;
+    w.field_u64("dropped", contas.descartadas)?;
 
     // O texto sai como string escrita aos pedaços: um caractere por vez, sem
     // um buffer intermediário. Montar a string antes exigiria um array do
@@ -6129,12 +6126,103 @@ fn keyboard_read(params: Json, w: &mut JsonWriter) -> fmt::Result {
     // Separa "ninguem digitou" de "chegou e nao virou caractere" — um codigo
     // que a tabela nao conhece, uma tecla estendida — e essa distincao e a
     // primeira pergunta de quem esta depurando um teclado mudo.
-    if let Some(eventos) = crate::virtio::teclado::recebidos() {
+    if let Some(eventos) = contas.eventos_do_dispositivo {
         w.field_u64("device_events", eventos)?;
     }
-    w.field_u64("usb_reports", crate::usb::hid::relatorios())?;
+    w.field_u64("usb_reports", contas.relatorios_usb)?;
 
     w.end_object()
+}
+
+/// As contas das teclas que o `keyboard.read` mostra.
+struct ContasDoTeclado {
+    pressionadas: u64,
+    descartadas: u64,
+    eventos_do_dispositivo: Option<u64>,
+    relatorios_usb: u64,
+}
+
+/// As contas das teclas, como o `keyboard.read` as mostra: retidas enquanto
+/// algum console pede uma senha, pelo mesmo [`crate::rastro::mostrado`] dos
+/// relatórios do `system.read` (a DT-1, a 3(c)).
+///
+/// O histórico do `keyboard.read` deixa a senha de fora de propósito — uma
+/// senha digitada não é diagnóstico de ninguém —, e a conta das teclas dava
+/// ao mesmo leitor, o `sistema`, o comprimento e o ritmo dela, ao vivo: cada
+/// tecla que vira caractere anda o `pressed` na interrupção, e a do
+/// dispositivo anda o `device_events` ou o `usb_reports` (o A4 do adversário
+/// do sub-lote (d)). Retidas, só andam no Enter, com o total da linha.
+///
+/// Fica à parte do `keyboard_read` para a semeadura do boot
+/// ([`semear_o_rastro`]), que não lê o histórico: o cursor de um leitor não
+/// anda sem ele pedir.
+fn contas_do_teclado() -> ContasDoTeclado {
+    ContasDoTeclado {
+        pressionadas: crate::rastro::mostrado(
+            "keyboard.read.pressed",
+            0,
+            crate::teclado::pressionadas(),
+        ),
+        descartadas: crate::rastro::mostrado(
+            "keyboard.read.dropped",
+            0,
+            crate::teclado::descartados(),
+        ),
+        eventos_do_dispositivo: crate::virtio::teclado::recebidos()
+            .map(|n| crate::rastro::mostrado("keyboard.read.device_events", 0, n)),
+        relatorios_usb: crate::rastro::mostrado(
+            "keyboard.read.usb_reports",
+            0,
+            crate::usb::hid::relatorios(),
+        ),
+    }
+}
+
+/// Uma escrita que não vai a lugar nenhum: a da semeadura do rastro, que só
+/// quer o efeito de cada relatório na tabela, e não o texto.
+struct Descarte;
+
+impl fmt::Write for Descarte {
+    fn write_str(&mut self, _: &str) -> fmt::Result {
+        Ok(())
+    }
+}
+
+/// Semeia a tabela do rastro no fim do boot, antes de o primeiro console
+/// abrir: lê uma vez cada contador retido, pelos próprios relatórios, com o
+/// texto descartado. Sem ela, um contador que ninguém tinha lido desde o
+/// boot — ou uma lista que ninguém tinha lido — se fixava, durante uma
+/// linha secreta, no valor da primeira leitura dentro dela, na hora que o
+/// leitor escolhesse: um ponto da conta das teclas da senha por relatório
+/// (o A5 do adversário do sub-lote (d) da DT-1). Ver [`crate::rastro`].
+///
+/// Não é um pedido de ninguém, e não passa pelo gate: nada sai daqui — o
+/// texto vai para o [`Descarte`] —, e o que muda é só o último valor que
+/// cada contador mostrou, o mesmo que uma leitura autorizada mudaria. O
+/// `keyboard.read` entra só pelas contas, sem o histórico; o `system.info`,
+/// só pelo contador retido, sem a identidade.
+///
+/// Os relatórios da lista são os mesmos dos casos da suíte que conferem a
+/// retenção: um contador retido novo, num relatório novo, entra aqui.
+pub fn semear_o_rastro() {
+    const SEM_PARAMETROS: &[u8] = b"{}";
+    let relatorios: [fn(Json, &mut JsonWriter) -> fmt::Result; 7] = [
+        heap_stats,
+        irq_stats,
+        tasks_stats,
+        user_stats,
+        threads_stats,
+        threads_list,
+        process_list,
+    ];
+    for relatorio in relatorios {
+        let mut descarte = Descarte;
+        let mut w = JsonWriter::new(&mut descarte);
+        let _ = relatorio(Json(SEM_PARAMETROS), &mut w);
+    }
+    let _ = cutucoes_mostradas();
+    let _ = contas_do_teclado();
+    crate::rastro::marcar_semeada();
 }
 
 /// A pilha gráfica, como o agente a enxerga.
@@ -7448,7 +7536,7 @@ fn threads_list(_params: Json, w: &mut JsonWriter) -> fmt::Result {
             w.field_str("state", inscricao.estado)?;
             w.field_u64(
                 "scheduled",
-                crate::rastro::mostrado(
+                crate::rastro::mostrado_desde_o_nascimento(
                     "threads.list.scheduled",
                     inscricao.id,
                     inscricao.escalonamentos,
@@ -9085,6 +9173,17 @@ fn conter_ou_soltar(
     w.end_object()
 }
 
+/// O `core_wakeups_sent` do `system.info`, retido — ver [`crate::rastro`]:
+/// à parte, para a semeadura do boot ([`semear_o_rastro`]) não pedir o
+/// resto do relatório, a identidade e a imagem.
+fn cutucoes_mostradas() -> u64 {
+    crate::rastro::mostrado(
+        "system.info.core_wakeups_sent",
+        0,
+        crate::nucleos::cutucoes(),
+    )
+}
+
 /// Por quem um processo age, numa palavra: a autoridade local, uma sessão
 /// do canal, uma pessoa ou um serviço. Sem a chave nem a pessoa: quem é
 /// quem a auditoria diz, a quem a lê.
@@ -9136,7 +9235,11 @@ fn process_list(_params: Json, w: &mut JsonWriter) -> fmt::Result {
         )?;
         w.field_u64(
             "scheduled",
-            crate::rastro::mostrado("process.list.scheduled", p.id, p.escalonamentos),
+            crate::rastro::mostrado_desde_o_nascimento(
+                "process.list.scheduled",
+                p.id,
+                p.escalonamentos,
+            ),
         )?;
         w.key("core")?;
         match p.nucleo {
