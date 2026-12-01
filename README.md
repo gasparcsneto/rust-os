@@ -2677,23 +2677,35 @@ as alocações do `heap.stats`. Enquanto algum console pede uma senha — o
 modo secreto da linha, ou o resto de uma senha que ele engole: o mesmo bit
 que tira a tecla do histórico do teclado —, esses contadores ficam
 **retidos** (`kernel/src/rastro.rs`): cada um mostra o valor da última
-leitura de antes — ou, se ninguém o leu, o da primeira durante a linha — e
-não anda até o Enter que a tira do modo secreto; então volta a ser o de
-agora, com o que se acumulou no meio; a linha de interrupção que dispara
-pela primeira vez durante ela só aparece depois. Os relatórios dizem
+leitura de antes da linha e não anda até o Enter que a tira do modo
+secreto; então volta a ser o de agora, com o que se acumulou no meio; a
+linha de interrupção que dispara pela primeira vez durante ela só aparece
+depois. "A última leitura de antes" existe para todos (o sub-lote (e)):
+o fim do boot lê cada contador retido uma vez, antes de o primeiro
+console abrir (`agent::commands::semear_o_rastro`), e um fio ou um
+processo que a lista ainda não mostrou aparece, durante a linha, com o
+`scheduled` do nascimento, zero — quem lê pela primeira vez dentro da
+linha não fixa um valor de dentro dela na hora que escolhe. Os relatórios dizem
 `"held": true` enquanto retêm: `irq.stats` (todas as contas), `tasks.stats` (os avanços,
 os despertares e a fila do teclado), `threads.stats` (as trocas e os
 quanta vencidos), `threads.list` e `process.list` (o `scheduled`),
 `user.stats` (as chamadas, as leituras, as escritas, os pedidos nativos e
 os mapeamentos), `heap.stats` (as alocações e os bytes) e o
-`core_wakeups_sent` do `system.info`. Os relatórios continuam dados a
-quem eram, e fora de uma linha secreta mostram o de agora, como antes; as
-bancadas que os contam não digitam senha. Não fecham: o estado e o núcleo
-de cada fio, de agora; o salto do Enter, que soma tudo o que se acumulou —
-o da linha do teclado, num sistema parado, é o número de teclas, o
-comprimento da senha, e o ritmo não —; a senha digitada adiantado, antes
-de a linha pedir a senha; e o tempo — quanto a linha secreta durou, e a
-CPU que cada tecla toma de quem roda no mesmo núcleo. Ver a
+`core_wakeups_sent` do `system.info`; e, desde o sub-lote (e), as contas
+das teclas do `keyboard.read` (`pressed`, `dropped`, `device_events`,
+`usb_reports`), que só o `sistema` lê: o histórico dele deixa a senha de
+fora, e a conta dava ao mesmo leitor o comprimento e o ritmo dela, ao vivo.
+Os relatórios continuam dados a quem eram, e fora de uma linha secreta
+mostram o de agora, como antes; as bancadas que digitam uma senha a
+conferem pela conta do bloco secreto inteiro, depois do Enter que o fecha,
+e pelo desfecho (`xtask/src/digitacao.rs`). Não fecham: o estado e o
+núcleo de cada fio, de agora; o salto do Enter, que soma tudo o que se
+acumulou — o da linha do teclado, num sistema parado, é o número de
+teclas, o comprimento da senha, e o ritmo não —; a senha digitada
+adiantado, antes de a linha pedir a senha; e o tempo — quanto a linha
+secreta durou, e o que cada tecla toma de quem roda: a CPU, no mesmo
+núcleo; a trava do escalonador e a do heap, noutro, onde um fio que
+cronometra a si mesmo vê o ritmo. Ver a
 [fechada da DT-1](docs/DECISOES.md#dt-1-fechada).
 
 Com as pessoas, o Terminal deixou de ser outra janela sobre o mesmo
@@ -6977,7 +6989,11 @@ duração ou de consumidores comerciais sensíveis; e as demais do dossiê.
   no Enter (ver [Coordenação](#coordenação)), e, enquanto um console pede
   uma senha, os contadores dos relatórios do `system.read` ficam retidos
   (ver [Userspace](#userspace)); o que sobra dos canais do comprimento e do
-  ritmo está na [fechada](docs/DECISOES.md#dt-1-fechada). O texto abaixo é
+  ritmo está na [fechada](docs/DECISOES.md#dt-1-fechada). **Feito, no
+  sub-lote (e):** as contas das teclas do `keyboard.read` retidas também, e
+  a primeira leitura durante a linha sem um valor de dentro dela — o boot
+  semeia os contadores, e o fio que a lista não mostrou aparece com o zero
+  do nascimento. O texto abaixo é
   o da exposição antes da decisão. A barra entrega o `ABRIR` a quem escuta os
   nomes `terminal` e `janelas`, e `escutar` não reserva nome nenhum; e
   qualquer processo dono de uma superfície, até invisível, pede o foco do
@@ -12927,7 +12943,11 @@ digitada junto do comando, por engano — `senha segredo` numa linha de
 comando, que o console recusa no Enter —: enquanto a linha começa por
 `senha ` (a palavra e o espaço, conferidos no consumo de cada tecla), o que
 vem depois não entra no histórico, no físico e num Terminal; o `senha `
-entra (a DT-1, o sub-lote (d)). Um agente não edita — nem
+entra (a DT-1, o sub-lote (d)). Só o histórico: essa senha — e a digitada
+depois de `login <nome> ` — continua no eco do console, no valor da linha
+de comando que a árvore mostra (o `ui.read`, que o papel `observador`
+tem) e na versão dela, que sobe tecla a tecla; mascarar a árvore e o eco
+de uma linha de comando é uma decisão levada ao dono. Um agente não edita — nem
 para esvaziar — nem confirma a linha que pede nome ou senha, e não
 confirma `login` nem `logout`: o login é de quem está no teclado. Vale
 para a linha do console físico e para a de cada Terminal, que a árvore

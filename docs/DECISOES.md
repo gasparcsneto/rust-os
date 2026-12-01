@@ -4551,9 +4551,9 @@ teclado.** Decidida em 30/11/2026.
     pede uma senha — o bit que já tira a tecla do histórico do teclado
     (`teclado::pedindo_alguma_senha`) —, os contadores que a medida achou
     ficam retidos (`kernel/src/rastro.rs`): cada um mostra o valor da
-    última leitura de antes, ou o da primeira durante a linha, conferido
-    com a tabela na mão, e só volta a andar no Enter que tira a linha do
-    modo secreto. Os relatórios dizem `"held": true`. A escolha, pela
+    última leitura de antes — desde o sub-lote (e), semeada no fim do boot
+    —, conferido com a tabela na mão, e só volta a andar no Enter que tira
+    a linha do modo secreto. Os relatórios dizem `"held": true`. A escolha, pela
     medida: agregar por janela de tempo deixava o ritmo na resolução da
     janela e mudava, sempre, o que os casos e as bancadas leem; omitir
     tirava os contadores de todos, sempre, e as trocas, as chamadas e as
@@ -4598,10 +4598,13 @@ teclado.** Decidida em 30/11/2026.
     - **O estado e o núcleo de cada fio.** Não são contadores, e são os de
       agora: uma leitura em laço de `threads.list` pode pegar o Terminal
       pronto ou rodando no meio do trabalho de uma tecla.
-    - **O tempo de CPU.** Cada tecla toma CPU — a interrupção, a tarefa do
-      console, o Terminal — de quem roda no mesmo núcleo: um processo que
-      mede o próprio tempo em laço vê os buracos. Nenhum relatório o
-      mostra; o relógio do processo, sim.
+    - **O tempo de CPU e das travas.** Cada tecla toma CPU — a
+      interrupção, a tarefa do console, o Terminal — de quem roda no mesmo
+      núcleo: um processo que mede o próprio tempo em laço vê os buracos.
+      E noutro núcleo também (o I2 do adversário do sub-lote (d)): a tecla
+      toma a trava do escalonador e a do heap, e um fio que cronometra a si
+      mesmo, alocando ou cedendo em laço, vê a espera andar com o ritmo.
+      Nenhum relatório o mostra; o relógio do processo, sim. Não medido.
     - **A senha digitada adiantado**, antes de a linha pedir a senha: o
       console ainda não sabe, e os contadores andam com ela.
     - **A linha que não é secreta.** O nome e o código do par ecoam: a tela
@@ -4612,6 +4615,53 @@ teclado.** Decidida em 30/11/2026.
       interrupção de verdade, que a sonda conta à mão). Um contador novo
       que ande com a tecla precisa entrar na retenção — a sonda o pega se
       estiver num relatório sem parâmetro.
+    - **A senha junto de um comando, fora do histórico** (o A2 do
+      adversário do sub-lote (d)). O texto depois de `senha ` numa linha
+      de comando — e a senha digitada depois de `login <nome> ` — sai só do
+      histórico do teclado, que é do `sistema`. Continua no eco do console
+      (a tela, o `video.sample`), no valor da linha de comando que a árvore
+      mostra — o `ui.read`, que o papel `observador` tem — e na versão da
+      linha, que arrenda e sobe a cada tecla. Mascarar a árvore e o eco de
+      uma linha de comando muda o que a árvore e a tela prometem mostrar: é
+      uma decisão [C], levada ao dono, e não feita.
+- **Feito, no sub-lote (e)** — o que o adversário do sub-lote (d) deixou
+  (o A4, o A5 e o texto dos residuais).
+  - **As contas do teclado, retidas (o A4).** O `keyboard.read`, que só o
+    `sistema` tem, contava as teclas da senha ao vivo — `pressed`,
+    `dropped`, `device_events` e `usb_reports` —: o histórico dele deixa a
+    senha de fora de propósito, e a conta dava ao mesmo leitor o
+    comprimento e o ritmo dela. Agora passam pelo mesmo
+    `rastro::mostrado`, e o relatório diz `"held"`, como os outros. As
+    bancadas que digitam uma senha a conferiam por essa conta, tecla a
+    tecla, antes do Enter; agora conferem o **bloco secreto** inteiro —
+    as linhas de senha seguidas, do Enter que o abre ao que o fecha —:
+    quando a conta volta a andar, ela tem de ter subido exatamente todas
+    as teclas dele, sem descarte, e o desfecho (o login, a troca) se
+    confere na auditoria, como antes (`xtask/src/digitacao.rs`). Uma
+    tecla perdida numa senha não se corrige mais antes do Enter: a bancada
+    a vê pela conta do bloco e a dá como erro. O último Enter de um bloco
+    que a máquina não sobrevive se confere pelo desfecho, no boot seguinte.
+  - **A primeira leitura (o A5).** Um contador que ninguém tinha lido
+    desde o boot, ou o `scheduled` de um fio que nasceu depois da última
+    leitura da lista, se fixava na primeira leitura durante a linha, na
+    hora que o leitor escolhesse: até um ponto da conta das teclas por
+    relatório. Agora o fim do boot lê cada contador retido uma vez, antes
+    de o primeiro console abrir (`agent::commands::semear_o_rastro`, pelos
+    próprios relatórios, com o texto descartado: nada sai dali, e não é
+    um pedido de ninguém), e o fio ou o processo que a lista ainda não
+    mostrou aparece, durante a linha, com o valor do nascimento, zero
+    (`rastro::mostrado_desde_o_nascimento`). A escolha, contra semear a
+    cada abertura de um pseudo-terminal: o zero do nascimento fecha
+    também o fio que não é de um Terminal e o que nasce durante a linha,
+    sem ler a tabela inteira a cada abertura. Fica: um contador de um
+    elemento que aparece durante a própria linha (um dispositivo, uma
+    lista nova) se fixa na primeira leitura.
+  - **Os testes.** `rastro: a primeira leitura na linha secreta nao
+    mostra o de dentro dela` (refaz o boot: a tabela vazia e a
+    semeadura; o total das interrupções e o `scheduled` de um fio nascido
+    depois) e `rastro: o keyboard.read nao conta as teclas da senha`; os
+    testes do hospedeiro da conta e do bloco da bancada; as mutações, uma
+    de cada vez, no relatório do sub-lote.
 - **O registro.** A proposta completa, com as evidências, está em
   [DT-1](#dt-1).
 
