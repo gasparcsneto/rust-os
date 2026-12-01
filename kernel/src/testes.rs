@@ -35819,8 +35819,36 @@ fn fios_coletor_recolhe_o_espaco_do_processo_morto() -> Resultado {
         crate::fios::terminar()
     }
 
-    PRONTO.store(false, SeqCst);
-    LIVRES_COM_ELE_VIVO.store(0, SeqCst);
+    // A medida contaminada se repete: um fio de um caso anterior que ainda
+    // estava saindo quando a drenagem acabou pode ser recolhido junto com o
+    // efêmero, e os frames dele entram na conta (a integração da DT-1 (d),
+    // no aarch64: 23903 livres antes, 23963 depois). Repetir só quando o
+    // coletor recolheu outro fio além do efêmero — a igualdade continua
+    // exata.
+    let mut tentativa = 0;
+    loop {
+        tentativa += 1;
+        match medir_o_espaco_do_processo_morto(efemero, &PRONTO, &LIVRES_COM_ELE_VIVO)? {
+            Some(()) => return Ok(()),
+            None if tentativa < 3 => {
+                crate::log_info!("teste", "a medida pegou outro fio recolhido; de novo");
+            }
+            None => return Err("o coletor recolheu outros fios em toda medida"),
+        }
+    }
+}
+
+/// Uma medida do [`fios_coletor_recolhe_o_espaco_do_processo_morto`]:
+/// `Some` se ela vale, `None` se o coletor recolheu, junto com o efêmero,
+/// outro fio — os frames dele contaminam a conta.
+fn medir_o_espaco_do_processo_morto(
+    efemero: extern "C" fn(u64) -> !,
+    pronto: &AtomicBool,
+    livres_com_ele_vivo: &AtomicU64,
+) -> Result<Option<()>, &'static str> {
+    use core::sync::atomic::Ordering::SeqCst;
+    pronto.store(false, SeqCst);
+    livres_com_ele_vivo.store(0, SeqCst);
 
     // Drena o que os casos anteriores deixaram, para a medida começar de um
     // estado conhecido. Duas voltas vazias seguidas, e não uma: um fio que
@@ -35845,14 +35873,25 @@ fn fios_coletor_recolhe_o_espaco_do_processo_morto() -> Resultado {
     let recolhidos_antes = crate::fios::recolhidos();
 
     crate::fios::criar("teste-processo-efemero", efemero, 0)?;
-    esperar_ate(|| PRONTO.load(SeqCst), 200)?;
+    esperar_ate(|| pronto.load(SeqCst), 200)?;
 
     // O ponto do caso: daqui em diante a suíte não cria nada nem recolhe
     // nada. Antes do coletor, esta espera terminava no teto.
     esperar_ate(|| crate::fios::recolhidos() > recolhidos_antes, 200)?;
 
     let (livres_depois, _) = crate::frames::estatisticas();
-    let com_ele_vivo = LIVRES_COM_ELE_VIVO.load(SeqCst);
+    let com_ele_vivo = livres_com_ele_vivo.load(SeqCst);
+    if crate::fios::recolhidos() != recolhidos_antes + 1 {
+        return Ok(None);
+    }
+    // O recolhido pode ter sido o outro, e o efêmero vir logo depois: a
+    // conta difere, e o coletor recolhe mais um. Só então a medida não vale;
+    // sem mais nenhum recolhido no prazo, a diferença é do efêmero.
+    if livres_depois != livres_antes
+        && esperar_ate(|| crate::fios::recolhidos() > recolhidos_antes + 1, 100).is_ok()
+    {
+        return Ok(None);
+    }
 
     if com_ele_vivo >= livres_antes as u64 {
         crate::log_error!(
@@ -35874,7 +35913,7 @@ fn fios_coletor_recolhe_o_espaco_do_processo_morto() -> Resultado {
         );
         return Err("o coletor nao devolveu tudo que o processo morto ocupava");
     }
-    Ok(())
+    Ok(Some(()))
 }
 
 /// O coletor não recolhe o fio que está executando.
