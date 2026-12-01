@@ -7433,7 +7433,11 @@ fn threads_list(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     w.begin_array()?;
 
     let mut erro: Option<fmt::Error> = None;
+    // Os números que o retrato mostrou, para o rastro tirar da tabela os
+    // fios que morreram — ver `crate::rastro::podar_a_lista`.
+    let mut vistos = alloc::vec::Vec::with_capacity(crate::fios::MAX_FIOS);
     crate::fios::com_inscricoes(|inscricao| {
+        vistos.push(inscricao.id);
         if erro.is_some() {
             return;
         }
@@ -7467,6 +7471,7 @@ fn threads_list(_params: Json, w: &mut JsonWriter) -> fmt::Result {
             erro = Some(e);
         }
     });
+    crate::rastro::podar_a_lista("threads.list.scheduled", &mut vistos);
 
     w.end_array()?;
     w.end_object()?;
@@ -9103,6 +9108,8 @@ fn process_list(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     // O `scheduled` do Terminal anda com cada tecla: enquanto um console
     // pede uma senha, fica retido — ver `crate::rastro` (a DT-1, a 3(c)).
     let _ = crate::rastro::ler_a_lista("process.list.scheduled");
+    let mut vistos: alloc::vec::Vec<u64> = processos.iter().map(|p| p.id).collect();
+    crate::rastro::podar_a_lista("process.list.scheduled", &mut vistos);
     w.begin_object()?;
     w.field_bool("held", crate::rastro::retidos())?;
     w.key("processes")?;

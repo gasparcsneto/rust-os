@@ -82,21 +82,47 @@ pub fn mostrado(nome: &'static str, id: u64, vivo: u64) -> u64 {
 const LIDA: u64 = u64::MAX;
 
 /// Uma lista — os fios, os processos, as linhas — vai ser lida inteira
-/// pelo campo `nome`. Fora da retenção, o que se guardou dela sai, e fica
-/// só o que esta leitura mostrar — o que morreu não ocupa a tabela para
-/// sempre —, com a marca de lida. Devolve se esta é a primeira leitura da
-/// lista durante uma retenção que começou sem ela lida: então ela fixa o
-/// que mostra — ver [`mostrado_na_lista`].
+/// pelo campo `nome`: fica com a marca de lida. Devolve se esta é a
+/// primeira leitura da lista durante uma retenção que começou sem ela lida:
+/// então ela fixa o que mostra — ver [`mostrado_na_lista`].
+///
+/// Não tira nada da tabela: o que morreu sai no fim da leitura, por
+/// [`podar_a_lista`]. Antes, a leitura de fora da retenção tirava, no
+/// começo, tudo o que se guardara da lista; a que a linha secreta cortava —
+/// começada fora dela, com os elementos mostrados depois de ela começar —
+/// deixava a lista sem nada guardado até o Enter: a linha de interrupção
+/// que a lista mostrava sumia dela (o achado do adversário do sub-lote (d)
+/// da DT-1).
 pub fn ler_a_lista(nome: &'static str) -> bool {
     crate::arch::sem_interrupcoes(|| {
         let mut m = MOSTRADOS.lock();
-        let primeira = !m.contains_key(&(nome, LIDA));
-        if !retidos() {
-            m.retain(|(n, _), _| *n != nome);
-        }
-        m.insert((nome, LIDA), 0);
+        let primeira = m.insert((nome, LIDA), 0).is_none();
         primeira && retidos()
     })
+}
+
+/// O fim da leitura da lista `nome`, que mostrou os elementos de número
+/// `vistos` — os fios e os processos, cujos números só crescem e nunca
+/// voltam: o guardado de um que ela não mostrou, de número menor que o maior
+/// que ela mostrou, é de quem morreu, e sai — também durante a retenção: um
+/// morto não volta à lista, e o que se guardou dele só ocupava a tabela.
+/// O de número maior pode ser de quem nasceu depois do retrato desta
+/// leitura, e fica para a próxima.
+///
+/// Sem ela, a tabela crescia com cada fio e cada processo que um leitor via
+/// nascer e morrer durante uma linha secreta: memória do kernel sem teto, a
+/// cada bifurcação de um programa que lê os relatórios, enquanto a linha
+/// ficasse aberta (o achado do adversário do sub-lote (d) da DT-1).
+pub fn podar_a_lista(nome: &'static str, vistos: &mut [u64]) {
+    vistos.sort_unstable();
+    let Some(&maior) = vistos.last() else {
+        return;
+    };
+    crate::arch::sem_interrupcoes(|| {
+        MOSTRADOS.lock().retain(|(n, id), _| {
+            *n != nome || *id == LIDA || *id >= maior || vistos.binary_search(id).is_ok()
+        });
+    });
 }
 
 /// [`mostrado`], para um elemento de uma lista cujo aparecimento também é
