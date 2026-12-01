@@ -316,6 +316,7 @@ fn main() -> ExitCode {
         "compilador" => compilador::relatar(),
         "iniciador" => iniciador(arch, release),
         "persistencia" => persistencia::persistencia(arch, release),
+        "historia" => persistencia::historia::historia(arch, release),
         "atualizacao" => atualizar::atualizacao(arch, release),
         "identidade" => identidade::identidade(arch, release),
         "botao" => botao::botao(arch, release),
@@ -528,6 +529,9 @@ COMANDOS:
     iniciador                 sobe o iniciador UEFI no OVMF e confere o relatório
     persistencia              a mesma máquina em vários boots: corte de energia,
                               disco restaurado, relógio para trás
+    historia                  as medidas da P-HISTORIA: quanto a base do journal
+                              cresce por operação, a capacidade e o desempenho
+                              (só mede; DUKE_HISTORIA escolhe a experiência)
     disponibilidade           o canal do agente com os processos de outro titular,
                               ou de dois, pedindo sem parar: a ida e volta e o
                               silêncio da serial e do TCP, de 0 a 3 processos, e

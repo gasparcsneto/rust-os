@@ -25,6 +25,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
+pub(crate) mod historia;
+
 use super::disco_hostil::{Corte, DiscoHostil, Faixa, Gatilho, Sentido};
 use super::partes;
 use super::{
