@@ -86,7 +86,7 @@ continuidade.
 | [POL-RAIZ](#pol-raiz) | A política gravada na raiz diante de uma versão que exerce permissões novas — achada no sub-lote (b) da DT-1 (30/11/2026) | Policy (como uma permissão nova chega à política de uma máquina); persistência (a raiz) | o Terminal e as janelas depois de uma atualização A/B numa máquina provisionada antes da DT-1 | média: a regressão é silenciosa e fechada — o Terminal e o servidor ficam sem os nomes e sem o foco; o console físico continua | [DT-1](#dt-1-fechada), o sub-lote (b) |
 | [COTA-ORFAO](#cota-soma-fechada) | O processo da pessoa que saiu: ninguém o encerra, e ele segura a cota dela até sair sozinho ou até o reboot — o M1 do adversário da COTA-SOMA (30/11/2026) | o Gate e a autorização (o alcance do `process.terminate`) | a recuperação sob saturação da COTA-SOMA | média: a cota de uma pessoa fica presa por um processo dela que ninguém alcança | [COTA-SOMA](#cota-soma-fechada) |
 | [AUD-CAMPO-RESUMO](#aud-campo-fechada) | O resumo sem chave dos parâmetros de uma recusa do console, que confirma um palpite por dicionário a quem lê a auditoria — a investigação da AUD-CAMPO (30/11/2026) | a semântica da auditoria; custódia (um resumo com chave) | — | baixa: só quem tem `audit.read` ou o journal decifrado | [AUD-CAMPO](#aud-campo-fechada) |
-| [P-HISTORIA](#p-historia) | A história da autoridade que cresce sem fim — **não aprovada** (30/11/2026): a investigação, as medições e uma nova proposta [C] estão autorizadas, comparando manter, aumentar a capacidade, checkpoints verificáveis, histórico segmentado e consolidação com as lápides inteiras; nada muda a semântica da persistência | persistência (o formato da base) | — | baixa: depois de dezenas de milhares de operações, a persistência para, fechada | [PERSISTENCIA](PERSISTENCIA.md#como-ficou-76) |
+| [P-HISTORIA](#p-historia) | A história da autoridade que cresce sem fim — **não aprovada** (30/11/2026); a [proposta nova](#a-proposta-nova-1122026), com as medidas, aguarda o dono (1/12/2026): a investigação, as medições e uma nova proposta [C] estavam autorizadas, comparando manter, aumentar a capacidade, checkpoints verificáveis, histórico segmentado e consolidação com as lápides inteiras; nada muda a semântica da persistência | persistência (o formato da base) | — | baixa: depois de dezenas de milhares de operações, a persistência para, fechada | [PERSISTENCIA](PERSISTENCIA.md#como-ficou-76) |
 | [R13-CONSENT](#r13-consent) | O consentimento — a Pessoa perguntada, e o registro que ela lê | Policy e autorização; quem lê a auditoria | o título da fase 13 | baixa: um agente edita o campo que a Pessoa largou, sem perguntar; ela não lê o registro | [Roteiro](../README.md#roteiro), fase 13 |
 | [ALC-TEMP](#alc-temp) (DX-1) | A expansão temporária de alcance, por titular | Policy; autoridade dada por tempo | parte do consentimento | indireta: o acesso de uma hora vira linha da política até alguém tirá-la | [USABILIDADE](USABILIDADE.md#decisões-novas--para-quem-decide) |
 | [R13-DESFAZER](#r13-desfazer) | O desfazer | persistência e auditoria | fecha a fase 13 | nenhuma nova | [Roteiro](../README.md#roteiro), fase 13 |
@@ -1281,6 +1281,134 @@ do adversário do B4 da auditoria.
 - **O que não se autorizou.** Mudar a semântica da persistência: a
   implementação da alternativa que a proposta nova recomendar é [C], com a
   aprovação do dono. Nada disso bloqueia as outras frentes.
+
+#### A proposta nova (1/12/2026)
+
+As medidas saem do `cargo xtask historia` (`xtask/src/persistencia/historia.rs`). Ele roda no x86_64, no QEMU, com o
+`swtpm`, e lê a base compactada de verdade no hospedeiro. Cada número diz se foi medido ou se é conta.
+
+**O problema, medido.**
+- **O crescimento.** Cada operação que muda autoridade deixa na base, para sempre, de 255 a 470 bytes, medido.
+  Mais da metade é a decisão copiada (`AUDITORIA_HISTORICA`). Alguns exemplos:
+  - `policy.assign`: 301 B;
+  - `credential.rotate`: 468 B;
+  - o ciclo de um agente: 604 B;
+  - o ciclo de um dispositivo (parear e esquecer): 787 B.
+
+  Não crescem: o commit do armazém, as mensagens, o login e as leituras. O anel da auditoria é constante, uns
+  165 KB. O registro de pessoas tem teto de 64.
+- **A capacidade.** Com a região de 8 MiB, numa mistura realista de 325 B por operação, a base passa de 3/4 da região
+  em umas 18 800 operações e deixa de caber em umas 25 200. É conta, com o crescimento medido, conferida numa região
+  de 1 MiB, onde a conta deu umas 2000 operações e a medida também. A 10, 100 ou 1000 operações administrativas por
+  dia, isso dá uns 5 anos, 6 meses ou 19 dias. Uma automação que registra e revoga um agente por tarefa está no
+  último caso.
+- **O fim.** Em 100% a operação falha, dizendo que não ficou gravada, e a persistência fica indisponível. **O boot
+  seguinte não recupera**: a base cabe, mas o registro do boot não cabe mais, em todo boot. Isso foi medido numa
+  região de 210 KiB, em release. A única saída hoje é reinstalar, que o dono já recusou como solução.
+- **O tempo e a memória não são o limite.** Ambos medidos em três tamanhos:
+  - o tempo é linear, uns 0,29 ms por setor; a conta dá uns 3,6 s por compactação no teto, em release, sem KVM;
+  - a memória é constante, com o pico do heap entre 1,55 e 1,62 MB.
+
+  O limite é o espaço.
+- **Um defeito [B] à parte, já em correção.** Com a base entre 3/4 e 100% da região, o coletor a recompactava sem
+  parar. Foram 25 compactações em 60 s com a máquina ociosa, cada uma avançando o contador NV do TPM. A correção muda
+  **quando** compacta, e não o que se guarda. Ela não decide esta proposta.
+
+**O que o contador já cobre, e o que não cobre** (as cinco alternativas, a R1 e a R6):
+- O contador cobre a cópia antiga. Uma base, uma região, um checkpoint ou um disco de antes da revogação, devolvidos,
+  têm a âncora menor que o contador e são recusados pelo mecanismo de hoje, sem código novo. As bancadas da fotografia
+  antiga já conferem isso.
+- O contador **não** cobre uma base escrita errada pelo próprio kernel: o MAC e a âncora estão certos, e a lápide
+  sumiu. Esse é o risco de toda alternativa que resume. Ele é de correção do consolidador, e não de rollback.
+- **O achado que vale para qualquer resumo.** O `AGENTE_REVOGADO` não é uma lápide em memória: `identidade::revogar`
+  tira o agente da tabela, e nada mais. Um agente da imagem continua revogado só porque a entrada é reaplicada
+  depois da imagem, em todo boot. Um consolidador que monte a base pela memória faria esse agente voltar.
+
+**As alternativas.**
+1. **Manter**, com a correção do laço (o [B] acima) e um aviso que só sinaliza perto do teto.
+   - Semântica: nenhuma mudança. A R1 e a R6 ficam intactas.
+   - Fim: a máquina para, fechada, em umas 25 mil operações, e a saída é reinstalar.
+2. **Aumentar a capacidade.** Por exemplo, uma partição de 64 MiB, que dá umas 80 mil operações.
+   - Semântica: nenhuma mudança.
+   - Alcance: só para instalações novas. A partição de estado está colada à do armazém e não cresce no lugar, e
+     migrar uma máquina instalada seria trocar o layout do journal sob a âncora.
+   - O tempo cresce junto: uns 14 s por compactação no teto e uns 20 s a mais no boot.
+   - **Só adia**: o fim continua existindo, mais longe.
+3. **Checkpoints verificáveis.** A base dobra a história que substitui. Ela guarda:
+   - o estado final de cada entidade e **todas** as lápides;
+   - a decisão que fixou cada estado final;
+   - um compromisso encadeado (SHA-256) sobre as decisões dobradas, com a contagem.
+
+   Fica assim:
+   - Crescimento: a base cresce com as **chaves distintas**, e não com o número de operações. Um agente ou
+     dispositivo revogado custa uns 250 a 285 B, com a decisão; um `policy.assign` repetido, nada.
+   - Formato: é um tipo de entrada novo, só para frente, e o kernel do slot antigo recusa a base nova.
+   - Recuperação: nenhuma fronteira de queda nova, porque o checkpoint é a própria base.
+4. **Histórico segmentado.** O ativo guarda o estado dobrado, e a história vai para segmentos selados, com o hash de
+   cada um no índice ancorado.
+   - Nada se descarta, mas é um modelo novo de armazenamento e de leitura da auditoria.
+   - Precisa de uma área nova, só em instalações novas.
+   - Traz fronteiras de queda novas.
+   - A área dos segmentos enche como a região de hoje, um andar acima.
+   - Contém a 5 inteira e é a mais cara.
+5. **Consolidação** com as lápides inteiras e a decisão que fixou cada estado.
+   - É a 3 sem o compromisso, e sem tipo de entrada novo: o leitor de hoje lê a base nova, e o rollback A/B continua
+     funcionando.
+   - As decisões intermediárias saem sem deixar rastro verificável.
+
+**Os riscos.**
+- **(1) e (2):** a máquina para, só mais tarde na (2).
+- **(3) e (5):**
+  - a dobra errada: a lápide ou o `AGENTE_REVOGADO` que sai, o estado anterior que volta, a ordem da reposição;
+  - as decisões intermediárias que deixam a base. Isso toca a 1.7, a auditoria e a proveniência existentes: na (3)
+    elas viram um compromisso verificável contra uma cópia de fora; na (5) somem.
+- **(3):** o formato só para frente, a amarrar ao piso da atualização A/B.
+- **(4):** o custo, a superfície nova e a área que enche.
+
+**O impacto.**
+- **(1):** nada além do [B].
+- **(2):** o tamanho da partição no `xtask` e na imagem de produção.
+- **(3) e (5):** a compactação (`grupo_da_base` e `compactar_sozinho`) e a reposição. Na (3), também o `diario`, com o
+  tipo novo, e o PERSISTENCIA.
+- **(4):** o layout, o `diario`, o boot e a leitura da auditoria.
+
+**A recomendação: a (3)**, com quatro condições:
+- **A dobra só acontece quando é preciso.** Ela entra quando a base passa de metade da região, e não em toda
+  compactação. Uma máquina comum nunca dobra, e guarda toda a história como hoje.
+- **Nada de decisão some sem prova.** Cada estado final leva a decisão que o fixou, e as decisões dobradas ficam no
+  compromisso encadeado. Hoje não há exportação da auditoria, só o `audit.read`. O compromisso se confere contra
+  qualquer cópia da história que alguém leia por ele antes da dobra. A dobra não espera essa cópia, e a falta dela
+  só tira a prova, sem tirar autoridade nem lápide. Uma exportação própria seria um mecanismo novo, e fica fora
+  desta proposta.
+- **As lápides são todas explícitas.** Isso vale para `LAPIDE`, `DISPOSITIVO_REVOGADO`, `CHAVE_MORTA` e
+  `PESSOA_REVOGADA`, e para um `AGENTE_REVOGADO` por chave revogada. Nada vem da tabela em memória.
+- **O formato novo só depois do slot novo confirmado.** A primeira dobra espera a atualização A/B confirmar o slot,
+  como na migração do ICP-5.
+
+A (5) é a mais barata, mas perde as decisões intermediárias sem rastro, e a 1.7 pede que a proveniência exista. A (4)
+preserva tudo, mas só muda o fim de lugar e custa o maior conjunto de testes. A (2) pode vir depois, como [B], para
+instalações novas, se a (3) não bastar.
+
+**O plano de validação** da (3):
+- **Equivalência no hospedeiro.** A história reposta tem de dar o mesmo estado que a dobra reposta, sobre histórias
+  sintéticas e por propriedade: agentes da imagem e novos, revogados e registrados de novo; papéis, pessoas,
+  dispositivos, chaves, a lápide do quórum e a política.
+- **A bancada de persistência:**
+  - uma história longa, sintética, de dezenas de milhares de operações, dobrada;
+  - o boot que repõe o mesmo estado;
+  - a queda em cada fronteira da compactação.
+- **As mutações:**
+  - a lápide que sai;
+  - o `AGENTE_REVOGADO` que sai, com um agente da imagem;
+  - o estado anterior que volta;
+  - o compromisso que não cobre uma decisão;
+  - a dobra antes do limiar.
+- **Os ataques do disco:** a fotografia de antes da dobra e a base de antes da revogação, devolvidas e recusadas.
+- **O rollback A/B:** com o slot antigo antes da dobra, aceito; depois da dobra, recusado e fechado.
+- **A cobertura:** as duas arquiteturas, depuração e release, e um adversário, porque toca a R1.
+
+**O que esta proposta não muda sem a aprovação:** o formato, a compactação, a reposição e a semântica da
+persistência ficam como estão. Até lá, valem a (1) e a correção do laço.
 
 ### AUD-JUNTO
 
