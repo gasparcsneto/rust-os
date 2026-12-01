@@ -21754,7 +21754,11 @@ de `login <nome> ` —, todas isoladas, sem parar o resto. Os detalhes estão em
       handoff, os recursos remotos, a presença, a continuidade e os pacotes
       são os marcos seguintes, e cada um pede uma decisão própria antes; a
       do handoff foi aprovada em 30/11/2026, com as condições que a
-      acompanham (ver [a fechada](docs/DECISOES.md#r15-handoff-fechada)).
+      acompanham (ver [a fechada](docs/DECISOES.md#r15-handoff-fechada)),
+      e o desenho do primeiro marco — as atividades, o protocolo, o
+      acolhedor, o aceite e os incrementos — está em
+      [docs/HANDOFF.md](docs/HANDOFF.md), com a DH-4 (de onde vem o aceite
+      confiável) esperando o dono.
 
 ## Licença
 

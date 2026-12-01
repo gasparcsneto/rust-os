@@ -1,0 +1,821 @@
+# O handoff entre dois Dukes da Pessoa (R15-HANDOFF)
+
+Este documento é o **desenho** do primeiro marco do handoff, antes da
+implementação: o que ele faz, com que mensagens, em que programas, com que
+testes e em que ordem se constrói. Nada daqui está implementado ainda; o
+que muda quando estiver é o estado de cada incremento, no fim.
+
+As decisões são as do dono, de 30/11/2026 ([a
+fechada](DECISOES.md#r15-handoff-fechada); a proposta, com as evidências,
+em [R15-HANDOFF](DECISOES.md#r15-handoff)):
+
+- **DH-1(a)** — um protocolo de programas sobre a malha que existe: o
+  programa da origem manda o estado ao do destino por um fluxo; **só o
+  estado viaja**; e, **na dúvida, a origem não solta**;
+- **DH-2(a)** — o **acolhedor da Pessoa**: um programa dela no destino, que
+  oferece a intenção do handoff; o **aceite só pela entrada dela**; o
+  kernel não lança nada por pedido remoto;
+- **DH-3(a)** — para onde: **o nome que a Pessoa deu no pareamento**, sem
+  lista neste marco.
+
+E as condições do dono, que são os critérios de aceitação deste marco:
+transferir estado, nunca identidade, autoridade, credenciais, chaves,
+sessões nem decisões de autorização; reautorizar as operações no destino,
+com o estado recebido como entrada não confiável; usar o caminho seguro da
+Pessoa (a [DT-1](DECISOES.md#dt-1-fechada)) para o aceite confiável, já no
+primeiro marco; validar o replay, a duplicação, a interrupção da conexão, a
+perda da confirmação e a revogação concorrente; restringir o primeiro marco
+às atividades cujo estado se transfere com segurança; não prometer a
+execução exatamente uma vez; e preservar as dependências da
+[M-EXEC](DECISOES.md#m-exec-fechada) e da DT-1.
+
+O caminho, de ponta a ponta:
+
+```
+Pessoa em A (teclado de A): "continuar em <nome>"
+  → programa da atividade em A: fabric.discover no dispositivo:<nome> → acolhedor de B
+  → stream.open (fabric.stream intencao:handoff.continuar + fabric.remote dispositivo:<nome>, gate de A)
+  → [enlace, Noise IK, quadro 9 → gate de B como o dispositivo: Pessoa ∩ relação ∩ remoto]
+  → acolhedor em B (processo da Pessoa, lançado por ela): OFERTA — só a atividade, sem estado
+  → Pessoa em B (teclado de B): o código que A mostra → ACEITO
+  → A confere o código → ESTADO → acolhedor: fork + exec do programa da atividade (process.run, gate de B, como a Pessoa)
+  → programa retomado: fluxo local handoff.retomar → TOMA → ASSUMI
+  → acolhedor → CONTINUADO → A solta (a janela fecha); na dúvida, A fica
+```
+
+**O handoff não é autoridade.** Nenhum passo dele concede nada: cada
+operação é uma decisão do gate de sempre, pela política de sempre, de cada
+lado. O que viaja são bytes de um programa para outro programa da mesma
+Pessoa, lidos como entrada não confiável:
+
+```
+estado → bytes → acolhedor (confere) → programa retomado (confere) → Gate de B → operação
+```
+
+e nunca `estado → autorização`.
+
+## O escopo do primeiro marco
+
+### O que se transfere
+
+Uma atividade entra no primeiro marco quando o estado dela é **dado do
+programa e da Pessoa, e nada mais**: texto que ela vê e edita, que não
+nomeia recurso nenhum do Duke, que não carrega sessão, arrendamento,
+conexão, chave nem decisão, e que o programa do outro lado sabe conferir
+como entrada não confiável. As duas atividades, que já existem:
+
+| Atividade | O programa | O estado que viaja | O que **não** viaja |
+|---|---|---|---|
+| a conversa | [`conversa`](../programas/src/bin/conversa.rs) | as últimas `LINHAS` (6) linhas mostradas, como texto, e o rascunho do campo | o fluxo com a outra conversa, o endpoint, o `PAR`, quem é a outra ponta, o que está na fila para mandar |
+| o formulário | [`formulario`](../programas/src/bin/formulario.rs) | o texto dos dois campos (nome e sobrenome) | o arrendamento de quem edita, a versão e o `revision` da coordenação |
+
+A conversa retomada em B começa sem fluxo: a primeira mensagem que a Pessoa
+mandar dali acha a outra conversa como sempre — a descoberta de B, com a
+autoridade dela em B. O formulário é a segunda atividade porque o estado
+dele tem outra forma (os campos do toolkit, que a árvore também edita), e
+assim o acolhedor fica genérico desde o começo; ele é o último incremento,
+e pode sair do marco sem mexer no resto.
+
+O **teto do estado** é 8 KiB — acima do maior estado das duas (6 linhas de
+até 512 bytes e um rascunho de até 512) —, e o estado vai inteiro numa
+mensagem.
+
+### O que fica de fora, e por quê
+
+| Fica de fora | Por quê |
+|---|---|
+| o Terminal e o console | o estado deles é uma **sessão**: a Pessoa entrada, o pseudo-terminal, o login. Sessão não viaja (condição do dono; D1, D2) |
+| o login, a senha, o pareamento, qualquer linha de credencial | credencial não viaja; as linhas são da Pessoa no console (DT-1 3(a)) |
+| a carteira, o ICP, as chaves de `key.*` | chave não sai (custódia); a assinatura é do Duke que a tem |
+| a página, os cookies, o TLS, o HTTP | uma sessão com um servidor é credencial dele; uma conexão aberta é da máquina |
+| o copiador no meio de uma cópia, e qualquer fluxo, endpoint, entrega ou conexão aberta | um objeto da malha é do processo e da máquina; o `exec` e o fim o encerram (M-EXEC). O programa retomado abre os dele, pelo gate de B |
+| um caminho do armazém, um descritor, um arquivo aberto | um caminho é um pedido a um recurso; o armazém de B é outro. Fica para um marco que o decida |
+| um arrendamento (`ui.claim`), uma edição a caminho, o foco | são da coordenação e da tela desta máquina |
+| o gestor, o instalador, o que é do administrador | operam a máquina, e não são atividade da Pessoa |
+| um programa de fora da imagem | a tabela do acolhedor é fechada, e o programa retomado é o da imagem de B (abaixo) |
+
+E, de propósito, fora do marco: a lista dos dispositivos (DH-3(b)); a
+presença, a continuidade, os recursos remotos e os pacotes (os marcos
+seguintes, cada um com a decisão dele); a retomada de um fluxo; o handoff
+de um processo, de um endpoint ou de uma sessão (DH-1(b), não adotada); o
+armazenamento-e-envio (D5: os dois Dukes de pé); a propagação da revogação
+(D6); e a persistência do handoff — tudo é volátil, como a malha.
+
+## O protocolo
+
+### Os papéis
+
+- **A origem** — o programa da atividade em A (a `conversa`, o
+  `formulario`): tem o estado, abre o fluxo, mostra o código, manda o estado
+  e solta.
+- **O acolhedor** — o programa `acolhedor` em B, da Pessoa: oferece
+  `handoff.continuar`, aceita o fluxo, pergunta à Pessoa, lança o programa
+  da atividade e entrega o estado a ele.
+- **O retomado** — o programa da atividade lançado em B pelo acolhedor:
+  pede o estado ao acolhedor por um fluxo local, `handoff.retomar`, confere
+  e o assume.
+
+Dois domínios, cada um num fluxo, cada fluxo um diálogo (o
+[`programas::quadro`](../programas/src/quadro.rs): 4 bytes de comprimento e
+o corpo; sem subcanais):
+
+- `handoff.continuar` — entre A e B, pelo enlace;
+- `handoff.retomar` — dentro de B, entre o retomado e o acolhedor.
+
+### As mensagens
+
+O primeiro byte do corpo é o tipo; os campos seguem em tamanho fixo, o
+texto com o comprimento antes. Conjunto **fechado**: um tipo desconhecido,
+uma mensagem fora de ordem, um id que não é o do handoff em curso, um campo
+acima do teto ou uma segunda `OFERTA` no mesmo fluxo encerram o fluxo, com
+`protocolo` no log do programa — e, do lado de A, deixam a atividade onde
+está.
+
+| Tipo | Nome | De → para | Campos | Quando |
+|---|---|---|---|---|
+| 1 | `OFERTA` | A → B | versão (1), id (16 bytes), atividade (1 byte) | a primeira, logo depois da abertura |
+| 2 | `ACEITO` | B → A | id, código (6 dígitos ASCII) | a Pessoa digitou o código em B |
+| 3 | `RECUSADO` | B → A | id, motivo (1 byte) | a Pessoa recusou, o prazo, ocupado, repetido, atividade desconhecida, versão, estado inválido, o retomado falhou |
+| 4 | `CODIGO_ERRADO` | A → B | id, tentativas restantes | o código não confere |
+| 5 | `ESTADO` | A → B | id, estado (até 8 KiB) | o código conferiu |
+| 6 | `CONTINUADO` | B → A | id | o retomado assumiu |
+| 7 | `DESISTO` | A → B | id | a Pessoa desistiu em A, antes do `ESTADO` |
+| 8 | `CONSULTA` | A → B | id | num fluxo novo, depois de uma dúvida |
+| 9 | `DESCONHECIDO` | B → A | id | resposta à `CONSULTA`: este id não continuou aqui |
+| 10 | `SOLTO` | A → B | id | A soltou — só informa |
+| 21 | `PEDIR` | retomado → acolhedor | atividade | o retomado começou |
+| 22 | `TOMA` | acolhedor → retomado | estado | há um estado aceito para ele |
+| 23 | `NADA` | acolhedor → retomado | — | não há |
+| 24 | `ASSUMI` | retomado → acolhedor | — | conferiu e mostrou o estado |
+| 25 | `NAO_ASSUMI` | retomado → acolhedor | — | o estado não confere |
+
+A **atividade** é um número de uma tabela fechada — 1 a conversa, 2 o
+formulário —, e não um nome, um caminho ou um resumo: quem pede não escolhe
+o que se lança.
+
+### A ordem
+
+1. **A Pessoa em A** pede "continuar em" e digita o nome do outro Duke
+   (DH-3). O programa da atividade procura, **no dispositivo dela com esse
+   nome**, quem oferece `handoff.continuar`
+   (`malha::Par(d).descobrir`), e fica com o candidato de programa
+   `acolhedor` e sem editor — o da imagem de B, como o kernel de B o
+   conferiu. Nenhum candidato: "nenhum acolhedor em `<nome>`", e nada
+   mais.
+2. **A** abre o fluxo (`fluxo::abrir_no_par_avisando`), tira do
+   `random.read` o **id** do handoff (16 bytes) e o **código** (6 dígitos,
+   por rejeição, sem viés), mostra o código na janela da atividade —
+   "digite 482913 no `<nome>`" — e manda a `OFERTA`. O código **não vai**
+   na `OFERTA`, nem em mensagem nenhuma de A: ele sai de A só pela tela, e
+   chega a B só pelo teclado. A Pessoa continua editando em A.
+3. **B**: o acolhedor aceita o fluxo pelo aviso `PEDIDO` — a abertura
+   efetiva da malha, com as duas decisões reconfirmadas, e não o aceite do
+   handoff —, lê a `OFERTA` e confere: a versão, o id que não viu, a
+   atividade da tabela, nenhum handoff em curso (senão `RECUSADO`,
+   ocupado). Então mostra o pedido na janela dele: "continuar a
+   **conversa**, vinda de **`dispositivo:<nome>`** — digite o código que
+   aparece no outro Duke". O nome é o que o registro de B dá a A (o
+   `from.device` do `stream.accept`), e a atividade é da tabela de B:
+   **nenhum texto de A aparece**.
+4. **A Pessoa em B** clica na janela do acolhedor e digita o código; o
+   Enter manda o `ACEITO` com ele (ver [O aceite](#o-aceite-pela-entrada-da-pessoa)).
+   Recusar — o botão Recusar, a caixa de fechar, ou deixar passar o prazo —
+   manda o `RECUSADO`.
+5. **A** confere o código, em tempo constante. Errado: `CODIGO_ERRADO`,
+   com as tentativas que restam — três ao todo —, e B pergunta de novo;
+   na terceira, A acaba o fluxo e fica com a atividade. Certo: A tira a
+   **fotografia** do estado naquele instante, congela a edição ("continuando
+   em `<nome>`…") e manda o `ESTADO`. Só então o estado sai de A: uma
+   recusa nunca o leva.
+6. **B** confere o estado — o tamanho, o texto válido, a forma da atividade
+   — e **lança** o programa da atividade: `bifurcar` e `executar` o caminho
+   da tabela dele (`/programas/<arquitetura>/conversa`), pelo gate de B, com
+   a autoridade da Pessoa (o `process.run` sobre o caminho, decidido e
+   reconfirmado no ponto sem volta da troca). O caminho nunca vem da
+   mensagem.
+7. **O retomado** começa como sempre — e, antes de abrir a janela, procura
+   localmente quem oferece `handoff.retomar`, fica com o candidato
+   `acolhedor` sem editor, abre um fluxo e manda `PEDIR` com a atividade
+   dele. O acolhedor confere quem abriu — o programa que o kernel de B
+   conferiu (o `from.program` do `stream.accept`) é o da atividade, e sem
+   editor (sem o `from.publisher`, que o kernel já escreve e o
+   `fluxo::Origem` do runtime passa a ler) — e responde
+   `TOMA` com o estado, **uma vez**: o estado sai da memória do acolhedor
+   ali. Sem acolhedor, ou com `NADA`, o programa começa vazio, como hoje.
+8. **O retomado** confere o estado como entrada não confiável, mostra-o e
+   responde `ASSUMI` (ou `NAO_ASSUMI`, e começa vazio). Com o `ASSUMI`, o
+   acolhedor grava o id como continuado na tabela dele e manda
+   `CONTINUADO` a A.
+9. **A**, com o `CONTINUADO` do id, **solta**: esquece o estado, fecha a
+   janela e sai, dizendo `continuada em <nome>`; manda o `SOLTO`, que é só
+   informação, e fecha o fluxo.
+
+### Os prazos
+
+| Onde | Prazo | Depois dele |
+|---|---|---|
+| B, a pergunta à Pessoa | 60 s | `RECUSADO` (prazo) |
+| B, o `ESTADO` depois do `ACEITO` | 30 s | o fluxo acaba; nada se lança |
+| B, o `PEDIR` do retomado, e o `ASSUMI` | 10 s cada | `RECUSADO` (o retomado falhou); o estado é esquecido |
+| A, do `OFERTA` ao `ACEITO` | 90 s | A acaba o fluxo e fica com a atividade |
+| A, do `ESTADO` ao `CONTINUADO` | 40 s | **dúvida** (abaixo) |
+
+Todos ficam abaixo da inatividade do fluxo (120 s), e o acolhedor aceita o
+fluxo pelo aviso, bem dentro do prazo do aceite da malha (30 s).
+
+### O que viaja, e o que nunca viaja
+
+Viajam: o id e a atividade na `OFERTA`; o código no `ACEITO`, de B para A;
+e o estado no `ESTADO` e no `TOMA`. **Nunca viajam**: identidade — o
+titular de cada processo é a Pessoa **daquele** Duke, e o de A não é
+nomeado em mensagem nenhuma —; autoridade — nenhum papel, permissão,
+recurso ou decisão; credenciais — nenhuma senha, código de pareamento ou
+linha de credencial; chaves — o id e o código vêm do `random.read`, não são
+chaves e não derivam da chave do Duke; sessões — nem a do console, nem a do
+enlace, nem a de um servidor; decisões de autorização — o `ACEITO` e o
+`CONTINUADO` são mensagens de um programa a outro, e o que cada lado faz
+depois delas passa pelo gate dele.
+
+### Na dúvida, a origem não solta
+
+A origem só solta com o `CONTINUADO` **do id em curso**, pelo fluxo que ela
+abriu ao acolhedor. Qualquer outra coisa a deixa com a atividade:
+
+| O que acontece | A | B |
+|---|---|---|
+| a Pessoa recusa em B, o prazo, o código errado três vezes | fica, e volta a editar ("não continuou: `<motivo>`") | nada se lança |
+| a Pessoa desiste em A antes do `ESTADO` (`DESISTO`) | fica | a pergunta some |
+| a conexão cai, ou a relação é revogada, **antes** do `ESTADO` | fica | nada se lança |
+| a conexão cai **depois** do `ESTADO` e antes do `TOMA` | **dúvida** | o estado é esquecido: B só lança e entrega com o fluxo vivo |
+| a conexão cai **depois** do `TOMA` (o `CONTINUADO` se perde) | **dúvida** | o retomado tem o estado: **a atividade fica nos dois** |
+| o retomado responde `NAO_ASSUMI`, ou morre | fica (`RECUSADO`) | começa vazio, ou não está |
+| o acolhedor morre no meio | fica (dúvida, se já tinha mandado o `ESTADO`) | o estado morre com ele, antes do `TOMA` |
+
+Na **dúvida**, a janela de A diz "não sei se continuou em `<nome>`", volta
+a editar e oferece **Conferir** e **Continuar aqui**. Conferir abre um
+fluxo novo e manda a `CONSULTA` do id: o acolhedor responde `CONTINUADO` se
+o id está continuado na tabela dele, e `DESCONHECIDO` se não — e A solta
+com o `CONTINUADO` **só se nada mudou desde a fotografia**; se a Pessoa
+editou em A, as duas cópias já são diferentes, e A fica e diz isso.
+Continuar aqui esquece o handoff: se ele tinha continuado, a Pessoa tem as
+duas, e fecha a que quiser.
+
+### O replay e a duplicação
+
+- **Na rede**, não há o que repetir: o fluxo entre Dukes vai no Noise IK
+  com a chave de cada Duke e o prólogo do fluxo; uma mensagem repetida não
+  decifra, e só A abre uma sessão como A (DF-4, DF-5).
+- **No protocolo**, o id é novo a cada handoff, e o acolhedor lembra os
+  últimos 32 (voláteis): uma `OFERTA` com um id já visto é `RECUSADO`
+  (repetido), e nada se lança — nem com o código de antes, que vale para
+  um id só e só contra a conferência de A.
+- **O código** vale uma vez, para o id dele, e só A o confere; três
+  tentativas por handoff dão uma chance de acertar por palpite de 3 em um
+  milhão.
+- **A `CONSULTA`** não repete nada: ela só pergunta, e a resposta só faz A
+  soltar o que é dele.
+- **A duplicação** que resta é a da dúvida: o `CONTINUADO` perdido deixa a
+  atividade nos dois, e a `CONSULTA` a desfaz enquanto o acolhedor estiver
+  no ar com a tabela. Depois de um reboot de B, ou de o acolhedor ser
+  fechado, a tabela se foi, a resposta é `DESCONHECIDO`, e a Pessoa
+  escolhe.
+- **O `TOMA`** é de uma vez: um segundo retomado, ou um programa que a
+  Pessoa lançou à mão, ouve `NADA`.
+
+### A revogação concorrente
+
+Nada novo: os ganchos de sempre acabam o fluxo na hora, com o motivo — a
+relação esquecida (`device.forget`) ou revogada, o dispositivo suspenso, a
+Pessoa revogada de qualquer lado, a política que tirou a intenção, o
+`fabric.stream` ou o `fabric.remote`, a morte, o `exec`, o desligamento —,
+e cada escrita e cada leitura de A decide de novo `fabric.stream` e
+`fabric.remote`, e cada `dados` que chega a B decide de novo a composição
+Pessoa ∩ relação ∩ `remoto` ([FLUXOS, A autoridade](FLUXOS.md#a-autoridade)).
+O handoff só lê o fim do fluxo, e ele cai numa das linhas da tabela acima:
+**antes do `ESTADO`, A fica e nada se lança; depois, a dúvida**. O
+`process.run` do lançamento em B é decidido de novo no ponto sem volta da
+troca de imagem, como todo `executar`.
+
+O que **já continuou** em B não se desfaz com uma revogação depois: o
+retomado é um processo da Pessoa em B, com a autoridade dela **em B**, e
+não da relação. A revogação da relação tira de A o caminho até B; não
+apaga em B o que a Pessoa aceitou ali. Não há propagação da revogação entre
+Dukes (D6).
+
+### Por que não se promete exatamente uma vez
+
+Porque nenhum protocolo entre duas máquinas que podem cair e perder
+mensagens o garante: a última confirmação pode sempre se perder, e quem a
+esperava não distingue "o outro não fez" de "o outro fez e a resposta não
+chegou". Prometer exatamente uma vez pediria um terceiro que os dois
+consultam, ou um registro durável e combinado entre os dois — uma nuvem,
+uma conta central, armazenamento-e-envio ou uma autoridade partilhada —, e
+nada disso existe nem foi decidido (D5; R15-CONTINUIDADE). O que o
+protocolo promete é a escolha da DH-1(a): **pelo menos em um lugar, e na
+dúvida nos dois**. A atividade nunca some por causa do handoff — A só
+solta depois de o retomado a ter —; ela pode ficar duplicada, e a Pessoa vê
+isso e decide. O handoff também não a torna mais durável do que era: um
+reboot de B depois do `CONTINUADO` a leva, como levaria em A.
+
+## O destino: o acolhedor da Pessoa
+
+**O que ele é.** Um programa da imagem, `acolhedor`, com um manifesto
+enumerado: `fabric.offer` e `fabric.stream` (as intenções
+`handoff.continuar` e `handoff.retomar`), `process.run` e as permissões da
+janela. Não declara `fabric.send`: não procura ninguém, nem manda
+entregas — e descarta as que chegam ao endpoint dele. **Não** declara `system.listen`: não escuta nome do sistema, e por
+isso não ganha o foco ao abrir (DT-1 2(f)). Não declara `fabric.remote`:
+ele não fala com outro Duke, só aceita.
+
+**Quem o lança.** A Pessoa, em B, na sessão dela — no Terminal, como
+qualquer programa dela (`user.run`). Sem ele no ar, a descoberta de A não
+acha ninguém e a atividade fica em A. O kernel **não** o lança: nem no
+boot, nem por pedido remoto, nem por pedido da malha. O boot também não: um
+programa do boot roda como o `sistema`, e o acolhedor tem de ser do mesmo
+titular que a relação (a Pessoa), senão o fluxo nem chega a ele.
+
+**Com que autoridade.** A da Pessoa em B, pela sessão que o lançou, e nada
+mais. Ele aceita o fluxo pela composição que o gate de B decide; lança o
+retomado com a autoridade dela (o filho do `bifurcar` herda a autoridade, e
+o `executar` é decidido pelo gate); e o retomado faz cada operação pelo
+gate de B, como a Pessoa. O pedido remoto **não lança nada**: a `OFERTA` só
+põe uma pergunta na tela, e o lançamento é efeito do aceite dela, num
+programa dela, pelo gate.
+
+**A tabela do acolhedor** — a atividade, o programa e o caminho — é fechada
+e está no código dele. Ela **só restringe**: o acolhedor recusa o que não
+está nela, e o que está nela ainda passa pelo gate. Não é política: não
+permite nada que o papel da Pessoa não permita.
+
+**O estado como entrada não confiável**, nas duas pontas de B:
+
+- o acolhedor confere o tamanho (até 8 KiB), a forma da atividade (o número
+  de linhas, o tamanho de cada campo) e que o texto é UTF-8 sem caracteres
+  de controle — e recusa o que não confere, sem lançar;
+- o retomado confere de novo, pelo próprio formato, antes de mostrar: os
+  tetos dele (`LINHAS`, `MAIOR_MENSAGEM`, o tamanho do campo), e só o que é
+  texto aparece;
+- nenhum dos dois escreve o texto recebido no log como veio: o log diz o
+  id (os 8 primeiros hex), a atividade e os tamanhos. O texto de um
+  processo no log é o caminho que a DT-1 deixou como residual no eco do
+  console.
+
+**O filho do acolhedor.** O `bifurcar` copia a tabela de descritores, mas o
+canal de eventos e a superfície continuam do fio que os criou: o filho não
+lê o canal do acolhedor nem desenha na janela dele (`eventos`,
+`superficies`), e o `executar` encerra os endpoints e os fluxos da imagem
+anterior (M-EXEC). O retomado começa sem nada do acolhedor, e pede o estado
+por um fluxo novo — o caminho da M-EXEC, e não um atalho em volta dela.
+
+## O aceite pela entrada da Pessoa
+
+### A regra
+
+O acolhedor só manda o `ACEITO` com o código montado **das teclas que o
+kernel entrega à janela dele** — os eventos `TECLA`, que só o caminho do
+teclado publica, com o foco na janela —, e só depois de um clique dela na
+janela (`PONTEIRO`). Ele **ignora**:
+
+- a `ACAO` da árvore — `press`, `confirm`, `cancel` —, de um agente ou não:
+  nem aceita, nem recusa, nem fecha;
+- o `valor` de um campo, que o `set_value` de um agente muda: o acolhedor
+  não descreve campo editável nenhum, e a árvore vê o pedido só em rótulos;
+- qualquer entrega na intenção: ele as descarta.
+
+E A só solta com o código **que ela mesma mostrou**: o `ACEITO` de B diz o
+que a Pessoa digitou em B, e A confere contra o que só a tela de A mostrou.
+O aceite prova, de ponta a ponta, que alguém **olhou a tela de A e digitou
+no teclado de B** — a Pessoa nos dois.
+
+### O que a DT-1 já garante a esse aceite
+
+- **A tecla é da máquina.** Um `TECLA` só nasce no caminho do teclado do
+  kernel; nenhum programa, agente, canal, pseudo-terminal ou pedido remoto
+  publica num canal de eventos (só o kernel publica). A sequência de
+  atenção e o console também não se sintetizam (2(d)).
+- **O foco é da Pessoa.** Ele muda pelo clique dela e para a janela que
+  acaba de abrir só com o `system.listen` (2(a), 2(b), 2(f)): o pedido do
+  acolhedor não toma o foco de quem digita noutra janela, e nenhuma janela
+  de outro principal o toma do acolhedor enquanto ela digita o código.
+- **Um agente não digita por ela.** O `press`, o `confirm` e o `set_value`
+  chegam como `ACAO` ou como edição da coordenação — e o acolhedor não os
+  lê para aceitar. O `ui.claim` de um agente na janela, se houvesse campo,
+  só recusaria as teclas dela: negação, que deixa a atividade em A.
+- **O console de verdade.** Quem aperta Ctrl+Alt+Del vê só o console; as
+  janelas somem (2(d)). Não serve ao aceite na janela, mas é o que torna
+  possível a alternativa (b) da DH-4, sem kernel novo (abaixo).
+
+### O que falta
+
+O aceite **não é uma linha de credencial** (a 2(b) e a 3(a) não o
+cobrem), e uma janela que **imita** o pedido do acolhedor continua
+possível — o resíduo que a proposta da R15-HANDOFF e a DT-1 já escreveram
+(DECISOES.md, a ordem recomendada, item 2). Com o código que cruza de A para
+B, a imitação **não aceita no lugar da Pessoa** — o código que ela digitar
+numa janela falsa não chega a A por fluxo nenhum, porque só o acolhedor tem
+o fluxo de A, e só o acolhedor da imagem é escolhido por A —, e não faz A
+soltar. O que ela ainda faz é **enganar**: a Pessoa acha que aceitou, e não
+aceitou (A fica com a atividade e diz "não continuou"); ou uma janela
+qualquer cobre o acolhedor e recebe o clique e o código (negação). O
+efeito é sempre para o lado seguro — **a atividade fica em A** —, mas não é
+"uma pergunta que nenhum processo imita".
+
+Fechar a imitação de vez pede o console de verdade, e isso, no desenho de
+hoje, é uma escolha de semântica de segurança: é a **DH-4**, abaixo.
+
+### A decisão que espera: a DH-4 [C]
+
+**O problema.** A condição do dono pede o caminho seguro da Pessoa (a
+DT-1) "para o aceite confiável, já no primeiro marco". O aceite pela janela
+(acima) usa as garantias da DT-1 que existem — a tecla da máquina e o foco
+da Pessoa —, e deixa a imitação como resíduo de negação. A proposta da
+R15-HANDOFF dizia que a DH-2 decidiria "se pede o aceite [no console], ou
+se fica com a imitação como resíduo escrito"; a fechada não diz qual das
+duas leituras é a do dono. Escolher entre elas é semântica de segurança
+nova no caminho da Pessoa (5.3): [C].
+
+**As evidências.** A DT-1 2(d) dá um console que nenhuma janela cobre, mas
+não pergunta nada que não seja credencial ("Não é exigida antes de
+credencial nenhuma"); o aceite e a confirmação "não são linhas de
+credencial, e uma janela que os imita a DT-1 não impede — a DH-2 e o
+R13-CONSENT decidem isso" (DECISOES.md, a ordem recomendada, item 2); e o
+R13-CONSENT, aberto, tem a mesma pergunta para a confirmação de um agente.
+E um achado deste desenho: uma **entrega mandada pela sessão da Pessoa**
+— o `fabric.send` digitado no console por ela — chega ao programa com o
+remetente nulo ("mandada pela sessão do titular, sem programa"), e nenhum
+programa e nenhum agente a forjam: o comando confirmado por um agente na
+linha do console roda como o agente (`interpretador`, `QuemPediu::Agente`
+— a conferir por caso, se a (b) for a escolhida), e um agente não alcança o
+endpoint de outro titular.
+
+**As alternativas.**
+
+- **(a) O aceite na janela** — o desenho acima: o código das `TECLA` da
+  janela do acolhedor, a `ACAO` e o `valor` ignorados, e a imitação escrita
+  como resíduo de negação. Kernel: nada.
+- **(b) O aceite no console, pelo que já existe** — a Pessoa aperta
+  Ctrl+Alt+Del em B e digita no console físico o `fabric.send` do código
+  ao endpoint do acolhedor, na intenção `handoff.continuar`; o acolhedor só
+  aceita o código de uma entrega **local e de remetente nulo** — e passa a
+  ler as entregas da intenção, em vez de descartá-las. Kernel: nada; a
+  entrega, o remetente e o console já são assim. A janela do acolhedor só
+  diz que há um pedido, e onde o aceitar.
+- **(c) Uma pergunta do kernel no console** — o acolhedor pede ao kernel
+  que pergunte; o kernel mostra, com o console por cima, a atividade e o
+  dispositivo, e devolve a resposta. Kernel: um serviço novo no caminho
+  seguro — o mesmo mecanismo que a R13-CONSENT (a) pediria.
+- **(d) (a) e (b) juntas** — a janela para todo dia, o console para quem
+  aperta a sequência, como a DT-1 faz com a senha.
+
+**As vantagens e os riscos.**
+
+- (a) é o mais simples para a Pessoa e não toca o kernel; a imitação fica
+  como negação e engano, escritos.
+- (b) não se imita para quem aperta a sequência, e não toca o kernel; mas
+  digitar um `fabric.send` com o id do endpoint é penoso, e um atalho no
+  console seria um comando novo do kernel (fora deste marco). E ensina a
+  copiar para o console o que uma janela mostra: uma janela falsa pode
+  mostrar outro comando. O texto do pedido tem de dizer que o comando é
+  sempre o mesmo, e que nenhum outro se digita ali.
+- (c) é a forma certa de uma pergunta que nada imita, mas é semântica nova
+  no kernel e no console — o texto de um programa no console é o residual
+  que a DT-1 deixou —, e vale para o consentimento também: decidi-la só
+  para o handoff faria dois mecanismos.
+- (d) dá as duas proteções, e duas formas de aceitar a testar e a
+  explicar.
+
+**O impacto.** Em todas, o protocolo, a origem, o retomado, os prazos e as
+regras da dúvida são os mesmos: muda só **de onde vem o código** no
+acolhedor — uma função dele. (a) e (b) são só programa; (c) é kernel, com
+a DT-1 e o R13-CONSENT.
+
+**A recomendação.** **(a)** para o primeiro marco, com o resíduo escrito,
+e a **(c)** decidida junto com o R13-CONSENT, para que o handoff e o
+consentimento tenham uma pergunta só no console. A (b) fica como a
+alternativa sem kernel, se o dono quiser o console já. Com o código que
+cruza de A para B, a imitação não aceita nem faz soltar; o que ela faz é
+negar, para o lado seguro.
+
+**O plano de validação.** Para (a): os casos HO01, HO04 e HO14 da suíte
+(abaixo) e a mutação M2. Para (b): o caso do `fabric.send` da Pessoa no
+console aceito; o mesmo corpo por um programa dela, por um agente pela
+linha do console e por outro Duke, recusados (remetente não nulo, outro
+titular, `device`). Para (c): o plano da R13-CONSENT. Em todas, a bancada
+NB07 nos quatro pares.
+
+**O que espera e o que não espera.** Esperam a DH-4 só a **fonte do
+código** no acolhedor (o incremento 3, a parte do aceite) e o aceite do
+marco como um todo. Não esperam: o protocolo e os testes do hospedeiro
+(incremento 1), a política (2), o resto do acolhedor (3), a origem e o
+retomado (4), e a bancada sem o passo do aceite (5).
+
+## Para onde: o nome do pareamento
+
+A Pessoa digita, na janela da atividade em A, o nome que ela deu ao outro
+Duke no pareamento; o programa faz dele `dispositivo:<nome>`, e o gate de A
+o resolve **no espaço dela** (`fabric.remote`): o nome que não existe e o
+dispositivo de outra Pessoa são a mesma recusa (`DENY_RESOURCE`); o
+suspenso, `DENY_CREDENTIAL`. Não há lista, nem descoberta de dispositivos,
+nem sugestão (D7; DH-3(a)): quem tem muitos Dukes lembra os nomes. Do outro
+lado, o acolhedor mostra A pelo nome que o registro **de B** dá a ele, que
+pode ser outro.
+
+## A autoridade
+
+| Quem | O que faz | A decisão |
+|---|---|---|
+| a origem (processo da Pessoa em A) | descobre no par, abre, escreve, lê | `fabric.send` (a descoberta) e `fabric.stream` sobre `intencao:handoff.continuar`, e `fabric.remote` sobre `dispositivo:<nome>`, no papel dela e no manifesto do programa — a cada operação |
+| A, como dispositivo, em B | o `abrir` e cada `dados` | Pessoa ∩ relação ∩ `remoto` sobre `intencao:handoff.continuar`, no gate de B (DF-5) |
+| o acolhedor (processo da Pessoa em B) | oferece, aceita, lê, escreve; lança | `fabric.offer` e `fabric.stream` sobre as duas intenções; `process.run` sobre o caminho da tabela, no papel dela |
+| o retomado (processo da Pessoa em B) | descobre e abre `handoff.retomar`; depois, tudo o que ele faz | `fabric.send` (a descoberta) e `fabric.stream` sobre `intencao:handoff.retomar`; o papel dela em B, e o manifesto dele |
+| o kernel | nada do handoff: aplica cada decisão e grava | — |
+
+A política enumera as duas intenções — e só elas —, nas linhas que já
+existem (`politica/src/lib.rs`):
+
+| Linha | `handoff.continuar` | `handoff.retomar` |
+|---|---|---|
+| `recurso operador fabric.offer` e o teto do `administrador` | sim — o acolhedor oferece | sim — o acolhedor oferece |
+| `recurso operador fabric.send` e o teto do `administrador` | sim — a descoberta no par, que é decidida como o `fabric.send` | sim — a descoberta local do retomado |
+| `recurso operador fabric.stream` e o teto do `administrador` | sim | sim |
+| `recurso dispositivo` e `recurso remoto`, `fabric.send` e `fabric.stream` | sim — A, como o dispositivo, descobre e abre em B | **não**: outro Duke não alcança o fluxo local que entrega o estado |
+| o `sistema` | não | não |
+
+Nenhum `ALLOW(*)`, nenhuma permissão nova, nenhum papel novo. O
+`fabric.send` em `handoff.continuar` deixaria A mandar uma entrega ao
+acolhedor; ele as descarta, e o handoff não usa entregas.
+
+## Auditoria e proveniência
+
+Nenhum registro novo: o handoff é a soma das decisões de sempre, gravadas
+pelo gate de cada lado — a descoberta, a abertura e cada escrita e leitura
+em A; a abertura como o dispositivo (`pela relacao <R>, atestado <P>`), o
+aceite e cada operação em B; o `process.run` do lançamento, em nome da
+Pessoa, com o filho registrado como criado pelo acolhedor; a abertura
+local do `handoff.retomar`. Os programas dizem no log o id (8 hex), a
+atividade e o desfecho — `acolhedor: continuado <id>`, `conversa:
+continuada em <nome>` —, e o log não é auditoria. Um tipo de registro
+próprio do handoff seria semântica nova da auditoria, e não é deste marco.
+
+## Os incrementos
+
+Em ordem; cada um passa pela suíte e pela CI antes do seguinte. Os nomes
+dos casos (`HO`) e das mutações (`M`) são os deste desenho.
+
+### 1. O protocolo, puro — `protocolo/src/handoff.rs`
+
+- **O quê.** As mensagens (codificar e decodificar, os tetos, o conjunto
+  fechado), o estado das duas atividades (codificar e conferir), e as duas
+  máquinas de estado — a da origem e a do acolhedor —, puras, com o tempo
+  como parâmetro: o código e a conferência em tempo constante, a tabela dos
+  32 ids, os prazos, a dúvida e a fotografia.
+- **Os testes, no hospedeiro** (`cargo test -p protocolo`): ida e volta de
+  cada mensagem; cada recusa — tipo desconhecido, fora de ordem, id
+  trocado, campo acima do teto, UTF-8 inválido, controle no texto,
+  versão, atividade desconhecida, segunda `OFERTA` —; o código errado três
+  vezes; o id repetido; cada prazo; a dúvida com e sem edição depois da
+  fotografia; o `TOMA` de uma vez.
+- **As mutações.** A origem que solta sem o `CONTINUADO` (M1); a
+  conferência do código que aceita qualquer um (M4); a tabela que não
+  lembra o id (M3); o teto do estado tirado (M7); a dúvida que solta com
+  edição (M9).
+- **Fora do contrato.** O módulo não entra no `sdk/contrato.txt`: é do
+  protocolo entre programas, como o `quadro`, e não do kernel (DS-2).
+
+### 2. A política
+
+- **O quê.** As duas intenções nas linhas de `politica/src/lib.rs` (as duas
+  embutidas) e no exemplo de produção, como em [A
+  autoridade](#a-autoridade).
+- **Os testes, no hospedeiro** (`cargo test -p politica`): o `operador`
+  oferece, descobre e abre `handoff.continuar` e `handoff.retomar`; o
+  `remoto` e o `dispositivo` só descobrem e abrem a primeira; o
+  `observador` e o `sistema`, nenhuma; nenhuma linha com curinga.
+- **A mutação.** `handoff.retomar` no `remoto` (M12): o teste e o HO09
+  reprovam.
+- **O risco.** Uma máquina provisionada antes tem a política gravada na
+  raiz sem as intenções: o handoff falha fechado ali (`DENY_RESOURCE`), até
+  a política mudar — o caso da [POL-RAIZ](DECISOES.md#pol-raiz), aberta, e
+  não deste marco.
+
+### 3. O acolhedor — `programas/src/bin/acolhedor.rs`, `programas/src/handoff.rs`
+
+- **O quê.** O programa e o lado dele do runtime (`programas::handoff`): o
+  laço com o endpoint, a janela e os fluxos; a `OFERTA` conferida; a
+  pergunta; o lançamento pela tabela; o `handoff.retomar`; o `CONTINUADO`;
+  a `CONSULTA`. A fonte do código é uma função só — a que a DH-4 decide. O
+  `fluxo::Origem` do runtime passa a ler o `publisher` que o
+  `stream.accept` já devolve (nenhuma mudança no kernel nem no contrato).
+- **Os casos da suíte** (`kernel/src/testes/handoff.rs`, com o Duke de lá
+  da suíte, o `DeLa` dos fluxos entre dois Dukes, fazendo A):
+  - **HO01** o caminho feliz: a Pessoa clica e digita o código pelos
+    eventos do teclado; o `ACEITO` leva o código; o `process.run` do
+    lançamento é da Pessoa; o retomado mostra o estado (pela árvore); o
+    `CONTINUADO` sai depois do `ASSUMI`.
+  - **HO02** a Pessoa recusa (o clique em Recusar, a caixa de fechar):
+    `RECUSADO`, e nenhum `process.run` na auditoria.
+  - **HO03** o prazo: `RECUSADO`, nada lançado.
+  - **HO04** o agente: `press`, `confirm`, `set_value` e `ui.claim` na
+    janela do acolhedor — nenhum `ACEITO`; o claim só nega.
+  - **HO05** o replay: a mesma `OFERTA`, numa sessão nova — `RECUSADO`
+    (repetido), nada lançado; a `CONSULTA` do id continuado responde
+    `CONTINUADO`, e a de um id que não continuou, `DESCONHECIDO`.
+  - **HO06** a duplicação no fluxo: a segunda `OFERTA` acaba o fluxo.
+  - **HO07** as mensagens ruins: fora de ordem, tipo desconhecido, `ESTADO`
+    antes do `ACEITO`, estado acima do teto, texto inválido, atividade
+    desconhecida, versão — recusadas, nada lançado.
+  - **HO08** a queda da conexão: antes do `ESTADO`, no meio dele e depois
+    do `TOMA` — nada lançado nos dois primeiros; no terceiro, o retomado
+    fica, e a `CONSULTA` seguinte responde `CONTINUADO`.
+  - **HO09** a revogação concorrente — `device.forget`, `device.revoke`,
+    `device.suspend`, a Pessoa revogada, a política sem a intenção — em
+    cada fase: na pergunta, entre o `ACEITO` e o `ESTADO`, entre o `ESTADO`
+    e o `TOMA`; nada lançado, a não ser depois do `ASSUMI`.
+  - **HO10** o de outro titular: um processo de um agente, ou de outra
+    Pessoa, oferecendo `handoff.continuar` — o fluxo não chega a ele, e a
+    descoberta de A não o mostra.
+  - **HO11** o retomado que responde `NAO_ASSUMI`, ou morre: `RECUSADO`, e
+    o estado esquecido.
+  - **HO12** o filho do acolhedor não lê o canal nem desenha na janela dele.
+  - **HO13** ocupado: a segunda `OFERTA`, de outro fluxo, com um handoff em
+    curso — `RECUSADO` (ocupado), ou a recusa da cota da relação antes.
+  - **HO14** o foco: o acolhedor não ganha o foco ao abrir a pergunta, e a
+    janela que abre durante a pergunta não o tira dele.
+- **As mutações.** O aceite pela `ACAO` ou pelo `valor` (M2, HO04); o
+  lançamento na `OFERTA` (M6, HO02); o `CONTINUADO` antes do `ASSUMI` (M5,
+  HO11); o lançamento com o fluxo já acabado (M10, HO08); a atividade
+  desconhecida tratada como a conversa (M8, HO07); o `TOMA` de novo (M11,
+  HO30).
+
+### 4. A origem e o retomado, na conversa
+
+- **O quê.** Na `conversa`: o botão "Continuar em", o campo do nome, o
+  código na janela, a edição congelada, a dúvida com Conferir e Continuar
+  aqui, e o soltar (a janela fecha, e o processo sai com um código
+  próprio); e, no começo, o `handoff.retomar`. O manifesto ganha
+  `random.read`.
+- **Os casos da suíte** (com o par que aceita da suíte, o `ParQueAceita`,
+  fazendo B):
+  - **HO20** o caminho feliz: A solta só depois do `CONTINUADO`.
+  - **HO21** o código errado três vezes: A acaba e fica.
+  - **HO22** o `RECUSADO`: A fica, e volta a editar.
+  - **HO23** o `CONTINUADO` perdido: a dúvida; a `CONSULTA` com
+    `CONTINUADO` solta; com `DESCONHECIDO`, fica.
+  - **HO24** a dúvida com edição depois da fotografia: o `CONTINUADO` da
+    `CONSULTA` não solta.
+  - **HO25** o `CONTINUADO` de outro id, ou antes do `ESTADO`: protocolo, e
+    A fica.
+  - **HO26** a revogação em A — sem `fabric.remote`, a relação esquecida —
+    no meio: A fica.
+  - **HO27** a morte e o `exec` da origem no meio (M-EXEC): os fluxos
+    acabam; B esquece o estado, se não o tinha inteiro.
+  - **HO28** o nome que não existe e o dispositivo de outra Pessoa: a mesma
+    recusa, e A fica.
+  - **HO29** a relação ocupada — um fluxo já aberto nela, o teto de um por
+    relação (DF-6): a abertura é recusada pela cota, e A fica, e diz por
+    quê.
+  - **HO30** o retomado sem estado esperando: `NADA`, e começa vazio; o
+    segundo retomado do mesmo estado: `NADA`.
+  - **HO31** outro programa pedindo o estado da conversa: `NADA`.
+- **As mutações.** A origem que solta no `ACEITO` ou ao mandar o `ESTADO`
+  (M1, HO20 e HO23); o código mandado na `OFERTA` (M13: o caso confere que
+  nenhuma mensagem de A o leva).
+
+### 5. A bancada de duas máquinas — `cargo xtask sdk`
+
+- **O quê.** O caso **NB07** na bancada do SDK, que já põe a conversa nas
+  duas máquinas com a Pessoa no teclado: a conversa em A com linhas; a
+  Pessoa lança o acolhedor em B pelo Terminal; em A, digita "continuar em"
+  e o nome do par; a bancada lê o código na árvore de A e o digita no
+  teclado de B, depois de clicar na janela do acolhedor; a conversa de B
+  mostra as linhas (pela árvore), e a de A sai com `continuada em`. E as
+  recusas: **NB07b** a Pessoa recusa em B, e A fica; **NB07c** o
+  `device.forget` em B durante a pergunta, e A fica; **NB07d** a máquina B
+  para depois do `TOMA` (a confirmação perdida), e A fica na dúvida.
+- **Onde.** Nos quatro pares — x86↔x86, aarch64↔aarch64 e os dois cruzados
+  —, em depuração e em release, como o resto da bancada.
+- **A auditoria dos dois lados**, conferida pela bancada: as decisões do
+  fluxo em A; as como o dispositivo e o `process.run` da Pessoa em B.
+
+### 6. O formulário
+
+- **O quê.** O `formulario` como a segunda atividade: a origem e o
+  retomado, com os dois campos. Os casos HO20, HO22 e HO30 de novo, com ele,
+  e o estado que a árvore editou antes do handoff (é dado; viaja como está).
+- Pode sair do marco sem mexer no resto.
+
+### 7. O adversário e a validação
+
+Um adversário (Opus) — o handoff toca a autoridade entre dispositivos —
+com o alvo:
+
+- **tomar a atividade**: um programa de outro titular, um da Pessoa com o
+  nome `acolhedor` selado de fora, um agente, um processo que oferece a
+  intenção antes do acolhedor; o retomado falso que pede o estado;
+- **aceitar no lugar da Pessoa**: a `ACAO`, o `set_value`, o `ui.claim`, o
+  foco tomado, uma janela por cima, o pseudo-terminal, um evento
+  publicado, o pedido remoto;
+- **fazer A soltar sem continuar**: o `CONTINUADO` forjado, de outro id,
+  fora de ordem, numa sessão repetida;
+- **fazer B lançar o que não devia**: a atividade fora da tabela, o caminho
+  na mensagem, o lançamento antes do aceite, o lançamento depois do fluxo
+  acabado;
+- **o estado hostil**: o maior, o malformado, o controle no texto, o texto
+  que chega ao log ou ao console;
+- **as corridas**: a revogação em cada fase, a morte e o `exec` de cada
+  ponta, dois handoffs ao mesmo tempo, a `CONSULTA` contra uma `OFERTA` em
+  curso;
+- **o kernel**: que nada no kernel conhece o handoff, e que nenhum caminho
+  novo lança um processo a pedido de outro Duke.
+
+E a validação final da política (1.11): as mutações, uma de cada vez, no
+relatório do marco; a CI completa, verde.
+
+## As invariantes
+
+- **Nenhuma ABI do Linux.** O handoff usa o contrato do Duke (v2) e o
+  runtime; nada mais.
+- **A Pessoa como identidade durável.** Em A e em B ela é a Pessoa de cada
+  Duke, ligadas pela relação que ela criou no pareamento. Nada dela viaja:
+  nem o id, nem a sessão, nem o papel.
+- **A autoridade carregada pelo processo.** O retomado tem a autoridade da
+  Pessoa **em B**, herdada do acolhedor que ela lançou e decidida pelo gate
+  de B no `executar`; nunca a de A, nem a da relação.
+- **O system/root sem curinga; as permissões enumeradas.** Duas intenções
+  novas, nomeadas inteiras nas linhas que existem; nenhuma permissão, papel
+  ou `ALLOW(*)` novo.
+- **Um Gate só; nenhuma autorização paralela.** Cada passo — descobrir,
+  abrir, aceitar, ler, escrever, lançar — é uma decisão do gate de sempre,
+  de cada lado. O `ACEITO`, o `CONTINUADO`, a tabela do acolhedor e o código
+  não autorizam nada: eles só fazem um programa **restringir** o que faz com
+  os próprios dados — mandar ou não o estado, soltá-lo ou não, lançar ou
+  não um programa que o gate ainda decide.
+- **A Policy como fonte da decisão.** A política decide quem abre o fluxo,
+  quem o aceita e quem lança. A tabela do acolhedor não é política: só tira.
+- **A auditoria e a proveniência.** As de sempre, sem registro novo; o
+  atestado do programa de A vai à auditoria de B, e **não é critério** (D4):
+  o acolhedor não o usa para nada.
+- **A Fabric como infraestrutura; os fluxos não concedem.** O fluxo leva os
+  bytes; o aviso só sinaliza (DS-1); o que cada lado faz com o que lê passa
+  pelo gate dele.
+- **O Noise não substitui a autorização.** Ele autentica os Dukes; quem
+  autoriza é o gate de B, pela composição.
+- **A identidade própria de cada dispositivo.** Nada migra: o processo de A
+  acaba; o retomado é um processo novo de B, com a imagem de B. É o que a
+  DH-1(b) (um objeto do kernel levando o endpoint ou a sessão) faria, e não
+  foi adotada.
+- **A custódia das chaves.** Nenhuma chave sai, e nenhuma é criada: o id e
+  o código são aleatórios, e não derivam da chave do Duke.
+- **Nenhum segundo Gate, Policy, identidade ou cadeia.** O acolhedor é um
+  programa da Pessoa, sem permissão que ela não tenha; o kernel não muda; o
+  `cargo xtask invariantes` pode conferir que o kernel, fora da suíte
+  (`kernel/src/testes*`), não cita o handoff.
+- **As fechadas.** D1, D2 (nada migra); D4 e DF-5 (a composição no destino,
+  o atestado que não é critério); D5 (os dois de pé, sem armazenamento-e-
+  envio); D6 (a revogação local, sem propagação); D7 e D8 (o nome, sem
+  descoberta de dispositivos); DN-1 (o pareamento como está); DF-1 a DF-6
+  (o fluxo como transporte, os tetos — o de um por relação inclusive);
+  DS-1 e DS-2 (o aviso, o contrato sem mudança); a M-EXEC (o `exec`
+  encerra; o estado cruza por um fluxo novo); a DT-1 (usada, não mudada).
+
+## O que fica de fora
+
+O handoff de qualquer atividade que não seja a conversa e o formulário; o
+de sessões, credenciais, chaves, objetos da malha, conexões, arrendamentos
+e caminhos do armazém; a lista dos dispositivos e a presença; a
+continuidade; a retomada automática; a persistência do handoff e da tabela
+do acolhedor; a garantia de exatamente uma vez; um registro próprio na
+auditoria; o acolhedor lançado pelo boot ou pelo kernel; o atalho do
+aceite no console; e a pergunta do kernel no console (DH-4 (c), com o
+R13-CONSENT).
+
+## Os riscos residuais
+
+O que este desenho não fecha, e não alega:
+
+- **A imitação do pedido** (a DH-4): uma janela que imita o acolhedor
+  engana a Pessoa e nega o handoff; não aceita por ela, nem faz A soltar.
+- **A duplicata.** A confirmação perdida deixa a atividade nos dois; a
+  `CONSULTA` a resolve só enquanto o acolhedor estiver no ar.
+- **A perda depois do `CONTINUADO`.** Um reboot de B leva a atividade, como
+  levaria em A: o handoff não a torna durável.
+- **A confiança no acolhedor de B.** A solta com a palavra dele: um
+  acolhedor com defeito que mandasse o `CONTINUADO` sem o retomado faria A
+  soltar. Ele é um programa da imagem de B, escolhido por A pelo nome e
+  pela falta de editor, como o kernel de B o conferiu.
+- **Um programa da Pessoa que pede a mesma atividade.** O `TOMA` vai ao
+  primeiro programa da atividade que pedir, da imagem e da Pessoa — o
+  retomado, ou uma conversa que ela lançou no mesmo instante. É a mesma
+  Pessoa e o mesmo programa; o outro ouve `NADA`.
+- **A relação ocupada.** Com um fluxo da conversa já aberto na relação, o
+  teto de um por relação (DF-6) recusa o handoff; a Pessoa fecha o outro
+  fluxo ou espera.
+- **A máquina provisionada antes.** A política gravada sem as intenções
+  recusa o handoff, fechada, até mudar (POL-RAIZ).
+- **A negação por um agente.** Um agente que fecha o acolhedor pelo gate,
+  ou toma o foco pela Pessoa — o que a DT-1 já deixa como residual —,
+  nega o handoff; a atividade fica em A.
+
+## O estado
+
+O desenho. Nenhum incremento começou.
