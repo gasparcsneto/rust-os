@@ -492,6 +492,33 @@ pub(super) fn o_limite_e_a_conta_dos_suprimidos() -> Resultado {
         );
         return Err("a conta das suprimidas nao fecha com as mortes");
     }
+    // Mais principais que vagas: o todo sem ficha — os primeiros gastam a
+    // rajada de todos, cada um dentro da dele —, e dezessete novos com uma
+    // morte cada, todas suprimidas pelo todo. Cada novo prende a vaga dele
+    // com a pendente — os primeiros, sem pendente, cedem as deles —, e o
+    // décimo sétimo não acha vaga entre as dezesseis: a dele vai para a
+    // conta de quem não achou. Nenhuma pendente se perde.
+    if !teto.is_multiple_of(rajada) {
+        return Err("o caso supoe o teto de todos um multiplo da rajada");
+    }
+    let mut mortes: Vec<(u8, Categoria, u64)> = (0..(teto / rajada) as u8)
+        .flat_map(|p| (0..rajada).map(move |_| (p + 40, C, 0)))
+        .collect();
+    let antes = mortes.len();
+    mortes.extend((0..17u8).map(|p| (p + 100, P, 0)));
+    let (d, pendentes) = crate::autorizacao::regra_das_mortes_com_pendentes_de_teste(&mortes);
+    let registradas = d.iter().filter(|(r, _)| *r).count();
+    if registradas != antes || d[antes..].iter().any(|&(r, s)| r || s.is_some()) || pendentes != 17
+    {
+        crate::log_error!(
+            "teste",
+            "{} registradas, {} pendentes: {:?}",
+            registradas,
+            pendentes,
+            &d[antes..]
+        );
+        return Err("com mais principais que vagas, uma suprimida pendente se perdeu");
+    }
     Ok(())
 }
 

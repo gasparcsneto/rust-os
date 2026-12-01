@@ -5922,12 +5922,28 @@ pub fn esquecer_mortes_de_teste() {
 pub fn regra_das_mortes_de_teste(
     mortes: &[(u8, crate::traps::Categoria, u64)],
 ) -> Vec<(bool, Option<[u64; 2]>)> {
+    regra_das_mortes_com_pendentes_de_teste(mortes).0
+}
+
+/// Só para a suíte: o que uma morte decidiu na regra pura — se foi
+/// registrada, e o resumo que foi antes dela.
+#[cfg(feature = "modo-teste")]
+pub type DecididaDeTeste = (bool, Option<[u64; 2]>);
+
+/// Só para a suíte: [`regra_das_mortes_de_teste`], e as suprimidas que ainda
+/// esperam um resumo no fim — nas vagas e as de quem não achou vaga —: a
+/// conta que fecha com as mortes também quando há mais principais que
+/// vagas.
+#[cfg(feature = "modo-teste")]
+pub fn regra_das_mortes_com_pendentes_de_teste(
+    mortes: &[(u8, crate::traps::Categoria, u64)],
+) -> (Vec<DecididaDeTeste>, u64) {
     let mut m = Mortes {
         vagas: [const { None }; VAGAS_DAS_MORTES],
         todo: None,
         sem_vaga: [0; 2],
     };
-    mortes
+    let decididas = mortes
         .iter()
         .map(|&(dono, categoria, agora)| {
             let c = m.contar(
@@ -5938,7 +5954,15 @@ pub fn regra_das_mortes_de_teste(
             );
             (c.registrar, c.resumo)
         })
-        .collect()
+        .collect();
+    let pendentes = m
+        .vagas
+        .iter()
+        .flatten()
+        .map(|v| v.suprimidas.iter().sum::<u64>())
+        .sum::<u64>()
+        + m.sem_vaga.iter().sum::<u64>();
+    (decididas, pendentes)
 }
 
 /// Só para a suíte: quantas mortes suprimidas ainda esperam um resumo — de
