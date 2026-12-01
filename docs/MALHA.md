@@ -74,7 +74,9 @@ O alcance é a lista exata — `intencao:imagem.*` é recusado na leitura da
 política. A permissão efetiva de um programa é a de sempre: o papel de
 quem o lançou ∩ o manifesto dele. Na política padrão, o operador, o
 sistema e o teto do administrador têm as duas, para as duas intenções de
-exemplo; o observador não tem nenhuma. A política de produção de exemplo
+exemplo; o observador não tem nenhuma. O handoff entre dois Dukes da
+Pessoa acrescenta `handoff.continuar` e `handoff.retomar` às mesmas linhas,
+sem o sistema ([HANDOFF, A autoridade](HANDOFF.md#a-autoridade)). A política de produção de exemplo
 (`docs/exemplos/producao/politica`) traz as mesmas linhas, para trocar
 pelas intenções dos programas da imagem.
 

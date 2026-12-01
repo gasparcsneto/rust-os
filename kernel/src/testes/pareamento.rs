@@ -2553,13 +2553,13 @@ pub(super) fn pareamento_parear_nao_autoriza() -> Resultado {
         // auditoria diz qual dos dois. A relação pareada não decide sozinha.
         for (de, para, motivo) in [
             (
-                "recurso operador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar\n",
-                "recurso operador fabric.send intencao:pdf.anotar\n",
+                "recurso operador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar",
+                "recurso operador fabric.send intencao:pdf.anotar",
                 "o papel da pessoa da relacao nao permite",
             ),
             (
-                "recurso remoto fabric.send intencao:imagem.compartilhar intencao:pdf.anotar\n",
-                "recurso remoto fabric.send intencao:pdf.anotar\n",
+                "recurso remoto fabric.send intencao:imagem.compartilhar intencao:pdf.anotar",
+                "recurso remoto fabric.send intencao:pdf.anotar",
                 "o teto remoto nao permite",
             ),
         ] {

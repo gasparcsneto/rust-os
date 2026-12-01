@@ -221,9 +221,9 @@ recurso administrador process.isolate papel:observador papel:operador papel:sist
 recurso administrador agent.suspend papel:observador papel:operador papel:sistema
 recurso administrador credential.suspend papel:observador papel:operador papel:sistema
 recurso administrador process.terminate papel:observador papel:operador papel:sistema
-recurso administrador fabric.offer intencao:imagem.compartilhar intencao:pdf.anotar
-recurso administrador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar
-recurso administrador fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar
+recurso administrador fabric.offer intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
+recurso administrador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
+recurso administrador fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
 recurso administrador fabric.remote dispositivo:par dispositivo:par-2
 recurso administrador device.suspend dispositivo:par dispositivo:par-2
 recurso administrador device.forget dispositivo:par dispositivo:par-2
@@ -264,7 +264,13 @@ servico nsf seguranca
 ///   identidade, só no domínio `ic-request` do registro de domínios; e,
 ///   na malha, oferece e procura as intenções `imagem.compartilhar` e
 ///   `pdf.anotar` (`fabric.offer`, `fabric.send`), entre os programas dele,
-///   e abre e aceita fluxos delas (`fabric.stream`);
+///   e abre e aceita fluxos delas (`fabric.stream`); e as duas do handoff
+///   entre dois Dukes dele (ver `docs/HANDOFF.md`), com as mesmas três:
+///   `handoff.continuar`, que o acolhedor oferece e que o programa da
+///   atividade em outro Duke procura e abre, e `handoff.retomar`, o fluxo
+///   local em que o acolhedor entrega o estado ao programa que lançou. O
+///   `sistema` não tem as do handoff — não é pessoa, e o handoff é dela —;
+///   o teto do `administrador` as tem, para que o operador seja delegável;
 /// - `tempo` é o papel do serviço de hora — a linha `servico hora tempo`:
 ///   apresenta evidência de hora (`time.sync`) e conecta às três fontes do
 ///   registro de fontes, `/etc/duke/tempo`, cada uma escrita por inteiro,
@@ -278,9 +284,9 @@ servico nsf seguranca
 ///   (`fabric.remote`, com o nome resolvido no espaço dela); `dispositivo`
 ///   é o papel de exemplo de uma relação — o que o outro dispositivo pode
 ///   pedir aqui, `fabric.send` e `fabric.stream` para as intenções de
-///   exemplo e nada mais; `remoto` é o teto de tudo o que chega de outro
-///   dispositivo, a linha `remoto` — os mesmos `fabric.send` e
-///   `fabric.stream` e nada mais —, e um pedido remoto é
+///   exemplo e para `handoff.continuar`, e nada mais; `remoto` é o teto de
+///   tudo o que chega de outro dispositivo, a linha `remoto` — os mesmos
+///   `fabric.send` e `fabric.stream` e nada mais —, e um pedido remoto é
 ///   decidido pelo papel da pessoa local da relação, pelo da relação e por
 ///   este, os três; `enlace` é o papel do serviço que leva as entregas aos
 ///   outros dispositivos — a linha `servico enlace`: `net.connect` ao
@@ -370,7 +376,15 @@ pub const PADRAO: &str = concat!(
 # cabe no dela e nao e teto, para um nome que o device.forget dela alcanca;
 # e ela a desfaz (device.forget, dispositivo:<nome>, enumerado e resolvido
 # no espaco dela, sem lapide). Parear nao autoriza nada: o par so pede o
-# que a pessoa, a relacao e o remoto deixam.
+# que a pessoa, a relacao e o remoto deixam. O handoff entre dois Dukes da
+# pessoa (docs/HANDOFF.md) usa duas intencoes a mais, enumeradas inteiras nas
+# mesmas linhas: handoff.continuar, que o acolhedor dela oferece e que o
+# programa da atividade em outro Duke dela procura e abre, e handoff.retomar,
+# o fluxo local em que o acolhedor entrega o estado ao programa que lancou.
+# As duas para o operador e o teto do administrador; so a primeira para o
+# dispositivo e o remoto - outro Duke nao alcanca o fluxo local -; nenhuma
+# para o sistema. Nenhuma concede nada: o estado que chega e entrada nao
+# confiavel, e cada operacao, de cada lado, passa pelo gate.
 
 papel observador agent.read system.read log.read ui.read message.read credential.change_self
 taxa observador 20 40
@@ -390,9 +404,9 @@ recurso operador key.read chave:bancada chave:bancada-2
 recurso operador key.sign chave:bancada chave:bancada-2
 recurso operador key.destroy chave:bancada chave:bancada-2
 dominios operador ic-request
-recurso operador fabric.offer intencao:imagem.compartilhar intencao:pdf.anotar
-recurso operador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar
-recurso operador fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar
+recurso operador fabric.offer intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
+recurso operador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
+recurso operador fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
 recurso operador fabric.remote dispositivo:par dispositivo:par-2
 recurso operador device.forget dispositivo:par dispositivo:par-2
 taxa operador 50 100
@@ -404,13 +418,13 @@ taxa tempo 10 20
 servico hora tempo
 
 papel dispositivo fabric.send fabric.stream
-recurso dispositivo fabric.send intencao:imagem.compartilhar intencao:pdf.anotar
-recurso dispositivo fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar
+recurso dispositivo fabric.send intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar
+recurso dispositivo fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar
 taxa dispositivo 50 100
 
 papel remoto fabric.send fabric.stream
-recurso remoto fabric.send intencao:imagem.compartilhar intencao:pdf.anotar
-recurso remoto fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar
+recurso remoto fabric.send intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar
+recurso remoto fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar
 taxa remoto 50 100
 remoto remoto
 
@@ -755,7 +769,9 @@ mod testes {
     /// não: o sistema não é pessoa, e a autoridade máxima não vira um
     /// curinga sobre a credencial de ninguém. Nem levar a outro
     /// dispositivo, nem parear, nem esquecer uma relação: a relação é de
-    /// uma pessoa, e o sistema não é pessoa.
+    /// uma pessoa, e o sistema não é pessoa. Nem as intenções do handoff
+    /// entre dois Dukes da pessoa (`docs/HANDOFF.md`, "A autoridade"): o
+    /// handoff é dela.
     #[test]
     fn o_sistema_e_maximo_e_enumerado() {
         let p = padrao();
@@ -823,12 +839,12 @@ mod testes {
         );
         let r = p.cabe_em("operador", "sistema");
         assert!(
-            matches!(&r, Err(Recusa::Proibida(m)) if m.contains("key.") || m.contains("dominio") || m.contains("credential.change_self") || m.contains("fabric.remote") || m.contains("device.pair") || m.contains("device.forget")),
+            matches!(&r, Err(Recusa::Proibida(m)) if m.contains("key.") || m.contains("dominio") || m.contains("credential.change_self") || m.contains("fabric.remote") || m.contains("device.pair") || m.contains("device.forget") || m.contains("handoff.")),
             "{r:?}"
         );
-        // Sem as de chave, sem a da própria senha e sem as dos dispositivos
-        // da pessoa — levar a um, parear e esquecer —, os dois cabem no
-        // sistema.
+        // Sem as de chave, sem a da própria senha, sem as dos dispositivos
+        // da pessoa — levar a um, parear e esquecer — e sem as intenções do
+        // handoff dela, os dois cabem no sistema.
         let sem_identidade: alloc::string::String = PADRAO
             .lines()
             .filter(|l| {
@@ -844,6 +860,9 @@ mod testes {
                         .replace(" credential.change_self", "")
                         .replace(" fabric.remote", "")
                         .replace(" device.pair device.forget", "");
+                    alloc::format!("{l}\n")
+                } else if l.starts_with("recurso operador fabric.") {
+                    let l = l.replace(" intencao:handoff.continuar intencao:handoff.retomar", "");
                     alloc::format!("{l}\n")
                 } else {
                     alloc::format!("{l}\n")
@@ -1843,5 +1862,121 @@ mod testes {
         }
         // Nada disso mudou a política de onde partiu.
         assert_eq!(p, padrao());
+    }
+
+    /// As duas intenções do handoff (`docs/HANDOFF.md`, "A autoridade"):
+    /// enumeradas inteiras, nas linhas que já existiam. O `operador` e o
+    /// teto do `administrador` — nas duas políticas embutidas — oferecem,
+    /// descobrem e abrem as duas; o `dispositivo` e o `remoto` só descobrem e
+    /// abrem a primeira — outro Duke não alcança o fluxo local que entrega o
+    /// estado —; o `observador` e o `sistema`, nenhuma. Nenhum curinga,
+    /// nenhum prefixo, nenhuma linha além dessas.
+    #[test]
+    fn as_intencoes_do_handoff() {
+        use Permissao::*;
+        const CONTINUAR: &str = "intencao:handoff.continuar";
+        const RETOMAR: &str = "intencao:handoff.retomar";
+        let p = padrao();
+        let e = Politica::ler(EMERGENCIA).unwrap();
+        for perm in [FabricOffer, FabricSend, FabricStream] {
+            for i in [CONTINUAR, RETOMAR] {
+                let n = perm.nome();
+                assert_eq!(
+                    p.decidir(Some("operador"), perm, Some(i)),
+                    Codigo::Allow,
+                    "{n} {i}"
+                );
+                for q in [&p, &e] {
+                    assert_eq!(
+                        q.decidir(Some("administrador"), perm, Some(i)),
+                        Codigo::Allow,
+                        "{n} {i}"
+                    );
+                    assert_eq!(
+                        q.decidir(Some("sistema"), perm, Some(i)),
+                        Codigo::DenyResource,
+                        "{n} {i}"
+                    );
+                }
+                assert_eq!(
+                    p.decidir(Some("observador"), perm, Some(i)),
+                    Codigo::DenyPermission,
+                    "{n} {i}"
+                );
+            }
+        }
+        for papel in ["dispositivo", "remoto"] {
+            for perm in [FabricSend, FabricStream] {
+                let n = perm.nome();
+                assert_eq!(
+                    p.decidir(Some(papel), perm, Some(CONTINUAR)),
+                    Codigo::Allow,
+                    "{papel} {n}"
+                );
+                assert_eq!(
+                    p.decidir(Some(papel), perm, Some(RETOMAR)),
+                    Codigo::DenyResource,
+                    "{papel} {n}"
+                );
+            }
+            // Do outro lado, nada além de descobrir e abrir.
+            assert_eq!(
+                p.decidir(Some(papel), FabricOffer, Some(CONTINUAR)),
+                Codigo::DenyPermission
+            );
+            assert_eq!(
+                p.decidir(Some(papel), FabricRemote, Some("dispositivo:par")),
+                Codigo::DenyPermission
+            );
+            assert_eq!(
+                p.decidir(Some(papel), ProcessRun, Some("/programas/x")),
+                Codigo::DenyPermission
+            );
+        }
+        // Nem o prefixo, nem o curinga, nem a vizinha.
+        for fora in [
+            "intencao:handoff",
+            "intencao:handoff.*",
+            "intencao:handoff.continuar.agora",
+            "intencao:handoff.retomarx",
+            "intencao:*",
+            "handoff.continuar",
+        ] {
+            for papel in ["operador", "administrador", "dispositivo", "remoto"] {
+                assert_eq!(
+                    p.decidir(Some(papel), FabricStream, Some(fora)),
+                    Codigo::DenyResource,
+                    "{papel} {fora}"
+                );
+            }
+        }
+        // As linhas: só as de `fabric.offer`, `fabric.send` e `fabric.stream`
+        // desses quatro papéis citam o handoff, cada intenção inteira.
+        for (texto, quantas) in [(PADRAO, 10), (EMERGENCIA, 3)] {
+            let linhas: alloc::vec::Vec<&str> = texto
+                .lines()
+                .filter(|l| l.contains("handoff") && !l.starts_with('#'))
+                .collect();
+            assert_eq!(linhas.len(), quantas);
+            for l in linhas {
+                let mut partes = l.split_whitespace();
+                assert_eq!(partes.next(), Some("recurso"), "{l}");
+                let papel = partes.next().unwrap();
+                let perm = partes.next().unwrap();
+                let quais: alloc::vec::Vec<&str> =
+                    partes.filter(|x| x.contains("handoff")).collect();
+                match (papel, perm) {
+                    (
+                        "operador" | "administrador",
+                        "fabric.offer" | "fabric.send" | "fabric.stream",
+                    ) => assert_eq!(quais, [CONTINUAR, RETOMAR], "{l}"),
+                    ("dispositivo" | "remoto", "fabric.send" | "fabric.stream") => {
+                        assert_eq!(quais, [CONTINUAR], "{l}")
+                    }
+                    _ => panic!("o handoff numa linha que o desenho nao da: {l}"),
+                }
+                assert!(!l.contains('*'), "{l}");
+            }
+        }
     }
 }

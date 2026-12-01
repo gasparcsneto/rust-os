@@ -46,7 +46,11 @@
 # docs/MALHA.md. Um fluxo (fabric.stream) leva bytes, quantos forem, na
 # ordem, entre dois programas do mesmo titular: abrir, aceitar, escrever e
 # ler sao decididos pelo gate de cada ponta, sobre a mesma intencao, e as
-# duas pontas precisam da linha. Ver docs/FLUXOS.md.
+# duas pontas precisam da linha. Ver docs/FLUXOS.md. O handoff entre dois
+# Dukes da pessoa usa handoff.continuar e handoff.retomar, as duas para o
+# operador e o teto do administrador, e nenhuma para o sistema; sem as
+# linhas dispositivo e remoto, como aqui, nada de outro Duke passa, e o
+# handoff falha fechado. Ver docs/HANDOFF.md.
 
 papel observador agent.read system.read log.read ui.read message.read credential.change_self
 taxa observador 20 40
@@ -60,9 +64,9 @@ recurso operador net.connect udp:192.0.2.53:53
 armazem operador 16777216 4096
 recurso operador process.run /bin /programas
 recurso operador message.send papel:operador papel:sistema
-recurso operador fabric.offer intencao:imagem.compartilhar intencao:pdf.anotar
-recurso operador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar
-recurso operador fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar
+recurso operador fabric.offer intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
+recurso operador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
+recurso operador fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
 taxa operador 50 100
 processos operador 8
 
@@ -100,9 +104,9 @@ recurso administrador process.isolate papel:observador papel:operador papel:sist
 recurso administrador agent.suspend papel:observador papel:operador papel:sistema
 recurso administrador credential.suspend papel:observador papel:operador papel:sistema
 recurso administrador process.terminate papel:observador papel:operador papel:sistema
-recurso administrador fabric.offer intencao:imagem.compartilhar intencao:pdf.anotar
-recurso administrador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar
-recurso administrador fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar
+recurso administrador fabric.offer intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
+recurso administrador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
+recurso administrador fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
 taxa administrador 10 20
 processos administrador 8
 

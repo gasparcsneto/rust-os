@@ -1163,9 +1163,10 @@ fn fb09(b: &mut Bancada) -> Result<String, String> {
 fn fb06(b: &mut Bancada) -> Result<String, String> {
     let antes_d = b.destino().marca()?.auditoria;
     let (desde_a, desde_b) = b.lento_ate_o_meio()?;
-    let sem = r#"{"line":"recurso remoto fabric.stream intencao:pdf.anotar"}"#;
+    let sem =
+        r#"{"line":"recurso remoto fabric.stream intencao:pdf.anotar intencao:handoff.continuar"}"#;
     let com = format!(
-        r#"{{"line":"recurso remoto fabric.stream intencao:{INTENCAO} intencao:pdf.anotar"}}"#
+        r#"{{"line":"recurso remoto fabric.stream intencao:{INTENCAO} intencao:pdf.anotar intencao:handoff.continuar"}}"#
     );
     let mudou = b.destino().executar("policy.write", sem);
     let fins = mudou.and_then(|()| b.lento_ate_o_fim(desde_a, desde_b));
