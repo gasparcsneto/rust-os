@@ -279,7 +279,29 @@ pontos onde acontece — não num canal paralelo:
   tudo o que o filho pedir passa pelo gate;
 - a conexão derrubada por um bloqueio, como execução do `net.block`;
 - o pedido de rede recusado pelo firewall, como execução da decisão que o
-  gate tinha permitido.
+  gate tinha permitido;
+- a morte de um processo por uma falha selecionada — a leitura de um
+  contador ou uma instrução privilegiada, as sondagens do que o kernel
+  guarda para si (a AUD-FALHA, a alternativa (c), decidida em 30/11/2026)
+  —: `process.fault`, em nome de quem lançou o processo — o mesmo `Quem`
+  de uma decisão dele, com `pelo processo N (programa)` no detalhe —, com
+  a categoria no recurso (`contador` ou `instrucao-privilegiada`), o
+  código `ERROR` e `morto em pc=P`. O tratador da exceção só põe a morte
+  no fio; o coletor a grava depois, fora de toda trava, e com limite: por
+  principal, uma rajada de 8 e uma por segundo, e de todos, 32 e quatro por
+  segundo (`autorizacao::MORTES_POR_PRINCIPAL` e `MORTES_NO_TODO`). O
+  excedente é contado, por principal e categoria, e vai num resumo
+  (`process.fault` com o recurso `suprimidas`: `N mortes por falha
+  suprimidas: C contador, P instrucao-privilegiada`), em nome do mesmo
+  principal, sem processo — ou do kernel, para as de quem não achou vaga
+  —: toda morte selecionada é um registro ou uma unidade de um resumo,
+  uma vez só. As outras mortes por falha — a falha de página, a divisão,
+  o `ud2`, o `brk`, o ponto flutuante — ficam no log e na contabilidade
+  das falhas, sem registro. O registro não é uma decisão: nada é
+  permitido nem negado por ele, e o NSF o lê como lê os outros — uma
+  `Decisao` de código `ERROR`, que não conta como recusa —, sem regra
+  nova; o sinal fica disponível para uma regra, que seria outro
+  incremento.
 
 O NSF reconhece o nascimento do `user.run` e o bloqueio do firewall pelo
 texto do detalhe, que o teto de 96 bytes corta pelo fim. Por isso ele os

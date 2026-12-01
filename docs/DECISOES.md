@@ -4947,6 +4947,64 @@ em 30/11/2026.
   - O registro não pode virar um vetor de indisponibilidade.
 - **O registro.** A proposta completa, com as evidências, está em
   [AUD-FALHA](#aud-falha).
+- **O estado.** Feito, no lote AUD-FALHA. A seleção é a da (c): a leitura
+  de um contador e a instrução privilegiada, pela instrução que falhou e não
+  só pela exceção — no x86, os bytes da instrução do `#GP` do anel 3
+  (`traps::categoria_x86`: o `rdtsc`, o `rdtscp`, o `rdpmc`; o `hlt`, o
+  `cli`, o `sti`, a E/S, as tabelas do processador, os registradores de
+  controle e de depuração, os MSR, o `swapgs`, o `sysret`, o `sysexit`, o
+  `clts`, o `invd`, o `wbinvd`, o `invlpg`, e o que o UMIP prende); no ARM,
+  a classe (`traps::categoria_arm`: a 0x18, contador se o registro é do
+  temporizador, da PMU ou dos monitores de atividade, e privilegiada
+  senão; a 0x01, o `wfi` e o `wfe`; a 0x00 só com uma palavra de sistema,
+  o `eret`, o `hvc` ou o `smc`). O tratador só põe a morte no fio
+  (`fios::marcar_morto_por_falha`); o coletor a grava, fora de toda trava,
+  na passada dos zumbis ou no recolhimento, com a autoridade e o programa
+  do fio (`autorizacao::auditar_morte_por_falha`): `process.fault`
+  (`politica::auditoria::MORTE_POR_FALHA`, que não é uma permissão), o
+  mesmo `Quem` de uma decisão do processo, a categoria no recurso, `ERROR`
+  e `morto em pc=P`. As condições:
+  - **os limites de frequência**: por principal (`MORTES_POR_PRINCIPAL`, 8
+    e uma por segundo) e de todos (`MORTES_NO_TODO`, 32 e quatro por
+    segundo), numa trava só deles, com o balde da taxa do gate
+    (`politica::taxa::Balde`);
+  - **a atribuição**: `quem_do_processo` da autoridade do fio e `pelo
+    processo N (programa)` no detalhe, como a bifurcação; o principal do
+    limite é o da capacidade da auditoria;
+  - **os suprimidos**: contados por principal e categoria, e resumidos
+    (`suprimidas`, `N mortes por falha suprimidas: C contador, P
+    instrucao-privilegiada`) antes da morte registrada seguinte do
+    principal, ou pela passada do coletor quando ele tem a vez; os de quem
+    não achou vaga — as 16 com um resumo devido —, em nome do kernel. Toda
+    morte selecionada é um registro ou uma unidade de um resumo;
+  - **nenhum vetor de indisponibilidade**: todo registro do caminho — a
+    morte e o resumo — gasta uma ficha do todo; o registro vai ao anel e
+    não espera o journal; nenhum caminho de decisão toma a trava das
+    mortes, e o tratador da exceção só lê a instrução que falhou.
+
+  Medido na enxurrada da suíte (`DUKE_NUCLEOS=4`, 96 processos de cinco
+  principais morrendo do contador nos quatro núcleos): no x86, 96 mortes
+  em 1360 ms, 41 registros — 34 mortes e 7 resumos, que contam as outras
+  62 —, com o teto de 44; no ARM, 96 em 1710 ms, 43 registros — 34 e 9
+  resumos de 62 —, teto 44. O registro de antes da enxurrada ficou no
+  anel, e o gate decidiu no meio dela e depois. Os casos `morte:` conferem
+  a regra de seleção, o registro de cada categoria com a atribuição de
+  dois principais, a falha de página sem registro, o journal, a cadeia, a
+  leitura pelo NSF, o limite e a conta exata das suprimidas — pela regra
+  pura e pela auditoria, contra as contas do kernel —; cada regra tem uma
+  mutação reprovada por um caso (ver o relatório do lote).
+  - **Os riscos residuais.** A seleção do x86 lê os bytes da instrução no
+    tratador do `#GP`, sem o SMAP (o `-cpu` da bancada não o liga) e com o
+    processo de um fio só; um SMAP ligado, ou processos com vários fios,
+    pedem a leitura com a proteção desligada e uma conferência de novo. O
+    registro é gravado pelo coletor depois de o fio sair da tabela: entre
+    a saída e o registro há uma janela curta, em que quem procura o
+    registro pelo fio ainda não o acha — a suíte espera o recolhimento
+    acabar (`fios::recolhendo_de_teste`). Mais de 16 principais com um
+    resumo devido ao mesmo tempo põem as suprimidas dos outros num resumo
+    do kernel, sem o principal — a conta fica exata, e a atribuição, só a
+    do principal que achou vaga. O NSF lê o registro, mas nenhuma regra
+    dele o usa ainda: uma regra para as sondagens seria outro incremento.
 
 #### AUD-CAMPO (fechada)
 **A chave de JSON que a Pessoa digita no console, no detalhe da auditoria.**
