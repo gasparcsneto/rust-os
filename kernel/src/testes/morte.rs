@@ -202,11 +202,18 @@ pub(super) struct Registro {
     pub(super) evento: politica::auditoria::Evento,
 }
 
-/// Os registros de [`MORTE_POR_FALHA`] depois de `desde`.
+/// Os registros de [`MORTE_POR_FALHA`] depois de `desde`: o método **e**
+/// o `ERROR`. Só pelo método, o pedido de quem chama o método da morte —
+/// o `INVALID_ARGUMENT` de quem pediu, com o mesmo nome — contaria como
+/// uma morte (ver [`um_pedido_com_o_metodo_da_morte_nao_e_uma_morte`]).
 fn mortes_desde(desde: u64) -> Vec<Registro> {
     crate::autorizacao::com_auditoria(|c| {
         c.ultimos(usize::MAX)
-            .filter(|r| r.seq > desde && r.evento.metodo == MORTE_POR_FALHA)
+            .filter(|r| {
+                r.seq > desde
+                    && r.evento.metodo == MORTE_POR_FALHA
+                    && r.evento.codigo == Codigo::Error
+            })
             .map(|r| Registro {
                 seq: r.seq,
                 evento: r.evento.clone(),
@@ -650,5 +657,64 @@ fn a_enxurrada_por_dentro(chaves: &[[u8; 32]]) -> Resultado {
         return Err("a enxurrada empurrou para fora do anel o registro de antes dela");
     }
     chamar("system.uptime", "{}")?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// O método da morte num pedido
+// ---------------------------------------------------------------------------
+
+/// O nome `process.fault` num pedido: quem o pede — um processo, um agente,
+/// outro dispositivo — ouve `metodo nao encontrado`, e o registro que fica é
+/// o `INVALID_ARGUMENT` dele, com quem pediu e sem recurso; nunca o `ERROR`
+/// com a categoria, que só o coletor grava. Quem conta as mortes pela
+/// auditoria — a suíte, o NSF — as reconhece pelo método **e** pelo
+/// `ERROR`: só pelo método, este pedido contaria como uma morte.
+///
+/// O processo é de uma sessão de pessoa que não existe: sem papel, o pedido
+/// não passa pela taxa, e o registro sai sempre.
+pub(super) fn um_pedido_com_o_metodo_da_morte_nao_e_uma_morte() -> Resultado {
+    use crate::autorizacao::{Chamador, Programa};
+    const FIO: u64 = 7_100_001;
+    let sessao = crate::pessoas::IdSessao([0x5A; 8]);
+    let desde = super::seq_da_auditoria();
+    let chamador = Chamador::Processo {
+        fio: FIO,
+        autoridade: Autoridade::Pessoa { sessao },
+        programa: Programa::Kernel,
+    };
+    let resposta = crate::nativo::responder_de_teste(
+        chamador,
+        &super::pedido_rpc(MORTE_POR_FALHA, r#"{"category":"contador"}"#),
+    );
+    if !resposta.contains("\"error\"") {
+        crate::log_error!("teste", "{}", resposta);
+        return Err("o pedido do metodo da morte nao foi recusado");
+    }
+    // O registro do pedido: o método, o INVALID_ARGUMENT, quem pediu.
+    let pedidos: Vec<politica::auditoria::Evento> = crate::autorizacao::com_auditoria(|c| {
+        c.ultimos(usize::MAX)
+            .filter(|r| r.seq > desde && r.evento.metodo == MORTE_POR_FALHA)
+            .map(|r| r.evento.clone())
+            .collect()
+    })
+    .unwrap_or_default();
+    let [e] = pedidos.as_slice() else {
+        crate::log_error!("teste", "{:?}", pedidos);
+        return Err("o pedido do metodo da morte nao deu um registro so");
+    };
+    let pelo = alloc::format!("pelo processo {FIO} (");
+    if e.codigo != Codigo::InvalidArgument
+        || !e.recurso.is_empty()
+        || e.sessao_de_pessoa != Some(sessao.0)
+        || !e.detalhe.starts_with(&pelo)
+    {
+        crate::log_error!("teste", "{:?}", e);
+        return Err("o pedido do metodo da morte nao ficou como o INVALID_ARGUMENT de quem pediu");
+    }
+    // E não conta como uma morte: nem pela conta da suíte, nem pelo fio.
+    if !mortes_desde(desde).is_empty() || morte_do(FIO, desde).is_some() {
+        return Err("o pedido com o metodo da morte contou como uma morte por falha");
+    }
     Ok(())
 }

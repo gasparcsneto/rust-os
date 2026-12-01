@@ -301,7 +301,10 @@ pontos onde acontece — não num canal paralelo:
   permitido nem negado por ele, e o NSF o lê como lê os outros — uma
   `Decisao` de código `ERROR`, que não conta como recusa —, sem regra
   nova; o sinal fica disponível para uma regra, que seria outro
-  incremento.
+  incremento. O nome não é reservado: um pedido com o método
+  `process.fault`, de quem for, fica como o `INVALID_ARGUMENT` de quem
+  pediu (`metodo nao encontrado`), sem recurso; uma regra reconhece a
+  morte pelo método **e** pelo `ERROR`.
 
 O NSF reconhece o nascimento do `user.run` e o bloqueio do firewall pelo
 texto do detalhe, que o teto de 96 bytes corta pelo fim. Por isso ele os

@@ -157,6 +157,12 @@ pub const MARCA_DO_CORTE: &str = " ?";
 /// conhece), e o registro não é uma decisão: nada é permitido nem negado
 /// por ele. A cadeia, o `audit.verify` e a reconstrução do boot o tratam
 /// como a qualquer outro registro — o formato não muda.
+///
+/// O nome não é reservado: um pedido com ele — de um processo, de um
+/// agente, de outro dispositivo — é um método desconhecido, e fica como o
+/// `INVALID_ARGUMENT` de quem pediu, sem recurso, com o mesmo método. A
+/// morte se reconhece pelo método **e** pelo código `ERROR`, que nenhum
+/// pedido escreve com este nome.
 pub const MORTE_POR_FALHA: &str = "process.fault";
 
 /// Quantos dígitos hexadecimais do começo do resumo do executável a

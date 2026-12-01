@@ -46803,6 +46803,10 @@ static CASOS: &[Caso] = &[
         f: morte::a_regra_de_selecao,
     },
     Caso {
+        nome: "morte: um pedido com o metodo process.fault e o INVALID_ARGUMENT de quem pediu, e nao conta como uma morte",
+        f: morte::um_pedido_com_o_metodo_da_morte_nao_e_uma_morte,
+    },
+    Caso {
         nome: "morte: o contador e a instrucao privilegiada de dois principais em cada nucleo: um registro por morte, com quem lancou, o fio, o programa e o pc; a falha de pagina sem registro; o journal, a cadeia e o NSF",
         f: morte::o_registro_com_quem_lancou,
     },
