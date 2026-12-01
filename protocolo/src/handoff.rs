@@ -1289,6 +1289,13 @@ impl Acolhedor {
                 atividade,
             } => self.oferta(fluxo, versao, id, atividade, agora, &mut s),
             Continuar::Consulta { id } => {
+                if self.curso.as_ref().is_some_and(|c| c.id == id) {
+                    // O id ainda em curso não tem desfecho: nem continuou
+                    // nem deixou de continuar. Sem resposta, a origem segue
+                    // na dúvida, e a próxima `CONSULTA` ouve a verdade.
+                    s.push(Saida::Fechar(fluxo));
+                    return s;
+                }
                 let r = if self.tabela.continuado(&id) {
                     Continuar::Continuado { id }
                 } else {
@@ -3194,5 +3201,54 @@ mod testes {
         assert!(!alloc::format!("{b:?}").contains("estado: []"));
         b.pediu(L, Some(Atividade::Conversa), &pedir(), 3);
         assert!(alloc::format!("{b:?}").contains("estado: []"));
+    }
+
+    /// A `CONSULTA` do id ainda em curso — o fluxo de A caiu depois do
+    /// `TOMA`, e o `ASSUMI` não veio — não tem resposta: o id nem continuou
+    /// nem deixou de continuar. O `DESCONHECIDO` ali faria A ficar e dizer
+    /// "não continuou" enquanto o retomado assume. Sem resposta, A segue na
+    /// dúvida, e a próxima `CONSULTA`, depois do desfecho, ouve a verdade.
+    #[test]
+    fn a_consulta_do_id_em_curso() {
+        let consulta = c(&Continuar::Consulta { id: ID });
+        let mut b = entregando();
+        b.pediu(L, Some(Atividade::Conversa), &pedir(), 3);
+        assert_eq!(b.fim(F), vec![]);
+        assert_eq!(b.chegou(F2, &consulta, 4), vec![Saida::Fechar(F2)]);
+        assert!(b.em_curso().is_some());
+        // Do lado de A: sem resposta, a dúvida continua.
+        let k = cod(b"482913");
+        let (mut a, _) = Origem::nova(ID, k, Atividade::Conversa, 0);
+        a.receber(&c(&Continuar::Aceito { id: ID, codigo: k }), 1);
+        a.fotografia(&conversa(), 2);
+        assert_eq!(a.fim(), Passo::Duvida);
+        assert!(a.consultar(4).is_some());
+        assert_eq!(a.fim_da_consulta(), Passo::Duvida);
+        // O `ASSUMI` chega: a próxima `CONSULTA` ouve o `CONTINUADO`, e A
+        // solta.
+        b.pediu(L, Some(Atividade::Conversa), &r(&Retomar::Assumi), 5);
+        assert_eq!(
+            b.chegou(F2, &consulta, 6),
+            vec![
+                Saida::Mandar(F2, Continuar::Continuado { id: ID }),
+                Saida::Fechar(F2)
+            ]
+        );
+        assert!(a.consultar(6).is_some());
+        assert_eq!(
+            a.receber_consulta(&c(&Continuar::Continuado { id: ID }), &conversa(), 7),
+            Passo::Solta(Continuar::Solto { id: ID })
+        );
+        // Na pergunta, também sem resposta; outro id responde como sempre.
+        let mut b = Acolhedor::novo();
+        b.chegou(F, &oferta(ID), 0);
+        assert_eq!(b.chegou(F2, &consulta, 1), vec![Saida::Fechar(F2)]);
+        assert_eq!(
+            b.chegou(F2, &c(&Continuar::Consulta { id: OUTRO }), 1),
+            vec![
+                Saida::Mandar(F2, Continuar::Desconhecido { id: OUTRO }),
+                Saida::Fechar(F2)
+            ]
+        );
     }
 }

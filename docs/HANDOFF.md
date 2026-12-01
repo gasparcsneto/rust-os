@@ -254,7 +254,9 @@ abriu ao acolhedor. Qualquer outra coisa a deixa com a atividade:
 Na **dúvida**, a janela de A diz "não sei se continuou em `<nome>`", volta
 a editar e oferece **Conferir** e **Continuar aqui**. Conferir abre um
 fluxo novo e manda a `CONSULTA` do id: o acolhedor responde `CONTINUADO` se
-o id está continuado na tabela dele, e `DESCONHECIDO` se não — e A solta
+o id está continuado na tabela dele, `DESCONHECIDO` se não, e nada se o id
+ainda está em curso nele (o `TOMA` saiu e o `ASSUMI` não veio, por
+exemplo): A segue na dúvida, e a próxima `CONSULTA` ouve o desfecho — e A solta
 com o `CONTINUADO` **só se nada mudou desde a fotografia**; se a Pessoa
 editou em A, as duas cópias já são diferentes, e A fica e diz isso.
 Continuar aqui esquece o handoff: se ele tinha continuado, a Pessoa tem as
