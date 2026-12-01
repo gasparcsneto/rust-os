@@ -20491,6 +20491,72 @@ fn consoles_a_senha_digitada_adiantado() -> Resultado {
     resultado
 }
 
+/// A senha digitada junto do comando `senha`, por engano, numa linha de
+/// comando — `senha segredo` —: o console recusa a linha no Enter, e o que
+/// vem depois de `senha ` não entra no histórico do teclado, no físico (pelo
+/// consumo da fila do teclado) e num Terminal (pelo console dele). O
+/// `senha ` entra; outra palavra que começa por `senha` não muda nada; e o
+/// histórico volta a gravar na linha seguinte. A DT-1, a captura de
+/// credenciais.
+fn consoles_a_senha_junto_do_comando_fora_do_historico() -> Resultado {
+    use crate::pessoas::Console;
+    const SEGREDO: &str = "qzsegredo";
+    let terminal = Console::Terminal(1);
+    crate::pessoas::esquecer_registradas();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    crate::interpretador::abrir_console(Console::Fisico);
+    crate::interpretador::abrir_console(terminal);
+    fn historico() -> alloc::string::String {
+        let mut h = alloc::string::String::new();
+        while let Some(c) = crate::teclado::observar() {
+            h.push(c);
+        }
+        h
+    }
+    let resultado = (|| -> Resultado {
+        // No físico, pela fila do teclado, como a Pessoa digita.
+        digitar_pelo_teclado(&alloc::format!("senha {SEGREDO}\n"))?;
+        atender_consoles();
+        let h = historico();
+        if h.contains(SEGREDO) || h.contains('q') {
+            return Err("a senha junto do comando entrou no historico pelo fisico");
+        }
+        if h != "senha " {
+            crate::log_error!("teste", "o historico do fisico tem {} tecla(s)", h.len());
+            return Err("o historico do fisico nao ficou com o comando, e so");
+        }
+        // A linha seguinte volta a gravar.
+        teclar(30);
+        atender_consoles();
+        if historico() != "a" {
+            return Err("o historico nao voltou na linha seguinte do fisico");
+        }
+        digitar_no_console(Console::Fisico, "\u{8}");
+        let _ = historico();
+        // Num Terminal, pelo console dele; com espaços antes do comando.
+        digitar_no_console(terminal, &alloc::format!("  senha {SEGREDO}\n"));
+        let h = historico();
+        if h.contains(SEGREDO) || h.contains('q') {
+            return Err("a senha junto do comando entrou no historico pelo terminal");
+        }
+        if h != "  senha " {
+            crate::log_error!("teste", "o historico do terminal tem {} tecla(s)", h.len());
+            return Err("o historico do terminal nao ficou com o comando, e so");
+        }
+        // Outra palavra que começa por `senha`: tudo entra, como antes.
+        digitar_no_console(terminal, "senhas xy\n");
+        if historico() != "senhas xy\n" {
+            return Err("a linha de outro comando nao entrou inteira no historico");
+        }
+        Ok(())
+    })();
+    crate::interpretador::desativar_para_teste();
+    crate::pessoas::esquecer_registradas();
+    crate::teclado::esvaziar();
+    resultado
+}
+
 /// Duas pessoas no mesmo console, uma depois da outra, são duas sessões de
 /// duas identidades; a mesma pessoa no console físico e num Terminal, ao
 /// mesmo tempo, são duas sessões da mesma identidade — com estado
@@ -42936,6 +43002,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "consoles: a senha digitada adiantado nao entra no historico",
         f: consoles_a_senha_digitada_adiantado,
+    },
+    Caso {
+        nome: "consoles: a senha junto do comando nao entra no historico",
+        f: consoles_a_senha_junto_do_comando_fora_do_historico,
     },
     Caso {
         nome: "consoles: pessoas e consoles nao se confundem",
