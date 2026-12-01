@@ -42864,6 +42864,14 @@ static CASOS: &[Caso] = &[
         f: rastro::rastro_a_retencao_contra_leitores_em_varios_nucleos,
     },
     Caso {
+        nome: "rastro: a tabela nao cresce com fios que nascem e morrem na linha secreta",
+        f: rastro::rastro_a_tabela_nao_cresce_com_fios_efemeros,
+    },
+    Caso {
+        nome: "rastro: a linha nao some da lista numa leitura cortada pela linha secreta",
+        f: rastro::rastro_a_linha_nao_some_numa_leitura_cortada,
+    },
+    Caso {
         nome: "terminal: so se solta o arrendamento que as edicoes recusadas deixaram",
         f: terminal_so_se_solta_o_das_recusadas,
     },

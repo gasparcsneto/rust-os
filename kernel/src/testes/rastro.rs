@@ -767,3 +767,119 @@ pub(super) fn rastro_a_retencao_contra_leitores_em_varios_nucleos() -> Resultado
     crate::coordenacao::esquecer();
     r
 }
+
+// ---------------------------------------------------------------------------
+// A tabela do rastro: sem teto para o que morre, e a leitura cortada pela
+// linha secreta (o adversário do sub-lote (d))
+// ---------------------------------------------------------------------------
+
+/// Os fios de vida curta do caso da tabela: cada um espera a vez de acabar.
+mod efemeros {
+    use core::sync::atomic::AtomicU64;
+    use core::sync::atomic::Ordering::SeqCst;
+
+    /// Os fios de número até este acabam.
+    pub static SOLTOS_ATE: AtomicU64 = AtomicU64::new(0);
+
+    pub extern "C" fn efemero(n: u64) -> ! {
+        while SOLTOS_ATE.load(SeqCst) < n {
+            crate::fios::ceder();
+        }
+        crate::fios::terminar()
+    }
+}
+
+/// O fio `id` ainda ocupa uma vaga do escalonador — vivo, ou acabado e
+/// ainda não recolhido.
+fn existe_o_fio(id: u64) -> bool {
+    let mut achou = false;
+    crate::fios::com_inscricoes(|i| achou |= i.id == id);
+    achou
+}
+
+/// A tabela do rastro com a linha secreta aberta: fios que nascem, são
+/// lidos pelo `threads.list` e morrem — o que qualquer principal que lança
+/// processos e lê os relatórios consegue fazer em laço — não a fazem
+/// crescer. Sem teto, a memória do kernel acabava enquanto uma linha
+/// secreta ficasse aberta.
+pub(super) fn rastro_a_tabela_nao_cresce_com_fios_efemeros() -> Resultado {
+    use core::sync::atomic::Ordering::SeqCst;
+    const FIOS: u64 = 48;
+    crate::teclado::esvaziar();
+    crate::interpretador::abrir_console(Console::Fisico);
+    let base = efemeros::SOLTOS_ATE.load(SeqCst);
+    let r = (|| -> Resultado {
+        super::digitar_no_fisico_pelo_teclado("login\nninguem\n")?;
+        if !crate::rastro::retidos() {
+            return Err("a linha da senha nao reteve os contadores");
+        }
+        super::chamar("threads.list", "{}")?;
+        super::chamar("process.list", "{}")?;
+        let antes = crate::rastro::quantos_de_teste();
+        for n in 1..=FIOS {
+            let id =
+                crate::fios::criar("teste-rastro-efemero", efemeros::efemero, base + n)?.numero();
+            super::chamar("threads.list", "{}")?;
+            efemeros::SOLTOS_ATE.store(base + n, SeqCst);
+            super::esperar_ate(|| !existe_o_fio(id), 600)
+                .map_err(|_| "o coletor nao recolheu o fio efemero")?;
+        }
+        super::chamar("threads.list", "{}")?;
+        let depois = crate::rastro::quantos_de_teste();
+        crate::log_info!(
+            "teste",
+            "mostrados antes {} depois {} com {} fios efemeros",
+            antes,
+            depois,
+            FIOS
+        );
+        if depois > antes + 4 {
+            return Err(
+                "a tabela do rastro cresce com cada fio que nasce e morre na linha secreta",
+            );
+        }
+        Ok(())
+    })();
+    efemeros::SOLTOS_ATE.store(base + FIOS, SeqCst);
+    crate::interpretador::abrir_console(Console::Fisico);
+    crate::teclado::esvaziar();
+    r
+}
+
+/// Uma leitura de lista começada antes da linha secreta, e outra durante
+/// ela: a linha de interrupção que a lista mostrava continua mostrada, com
+/// o valor de antes — e não some da lista retida porque a primeira leitura
+/// a tirou da tabela para pô-la de novo.
+pub(super) fn rastro_a_linha_nao_some_numa_leitura_cortada() -> Resultado {
+    const LISTA: &str = "teste.rastro.linhas";
+    crate::teclado::esvaziar();
+    crate::interpretador::abrir_console(Console::Fisico);
+    let r = (|| -> Resultado {
+        if crate::rastro::retidos() {
+            return Err("os contadores ja estavam retidos");
+        }
+        let p = crate::rastro::ler_a_lista(LISTA);
+        if crate::rastro::mostrado_na_lista(LISTA, 7, 10, p) != Some(10) {
+            return Err("fora da linha secreta a lista nao mostrou o valor de agora");
+        }
+        // O leitor A começa outra leitura, ainda fora da retenção...
+        let pa = crate::rastro::ler_a_lista(LISTA);
+        // ...e a linha vira secreta antes de ele chegar à linha 7.
+        super::digitar_no_fisico_pelo_teclado("login\nninguem\n")?;
+        if !crate::rastro::retidos() {
+            return Err("a linha da senha nao reteve os contadores");
+        }
+        // O leitor B, com a linha secreta.
+        let pb = crate::rastro::ler_a_lista(LISTA);
+        let b = crate::rastro::mostrado_na_lista(LISTA, 7, 15, pb);
+        let a = crate::rastro::mostrado_na_lista(LISTA, 7, 12, pa);
+        crate::log_info!("teste", "a linha 7 retida: B {:?} A {:?}", b, a);
+        if b != Some(10) || a != Some(10) {
+            return Err("uma leitura cortada pela linha secreta mudou a lista retida");
+        }
+        Ok(())
+    })();
+    crate::interpretador::abrir_console(Console::Fisico);
+    crate::teclado::esvaziar();
+    r
+}

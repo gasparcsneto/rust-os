@@ -121,6 +121,13 @@ pub fn mostrado_na_lista(nome: &'static str, id: u64, vivo: u64, primeira: bool)
     })
 }
 
+/// Quantos valores a tabela guarda agora. Só para a suíte, que confere que
+/// ela não cresce sem teto.
+#[cfg(feature = "modo-teste")]
+pub fn quantos_de_teste() -> usize {
+    crate::arch::sem_interrupcoes(|| MOSTRADOS.lock().len())
+}
+
 /// Destrava a tabela à força, para uso exclusivo do caminho de falha fatal.
 ///
 /// # Safety
