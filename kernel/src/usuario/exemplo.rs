@@ -51,6 +51,11 @@ pub const CODIGO_DO_INVASOR: i64 = 99;
 #[cfg_attr(not(feature = "modo-teste"), allow(dead_code))]
 pub const CODIGO_DO_CONTADOR: i64 = 77;
 
+/// Código de saída que o privilegiado usaria se a instrução privilegiada
+/// dele passasse no anel sem privilégio — ver [`bytes_do_privilegiado`].
+#[cfg_attr(not(feature = "modo-teste"), allow(dead_code))]
+pub const CODIGO_DO_PRIVILEGIADO: i64 = 78;
+
 /// Código de saída de um programa das exceções — ver [`bytes_da_excecao`] —
 /// que sobreviveu à exceção que provoca: a culpa era do processo, e ele
 /// tinha de morrer dela.
@@ -279,6 +284,10 @@ unsafe extern "C" {
     static CONTADOR_INICIO: u8;
     #[link_name = "programa_contador_fim"]
     static CONTADOR_FIM: u8;
+    #[link_name = "programa_privilegiado_inicio"]
+    static PRIVILEGIADO_INICIO: u8;
+    #[link_name = "programa_privilegiado_fim"]
+    static PRIVILEGIADO_FIM: u8;
 }
 
 // Os programas das exceções do anel sem privilégio — ver
@@ -834,6 +843,19 @@ pub fn bytes_do_orfao() -> &'static [u8] {
 pub fn bytes_do_contador() -> &'static [u8] {
     // SAFETY: ver `entre`.
     unsafe { entre(&raw const CONTADOR_INICIO, &raw const CONTADOR_FIM) }
+}
+
+/// A imagem ELF do programa que executa uma instrução privilegiada na
+/// primeira instrução, a da entrada: o `hlt` no x86 — o `#GP(0)` do anel 3
+/// —, o `mrs` do `SCTLR_EL1` no ARM — a instrução desconhecida do EL0, a
+/// classe 0x00. É a morte por instrução privilegiada que a auditoria
+/// registra (a AUD-FALHA), pelos bytes da instrução no x86 e pela palavra
+/// dela no ARM. Se ele seguir em frente, sai com
+/// [`CODIGO_DO_PRIVILEGIADO`]. Não está em `/bin`: só a suíte o roda.
+#[cfg_attr(not(feature = "modo-teste"), allow(dead_code))]
+pub fn bytes_do_privilegiado() -> &'static [u8] {
+    // SAFETY: ver `entre`.
+    unsafe { entre(&raw const PRIVILEGIADO_INICIO, &raw const PRIVILEGIADO_FIM) }
 }
 
 /// # Safety
@@ -1413,6 +1435,57 @@ programa_contador_inicio:
 
 .global programa_contador_fim
 programa_contador_fim:
+
+// --- o privilegiado: executa o `hlt` no anel 3 -------------------------------
+//
+// A primeira instrucao, na entrada, e o `hlt`: privilegiada, falha de
+// protecao no anel 3, e o processo morre ali.
+.balign 8
+.global programa_privilegiado_inicio
+programa_privilegiado_inicio:
+
+.Lelf_priv:
+    .byte   0x7F, 0x45, 0x4C, 0x46   // \x7fELF
+    .byte   2, 1, 1, 0               // 64 bits, little-endian, versao 1
+    .byte   0, 0, 0, 0, 0, 0, 0, 0   // resto do e_ident
+    .short  2                        // e_type: ET_EXEC
+    .short  0x3E                // e_machine
+    .long   1                        // e_version
+    .quad   VADDR_CODIGO                // e_entry
+    .quad   64                       // e_phoff: a tabela vem logo apos
+    .quad   0                        // e_shoff: sem secoes
+    .long   0                        // e_flags
+    .short  64                       // e_ehsize
+    .short  56                       // e_phentsize
+    .short  1                 // e_phnum
+    .short  0                        // e_shentsize
+    .short  0                        // e_shnum
+    .short  0                        // e_shstrndx
+
+    // segmento de codigo: leitura e execucao, nunca escrita
+    .long   1                                    // PT_LOAD
+    .long   5                                    // PF_R | PF_X
+    .quad   .Lcodigo_priv - .Lelf_priv // p_offset
+    .quad   VADDR_CODIGO                         // p_vaddr
+    .quad   VADDR_CODIGO                         // p_paddr
+    .quad   .Lfim_codigo_priv - .Lcodigo_priv  // p_filesz
+    .quad   .Lfim_codigo_priv - .Lcodigo_priv  // p_memsz
+    .quad   4096                                 // p_align
+
+.Lcodigo_priv:
+    hlt
+
+    // Inalcancavel: a instrucao acima e privilegiada, uma falha de
+    // protecao. Se chegarmos aqui, ela passou.
+    mov     eax, 0
+    mov     edi, 78
+    syscall
+.Lprender_priv:
+    jmp     .Lprender_priv
+.Lfim_codigo_priv:
+
+.global programa_privilegiado_fim
+programa_privilegiado_fim:
 
 // --- o paciente: bifurca, espera o filho e sai com o codigo dele -----------
 //
@@ -3077,6 +3150,57 @@ programa_contador_inicio:
 
 .global programa_contador_fim
 programa_contador_fim:
+
+// --- o privilegiado: le o `SCTLR_EL1` no EL0 ---------------------------------
+//
+// A primeira instrucao, na entrada, le um registrador do EL1: no EL0 ela e
+// indefinida -- a classe 0x00 --, e o processo morre ali.
+.balign 8
+.global programa_privilegiado_inicio
+programa_privilegiado_inicio:
+
+.Lelf_priv:
+    .byte   0x7F, 0x45, 0x4C, 0x46   // \x7fELF
+    .byte   2, 1, 1, 0               // 64 bits, little-endian, versao 1
+    .byte   0, 0, 0, 0, 0, 0, 0, 0   // resto do e_ident
+    .short  2                        // e_type: ET_EXEC
+    .short  0xB7                // e_machine
+    .long   1                        // e_version
+    .quad   VADDR_CODIGO                // e_entry
+    .quad   64                       // e_phoff: a tabela vem logo apos
+    .quad   0                        // e_shoff: sem secoes
+    .long   0                        // e_flags
+    .short  64                       // e_ehsize
+    .short  56                       // e_phentsize
+    .short  1                 // e_phnum
+    .short  0                        // e_shentsize
+    .short  0                        // e_shnum
+    .short  0                        // e_shstrndx
+
+    // segmento de codigo: leitura e execucao, nunca escrita
+    .long   1                                    // PT_LOAD
+    .long   5                                    // PF_R | PF_X
+    .quad   .Lcodigo_priv - .Lelf_priv // p_offset
+    .quad   VADDR_CODIGO                         // p_vaddr
+    .quad   VADDR_CODIGO                         // p_paddr
+    .quad   .Lfim_codigo_priv - .Lcodigo_priv  // p_filesz
+    .quad   .Lfim_codigo_priv - .Lcodigo_priv  // p_memsz
+    .quad   4096                                 // p_align
+
+.Lcodigo_priv:
+    mrs     x1, sctlr_el1
+
+    // Inalcancavel: a leitura acima e indefinida no EL0, uma excecao
+    // sincrona. Se chegarmos aqui, ela passou.
+    mov     x8, #0
+    mov     x0, #78
+    svc     #0
+.Lprender_priv:
+    b       .Lprender_priv
+.Lfim_codigo_priv:
+
+.global programa_privilegiado_fim
+programa_privilegiado_fim:
 
 // --- o paciente: bifurca, espera o filho e sai com o codigo dele -----------
 //

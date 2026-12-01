@@ -82,9 +82,11 @@ fn codigo_da_leitura(codigo: u64) -> bool {
 /// mesmo lugar. Com o `CR4.TSD` desligado, ou o `CNTKCTL_EL1` com o
 /// `EL0VCTEN`, a leitura passa, e o processo sai com o código dele.
 ///
-/// A auditoria não diz nada: a morte de um processo por uma falha não é
-/// uma decisão, e não tem registro — nem a do `invasor`. Gravá-la seria um
-/// registro novo, uma decisão \[C\] (ver a AUD-FALHA, em `docs/DECISOES.md`).
+/// E a auditoria registra a morte (a AUD-FALHA, decidida em 30/11/2026): a
+/// leitura do contador é uma falha selecionada — um registro do sistema,
+/// que lançou o processo, com o fio, a categoria e o pc, que o coletor
+/// grava depois de recolhê-lo. A do `invasor`, a falha de página, não é
+/// selecionada (ver os casos `morte:`).
 pub(super) fn contador_o_processo_que_le_cai() -> Resultado {
     let imagem = crate::usuario::exemplo::bytes_do_contador();
     let entrada = imagem
@@ -98,6 +100,7 @@ pub(super) fn contador_o_processo_que_le_cai() -> Resultado {
         RODOU.store(u64::MAX, SeqCst);
         let falhas = crate::traps::total();
         let desde = crate::log::total_emitidos();
+        let na_auditoria = super::seq_da_auditoria();
         let id = crate::fios::criar_no_nucleo("teste-contador", hospedar, 0, cpu)?.numero();
         // Até ele acabar: pela falha, ou pela saída — a da leitura que
         // passou, que se diz pelo nome, e não pelo prazo.
@@ -138,6 +141,20 @@ pub(super) fn contador_o_processo_que_le_cai() -> Resultado {
             crate::log_error!("teste", "esperada `{}`", linha);
             return Err("o log nao diz que o processo morreu pela leitura do contador");
         }
+        // A auditoria: um registro, do sistema, com a categoria, o fio e o
+        // pc — depois do recolhimento, pelo coletor.
+        esperar_ate(|| super::morte::morte_do(id, na_auditoria).is_some(), 300)
+            .map_err(|_| "a morte pela leitura do contador nao foi registrada na auditoria")?;
+        let r = super::morte::morte_do(id, na_auditoria).ok_or("o registro sumiu")?;
+        super::morte::confere(
+            &r,
+            crate::traps::Categoria::Contador,
+            id,
+            entrada,
+            politica::auditoria::Titular::Sistema,
+            "sistema",
+            None,
+        )?;
     }
     Ok(())
 }

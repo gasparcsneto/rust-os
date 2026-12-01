@@ -592,6 +592,14 @@ struct Fio {
     /// não segura nada do kernel. Um processo que só gira, sem chamada
     /// nenhuma, morre no tique seguinte do núcleo dele.
     terminar: bool,
+    /// A morte por uma falha que a auditoria registra (a AUD-FALHA): a
+    /// categoria e o pc, postos pelo tratador da exceção — que não grava
+    /// nada — em [`marcar_morto_por_falha`]. O coletor a tira uma vez só,
+    /// com a autoridade e o programa do fio, e a grava fora de toda trava —
+    /// na passada dos zumbis ou no recolhimento, junto com a limpeza da
+    /// morte (ver [`limpar_os_zumbis`] e [`recolher_um`]). `None` em todo
+    /// fio vivo, e em quem morreu de outro jeito.
+    morte: Option<crate::traps::MorteSelecionada>,
 }
 
 /// Onde está o pedido que um processo fez pela interface nativa.
@@ -890,6 +898,7 @@ pub fn init() {
             pedido: EstadoDoPedido::Livre,
             programa: crate::autorizacao::Programa::Kernel,
             terminar: false,
+            morte: None,
         });
         e.por_atual(cpu, 0);
         QUANTUM[cpu].store(QUANTUM_EM_TIQUES, Ordering::Relaxed);
@@ -1246,6 +1255,10 @@ fn passada_do_coletor() {
     // E a cerimônia de pareamento: os prazos dela, a sessão que acabou e
     // o desligamento — e a acabada que ninguém precisa mais sai.
     crate::pareamento::passada_do_coletor();
+    // E o resumo das mortes por falha que o limite de frequência suprimiu,
+    // de quem tem a vez de novo (a AUD-FALHA): o excedente não some, e
+    // chega à auditoria antes de ela ir ao journal.
+    crate::autorizacao::resumir_mortes_suprimidas();
     // E a auditoria que nenhum registro levou ainda vai ao journal, de
     // tempos em tempos: as leituras e as recusas não mudam estado, e
     // não têm registro próprio.
@@ -1659,6 +1672,7 @@ fn recolher_um() -> Option<(usize, u64)> {
             pedido: EstadoDoPedido::Livre,
             programa: crate::autorizacao::Programa::Kernel,
             terminar: false,
+            morte: None,
         });
         let id = e.fios[vaga].as_ref().map(|f| f.id)?;
         Some((vaga, id, morto))
@@ -1682,9 +1696,16 @@ fn recolher_um() -> Option<(usize, u64)> {
     // O zumbi que o pai colheu já soltou a morte dele: uma vez só. A em
     // curso não chega aqui — a busca passa por ela.
     let devida = morto.limpeza == Limpeza::Devida;
+    // A morte que a auditoria registra, se ninguém a tirou ainda — a
+    // passada dos zumbis a tira junto com a limpeza —, com quem respondia
+    // pelo processo e o programa dele.
+    let morte = morto.morte.map(|m| (m, morto.autoridade, morto.programa));
     drop(morto);
     if devida {
         limpar_a_morte(politica::mensagens::Canal::Processo(do_morto));
+    }
+    if let Some((m, autoridade, programa)) = morte {
+        crate::autorizacao::auditar_morte_por_falha(autoridade, do_morto, programa, m);
     }
     // Só agora a vaga volta a ser escolhível: com a morte solta. O
     // marcador sai sob a trava e é largado fora dela, como todo fio
@@ -1751,12 +1772,18 @@ fn limpar_os_zumbis() -> usize {
             })?;
             let fio = e.fios[vaga].as_mut()?;
             fio.limpeza = Limpeza::EmCurso;
-            Some((vaga, fio.id))
+            // A morte que a auditoria registra sai com a limpeza: uma vez
+            // só — o recolhimento, depois, não a acha mais.
+            let morte = fio.morte.take().map(|m| (m, fio.autoridade, fio.programa));
+            Some((vaga, fio.id, morte))
         });
-        let Some((vaga, id)) = achado else {
+        let Some((vaga, id, morte)) = achado else {
             break;
         };
         limpar_a_morte(politica::mensagens::Canal::Processo(id.numero()));
+        if let Some((m, autoridade, programa)) = morte {
+            crate::autorizacao::auditar_morte_por_falha(autoridade, id.numero(), programa, m);
+        }
         com_escalonador(|e| {
             if let Some(fio) = e.fios[vaga].as_mut().filter(|f| f.id == id) {
                 fio.limpeza = Limpeza::Feita;
@@ -2100,6 +2127,21 @@ pub fn zumbi_de_teste(id: u64) -> bool {
 #[cfg(feature = "modo-teste")]
 pub fn na_tabela_de_teste(id: u64) -> bool {
     com_escalonador(|e| e.fios.iter().flatten().any(|f| f.id.numero() == id))
+}
+
+/// Algum recolhimento está no meio: um morto saiu da tabela, e a vaga dele
+/// ainda guarda o marcador, enquanto o coletor o desmonta e solta a morte
+/// dele — o registro da morte por falha incluído (a AUD-FALHA). Quem viu um
+/// fio sair da tabela e depois isto falso sabe que o recolhimento dele
+/// acabou ([`recolher_um`]).
+#[cfg(feature = "modo-teste")]
+pub fn recolhendo_de_teste() -> bool {
+    com_escalonador(|e| {
+        e.fios
+            .iter()
+            .flatten()
+            .any(|f| f.nome == NOME_DO_MARCADOR && f.estado == Estado::Reservado)
+    })
 }
 
 /// As vagas que os processos de um titular ocupam, por categoria — a régua
@@ -2474,6 +2516,35 @@ pub fn criar_no_nucleo(
     .map_err(NaoNasceu::motivo)
 }
 
+/// Só para a suíte: [`criar_no_nucleo`] com a autoridade de outro — os
+/// casos `morte:`, que põem processos de vários principais em cada núcleo,
+/// fora da cota de cada um, como os do sistema.
+#[cfg(feature = "modo-teste")]
+pub fn criar_no_nucleo_como_de_teste(
+    nome: &'static str,
+    entrada: extern "C" fn(u64) -> !,
+    argumento: u64,
+    cpu: usize,
+    autoridade: crate::autorizacao::Autoridade,
+) -> Result<IdFio, &'static str> {
+    if cpu >= MAX_NUCLEOS {
+        return Err("nucleo alem do teto do escalonador");
+    }
+    nascer(
+        nome,
+        Nascimento::Funcao {
+            entrada,
+            argumento,
+            autoridade,
+            fixo: Some(cpu),
+            por_demanda: false,
+        },
+        None,
+        &|_| Ok(()),
+    )
+    .map_err(NaoNasceu::motivo)
+}
+
 /// Como [`criar_no_nucleo`], para um fio do kernel por demanda — o
 /// travamento de diagnóstico de um núcleo: ver [`criar_por_demanda_como`].
 pub fn criar_no_nucleo_por_demanda(
@@ -2756,6 +2827,7 @@ fn nascer(
             pedido: EstadoDoPedido::Livre,
             programa,
             terminar: false,
+            morte: None,
         });
         Ok((
             vaga,
@@ -2874,6 +2946,7 @@ fn nascer(
             pedido: EstadoDoPedido::Livre,
             programa,
             terminar,
+            morte: None,
         });
         (marcador, e.nucleos_ociosos())
     });
@@ -2994,6 +3067,7 @@ pub fn preparar_ocioso(cpu: usize) -> Result<(usize, u64), &'static str> {
             pedido: EstadoDoPedido::Livre,
             programa: crate::autorizacao::Programa::Kernel,
             terminar: false,
+            morte: None,
         });
         Ok::<_, &'static str>(vaga)
     })?;
@@ -4432,11 +4506,26 @@ pub fn atual_parado() -> bool {
 /// Então quem roda num handler marca aqui e deixa o próprio handler fazer a
 /// troca, sobre o quadro que ele já tem em mãos.
 pub fn marcar_terminado(saida: Option<i64>) {
+    marcar_terminado_com(saida, None);
+}
+
+/// [`marcar_terminado`] de um processo morto por uma falha — sem código de
+/// saída —, com a morte que a auditoria registra, se é uma selecionada
+/// ([`crate::traps::MorteSelecionada`], a AUD-FALHA). Chamada do tratador
+/// da exceção: só guarda a morte no fio, na mesma seção crítica que o
+/// marca; o registro, o coletor o grava ([`Fio::morte`]).
+pub fn marcar_morto_por_falha(morte: Option<crate::traps::MorteSelecionada>) {
+    marcar_terminado_com(None, morte);
+}
+
+/// O corpo de [`marcar_terminado`] e de [`marcar_morto_por_falha`].
+fn marcar_terminado_com(saida: Option<i64>, morte: Option<crate::traps::MorteSelecionada>) {
     let ociosos = com_escalonador(|e| {
         let pai = match e.fio_atual_mut() {
             Some(fio) => {
                 fio.estado = Estado::Terminado;
                 fio.saida = saida;
+                fio.morte = morte;
                 // Um pedido de término que não chegou a um ponto seguro —
                 // o processo saiu, ou morreu de falha, antes — acaba aqui:
                 // morto não espera mais nada, e o contador dos pendentes

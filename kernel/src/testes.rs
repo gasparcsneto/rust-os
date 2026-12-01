@@ -37,6 +37,7 @@ mod cota;
 mod enlace;
 mod excecoes;
 mod fluxo;
+mod morte;
 mod nascimento;
 mod orcamento;
 mod pareamento;
@@ -46793,8 +46794,24 @@ static CASOS: &[Caso] = &[
         f: zumbis::zumbis_os_nascimentos_sem_vaga_de_varios_nucleos_acordam_o_coletor,
     },
     Caso {
-        nome: "contador: o processo que le o contador de ciclos cai em cada nucleo, e o log diz o motivo",
+        nome: "contador: o processo que le o contador de ciclos cai em cada nucleo, o log diz o motivo, e a auditoria registra a morte",
         f: contador::contador_o_processo_que_le_cai,
+    },
+    Caso {
+        nome: "morte: a regra de selecao: o contador e a instrucao privilegiada pelos bytes do x86 e pela classe do ARM, e as outras falhas de fora",
+        f: morte::a_regra_de_selecao,
+    },
+    Caso {
+        nome: "morte: o contador e a instrucao privilegiada de dois principais em cada nucleo: um registro por morte, com quem lancou, o fio, o programa e o pc; a falha de pagina sem registro; o journal, a cadeia e o NSF",
+        f: morte::o_registro_com_quem_lancou,
+    },
+    Caso {
+        nome: "morte: o limite por principal e o de todos, o resumo antes da morte seguinte, e a conta exata das suprimidas",
+        f: morte::o_limite_e_a_conta_dos_suprimidos,
+    },
+    Caso {
+        nome: "morte: uma enxurrada de mortes em todos os nucleos, de cinco principais: o teto de todos, a conta exata pela auditoria, o anel e o gate",
+        f: morte::a_enxurrada_nao_enche_o_anel,
     },
     Caso {
         nome: "contador: em cada nucleo, o acesso do usuario ao contador esta como o kernel o escreveu",
@@ -65721,6 +65738,9 @@ pub fn executar_todos() -> ! {
         crate::coordenacao::esquecer();
         crate::contencao::esquecer_de_teste();
         crate::oleoduto::esquecer_de_teste();
+        // E sem as mortes por falha de outro caso no limite delas: os
+        // baldes cheios, e nenhuma suprimida devida (a AUD-FALHA).
+        crate::autorizacao::esquecer_mortes_de_teste();
         // E a marca do log em que o caso começa: o log do caso é o que vem
         // dela em diante — ver `MARCA_DO_CASO`.
         MARCA_DO_CASO.store(crate::log::total_emitidos(), SeqCst);

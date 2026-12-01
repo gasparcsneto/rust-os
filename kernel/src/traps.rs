@@ -282,6 +282,177 @@ fn afundar(nivel: u64) -> u64 {
     abaixo.wrapping_add(u64::from(unsafe { core::ptr::read_volatile(primeiro) }))
 }
 
+// ---------------------------------------------------------------------------
+// As mortes selecionadas, que a auditoria registra (a AUD-FALHA)
+// ---------------------------------------------------------------------------
+
+/// A categoria de uma falha que a auditoria registra — a alternativa (c) da
+/// AUD-FALHA, decidida em 30/11/2026: só a leitura de um contador e a
+/// instrução privilegiada, as sondagens do que o kernel guarda para si. As
+/// outras mortes por falha — a falha de página, a divisão por zero, o
+/// `ud2`, o `brk`, o ponto flutuante — continuam só no log e na
+/// contabilidade ([`registrar`]).
+///
+/// A categoria sai da instrução que falhou, e não só da exceção: no x86 o
+/// `#GP` do anel 3 vem de muita coisa — um endereço não canônico, um
+/// seletor, o portão de DPL 0 do `int3` —, e só os opcodes de
+/// [`categoria_x86`] são selecionados; no ARM a classe diz quase tudo
+/// ([`categoria_arm`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Categoria {
+    /// A leitura de um contador que o kernel tirou do processo: o `rdtsc`,
+    /// o `rdtscp` e o `rdpmc` no x86 (o `CR4.TSD` ligado e o `CR4.PCE`
+    /// desligado); o temporizador genérico, a PMU e os monitores de
+    /// atividade no ARM (o `CNTKCTL_EL1` e o `PMUSERENR_EL0` em zero).
+    Contador,
+    /// Uma instrução que só o kernel executa: a de sistema, a de E/S, a que
+    /// para o núcleo, a que mexe nas tabelas do processador ou nas
+    /// interrupções.
+    InstrucaoPrivilegiada,
+}
+
+impl Categoria {
+    /// Como a auditoria a escreve: o recurso do registro.
+    pub const fn recurso(self) -> &'static str {
+        match self {
+            Categoria::Contador => "contador",
+            Categoria::InstrucaoPrivilegiada => "instrucao-privilegiada",
+        }
+    }
+
+    /// O lugar dela nas contas dos suprimidos.
+    pub const fn indice(self) -> usize {
+        match self {
+            Categoria::Contador => 0,
+            Categoria::InstrucaoPrivilegiada => 1,
+        }
+    }
+}
+
+/// Uma morte selecionada: a categoria e onde. `Copy`, sem nada no heap — o
+/// tratador da exceção a põe no fio ([`crate::fios::marcar_morto_por_falha`])
+/// e o coletor a leva à auditoria, depois: o registro nunca é gravado no
+/// tratador.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorteSelecionada {
+    pub categoria: Categoria,
+    /// O endereço da instrução que falhou.
+    pub pc: u64,
+}
+
+/// A categoria da instrução do anel 3 que deu o `#GP`, pelos bytes dela —
+/// `None` se ela não é uma das selecionadas. Pura, sem arquitetura: a
+/// suíte a confere nas duas.
+///
+/// Os prefixos legados e o REX são pulados — no máximo 14, o resto do
+/// teto de 15 bytes de uma instrução —; o opcode decide:
+///
+/// - **contador**: o `rdtsc` (`0F 31`), o `rdpmc` (`0F 33`) e o `rdtscp`
+///   (`0F 01 F9`);
+/// - **instrução privilegiada**: o `hlt` (`F4`), o `cli` e o `sti` (`FA`,
+///   `FB`), o `in`, o `out`, o `ins` e o `outs` (`E4`–`E7`, `EC`–`EF`,
+///   `6C`–`6F`); o `sldt`, o `str`, o `lldt` e o `ltr` (`0F 00 /0`–`/3`); o
+///   `sgdt`, o `sidt`, o `lgdt`, o `lidt`, o `smsw`, o `lmsw` e o `invlpg`
+///   (`0F 01 /0`–`/4`, `/6`, `/7` com memória; o `smsw` e o `lmsw` com
+///   registrador, e o `swapgs`, `0F 01 F8`); o `clts`, o `sysret`, o `invd`
+///   e o `wbinvd` (`0F 06`–`0F 09`); o `mov` de e para os registradores de
+///   controle e de depuração (`0F 20`–`0F 23`); o `wrmsr` e o `rdmsr`
+///   (`0F 30`, `0F 32`); e o `sysexit` (`0F 35`).
+///
+/// Fora: o `sysenter`, que não é privilegiado (o `#GP` dele num Intel é o do
+/// `IA32_SYSENTER_CS` em zero, e o `#UD` num AMD), o `int n` do portão de
+/// DPL 0 e todo `#GP` de memória ou de seletor — o `verr` e o `verw`
+/// (`0F 00 /4`, `/5`) são do anel 3.
+#[cfg_attr(
+    not(any(target_arch = "x86_64", feature = "modo-teste")),
+    allow(dead_code)
+)]
+pub fn categoria_x86(bytes: &[u8]) -> Option<Categoria> {
+    let mut i = 0;
+    while i < 14 {
+        match bytes.get(i)? {
+            0x66 | 0x67 | 0xF0 | 0xF2 | 0xF3 | 0x2E | 0x36 | 0x3E | 0x26 | 0x64 | 0x65 => i += 1,
+            0x40..=0x4F => i += 1,
+            _ => break,
+        }
+    }
+    let privilegiada = Some(Categoria::InstrucaoPrivilegiada);
+    match *bytes.get(i)? {
+        0xF4 | 0xFA | 0xFB | 0xE4..=0xE7 | 0xEC..=0xEF | 0x6C..=0x6F => privilegiada,
+        0x0F => match *bytes.get(i + 1)? {
+            0x31 | 0x33 => Some(Categoria::Contador),
+            0x00 => {
+                let modrm = *bytes.get(i + 2)?;
+                ((modrm >> 3) & 7 <= 3).then_some(Categoria::InstrucaoPrivilegiada)
+            }
+            0x01 => {
+                let modrm = *bytes.get(i + 2)?;
+                let reg = (modrm >> 3) & 7;
+                if modrm == 0xF9 {
+                    Some(Categoria::Contador)
+                } else if modrm >> 6 == 3 {
+                    (reg == 4 || reg == 6 || modrm == 0xF8)
+                        .then_some(Categoria::InstrucaoPrivilegiada)
+                } else {
+                    (reg != 5).then_some(Categoria::InstrucaoPrivilegiada)
+                }
+            }
+            0x06..=0x09 | 0x20..=0x23 | 0x30 | 0x32 | 0x35 => privilegiada,
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A categoria da exceção síncrona do EL0 da classe `ec`, com o `iss` dela
+/// e, na classe 0x00, a palavra da instrução — `None` se não é uma das
+/// selecionadas. Pura, sem arquitetura, como [`categoria_x86`].
+///
+/// - A classe 0x18 — o `mrs`, o `msr` ou a instrução de sistema presa —:
+///   **contador** se o registro é do temporizador genérico (`op0` 3, `op1`
+///   3, `CRn` 14 — o `CNTVCT_EL0`, o `CNTPCT_EL0`, o `CNTFRQ_EL0`, os
+///   `PMEVCNTR<n>_EL0` —), da PMU (`CRn` 9 — o `PMCCNTR_EL0`) ou dos
+///   monitores de atividade (`CRn` 13, `CRm` 2 ou mais); senão,
+///   **instrução privilegiada** — o `msr daif`, o canal do depurador, a
+///   manutenção do cache presa.
+/// - A classe 0x01 — o `wfi` e o `wfe` presos —: **instrução
+///   privilegiada**, como o `hlt` do x86.
+/// - A classe 0x00 — a instrução desconhecida —: **instrução
+///   privilegiada** só se a palavra é uma de sistema (`mrs`, `msr`, `sys`,
+///   `sysl`: os bits 31–22 em `1101010100`) — o registro do EL1 lido ou
+///   escrito do EL0 —, ou o `eret`, o `hvc` ou o `smc`. O `udf` e o lixo
+///   ficam de fora, como o `ud2`.
+#[cfg_attr(
+    not(any(target_arch = "aarch64", feature = "modo-teste")),
+    allow(dead_code)
+)]
+pub fn categoria_arm(ec: u64, iss: u64, palavra: Option<u32>) -> Option<Categoria> {
+    match ec {
+        0x18 => {
+            let op0 = (iss >> 20) & 3;
+            let op1 = (iss >> 14) & 7;
+            let crn = (iss >> 10) & 0xF;
+            let crm = (iss >> 1) & 0xF;
+            let contador = op0 == 3 && op1 == 3 && (crn == 9 || crn == 14 || crn == 13 && crm >= 2);
+            Some(if contador {
+                Categoria::Contador
+            } else {
+                Categoria::InstrucaoPrivilegiada
+            })
+        }
+        0x01 => Some(Categoria::InstrucaoPrivilegiada),
+        0x00 => palavra
+            .filter(|&w| {
+                w & 0xFFC0_0000 == 0xD500_0000
+                    || w == 0xD69F_03E0
+                    || w & 0xFFE0_001F == 0xD400_0002
+                    || w & 0xFFE0_001F == 0xD400_0003
+            })
+            .map(|_| Categoria::InstrucaoPrivilegiada),
+        _ => None,
+    }
+}
+
 /// Trata uma falha não recuperável: registra, reporta e entra em post-mortem.
 ///
 /// Chamado pelos handlers de exceção de cada arquitetura quando não há como

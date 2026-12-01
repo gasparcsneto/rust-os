@@ -149,6 +149,16 @@ pub const OMITIDO: &str = "?";
 /// [`crate::procedencia::Falta::do_motivo`].
 pub const MARCA_DO_CORTE: &str = " ?";
 
+/// O método do registro da morte de um processo por uma falha selecionada —
+/// a leitura de um contador ou uma instrução privilegiada — e do resumo das
+/// que o limite de frequência suprimiu (a AUD-FALHA, decidida em
+/// 30/11/2026). É do kernel, que o grava pelo coletor, depois da morte; não
+/// é um comando, nem uma permissão ([`crate::Permissao::de_nome`] não o
+/// conhece), e o registro não é uma decisão: nada é permitido nem negado
+/// por ele. A cadeia, o `audit.verify` e a reconstrução do boot o tratam
+/// como a qualquer outro registro — o formato não muda.
+pub const MORTE_POR_FALHA: &str = "process.fault";
+
 /// Quantos dígitos hexadecimais do começo do resumo do executável a
 /// descrição de um programa leva — `<nome> <resumo>[ de <editor>]`: 16, os
 /// oito primeiros bytes do BLAKE2s, 64 bits. Ver [`comeco_do_resumo`].
@@ -1202,6 +1212,18 @@ pub fn verificar<'a>(
 /// Os registros, para quem precisa de uma cópia.
 pub fn copiar<'a>(registros: impl Iterator<Item = &'a Registro>) -> Vec<Registro> {
     registros.cloned().collect()
+}
+
+#[cfg(test)]
+mod testes_da_morte_por_falha {
+    use super::MORTE_POR_FALHA;
+
+    /// O método da morte por falha não é uma permissão: nenhuma política
+    /// o concede, e nenhum papel o pede.
+    #[test]
+    fn a_morte_por_falha_nao_e_uma_permissao() {
+        assert_eq!(crate::Permissao::de_nome(MORTE_POR_FALHA), None);
+    }
 }
 
 #[cfg(test)]

@@ -447,13 +447,39 @@ extern "C" fn tratar_sync(quadro: &mut Quadro) {
             seq,
             quadro.elr
         );
+        // A classe diz se a morte vai à auditoria — a leitura de um contador
+        // ou uma instrução privilegiada (a AUD-FALHA) —, e, na desconhecida,
+        // a palavra da instrução. O registro, o coletor o grava depois.
+        let palavra = (ec == 0x00)
+            .then(|| palavra_da_instrucao(quadro.elr))
+            .flatten();
+        let selecionada =
+            crate::traps::categoria_arm(ec, esr & 0x1FF_FFFF, palavra).map(|categoria| {
+                crate::traps::MorteSelecionada {
+                    categoria,
+                    pc: quadro.elr,
+                }
+            });
         // Sem código de saída: este processo não chegou a `sair`.
-        crate::fios::marcar_terminado(None);
+        crate::fios::marcar_morto_por_falha(selecionada);
         parar_o_fio_atual(quadro);
         return;
     }
 
     crate::traps::fatal(nome, quadro.elr, endereco, esr)
+}
+
+/// A palavra da instrução do processo em `pc`, se ela está alinhada e numa
+/// página mapeada da metade do usuário — conferida antes
+/// (`usuario::validar_faixa_ate`). O processador acabou de buscá-la, e o
+/// espaço é o do processo; o EL1 lê a página do EL0 sem o PAN.
+fn palavra_da_instrucao(pc: u64) -> Option<u32> {
+    if pc % 4 != 0 || crate::usuario::validar_faixa_ate(pc, 4, 4).is_err() {
+        return None;
+    }
+    // SAFETY: os quatro bytes estão na metade do usuário, numa página
+    // mapeada, e alinhados.
+    Some(unsafe { core::ptr::read_volatile(pc as *const u32) })
 }
 
 /// O imediato do `brk` que pede um estouro da pilha de exceção, de

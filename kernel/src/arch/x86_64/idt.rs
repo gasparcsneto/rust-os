@@ -389,13 +389,21 @@ fn atender(linha: u8) -> bool {
 /// volta quando o coletor recolher o fio. Por isso os tratadores com pilha
 /// própria, da IST, não chamam esta função: ver [`depuracao`].
 fn morre_o_processo(nome: &'static str, motivo: &str, pc: u64, codigo: u64) -> ! {
-    anotar_a_morte(nome, motivo, pc, codigo);
+    anotar_a_morte(nome, motivo, pc, codigo, None);
     crate::fios::descansar()
 }
 
 /// A falha contada e a linha do log de um processo morto por `nome`, e o fio
-/// marcado — o que [`morre_o_processo`] faz antes de sair de circulação.
-fn anotar_a_morte(nome: &'static str, motivo: &str, pc: u64, codigo: u64) {
+/// marcado — o que [`morre_o_processo`] faz antes de sair de circulação —,
+/// com a morte selecionada para a auditoria, se é uma (a AUD-FALHA): o
+/// coletor a grava depois, e não este tratador.
+fn anotar_a_morte(
+    nome: &'static str,
+    motivo: &str,
+    pc: u64,
+    codigo: u64,
+    selecionada: Option<crate::traps::MorteSelecionada>,
+) {
     let seq = crate::traps::registrar(nome, pc, None, codigo);
     crate::log_error!(
         "usuario",
@@ -404,7 +412,38 @@ fn anotar_a_morte(nome: &'static str, motivo: &str, pc: u64, codigo: u64) {
         seq,
         pc
     );
-    crate::fios::marcar_terminado(None);
+    crate::fios::marcar_morto_por_falha(selecionada);
+}
+
+/// O teto de uma instrução do x86, em bytes.
+const MAIOR_INSTRUCAO: usize = 15;
+
+/// Os bytes da instrução do processo em `pc` — até [`MAIOR_INSTRUCAO`], só
+/// os das páginas mapeadas da metade do usuário — e quantos. O processador
+/// acabou de buscá-la, e o espaço é o do processo, que não muda por baixo
+/// dele: o processo é um fio só. A faixa é conferida antes de cada página
+/// (`usuario::validar_faixa_ate`), e a leitura do kernel na página do
+/// usuário não falha: sem o SMAP, e com a página presente.
+fn bytes_da_instrucao(pc: u64) -> ([u8; MAIOR_INSTRUCAO], usize) {
+    let mut bytes = [0u8; MAIOR_INSTRUCAO];
+    let pagina = crate::arch::TAMANHO_PAGINA;
+    let mut n = 0usize;
+    while n < MAIOR_INSTRUCAO {
+        let endereco = pc.wrapping_add(n as u64);
+        let nesta = (MAIOR_INSTRUCAO - n).min((pagina - endereco % pagina) as usize);
+        if crate::usuario::validar_faixa_ate(endereco, nesta as u64, MAIOR_INSTRUCAO as u64)
+            .is_err()
+        {
+            break;
+        }
+        for (i, b) in bytes[n..n + nesta].iter_mut().enumerate() {
+            // SAFETY: a faixa está na metade do usuário e mapeada, conferida
+            // acima; um byte não tem alinhamento.
+            *b = unsafe { core::ptr::read_volatile((endereco + i as u64) as *const u8) };
+        }
+        n += nesta;
+    }
+    (bytes, n)
 }
 
 /// A exceção veio do anel sem privilégio? O `CS` salvo diz de onde veio —
@@ -677,7 +716,7 @@ unsafe fn morrer_do_passo_na_pilha_do_fio(topo: u64, pc: u64, dr6: u64) -> ! {
 /// linha do log, o fio marcado —, e o fio sai de circulação. Roda na pilha
 /// de kernel do fio, depois do salto de [`morrer_do_passo_na_pilha_do_fio`].
 extern "C" fn morrer_do_passo(pc: u64, dr6: u64) -> ! {
-    anotar_a_morte("debug", "depuracao", pc, dr6);
+    anotar_a_morte("debug", "depuracao", pc, dr6, None);
     crate::fios::descansar()
 }
 
@@ -701,6 +740,23 @@ extern "x86-interrupt" fn verificacao_da_maquina(quadro: InterruptStackFrame) ->
 /// processo — ou o `int3`, o `int n` e o contador de ciclos (`CR4.TSD`) —
 /// mata o processo, não o kernel.
 extern "x86-interrupt" fn protecao_geral(quadro: InterruptStackFrame, codigo: u64) {
+    // Do anel 3, a instrução diz se a morte vai à auditoria: a leitura de
+    // um contador ou uma instrução privilegiada (a AUD-FALHA). Só os bytes
+    // são lidos aqui; o registro, o coletor o grava depois.
+    if do_anel_3(&quadro) {
+        let pc = quadro.instruction_pointer.as_u64();
+        let (bytes, n) = bytes_da_instrucao(pc);
+        let selecionada = crate::traps::categoria_x86(&bytes[..n])
+            .map(|categoria| crate::traps::MorteSelecionada { categoria, pc });
+        anotar_a_morte(
+            "general_protection_fault",
+            "falha de protecao",
+            pc,
+            codigo,
+            selecionada,
+        );
+        crate::fios::descansar()
+    }
     excecao(
         &quadro,
         "general_protection_fault",

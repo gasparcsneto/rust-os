@@ -5564,3 +5564,383 @@ pub unsafe fn destravar() {
         ANTES_DO_NASCIMENTO_DO_LANCAMENTO.force_unlock();
     }
 }
+
+// ---------------------------------------------------------------------------
+// A morte de um processo por uma falha selecionada, na auditoria (a AUD-FALHA)
+// ---------------------------------------------------------------------------
+
+/// O limite das mortes por falha registradas de um principal: a rajada e,
+/// depois, uma por segundo. O excedente é contado, e vai num resumo
+/// ([`resumir_mortes_suprimidas`]).
+pub const MORTES_POR_PRINCIPAL: politica::arquivo::Taxa = politica::arquivo::Taxa {
+    por_segundo: 1,
+    rajada: 8,
+};
+
+/// O limite de todas, de todo principal junto: todo registro do caminho das
+/// mortes — a morte, o resumo — gasta uma ficha deste balde, e uma enxurrada
+/// de vários principais põe na auditoria no máximo a rajada e quatro por
+/// segundo. Uma morte só acontece a um processo que nasceu — pelo gate, com
+/// o registro do lançamento e o da bifurcação —, e o registro dela custa no
+/// máximo um a mais que o nascimento, e só até aqui.
+pub const MORTES_NO_TODO: politica::arquivo::Taxa = politica::arquivo::Taxa {
+    por_segundo: 4,
+    rajada: 32,
+};
+
+/// Quantos principais o limite das mortes acompanha ao mesmo tempo.
+const VAGAS_DAS_MORTES: usize = 16;
+
+/// As mortes de um principal: o balde dele, as suprimidas por categoria
+/// desde o último resumo, e quem ele é — sem o processo — para o resumo que
+/// a passada do coletor grava sem uma morte nova na mão.
+struct MortesDe {
+    dono: Principal,
+    balde: Balde,
+    suprimidas: [u64; 2],
+    /// Quem é o principal, como a última morte dele o disse: tirado pelo
+    /// resumo da passada, e posto de volta pela morte seguinte.
+    quem: Option<Quem>,
+    uso_ms: u64,
+}
+
+/// O estado do limite das mortes: uma trava só dele — nenhum caminho de
+/// decisão a toma, e ela não pede nem devolve memória: o `Quem` entra e
+/// sai por movimento, e o que sai é solto fora dela.
+struct Mortes {
+    vagas: [Option<MortesDe>; VAGAS_DAS_MORTES],
+    todo: Option<Balde>,
+    /// As suprimidas de quem não achou vaga — todas ocupadas por principais
+    /// com um resumo devido —, por categoria: resumidas em nome do kernel.
+    sem_vaga: [u64; 2],
+}
+
+static MORTES: Mutex<Mortes> = Mutex::new(Mortes {
+    vagas: [const { None }; VAGAS_DAS_MORTES],
+    todo: None,
+    sem_vaga: [0; 2],
+});
+
+/// Quantas mortes selecionadas chegaram ao limite, quantas foram
+/// registradas uma a uma e quantas foram suprimidas — as contas que a suíte
+/// confere contra a auditoria.
+///
+/// A registrada e a resumida só contam depois de o registro estar no anel:
+/// quem vê as contas fechadas — vistas igual a registradas mais resumidas —
+/// acha cada registro delas na auditoria.
+static MORTES_VISTAS: AtomicU64 = AtomicU64::new(0);
+static MORTES_REGISTRADAS: AtomicU64 = AtomicU64::new(0);
+static MORTES_SUPRIMIDAS: AtomicU64 = AtomicU64::new(0);
+static MORTES_RESUMIDAS: AtomicU64 = AtomicU64::new(0);
+
+/// Uma ficha do principal e uma do todo, ou nenhuma: o todo é consultado
+/// antes, sem gastar, e só a ficha do principal que passou gasta a dele.
+/// Um principal sem a vez não toca o todo — a enxurrada de um não gasta a
+/// vez dos outros —, e o todo sem ficha não gasta a do principal.
+fn ficha_dos_dois(balde: &mut Balde, todo: &mut Balde, agora_ms: u64) -> bool {
+    if todo.espera_ms(agora_ms) != 0 || !balde.tentar(agora_ms) {
+        return false;
+    }
+    todo.tentar(agora_ms)
+}
+
+/// O que uma morte decidiu, com a trava das mortes: se ela é registrada, o
+/// resumo devido que vai antes dela, e o `Quem` que saiu da vaga — solto
+/// fora da trava.
+struct Contada {
+    registrar: bool,
+    resumo: Option<[u64; 2]>,
+    solto: Option<Quem>,
+}
+
+impl Mortes {
+    /// A vaga de `dono`: a dele, uma vazia, ou a usada há mais tempo entre
+    /// as que não têm resumo devido — o que ela tinha some sem perder conta
+    /// nenhuma. `None` se todas têm um resumo devido.
+    fn vaga(&self, dono: Principal) -> Option<usize> {
+        self.vagas
+            .iter()
+            .position(|v| v.as_ref().is_some_and(|v| v.dono == dono))
+            .or_else(|| self.vagas.iter().position(Option::is_none))
+            .or_else(|| {
+                (0..VAGAS_DAS_MORTES)
+                    .filter(|&i| {
+                        self.vagas[i]
+                            .as_ref()
+                            .is_some_and(|v| v.suprimidas == [0; 2])
+                    })
+                    .min_by_key(|&i| self.vagas[i].as_ref().map_or(0, |v| v.uso_ms))
+            })
+    }
+
+    /// Conta uma morte de `categoria` do principal `dono`, que `quem` (sem
+    /// o processo) diz quem é, em `agora_ms`: o resumo devido dele vai
+    /// antes, se há ficha — dele e do todo —, e a morte é registrada se há
+    /// outra; senão, é suprimida e contada.
+    fn contar(
+        &mut self,
+        dono: Principal,
+        quem: Quem,
+        categoria: crate::traps::Categoria,
+        agora_ms: u64,
+    ) -> Contada {
+        let Some(i) = self.vaga(dono) else {
+            self.sem_vaga[categoria.indice()] += 1;
+            return Contada {
+                registrar: false,
+                resumo: None,
+                solto: Some(quem),
+            };
+        };
+        let todo = self
+            .todo
+            .get_or_insert_with(|| Balde::novo(MORTES_NO_TODO, agora_ms));
+        let (solto, v) = match &mut self.vagas[i] {
+            Some(v) if v.dono == dono => (v.quem.replace(quem), v),
+            outra => (
+                outra.take().and_then(|v| v.quem),
+                outra.insert(MortesDe {
+                    dono,
+                    balde: Balde::novo(MORTES_POR_PRINCIPAL, agora_ms),
+                    suprimidas: [0; 2],
+                    quem: Some(quem),
+                    uso_ms: agora_ms,
+                }),
+            ),
+        };
+        v.uso_ms = agora_ms;
+        let mut resumo = None;
+        if v.suprimidas != [0; 2] && ficha_dos_dois(&mut v.balde, todo, agora_ms) {
+            resumo = Some(core::mem::take(&mut v.suprimidas));
+        }
+        let registrar = ficha_dos_dois(&mut v.balde, todo, agora_ms);
+        if !registrar {
+            v.suprimidas[categoria.indice()] += 1;
+        }
+        Contada {
+            registrar,
+            resumo,
+            solto,
+        }
+    }
+}
+
+/// O texto do resumo das suprimidas: quantas, e de cada categoria.
+fn texto_do_resumo(contas: [u64; 2]) -> String {
+    let [contador, privilegiada] = contas;
+    alloc::format!(
+        "{} mortes por falha suprimidas: {} {}, {} {}",
+        contador + privilegiada,
+        contador,
+        crate::traps::Categoria::Contador.recurso(),
+        privilegiada,
+        crate::traps::Categoria::InstrucaoPrivilegiada.recurso()
+    )
+}
+
+/// O recurso do resumo das suprimidas.
+pub const RECURSO_DAS_SUPRIMIDAS: &str = "suprimidas";
+
+/// Grava a morte do processo `fio`, que executava `programa` com
+/// `autoridade`, por uma falha selecionada (a AUD-FALHA) — chamada pelo
+/// coletor, fora de toda trava, nunca pelo tratador da exceção.
+///
+/// # O registro
+///
+/// [`politica::auditoria::MORTE_POR_FALHA`], com o mesmo `Quem` de uma
+/// decisão do processo — quem o lançou, e o fio e o programa no detalhe,
+/// como na bifurcação ([`auditar_bifurcacao`]) —, a categoria no recurso, o
+/// código `ERROR` — o processo rodou, e falhou — e `morto em pc=P` no
+/// texto. Não é uma decisão: nada é permitido nem negado por ele, e nenhuma
+/// decisão o lê; o NSF o lê pelo `audit.tail`, como os outros.
+///
+/// # O limite
+///
+/// Com a trava das mortes, e não a da taxa do gate: por principal
+/// ([`MORTES_POR_PRINCIPAL`]) e de todos ([`MORTES_NO_TODO`]). A morte que
+/// passa do limite não é registrada: é contada, por principal e categoria,
+/// e a conta vai à auditoria num resumo — antes da próxima morte registrada
+/// dele, ou pela passada do coletor ([`resumir_mortes_suprimidas`]) —, em
+/// nome do mesmo principal, sem processo: toda morte selecionada é um
+/// registro ou uma unidade de um resumo, uma vez só. O registro vai ao anel
+/// como qualquer outro, e não espera o journal.
+pub fn auditar_morte_por_falha(
+    autoridade: Autoridade,
+    fio: u64,
+    programa: Programa,
+    morte: crate::traps::MorteSelecionada,
+) {
+    let mut quem = quem_do_processo(autoridade);
+    quem.processo = Some(pelo_processo(fio, &programa));
+    let dono = principal_da_capacidade(&quem);
+    let mut sem_o_processo = quem.clone();
+    sem_o_processo.processo = None;
+    let agora = crate::tempo::uptime_ms();
+    MORTES_VISTAS.fetch_add(1, Ordering::Relaxed);
+    let contada = crate::arch::sem_interrupcoes(|| {
+        MORTES
+            .lock()
+            .contar(dono, sem_o_processo, morte.categoria, agora)
+    });
+    drop(contada.solto);
+    if let Some(contas) = contada.resumo {
+        let mut do_resumo = quem.clone();
+        do_resumo.processo = None;
+        auditar_resumo_das_mortes(&do_resumo, contas);
+    }
+    if contada.registrar {
+        auditar(
+            &quem,
+            politica::auditoria::MORTE_POR_FALHA,
+            morte.categoria.recurso(),
+            Codigo::Error,
+            &[],
+            &alloc::format!("morto em pc={:#x}", morte.pc),
+        );
+        MORTES_REGISTRADAS.fetch_add(1, Ordering::Release);
+    } else {
+        MORTES_SUPRIMIDAS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Grava o resumo de `contas` suprimidas, em nome de `quem`.
+fn auditar_resumo_das_mortes(quem: &Quem, contas: [u64; 2]) {
+    auditar(
+        quem,
+        politica::auditoria::MORTE_POR_FALHA,
+        RECURSO_DAS_SUPRIMIDAS,
+        Codigo::Error,
+        &[],
+        &texto_do_resumo(contas),
+    );
+    MORTES_RESUMIDAS.fetch_add(contas.iter().sum::<u64>(), Ordering::Release);
+}
+
+/// A passada do coletor: o resumo das suprimidas de cada principal que tem
+/// a vez de novo — uma ficha dele e uma do todo —, e o das que não acharam
+/// vaga, em nome do kernel, com uma ficha do todo. O resumo devido a quem
+/// ainda não tem ficha espera a passada seguinte, ou a próxima morte dele.
+pub fn resumir_mortes_suprimidas() {
+    // Uma pergunta barata, sem a trava, quase sempre: nenhuma suprimida.
+    if MORTES_SUPRIMIDAS.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let agora = crate::tempo::uptime_ms();
+    // O lugar dos resumos, pedido fora da trava.
+    let mut devidos: Vec<(Quem, [u64; 2])> = Vec::with_capacity(VAGAS_DAS_MORTES);
+    let sem_vaga = crate::arch::sem_interrupcoes(|| {
+        let mut m = MORTES.lock();
+        let m = &mut *m;
+        let todo = m.todo.as_mut()?;
+        for v in m.vagas.iter_mut().flatten() {
+            if devidos.len() == devidos.capacity() {
+                break;
+            }
+            if v.suprimidas == [0; 2] || v.quem.is_none() {
+                continue;
+            }
+            if ficha_dos_dois(&mut v.balde, todo, agora) {
+                let quem = v.quem.take().expect("conferido acima");
+                devidos.push((quem, core::mem::take(&mut v.suprimidas)));
+            }
+        }
+        (m.sem_vaga != [0; 2] && todo.tentar(agora)).then(|| core::mem::take(&mut m.sem_vaga))
+    });
+    for (quem, contas) in &devidos {
+        auditar_resumo_das_mortes(quem, *contas);
+    }
+    if let Some(contas) = sem_vaga {
+        auditar_do_kernel(
+            politica::auditoria::MORTE_POR_FALHA,
+            RECURSO_DAS_SUPRIMIDAS,
+            Codigo::Error,
+            &texto_do_resumo(contas),
+        );
+        MORTES_RESUMIDAS.fetch_add(contas.iter().sum::<u64>(), Ordering::Release);
+    }
+}
+
+/// As contas das mortes selecionadas desde o boot (só para a suíte).
+#[cfg(feature = "modo-teste")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContasDasMortes {
+    /// As que chegaram ao limite.
+    pub vistas: u64,
+    /// As registradas uma a uma, já no anel.
+    pub registradas: u64,
+    /// As suprimidas pelo limite.
+    pub suprimidas: u64,
+    /// As suprimidas que um resumo já contou, no anel.
+    pub resumidas: u64,
+}
+
+/// Só para a suíte: as [`ContasDasMortes`] desde o boot.
+#[cfg(feature = "modo-teste")]
+pub fn contas_das_mortes_de_teste() -> ContasDasMortes {
+    // As registradas e as resumidas primeiro: com `Acquire`, o registro
+    // de cada uma já está no anel quando a conta dela aparece.
+    let registradas = MORTES_REGISTRADAS.load(Ordering::Acquire);
+    let resumidas = MORTES_RESUMIDAS.load(Ordering::Acquire);
+    ContasDasMortes {
+        vistas: MORTES_VISTAS.load(Ordering::Acquire),
+        registradas,
+        suprimidas: MORTES_SUPRIMIDAS.load(Ordering::Acquire),
+        resumidas,
+    }
+}
+
+/// Só para a suíte: o limite das mortes recomeça — os baldes cheios, nada
+/// suprimido —, como no boot. O que estava suprimido sem resumo é
+/// descartado: cada caso começa sem a conta de outro.
+#[cfg(feature = "modo-teste")]
+pub fn esquecer_mortes_de_teste() {
+    let velhas = crate::arch::sem_interrupcoes(|| {
+        let mut m = MORTES.lock();
+        m.todo = None;
+        m.sem_vaga = [0; 2];
+        core::mem::replace(&mut m.vagas, [const { None }; VAGAS_DAS_MORTES])
+    });
+    drop(velhas);
+}
+
+/// Só para a suíte: a regra do limite das mortes, sem a trava e sem a
+/// auditoria — uma tabela nova, as mortes de `donos` (o índice de um
+/// principal de teste e a categoria) nos instantes dados —: o que cada uma
+/// decidiu, se foi registrada e o resumo que foi antes dela.
+#[cfg(feature = "modo-teste")]
+pub fn regra_das_mortes_de_teste(
+    mortes: &[(u8, crate::traps::Categoria, u64)],
+) -> Vec<(bool, Option<[u64; 2]>)> {
+    let mut m = Mortes {
+        vagas: [const { None }; VAGAS_DAS_MORTES],
+        todo: None,
+        sem_vaga: [0; 2],
+    };
+    mortes
+        .iter()
+        .map(|&(dono, categoria, agora)| {
+            let c = m.contar(
+                Principal::Relacao([dono; 16]),
+                quem_local("teste"),
+                categoria,
+                agora,
+            );
+            (c.registrar, c.resumo)
+        })
+        .collect()
+}
+
+/// Só para a suíte: quantas mortes suprimidas ainda esperam um resumo — de
+/// todos os principais, e as sem vaga.
+#[cfg(feature = "modo-teste")]
+pub fn mortes_pendentes_de_teste() -> u64 {
+    crate::arch::sem_interrupcoes(|| {
+        let m = MORTES.lock();
+        m.vagas
+            .iter()
+            .flatten()
+            .map(|v| v.suprimidas.iter().sum::<u64>())
+            .sum::<u64>()
+            + m.sem_vaga.iter().sum::<u64>()
+    })
+}
