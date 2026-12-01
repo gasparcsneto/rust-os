@@ -412,6 +412,7 @@ kernel/src/
 ├── trava.rs         a trava justa, por senha, que todo o kernel usa
 ├── ordem_das_travas.rs  só na suíte: a ordem das travas, conferida a cada `lock` — nenhum par em duas ordens
 ├── irq.rs           contadores de interrupções de hardware
+├── rastro.rs        o rastro da tecla nos relatórios: os contadores do `system.read` retidos enquanto um console pede uma senha (a DT-1, a 3(c))
 ├── tempo.rs         contagem de tempo desde o boot
 ├── relogio.rs       o RTC (CMOS no x86, PL031 no ARM), que só o relógio civil lê
 ├── tpm.rs           o TPM 2.0 pelas interfaces TIS e CRB: o transporte da âncora

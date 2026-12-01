@@ -113,6 +113,7 @@ mod pseudoterminal;
 mod qemu;
 #[cfg(feature = "quedas")]
 mod quedas;
+mod rastro;
 mod rede;
 mod relogio;
 mod seguranca;

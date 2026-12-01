@@ -47,6 +47,12 @@
 //! `ui.claim` tomou com a linha ainda pedindo um comando —, gravado como
 //! `lease.invalidate` ([`soltar_pela_credencial`]). Só nessas linhas a
 //! Pessoa tem prioridade; no resto, a regra fica.
+//!
+//! E nelas a tecla da Pessoa não arrenda a linha nem sobe a versão: a
+//! versão e o prazo só andam no Enter, uma vez ([`confirmar_a_credencial`];
+//! a DT-1, a 3(d)) — eles andavam com cada caractere da senha, e quem lê a
+//! árvore tinha o tamanho e o ritmo dela. É a exceção à regra de a versão
+//! subir com cada mudança, e vale só nessas linhas.
 
 use alloc::format;
 use alloc::string::String;
@@ -293,6 +299,40 @@ pub fn recusar_na_credencial(recurso: &str, titular: Titular, metodo: &str) -> C
 /// DT-1d). A outra é a da sequência de atenção ([`soltar_pela_atencao`]).
 pub fn soltar_pela_credencial(recurso: &str, titular: Option<Titular>) -> bool {
     soltar_pela_pessoa(recurso, titular, SOLTO_PELA_CREDENCIAL)
+}
+
+/// O Enter da Pessoa numa linha de credencial (a DT-1, a 3(d)): a versão do
+/// campo e o prazo do arrendamento só andam aqui, e não a cada tecla — a
+/// tecla só solta o arrendamento de outro ([`soltar_pela_credencial`]), e
+/// não arrenda a linha nem a renova: a versão e o prazo que andavam com
+/// cada caractere davam a quem lê a árvore o tamanho e o ritmo da senha.
+///
+/// Na mesma seção da tabela: tira o arrendamento de outro titular, gravado
+/// como o da tecla, e, se a linha tinha algo (`mudou`) e há quem digitou
+/// (`titular`), sobe a versão **uma vez** — o que se digitou nela foi uma
+/// mudança que valeu —, renovando o arrendamento da própria Pessoa, se ela
+/// tem um. Sem titular — o login, sem ninguém entrado —, nada sobe, como a
+/// tecla de ninguém não subia. Devolve a versão nova, se subiu.
+///
+/// É a exceção à regra de sempre — a versão sobe com cada mudança que
+/// valeu —, só nas linhas de credencial, que os agentes já não editam (a
+/// 3(a)).
+pub fn confirmar_a_credencial(recurso: &str, titular: Option<Titular>, mudou: bool) -> Option<u64> {
+    let agora = crate::tempo::uptime_ms();
+    let (saiu, versao, vencido) = com_tabela(|t| {
+        let saiu = tirar_o_de_outro(t, recurso, titular, agora);
+        let (versao, vencido) = match titular {
+            Some(titular) if mudou => {
+                let (r, v) = t.mudar(recurso, titular, None, false, agora);
+                (r.ok(), v)
+            }
+            _ => (None, None),
+        };
+        (saiu, versao, vencido)
+    });
+    gravar_a_preempcao(recurso, saiu, Some(SOLTO_PELA_CREDENCIAL));
+    gravar_vencido(recurso, vencido);
+    versao
 }
 
 /// A sequência de atenção, e a tecla da Pessoa no console físico enquanto

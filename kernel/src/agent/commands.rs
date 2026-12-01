@@ -3897,7 +3897,14 @@ fn system_info(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     // Depois de uma falha fatal: quais núcleos pararam a pedido do caminho
     // de falha, e quais não responderam — como máscaras de bits.
     // Quantas vezes um núcleo acordou outro que dormia sem trabalho.
-    w.field_u64("core_wakeups_sent", crate::nucleos::cutucoes())?;
+    w.field_u64(
+        "core_wakeups_sent",
+        crate::rastro::mostrado(
+            "system.info.core_wakeups_sent",
+            0,
+            crate::nucleos::cutucoes(),
+        ),
+    )?;
     let (parados, sem_resposta) = crate::nucleos::parada_do_fim();
     w.field_u64("fatal_stopped_mask", parados)?;
     w.field_u64("fatal_unanswered_mask", sem_resposta)?;
@@ -4286,17 +4293,41 @@ fn heap_stats(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     let e = crate::heap::estatisticas();
 
     w.begin_object()?;
+    // A memória que cada tecla aloca: enquanto um console pede uma senha,
+    // fica retida — ver `crate::rastro` (a DT-1, a 3(c)).
+    w.field_bool("held", crate::rastro::retidos())?;
     w.field_u64("total_bytes", e.total as u64)?;
-    w.field_u64("allocated_bytes", e.alocado as u64)?;
-    w.field_u64("peak_bytes", e.pico as u64)?;
-    w.field_u64("free_bytes", e.livre as u64)?;
-    w.field_u64("free_blocks", e.blocos_livres as u64)?;
+    w.field_u64(
+        "allocated_bytes",
+        crate::rastro::mostrado("heap.stats.allocated_bytes", 0, e.alocado as u64),
+    )?;
+    w.field_u64(
+        "peak_bytes",
+        crate::rastro::mostrado("heap.stats.peak_bytes", 0, e.pico as u64),
+    )?;
+    w.field_u64(
+        "free_bytes",
+        crate::rastro::mostrado("heap.stats.free_bytes", 0, e.livre as u64),
+    )?;
+    w.field_u64(
+        "free_blocks",
+        crate::rastro::mostrado("heap.stats.free_blocks", 0, e.blocos_livres as u64),
+    )?;
     // A medida honesta de fragmentacao: quando o maior bloco fica muito menor
     // que o total livre, ha memoria de sobra mas nenhuma peca grande o
     // bastante para um pedido maior.
-    w.field_u64("largest_free_block", e.maior_bloco as u64)?;
-    w.field_u64("allocations", e.alocacoes)?;
-    w.field_u64("deallocations", e.liberacoes)?;
+    w.field_u64(
+        "largest_free_block",
+        crate::rastro::mostrado("heap.stats.largest_free_block", 0, e.maior_bloco as u64),
+    )?;
+    w.field_u64(
+        "allocations",
+        crate::rastro::mostrado("heap.stats.allocations", 0, e.alocacoes),
+    )?;
+    w.field_u64(
+        "deallocations",
+        crate::rastro::mostrado("heap.stats.deallocations", 0, e.liberacoes),
+    )?;
     w.field_u64("failures", e.falhas)?;
     w.end_object()
 }
@@ -6207,10 +6238,10 @@ fn display_info(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     // Quantas teclas eles digitaram não vai: a conta crescia um por
     // caractere, também os da senha digitada num Terminal, e dava a quem lê
     // este relatório — `system.read` — o tamanho e o ritmo dela. Este
-    // relatório não dá a conta dos caracteres de uma senha; outros ainda
-    // andam com cada tecla — o `scheduled` do fio do Terminal em
-    // `threads.list`, a linha do teclado em `irq.stats` —, e isso é das
-    // decisões pendentes (README).
+    // relatório não dá a conta dos caracteres de uma senha; os que andavam
+    // com cada tecla — o `scheduled` do fio do Terminal em `threads.list`,
+    // a linha do teclado em `irq.stats` — ficam retidos enquanto um console
+    // pede uma senha (a DT-1, a 3(c); ver `crate::rastro`).
     let (perdidos, avisos) = crate::pseudoterminal::estatisticas();
     w.key("terminal")?;
     w.begin_object()?;
@@ -6972,11 +7003,21 @@ fn escrever_ascii(w: &mut JsonWriter, bytes: &[u8]) -> fmt::Result {
 
 fn irq_stats(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     w.begin_object()?;
-    w.field_u64("total", crate::irq::total())?;
+    // A linha do teclado anda com cada tecla, e o total com ela: enquanto
+    // um console pede uma senha, os contadores ficam retidos — ver
+    // `crate::rastro` (a DT-1, a 3(c)).
+    w.field_bool("held", crate::rastro::retidos())?;
+    w.field_u64(
+        "total",
+        crate::rastro::mostrado("irq.stats.total", 0, crate::irq::total()),
+    )?;
     // O total conta toda interrupcao; as linhas so contam as que cabem no
     // teto. Sem este campo a diferenca entre os dois seria um numero que nao
     // fecha e nao se explica.
-    w.field_u64("beyond_line_limit", crate::irq::fora_do_teto())?;
+    w.field_u64(
+        "beyond_line_limit",
+        crate::rastro::mostrado("irq.stats.beyond_line_limit", 0, crate::irq::fora_do_teto()),
+    )?;
 
     // Os dispositivos virtio aparecem em separado porque uma linha de PCI e
     // compartilhada: no x86 o disco e a rede caem os dois na IRQ 11, e o
@@ -6985,15 +7026,21 @@ fn irq_stats(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     w.key("virtio")?;
     w.begin_array()?;
     let mut erro = Ok(());
+    // Pela ordem: dois dispositivos podem dividir a linha.
+    let mut i = 0u64;
     crate::virtio::com_interrupcoes(|nome, linha, avisos| {
         if erro.is_err() {
             return;
         }
+        i += 1;
         erro = (|| {
             w.begin_object()?;
             w.field_str("device", nome)?;
             w.field_u64("line", linha as u64)?;
-            w.field_u64("count", avisos)?;
+            w.field_u64(
+                "count",
+                crate::rastro::mostrado("irq.stats.virtio", i, avisos),
+            )?;
             w.end_object()
         })();
     });
@@ -7003,15 +7050,23 @@ fn irq_stats(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     w.key("lines")?;
     w.begin_array()?;
     let mut erro: Option<fmt::Error> = None;
+    // Uma linha aparece quando dispara pela primeira vez: retida, a que não
+    // aparecia fica de fora — ver `crate::rastro::mostrado_na_lista`.
+    let primeira = crate::rastro::ler_a_lista("irq.stats.lines");
     crate::irq::com_contadores(|linha, nome, total| {
         if erro.is_some() {
             return;
         }
+        let Some(conta) =
+            crate::rastro::mostrado_na_lista("irq.stats.lines", linha as u64, total, primeira)
+        else {
+            return;
+        };
         let resultado = (|| -> fmt::Result {
             w.begin_object()?;
             w.field_u64("line", linha as u64)?;
             w.field_str("name", nome)?;
-            w.field_u64("count", total)?;
+            w.field_u64("count", conta)?;
             w.end_object()
         })();
         if let Err(e) = resultado {
@@ -7036,18 +7091,31 @@ fn tasks_stats(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     let (ocupacao, capacidade, descartados) = crate::tarefas::entrada::estatisticas();
 
     w.begin_object()?;
+    // A tarefa do console acorda com cada tecla: enquanto um console pede
+    // uma senha, os contadores ficam retidos — ver `crate::rastro` (a DT-1,
+    // a 3(c)).
+    w.field_bool("held", crate::rastro::retidos())?;
     w.field_u64("spawned", e.lancadas)?;
     w.field_u64("completed", e.concluidas)?;
     w.field_u64("alive", e.lancadas.saturating_sub(e.concluidas))?;
     // Quantas vezes uma tarefa foi efetivamente avancada. A razao entre isto
     // e `wakes` diz se o executor esta trabalhando ou girando: com wakers
     // funcionando, os dois numeros andam juntos.
-    w.field_u64("polls", e.avancos)?;
-    w.field_u64("wakes", e.despertares)?;
+    w.field_u64(
+        "polls",
+        crate::rastro::mostrado("tasks.stats.polls", 0, e.avancos),
+    )?;
+    w.field_u64(
+        "wakes",
+        crate::rastro::mostrado("tasks.stats.wakes", 0, e.despertares),
+    )?;
     // Despertares que encontraram a tarefa ja enfileirada. Nao sao perda: sao
     // trabalho que nao precisou ser feito, e sao a explicacao para a distancia
     // entre `wakes` e `polls`.
-    w.field_u64("wakes_coalesced", e.despertares_juntados)?;
+    w.field_u64(
+        "wakes_coalesced",
+        crate::rastro::mostrado("tasks.stats.wakes_coalesced", 0, e.despertares_juntados),
+    )?;
 
     // A tabela de adormecidos. Quando ela lota, quem nao cabe nao dorme: pede
     // para ser acordado na hora e volta a rodar em espera ativa. Nada se
@@ -7068,11 +7136,17 @@ fn tasks_stats(_params: Json, w: &mut JsonWriter) -> fmt::Result {
 
     w.key("input")?;
     w.begin_object()?;
-    w.field_u64("queued", ocupacao as u64)?;
+    w.field_u64(
+        "queued",
+        crate::rastro::mostrado("tasks.stats.input.queued", 0, ocupacao as u64),
+    )?;
     w.field_u64("capacity", capacidade as u64)?;
     // Byte descartado e requisicao corrompida. Um valor diferente de zero
     // aqui explica um erro de JSON que de outra forma pareceria inexplicavel.
-    w.field_u64("dropped", descartados)?;
+    w.field_u64(
+        "dropped",
+        crate::rastro::mostrado("tasks.stats.input.dropped", 0, descartados),
+    )?;
     // Perda de outra natureza: bytes que chegaram antes de o canal existir, e
     // que a subida da porta jogou fora. Publicado aqui porque no ARM o aviso
     // equivalente no log nao tem onde ser lido -- a unica serial e este canal.
@@ -7209,34 +7283,68 @@ fn user_stats(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     let (aberturas, leituras, bytes_lidos) = crate::usuario::estatisticas_de_arquivo();
 
     w.begin_object()?;
-    w.field_u64("syscalls", chamadas)?;
+    // As chamadas do Terminal andam com cada tecla: enquanto um console pede
+    // uma senha, os contadores ficam retidos — ver `crate::rastro` (a DT-1,
+    // a 3(c)).
+    w.field_bool("held", crate::rastro::retidos())?;
+    w.field_u64(
+        "syscalls",
+        crate::rastro::mostrado("user.stats.syscalls", 0, chamadas),
+    )?;
     w.field_u64("forks", bifurcacoes)?;
     w.field_u64("execs", trocas)?;
     w.field_u64("exits", saidas)?;
     // Recusadas sao pedidos que o kernel se negou a atender: numero de chamada
     // desconhecido, ou um ponteiro que nao pertence ao processo. Um valor que
     // sobe sozinho denuncia um processo tentando alcancar o que nao e dele.
-    w.field_u64("rejected", recusadas)?;
-    w.field_u64("bytes_written", bytes)?;
+    w.field_u64(
+        "rejected",
+        crate::rastro::mostrado("user.stats.rejected", 0, recusadas),
+    )?;
+    w.field_u64(
+        "bytes_written",
+        crate::rastro::mostrado("user.stats.bytes_written", 0, bytes),
+    )?;
     // A interface nativa: pedidos ao registro atendidos, e os que nem
     // chegaram a um comando — JSON quebrado, método ou parâmetro errado.
     let (pedidos, invalidos) = crate::nativo::estatisticas();
-    w.field_u64("native_requests", pedidos)?;
-    w.field_u64("native_invalid", invalidos)?;
+    w.field_u64(
+        "native_requests",
+        crate::rastro::mostrado("user.stats.native_requests", 0, pedidos),
+    )?;
+    w.field_u64(
+        "native_invalid",
+        crate::rastro::mostrado("user.stats.native_invalid", 0, invalidos),
+    )?;
     // Arquivos: quantos descritores foram abertos, quantas leituras
     // aconteceram por eles e quantos bytes vieram. `opens` sem `reads` e um
     // programa que abriu e desistiu; `reads` sem `bytes_read` e um arquivo
     // que acabou.
-    w.field_u64("opens", aberturas)?;
-    w.field_u64("reads", leituras)?;
-    w.field_u64("bytes_read", bytes_lidos)?;
+    w.field_u64(
+        "opens",
+        crate::rastro::mostrado("user.stats.opens", 0, aberturas),
+    )?;
+    w.field_u64(
+        "reads",
+        crate::rastro::mostrado("user.stats.reads", 0, leituras),
+    )?;
+    w.field_u64(
+        "bytes_read",
+        crate::rastro::mostrado("user.stats.bytes_read", 0, bytes_lidos),
+    )?;
     // Memoria nova que os processos pediram por `mapear`: quantas chamadas
     // deram certo e quantas paginas elas deram, desde o boot. Paginas sem
     // mapeamentos nao existem; mapeamentos que crescem sem parar sao um
     // processo pedindo memoria que nao devolve.
     let (mapeamentos, paginas) = crate::usuario::estatisticas_de_memoria();
-    w.field_u64("maps", mapeamentos)?;
-    w.field_u64("pages_mapped", paginas)?;
+    w.field_u64(
+        "maps",
+        crate::rastro::mostrado("user.stats.maps", 0, mapeamentos),
+    )?;
+    w.field_u64(
+        "pages_mapped",
+        crate::rastro::mostrado("user.stats.pages_mapped", 0, paginas),
+    )?;
     // Quantos descritores o fio que atende este comando tem abertos. E o do
     // canal do agente, nao o de um processo -- ele mostra os tres padrao, que
     // e o que todo fio recebe.
@@ -7271,13 +7379,22 @@ fn threads_stats(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     let (vivos, trocas, quanta_vencidos) = crate::fios::estatisticas();
 
     w.begin_object()?;
+    // As trocas andam com cada tecla: enquanto um console pede uma senha,
+    // ficam retidas — ver `crate::rastro` (a DT-1, a 3(c)).
+    w.field_bool("held", crate::rastro::retidos())?;
     w.field_u64("alive", vivos as u64)?;
-    w.field_u64("context_switches", trocas)?;
+    w.field_u64(
+        "context_switches",
+        crate::rastro::mostrado("threads.stats.context_switches", 0, trocas),
+    )?;
     // Um quantum vence sem gerar troca quando nao ha outro fio pronto, entao
     // comparar os dois numeros diz se o sistema tem concorrencia de verdade ou
     // um fio so. Muitas trocas e poucos vencimentos significa que os fios
     // cedem sozinhos; o contrario, que alguem segura a CPU ate o timer tira-la.
-    w.field_u64("quantum_expirations", quanta_vencidos)?;
+    w.field_u64(
+        "quantum_expirations",
+        crate::rastro::mostrado("threads.stats.quantum_expirations", 0, quanta_vencidos),
+    )?;
     w.field_u64("quantum_ticks", crate::fios::QUANTUM_EM_TIQUES as u64)?;
     w.field_u64("max_threads", crate::fios::MAX_FIOS as u64)?;
     // Quantos fios mortos ja foram desmontados. Comparado com `alive` e com
@@ -7306,7 +7423,12 @@ fn threads_stats(_params: Json, w: &mut JsonWriter) -> fmt::Result {
 }
 
 fn threads_list(_params: Json, w: &mut JsonWriter) -> fmt::Result {
+    // O `scheduled` do fio do Terminal, e o do ocioso do núcleo que ele
+    // acorda, andam com cada tecla: enquanto um console pede uma senha,
+    // ficam retidos — ver `crate::rastro` (a DT-1, a 3(c)).
+    let _ = crate::rastro::ler_a_lista("threads.list.scheduled");
     w.begin_object()?;
+    w.field_bool("held", crate::rastro::retidos())?;
     w.key("threads")?;
     w.begin_array()?;
 
@@ -7320,7 +7442,14 @@ fn threads_list(_params: Json, w: &mut JsonWriter) -> fmt::Result {
             w.field_u64("id", inscricao.id)?;
             w.field_str("name", inscricao.nome)?;
             w.field_str("state", inscricao.estado)?;
-            w.field_u64("scheduled", inscricao.escalonamentos)?;
+            w.field_u64(
+                "scheduled",
+                crate::rastro::mostrado(
+                    "threads.list.scheduled",
+                    inscricao.id,
+                    inscricao.escalonamentos,
+                ),
+            )?;
             // Em que núcleo ele está agora, e a qual está preso, se a algum.
             w.key("core")?;
             match inscricao.nucleo {
@@ -8971,7 +9100,11 @@ fn process_list(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     let mut processos = alloc::vec::Vec::new();
     crate::fios::com_processos(|p| processos.push(p));
 
+    // O `scheduled` do Terminal anda com cada tecla: enquanto um console
+    // pede uma senha, fica retido — ver `crate::rastro` (a DT-1, a 3(c)).
+    let _ = crate::rastro::ler_a_lista("process.list.scheduled");
     w.begin_object()?;
+    w.field_bool("held", crate::rastro::retidos())?;
     w.key("processes")?;
     w.begin_array()?;
     for p in &processos {
@@ -8994,7 +9127,10 @@ fn process_list(_params: Json, w: &mut JsonWriter) -> fmt::Result {
             "isolated",
             crate::contencao::contido(&crate::contencao::Alvo::Processo(p.id)),
         )?;
-        w.field_u64("scheduled", p.escalonamentos)?;
+        w.field_u64(
+            "scheduled",
+            crate::rastro::mostrado("process.list.scheduled", p.id, p.escalonamentos),
+        )?;
         w.key("core")?;
         match p.nucleo {
             Some(n) => w.u64_value(n as u64)?,

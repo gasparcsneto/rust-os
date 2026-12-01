@@ -376,6 +376,7 @@ pub fn fatal(nome: &'static str, pc: u64, endereco: Option<u64>, codigo: u64) ->
         crate::autorizacao::destravar();
         crate::pessoas::destravar();
         crate::coordenacao::destravar();
+        crate::rastro::destravar();
         crate::contencao::destravar();
         crate::dispositivos::destravar();
         crate::enlace::destravar();

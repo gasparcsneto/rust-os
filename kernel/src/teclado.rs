@@ -165,6 +165,13 @@ pub fn pedindo_senha(indice: usize, pedindo: bool) {
     }
 }
 
+/// Algum console pede uma senha agora — o bit de [`pedindo_senha`], de
+/// qualquer um: os relatórios do `system.read` retêm os contadores
+/// enquanto isso (a DT-1, a 3(c); ver [`crate::rastro`]).
+pub fn pedindo_alguma_senha() -> bool {
+    PEDINDO_SENHA.load(Ordering::Relaxed) != 0
+}
+
 /// Guarda no histórico, se nenhum console estiver pedindo senha.
 fn registrar_no_historico(c: char) {
     if PEDINDO_SENHA.load(Ordering::Relaxed) == 0 {

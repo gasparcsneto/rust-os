@@ -1130,7 +1130,13 @@ pub fn tratar(console: Console, c: char) {
         }
         _ => {}
     }
-    if console == Console::Fisico {
+    // A árvore mudou: a linha do físico. Menos com a tecla de uma linha de
+    // credencial, que só anda no Enter (a DT-1, a 3(d)): a de uma senha não
+    // muda nada do que a árvore mostra — a linha secreta vai vazia —, e o
+    // `revision` que andava com ela dava o ritmo. O eco do nome e do código
+    // do par muda o texto do console, e o `revision` anda com o texto,
+    // quando ele é escrito.
+    if console == Console::Fisico && (c == '\n' || !pede_a_pessoa(console)) {
         crate::ui::mudou();
     }
 }
@@ -1264,7 +1270,9 @@ fn engolida_na_janela(console: Console, c: char) -> bool {
 /// arrendamento de qualquer outro titular, gravado
 /// ([`crate::coordenacao::soltar_pela_credencial`]). É a prioridade da
 /// Pessoa nas linhas de credencial, e só nelas; no resto, a regra fica sem
-/// prioridade de um sobre o outro.
+/// prioridade de um sobre o outro. E nelas a tecla não arrenda a linha,
+/// não sobe a versão e não renova o prazo: os dois só andam no Enter, uma
+/// vez ([`crate::coordenacao::confirmar_a_credencial`]; a DT-1, a 3(d)).
 ///
 /// Sem ninguém entrado — a pessoa digitando o `login` —, a tecla só passa
 /// na linha livre, e não a arrenda.
@@ -1319,10 +1327,12 @@ fn tecla_coordenada(console: Console, c: char) -> bool {
                 com_estado(console, |e| (e.modo, e.tam == 0)).unwrap_or((Modo::Comando, true));
             if modo != Modo::Comando || vazia {
                 // O Enter que não confirma nada solta o de outro como as
-                // outras teclas da linha.
+                // outras teclas da linha. Numa linha de credencial, é nele
+                // — e só nele — que a versão e o prazo andam, uma vez, se a
+                // linha tinha algo (a 3(d)).
                 match preempcao {
                     Some(crate::coordenacao::SOLTO_PELA_CREDENCIAL) => {
-                        crate::coordenacao::soltar_pela_credencial(&recurso, titular());
+                        crate::coordenacao::confirmar_a_credencial(&recurso, titular(), !vazia);
                     }
                     Some(_) => {
                         crate::coordenacao::soltar_pela_atencao(&recurso, titular());
@@ -1340,6 +1350,13 @@ fn tecla_coordenada(console: Console, c: char) -> bool {
                 ),
                 None => crate::coordenacao::confirmar(&recurso, titular(), None, "keyboard"),
             }
+        }
+        // Numa linha de credencial, a tecla não arrenda a linha nem sobe a
+        // versão, nem renova o prazo: só solta o arrendamento de outro. O
+        // Enter, acima, anda com os dois (a DT-1, a 3(d)).
+        (_, Some(crate::coordenacao::SOLTO_PELA_CREDENCIAL)) => {
+            crate::coordenacao::soltar_pela_credencial(&recurso, titular());
+            return true;
         }
         (_, Some(detalhe)) => {
             crate::coordenacao::editar_pela_pessoa(&recurso, titular(), "keyboard", detalhe)
