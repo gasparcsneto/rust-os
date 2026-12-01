@@ -18622,11 +18622,11 @@ fn senha_a_prova_a_nova_e_a_desistencia() -> Resultado {
         // `senha` com algo na linha: nada é pedido, nada é usado. A linha é
         // de comando, e o que se digita numa linha de comando entra no
         // histórico do teclado em todo console — no de um Terminal, onde ele
-        // consome a tecla, como no físico (a DT-1, a 3(a)): uma senha não se
-        // digita numa linha de comando (o cabeçalho de `interpretador`). O
-        // histórico leva a linha inteira, e só ela — lida aqui, para a
-        // conferência do fim valer para as linhas de credencial que vêm
-        // depois.
+        // consome a tecla, como no físico (a DT-1, a 3(a)) —, menos o que vem
+        // depois de `senha `: a senha digitada junto do comando, por engano
+        // (a DT-1, o sub-lote (d)). O histórico leva o `senha `, e só ele —
+        // lido aqui, para a conferência do fim valer para as linhas de
+        // credencial que vêm depois.
         let _ = historico_do_teclado();
         let seq = seq_da_auditoria();
         let linha = alloc::format!("senha {SENHA_NOVA}\n");
@@ -18635,8 +18635,8 @@ fn senha_a_prova_a_nova_e_a_desistencia() -> Resultado {
             return Err("`senha` com algo na linha pediu senhas ou gravou uma troca");
         }
         mesma("senha com algo na linha")?;
-        if historico_do_teclado() != linha {
-            return Err("a linha de comando do terminal nao entrou inteira no historico");
+        if historico_do_teclado() != "senha " {
+            return Err("o historico do terminal nao ficou com o comando, e so");
         }
         // Quatro tentativas até aqui — as desistências não contam. A quinta
         // ainda confere; a sexta, nem com a senha certa: RATE_LIMIT. E o
@@ -20253,17 +20253,21 @@ fn consoles_a_senha_com_algo_na_linha_sem_ninguem_e_a_mesma_recusa() -> Resultad
         // do login — na auditoria, nos relatórios e no journal.
         nenhum_segredo_na_auditoria_nem_nos_relatorios(&[NA_LINHA, senha], &[])?;
         nenhum_segredo_no_journal(&[NA_LINHA, senha])?;
-        // E no histórico, a linha de comando, duas vezes — a de antes do
-        // login e a de depois —, e a senha do login, digitada sem eco, não.
+        // E no histórico, o comando da linha, duas vezes — o de antes do
+        // login e o de depois —, sem o que veio depois de `senha ` (a DT-1,
+        // o sub-lote (d)), e a senha do login, digitada sem eco, não.
         let historico = historico_do_teclado();
-        let linhas = historico.matches(A_LINHA).count();
+        let linhas = historico.matches("senha ").count();
         crate::log_info!(
             "teste",
-            "consoles: o historico do teclado guardou a linha de comando {} vez(es)",
+            "consoles: o historico do teclado guardou o comando da linha {} vez(es)",
             linhas
         );
         if linhas != 2 {
-            return Err("a linha de comando nao passou pelo historico do teclado duas vezes");
+            return Err("o comando da linha nao passou pelo historico do teclado duas vezes");
+        }
+        if historico.contains(NA_LINHA) {
+            return Err("o que veio depois de `senha ` entrou no historico do teclado");
         }
         if leva_segredo(&historico, &segredos(&[senha], &[])) {
             return Err("a senha do login, digitada sem eco, entrou no historico do teclado");
