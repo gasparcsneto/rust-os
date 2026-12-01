@@ -3127,4 +3127,72 @@ mod testes {
             }
         );
     }
+
+    /// A `CONSULTA` de um id que o acolhedor viu e que não continuou — o
+    /// fluxo caiu antes do `TOMA`, o retomado não assumiu, a Pessoa recusou
+    /// — ouve `DESCONHECIDO`: ter visto não é ter continuado, e um
+    /// `CONTINUADO` ali faria A soltar o que não continuou (DH-1(a)).
+    #[test]
+    fn a_consulta_do_id_visto_que_nao_continuou() {
+        let desconhecido = vec![
+            Saida::Mandar(F2, Continuar::Desconhecido { id: ID }),
+            Saida::Fechar(F2),
+        ];
+        let consulta = c(&Continuar::Consulta { id: ID });
+        // Lançado, e o fluxo de A caiu antes do `PEDIR`.
+        let mut b = entregando();
+        b.fim(F);
+        assert!(b.tabela().viu(&ID));
+        assert_eq!(b.chegou(F2, &consulta, 3), desconhecido);
+        // O retomado não assumiu.
+        let mut b = entregando();
+        b.pediu(L, Some(Atividade::Conversa), &pedir(), 3);
+        b.pediu(L, Some(Atividade::Conversa), &r(&Retomar::NaoAssumi), 4);
+        assert!(b.tabela().viu(&ID));
+        assert_eq!(b.chegou(F2, &consulta, 5), desconhecido);
+        // A Pessoa recusou em B.
+        let mut b = Acolhedor::novo();
+        b.chegou(F, &oferta(ID), 0);
+        b.recusar(1);
+        assert!(b.tabela().viu(&ID));
+        assert_eq!(b.chegou(F2, &consulta, 2), desconhecido);
+    }
+
+    /// O número de um fluxo que acabou pode voltar noutro fluxo: depois de o
+    /// fluxo de A cair com o `TOMA` já entregue, o que chega com aquele
+    /// número é de um fluxo novo, e não do handoff em curso — que continua, e
+    /// ainda grava o id no `ASSUMI`.
+    #[test]
+    fn o_numero_do_fluxo_que_volta() {
+        let mut b = entregando();
+        b.pediu(L, Some(Atividade::Conversa), &pedir(), 3);
+        assert_eq!(b.fim(F), vec![]);
+        assert_eq!(
+            b.chegou(F, &oferta(OUTRO), 4),
+            vec![
+                Saida::Mandar(
+                    F,
+                    Continuar::Recusado {
+                        id: OUTRO,
+                        motivo: Motivo::Ocupado
+                    }
+                ),
+                Saida::Fechar(F)
+            ]
+        );
+        assert_eq!(
+            b.pediu(L, Some(Atividade::Conversa), &r(&Retomar::Assumi), 5),
+            vec![Saida::Continuou(ID), Saida::Fechar(L)]
+        );
+    }
+
+    /// O `TOMA` tira o estado da memória do acolhedor: depois dele, nenhuma
+    /// cópia fica no curso.
+    #[test]
+    fn o_toma_tira_o_estado_da_memoria() {
+        let mut b = entregando();
+        assert!(!alloc::format!("{b:?}").contains("estado: []"));
+        b.pediu(L, Some(Atividade::Conversa), &pedir(), 3);
+        assert!(alloc::format!("{b:?}").contains("estado: []"));
+    }
 }
