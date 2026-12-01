@@ -3491,7 +3491,9 @@ informativos:
    decisões antes de o journal ser lido perderiam as primeiras, sem
    lacuna. Hoje o boot faz uns poucos registros antes; marcar a perda
    seria uma lacuna com o elo de outra numeração — semântica nova, uma
-   decisão [C] —, e fica como limitação.
+   decisão [C] —, e fica como limitação. Decidido em 30/11/2026 (a
+   AUD-ANEL): a limitação escrita, com a medida, a margem e o aviso — ver
+   *Os registros do boot antes do journal (a AUD-ANEL)*, abaixo.
 5. **A conferência de contiguidade da bancada não reprovava nunca**
    (informativo): a cauda do anel é seguida por construção. Trocada por
    uma de conteúdo: tudo o que o boot seguinte tem de antes dele veio do
@@ -3758,6 +3760,49 @@ achados 3 e 4 do adversário. O travamento da CI 492, na bancada da
 atualização do x86, também não é do B4: ele está no caminho do pânico, e
 não toca a auditoria — ver *O pânico que parava na primeira linha (CI
 492)*, abaixo.
+
+### Os registros do boot antes do journal (a AUD-ANEL)
+
+A limitação do achado 4, acima, decidida pelo dono em 30/11/2026 (a
+[AUD-ANEL](DECISOES.md#aud-anel-fechada), a alternativa (b)): o limite fica,
+como limitação escrita, **com** a medida, uma margem e a detecção da
+aproximação no boot — e não depois da perda. Nenhum registro de auditoria
+novo, nenhuma numeração nova: a cadeia, o journal e a adoção não mudam.
+
+- **A medida.** A adoção (`autorizacao::adotar_auditoria`) conta, na
+  tomada que ela já faz, quantos registros a cadeia do boot tinha no anel,
+  e, fora dela, quantos o boot fez antes de o journal ser lido — a próxima
+  sequência da cadeia do boot, que a continuação não apaga. Medido em
+  1/12/2026, com quatro núcleos: o boot da suíte e o da fumaça — os
+  maiores da bancada, com 4 agentes, 1 pessoa, 9 papéis e 3 fontes de hora
+  no disco — fazem **1 registro** antes do journal, nas duas arquiteturas
+  (o `policy.load` da política do disco; a fumaça do x86 diz no log o
+  mesmo número nos dois boots dela, e a do ARM não traz o log do kernel na
+  saída, com o mesmo caminho de boot da suíte). O número não cresce com a
+  configuração: as pessoas, os agentes e os dispositivos são carregados
+  sem registro de auditoria. A reabertura da suíte
+  (`com_a_persistencia_fechada`) faz 2 — a política da imagem de volta —,
+  e os casos que reabrem de propósito com o anel cheio passam dele, e o
+  log diz quantos saíram, como deve.
+- **A margem.** `autorizacao::MARGEM_DO_BOOT_NO_ANEL` é a metade do
+  anel: 512 de 1024. O boot de hoje fica 512 vezes abaixo dela, e o que
+  poria registros antes do journal — um carregamento que audite por
+  pessoa, por agente ou por dispositivo do disco — teria de crescer
+  centenas de vezes para chegar a ela; a metade deixa a outra metade do
+  anel entre o aviso e a primeira perda.
+- **A detecção, em produção.** A adoção diz no log, fora da trava, a conta
+  e a margem (`auditoria: o boot fez N registro(s) antes do journal:
+  margem de 512 no anel de 1024`); acima da margem, um aviso (`warn`:
+  `... acima da margem ...: perto de perder os primeiros`); acima do anel,
+  um erro com quantos saíram sem lacuna. Passar da margem é o sinal de que
+  a alternativa (a) — a lacuna marcada, uma [C] — voltou ao dono.
+- **A detecção, na suíte.** O caso `adocao: o boot de verdade fez poucos
+  registros antes do journal, dentro da margem do anel, e a adocao acima
+  da margem avisa no log` reprova quando o boot da suíte — o da primeira
+  adoção — passa da margem, ou não registra nada (a conta cega); confere a
+  regra da ocupação nas bordas (a margem, uma acima, o anel, o anel e
+  cinco); e, pela reabertura da suíte, que a adoção com o boot na margem
+  não avisa e a com um a mais avisa, uma vez, no log.
 
 ## O pânico que parava na primeira linha (CI 492)
 

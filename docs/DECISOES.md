@@ -4826,6 +4826,18 @@ teclado.** Decidida em 30/11/2026.
     não descoberta depois da perda.
 - **O registro.** A proposta completa, com as evidências, está em
   [AUD-ANEL](#aud-anel).
+- **O estado.** Feito, no lote AUD-ANEL. A adoção conta os registros que o
+  boot fez antes de o journal ser lido e os diz no log, com a margem —
+  `autorizacao::MARGEM_DO_BOOT_NO_ANEL`, a metade do anel, 512 —; acima
+  dela, um aviso; acima do anel, um erro com quantos saíram. Nenhum
+  registro de auditoria novo, nenhuma numeração nova. Medido: o boot da
+  suíte e o da fumaça — 4 agentes, 1 pessoa, 9 papéis — fazem 1 registro
+  antes do journal (o `policy.load`), nas duas arquiteturas, e o número
+  não cresce com a configuração; a margem fica 512 vezes acima.
+  O caso `adocao: o boot de verdade fez poucos registros antes do journal,
+  dentro da margem do anel, e a adocao acima da margem avisa no log`
+  reprova perto do anel. Ver [PERSISTENCIA, Os registros do boot antes do
+  journal](PERSISTENCIA.md#os-registros-do-boot-antes-do-journal-a-aud-anel).
 
 #### AUD-JUNTO (fechada)
 **A decisão de uma mudança no mesmo registro do journal que ela.** Decidida
