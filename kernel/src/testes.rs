@@ -20962,23 +20962,16 @@ fn coordenacao_pessoa_e_agente_simetricos() -> Resultado {
         let conflito = |r: &str| r.contains(r#""code":"CONFLICT""#);
 
         // A pessoa digita: a linha é dela.
-        let claims_antes = crate::autorizacao::com_auditoria(|c| {
-            c.ultimos(1024)
-                .filter(|r| r.evento.metodo == "ui.claim")
-                .count()
-        })
-        .unwrap_or(0);
+        // Contados pela sequência, depois do último registro: a janela dos
+        // últimos 1024 andava com os registros da própria tecla, e um
+        // `ui.claim` antigo na borda saía dela (a CI 582, no release).
+        let antes = crate::autorizacao::ultimo_registro();
         digitar_no_console(Console::Fisico, "agent");
         if !dono_da_linha().is_some_and(|t| t.e_pessoa()) {
             return Err("a primeira tecla nao arrendou a linha para a pessoa");
         }
-        let claims = crate::autorizacao::com_auditoria(|c| {
-            c.ultimos(1024)
-                .filter(|r| r.evento.metodo == "ui.claim")
-                .count()
-        })
-        .unwrap_or(0);
-        if claims != claims_antes + 1 {
+        let claims = registros_depois(antes, |e| e.metodo == "ui.claim").len();
+        if claims != 1 {
             return Err("o arrendamento implicito nao foi gravado uma vez so");
         }
         // 1. Pessoa contra agente.
