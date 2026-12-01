@@ -15,6 +15,17 @@
 //!   tamanho: o log da suíte (`sonda`) diz, por campo, em quantos intervalos
 //!   com tecla e em quantos parados ele andou, e quanto.
 //!
+//! - **A tabela e a leitura cortada** (o adversário do sub-lote (d)): a
+//!   tabela da retenção não cresce com os fios que nascem, são lidos e
+//!   morrem durante a linha secreta; e a leitura de uma lista que a linha
+//!   secreta corta no meio não perde a linha de interrupção que mostrava.
+//! - **A primeira leitura e as contas do teclado** (o sub-lote (e)): a
+//!   primeira leitura da linha secreta não mostra um valor de dentro dela, e
+//!   as contas das teclas do `keyboard.read` ficam retidas.
+//!
+//! Cada caso que abre o físico do zero devolve, no fim, a pessoa de teste
+//! que a suíte deixa nele entre os casos — o executor confere.
+//!
 //! A suíte não tem interrupção de teclado de verdade (as teclas entram por
 //! `teclado::evento`): a sonda conta duas interrupções na linha do teclado
 //! a cada tecla, o aperto e o soltar, como o tratador do 8042 contaria.

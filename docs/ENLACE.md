@@ -271,10 +271,14 @@ bancada, então:
   físico) e só dá o Enter com a linha inteira. A estragada se apaga — um
   apagar por caractere, e dois a mais — e se digita de novo. O campo de uma
   janela — o da `conversa`, na bancada do SDK —, pelo valor dele na árvore.
-  A senha, que não ecoa, pela conta das teclas do kernel: o `pressed` de
-  `keyboard.read` tem de subir exatamente o tamanho dela, e o `dropped`,
-  nada; a que chega com tecla a menos se apaga pela mesma conta, e nada
-  dela vai à saída da bancada — só quantas teclas chegaram. A conta não vê
+  A senha, que não ecoa, pela conta das teclas do kernel, retida enquanto
+  a linha é secreta (o `keyboard.read` diz `held`; a DT-1, o sub-lote
+  (e)): a bancada digita a senha inteira, com o Enter, e confere o bloco
+  secreto depois dele — o `pressed` tem de ter subido exatamente as teclas
+  de todas as linhas do bloco e os Enters, e o `dropped`, nada; a tecla
+  perdida não se apaga mais antes do Enter, e a bancada a dá como erro (o
+  ritmo dobra). Nada da senha vai à saída da bancada — só quantas teclas
+  chegaram. A conta não vê
   um shift perdido: as senhas das bancadas não têm tecla com shift, e
   começam com ele solto (abaixo). O Enter também vai contado: o que não
   chega ao kernel vai de novo, e a linha, que ainda espera por ele, não

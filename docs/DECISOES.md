@@ -137,7 +137,14 @@ antes do item 7 — são exposições reais, e pequenas: a
 [POL-RAIZ](#pol-raiz) (do sub-lote (b) da DT-1), a COTA-ORFAO (o M1 da
 [COTA-SOMA](#cota-soma-fechada)) e a AUD-CAMPO-RESUMO (da
 [AUD-CAMPO](#aud-campo-fechada)). Nenhuma bloqueia o resto: o que depende
-delas está isolado.
+delas está isolado. E a [fechada da DT-1](#dt-1-fechada) deixa com o dono,
+como riscos residuais escritos, as regras novas que o desenvolvimento dela
+achou: a janela de outro principal que cobre o Terminal sem a sequência
+(C1), a linha de comando do físico sem a sequência (C2), o físico que
+engole até o Enter na queda de uma janela (C3), a linha do físico com o
+console por cima contra o `set_value` do agente (C4), e mascarar a árvore
+e o eco depois de `senha ` e de `login <nome> ` (C5, o A2 do adversário do
+sub-lote (d)).
 
 A DE-1 vem antes de tudo: é pequena, o dono já a viu apresentada assim —
 "decidir primeiro" —, e decidi-la não atrasa nenhuma outra. Depois, três
@@ -150,7 +157,7 @@ executa](#as-que-o-coordenador-executa)).
 
 1. **M-EXEC (DE-1)** — **decidida** ([fechada](#m-exec-fechada); feita, no lote M-EXEC) —, com a **F6** dentro — pequena, e sobre o `exec`; a
    F4, do mesmo `exec`, é [B]. A DE-1 destrava, fraco, o handoff.
-2. **DT-1** — **decidida** ([fechada](#dt-1-fechada); o sub-lote (a), a 1(b) e a 3(a), o (b), a 2(a), a 2(b) e a 2(f), e o (c), a 2(d), feitos) — a maior exposição real que espera uma decisão: a credencial
+2. **DT-1** — **decidida** ([fechada](#dt-1-fechada); o sub-lote (a), a 1(b) e a 3(a), o (b), a 2(a), a 2(b) e a 2(f), o (c), a 2(d), o (d), a 3(d) e a 3(c), e o (e), feitos) — a maior exposição real que espera uma decisão: a credencial
    da Pessoa capturada por outro principal, sem registro. E é a base do
    consentimento e do aceite do handoff (a DH-2, "aceite só pela entrada
    dela") — em parte: a recomendação fecha o nome e o foco tomados, a
@@ -4297,7 +4304,7 @@ teclado.** Decidida em 30/11/2026.
     arrendamento dela — sem ninguém entrado, passa como na linha livre;
     com a Pessoa entrada, a linha fica com ela, e as edições a caminho são
     recusadas no console.
-  - **Os testes.** Os seis casos `caminho:` da suíte, com o programa
+  - **Os testes.** Os sete casos `caminho:` da suíte, com o programa
     `usurpador`; os casos do Terminal e do pareamento que mudaram com a
     3(a); e os da política no hospedeiro. Ver o README, [Consoles](../README.md#consoles)
     e [Coordenação](../README.md#coordenação).
@@ -4382,7 +4389,9 @@ teclado.** Decidida em 30/11/2026.
     do kernel pedindo o foco contra o clique e contra a senha que a Pessoa
     digita —, e os casos do `formulario` e da `superficie`, que passam a dar
     o foco pelo clique e a esperar a recusa. Catorze mutações, uma de cada
-    vez, todas reprovadas (no relatório do sub-lote).
+    vez, todas reprovadas (no relatório do sub-lote). E quatro casos do
+    adversário: o clique numa janela que fechou, a tecla na mão do
+    Terminal, a digitada antes do clique e o Enter no meio do tratamento.
   - **Os riscos residuais** — o que o sub-lote (b) não fecha, e não alega:
     - A janela que se passa pelo Terminal ganha o foco pelo clique; e o que
       a Pessoa digita antes de a linha pedir a credencial vai a quem tem o
@@ -4471,7 +4480,8 @@ teclado.** Decidida em 30/11/2026.
     da edição (`coordenacao::editar_pela_pessoa`; o A4 do adversário do
     sub-lote (c)) — o agente que renova o `ui.claim`, mesmo em laço, não
     impede o `login` de quem apertou a sequência. Sem a sequência, a regra
-    de sempre (a alternativa (a) não foi adotada).
+    de sempre: a alternativa (a), que daria a linha de comando do físico à
+    Pessoa também sem a sequência, é regra nova, e vai ao dono (o C2).
   - **Os eventos pendentes.** O que a Pessoa digitou antes da sequência vai
     aonde ela o digitou; o de depois, ao físico.
   - **Os testes.** Oito casos `caminho:` novos — os três teclados e o que
@@ -4553,7 +4563,8 @@ teclado.** Decidida em 30/11/2026.
     ficam retidos (`kernel/src/rastro.rs`): cada um mostra o valor da
     última leitura de antes — desde o sub-lote (e), semeada no fim do boot
     —, conferido com a tabela na mão, e só volta a andar no Enter que tira
-    a linha do modo secreto. Os relatórios dizem `"held": true`. A escolha, pela
+    a linha do modo secreto. Os relatórios dizem `"held": true` — menos o `system.info`, cujo
+    `core_wakeups_sent` fica retido sem o campo. A escolha, pela
     medida: agregar por janela de tempo deixava o ritmo na resolução da
     janela e mudava, sempre, o que os casos e as bancadas leem; omitir
     tirava os contadores de todos, sempre, e as trocas, as chamadas e as
@@ -4581,7 +4592,9 @@ teclado.** Decidida em 30/11/2026.
     fora da linha secreta, tudo como antes (a linha de comando arrenda e
     sobe a versão a cada tecla, a do nome espera o Enter e ecoa, os
     relatórios ao vivo); e três leitores em vários núcleos contra a linha
-    que vira secreta, três vezes. As mutações, uma de cada vez, no
+    que vira secreta, três vezes. E dois do adversário: a tabela da
+    retenção, que não cresce com os fios que nascem e morrem na linha, e a
+    linha de interrupção que a leitura cortada não perde. As mutações, uma de cada vez, no
     relatório do sub-lote.
   - **Os riscos residuais** — o que o sub-lote (d) não fecha, e não alega:
     - **O comprimento, no Enter.** O salto de cada contador no Enter soma
@@ -4598,6 +4611,10 @@ teclado.** Decidida em 30/11/2026.
     - **O estado e o núcleo de cada fio.** Não são contadores, e são os de
       agora: uma leitura em laço de `threads.list` pode pegar o Terminal
       pronto ou rodando no meio do trabalho de uma tecla.
+    - **A retenção é de todos.** Vale enquanto qualquer console pede uma
+      senha: uma linha secreta esquecida aberta segura os contadores de
+      todos os leitores até o Enter, o `Esc` ou o fechamento do console. É
+      observabilidade, não autoridade: nada é permitido nem negado por ela.
     - **O tempo de CPU e das travas.** Cada tecla toma CPU — a
       interrupção, a tarefa do console, o Terminal — de quem roda no mesmo
       núcleo: um processo que mede o próprio tempo em laço vê os buracos.
@@ -4617,11 +4634,12 @@ teclado.** Decidida em 30/11/2026.
       estiver num relatório sem parâmetro.
     - **A senha junto de um comando, fora do histórico** (o A2 do
       adversário do sub-lote (d)). O texto depois de `senha ` numa linha
-      de comando — e a senha digitada depois de `login <nome> ` — sai só do
-      histórico do teclado, que é do `sistema`. Continua no eco do console
-      (a tela, o `video.sample`), no valor da linha de comando que a árvore
-      mostra — o `ui.read`, que o papel `observador` tem — e na versão da
-      linha, que arrenda e sobe a cada tecla. Mascarar a árvore e o eco de
+      de comando sai só do histórico do teclado, que é do `sistema`.
+      Continua no eco do console (a tela, o `video.sample`), no valor da
+      linha de comando que a árvore mostra — o `ui.read`, que o papel
+      `observador` tem — e na versão da linha, que arrenda e sobe a cada
+      tecla. A senha digitada depois de `login <nome> ` não tem nem a regra
+      do histórico: entra nele, no eco, na árvore e na versão. Mascarar a árvore e o eco de
       uma linha de comando muda o que a árvore e a tela prometem mostrar: é
       uma decisão [C], levada ao dono, e não feita.
 - **Feito, no sub-lote (e)** — o que o adversário do sub-lote (d) deixou

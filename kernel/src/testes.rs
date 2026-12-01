@@ -20174,10 +20174,11 @@ fn consoles_o_executado_sai_depois_da_decisao() -> Resultado {
 /// o que o `keyboard.read` lê — antes de tratá-la. O caso afirma o que o
 /// desenho promete, e não "em lugar nenhum": o que veio na linha não vai à
 /// auditoria, nem ao journal, nem aos relatórios; a linha de comando
-/// digitada ecoa, e fica no histórico — é por isso que `senha <algo>` é
-/// recusado: "uma senha na linha de comando já teria ecoado"
-/// (`interpretador::comecar_troca`) —, e o caso confere que ela ficou,
-/// que é a prova de que as teclas passaram pelo teclado. A senha do login,
+/// digitada ecoa — é por isso que `senha <algo>` é recusado: "uma senha
+/// na linha de comando já teria ecoado" (`interpretador::comecar_troca`) —
+/// e fica no histórico, menos o que vem depois de `senha ` (a DT-1, o
+/// sub-lote (d)); o caso confere que o `senha ` ficou, a prova de que as
+/// teclas passaram pelo teclado, e que o resto não. A senha do login,
 /// digitada sem eco, não fica.
 fn consoles_a_senha_com_algo_na_linha_sem_ninguem_e_a_mesma_recusa() -> Resultado {
     use crate::interpretador::Modo;

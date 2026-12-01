@@ -439,7 +439,7 @@ kernel/src/
 │   ├── nascimento.rs os casos do que muda no meio do nascimento de um processo, pelo gancho da suíte — o pai isolado, com a credencial suspensa, que sai, com o fim pedido sem o isolamento, com o journal recusado ou com a confiança no editor tirada no meio do `fork`, que não ganha filho; o processo isolado, encerrado — também sem o isolamento, o fim pedido com o teto cheio e o morto podado — no meio do `user.run` que ele pede pela interface nativa, e a pessoa que sai, a chave revogada e a política nova no meio do dela, que não lançam, e ouvem o código da recusa; e o processo encerrado enquanto nasce, que morre no primeiro ponto seguro, também quando a vaga volta sem ele nascer —; o `user.run` recusado nas perguntas do gate sobre quem pede, com o código e o motivo de cada recusa, sem a explicação do comando; o desconhecido — o pedido nativo sem o programa decidido, o lançamento fora de um comando — que recusa, e o kernel que lança por conta própria; a confiança no editor do código selado tirada no meio do nascimento — pelo `user.run` e pelo kernel fora de um comando —, que não lança; o lançamento dentro de um comando que não é o `user.run` — um `fs.verify`, pelo gancho da verificação —, recusado; e o `system.reboot` com a tabela de fios cheia, pelo fio `energia` do boot, e o despertar dele sem pedido, que não age; e os do lote A3 do #448: o lançamento de dentro do `user.run`, que só nasce com a autoridade e o caminho do comando — o do sistema, o de outro caminho, o de outra autoridade, o de outra pessoa e o exemplo embutido, pelo gancho de antes das perguntas do gate, e os dois de um caminho que não existe, recusados no começo do lançamento —, o nascimento que grava o editor pelo nome que a última palavra perguntou — pelo gancho do meio, que troca o nome da chave —, o `user.run` permitido que não lança e grava o desfecho — o caminho que não existe, e o fio que não nasce, com a tabela cheia —, e o kernel que não lança por conta própria depois do boot, com o trinco fechado; e os do lote A4: a recusa de quem pede com o desfecho do `user.run` — também a cota contada de novo no nascimento, pelo gancho de antes dele, e, fora de um comando, só a recusa do gate —, a imagem que não se carrega — o que não é ELF e o manifesto que não se lê —, que não lança e grava o desfecho, e a que não se mapeia, com o desfecho depois do `processo N lancado`, em nome de quem o gate decidiu, e nenhum desfecho guardado vivo depois; e os do lote A5: a imagem de entradas ou de notas demais, recusada pelo motivo novo — e a do teto, que lança —, e o segmento vazio no teto do espaço do usuário, recusado — e o mesmo dentro do espaço, que lança; e os do lote A6: o motivo de duas recusas da conferência da imagem — as notas acima do orçamento, recusadas antes de o achador ler o segmento, e o segmento que acaba no teto, que invade a pilha —, e a imagem cujos segmentos pedem, somados, mais páginas que o espaço do programa, recusada pela conta pura, sem carregar — e a do teto, que se confere; e o do lote A7: o desfecho de um lançamento com um código que permite, que não grava, nas duas compilações — e o NSF, que não acha o nascimento —; e o do lote A8: o mesmo desfecho dentro de um comando, pelo gancho de antes das perguntas do gate no `user.run`, com o controle, desde o lote A9, de que o gancho rodou dentro do comando — e, desde o lote A10, no `user.run` do caso, pela decisão que o controle cita
 │   ├── orcamento.rs os casos do orçamento da vez da tarefa `programas`: a fila em ordem, cada pedido uma vez através das vezes, o fio que morre com o pedido na fila entre duas, e os suspensos de dois processos vivos executados na vez com a fila cheia; o laço da tarefa num executor de teste, ao lado de uma vizinha — a fila sempre cheia, o pedido que chega logo depois da vez, o suspenso pronto, e a fila vazia, em que a tarefa estaciona —; o tempo da vez; e o `incansavel` de verdade — um titular no laço, dois ao mesmo tempo, a taxa apertada —, cada resposta conferida pelo `id` e a conta dos filhos contra a do kernel
 │   ├── pareamento.rs os casos da cerimônia de pareamento: o outro Duke é a suíte, com uma chave de teste — iniciando pela vaga do enlace, ou aceitando pela via do fio da cerimônia —, e a Pessoa digita no console
-│   ├── rastro.rs    os casos do rastro da tecla (a DT-1, o sub-lote (d)): a sonda que lê tudo o que um processo de outro principal lê — os relatórios do `system.read`, a árvore, a versão e o prazo do campo, o `revision` — antes e depois de cada tecla da senha, no físico e no Terminal, no login e na troca, e nada anda até o Enter; fora da linha secreta, tudo como antes; três leitores em vários núcleos contra a linha que vira secreta; a tabela da retenção, que não cresce com fios que nascem, são lidos e morrem durante a linha secreta; e a leitura de uma lista que a linha secreta corta no meio, que não perde a linha de interrupção que mostrava
+│   ├── rastro.rs    os casos do rastro da tecla (a DT-1, o sub-lote (d)): a sonda que lê tudo o que um processo de outro principal lê — os relatórios do `system.read`, a árvore, a versão e o prazo do campo, o `revision` — antes e depois de cada tecla da senha, no físico e no Terminal, no login e na troca, e nada anda até o Enter; fora da linha secreta, tudo como antes; três leitores em vários núcleos contra a linha que vira secreta; a tabela da retenção, que não cresce com fios que nascem, são lidos e morrem durante a linha secreta; e a leitura de uma lista que a linha secreta corta no meio, que não perde a linha de interrupção que mostrava; e, do sub-lote (e), a primeira leitura da linha secreta, que não mostra um valor de dentro dela, e as contas das teclas do `keyboard.read`, retidas
 │   ├── recolhimento.rs os casos da ordem do recolhimento — o achado A1-1: a busca do próximo morto começa no cursor e dá a volta pela tabela, e o laço de um titular que faz nascer e morrer processos sem parar não segura os mortos de outro —, com o coletor segurado: um recolhimento por vez — os mortos de outro titular acima do laço, a tabela cheia que dá a volta, o encerramento no meio do laço — e a passada de produção inteira, que recolhe a partir do cursor; e, tudo solto, dois coletores e o laço de um titular, com os processos de outro, que ocupam a cota dele, encerrados no meio
 │   ├── sdk.rs       os casos do SDK da malha: o `eco-malha` com três clientes e o fluxo que ele fecha quando o cliente o larga, a `conversa` com a janela e o fluxo no mesmo laço, uma cópia entre dois `copiador`, o programa feito fora do repositório instalado e rodado, também com o coletor segurado, o contrato v2 como um agente o lê, as medidas do laço e o laço que sobe com o nome tomado
 │   ├── trava_da_auditoria.rs os casos do tempo com a trava da auditoria — a do gate — em `audit.tail`, `audit.verify` e no anexar: a cauda pelo gate em cada `after` e cada `count`, igual ao anel e com o elo refeito; `audit.head` e `audit.verify` da mesma hora, e o anel no limite de 1023, 1024 e 1025 registros, em que `anexar` e `anexar_preparado` fazem a mesma cadeia; a resposta do `audit.verify` em cada ramo, e a mesma pela conta com a trava — sem memória para a fotografia, com um lugar menor que o anel e no post-mortem —, com o caminho de cada um contado, e a cadeia que não confere, de ponta a ponta, em cada caminho; nada pedido nem devolvido ao alocador com a trava na mão — nem ao ler a política de novo —, pela conta do próprio alocador, com os controles; a âncora de uma declaração fora da janela; o registro que sai pela ponta com o `Arc` seguro; produtores em vários núcleos com um leitor que acompanha a cadeia como o NSF e outro que verifica, conferidos contra o journal; o anel dando a volta sob verificações em vários fios, com a memória de volta ao patamar; e três coletores e uma compactação no meio
@@ -876,7 +876,7 @@ xtask/src/
 ├── codigo.rs        o código publicado: fora da imagem, selado pelos editores da bancada, servido pelo HTTP dela em `/codigo`
 ├── compilador.rs    o compilador oficial: o canal com data dos dois `rust-toolchain.toml`, a conferência do começo de todo comando — o arquivo do commit, o toolchain em cada diretório de build, o cargo e o rustc do próprio `xtask` (gravado pelo `xtask/build.rs`), o config do cargo lido pelo cargo, com o executor e o apelido do `cargo xtask` e, desde o lote A10, numa lista em cada diretório de build — na raiz, desde o lote A11, só o apelido —, e os dois `rust-toolchain.toml` só com as chaves do oficial; outro compilador só com `DUKE_OUTRO_COMPILADOR=1`, numa execução não oficial —, o `cargo xtask compilador` e a parte do `invariantes` que confere o canal, o config do cargo, o `xtask`, os workflows, a ação do compilador — com os passos de fora do cargo, o ambiente, o canal fixado — a exceção ao 4.1 do `CLAUDE.md` que espera o dono — e o executor, e o das invariantes, que o job de lints liga pelo `with:` do passo dela, um passo sem `if:` nem `continue-on-error:`, lido inteiro desde o lote A12, numa leitura que reprova no arquivo inteiro, desde o lote A13, as formas que ela não lê — desde o lote A14, também nos espaços que o YAML não toma por espaço e num segundo documento —, com os passos da própria ação só com as chaves que ela lê e, desde o lote A14, a forma dela, cada passo pelo item de `runs.steps`, o `git` dela sem o ambiente do job, e os jobs oficiais sem `container:`, com o `env:` numa lista fechada e o checkout só com o `uses:` e o `name:`, e, desde o lote A15, sem `services:`, sem o `ACTIONS_ALLOW_UNSECURE_COMMANDS` e os comandos `set-env` e `add-path` do runner, com as ações nas versões da lista, os dois primeiros passos de cada job o checkout e a ação, e o nome do canal da ação só em linhas iguais à que o lê e à que o escreve, e, desde o lote A16, cada workflow pelo caminho como o git o tem, a CI e o canário achados pelo nome, a expressão do canal na chave de cache, do passo da ação, e o passo `conferir` lido em toda linha, e, desde o lote A17, a raiz na coluna zero, o escape entre aspas duplas, o canal na chave entre as expressões que o leitor do GitHub acha, o `push` no `on:` da CI, e o `target` em qualquer nível e o `workspace` de um pacote na ação — e o canário, desde o lote A16 com as ações nas versões da lista e os gatilhos de uma lista — o agendamento e o disparo manual —, nas formas do `on:` que a leitura lê, e, desde o lote A17, com o `cache-mode: none` e publicando só a pasta dos registros
 ├── copia.rs         a bancada da cópia de segurança: a cópia e a restauração por um agente, como no `operar` — o corte, a autoridade que não volta, a reinstalação, a queda em cada fronteira, a produção e a outra máquina
-├── digitacao.rs     a pessoa no teclado da máquina, pelo monitor do emulador, nas bancadas que digitam: a linha conferida antes do Enter — na tela, pela árvore semântica; a senha, pela conta das teclas do kernel; o Enter, contado — e o ritmo que se adapta à perda de teclas, um fator de respiro por máquina que dobra a cada perda, até 8×, e vale até o fim da rodada, também depois dos cortes de energia; cada texto, menos o apagar e o Enter, começa com o shift sozinho, apertado e solto, contra o shift preso de um soltar perdido
+├── digitacao.rs     a pessoa no teclado da máquina, pelo monitor do emulador, nas bancadas que digitam: a linha conferida antes do Enter — na tela, pela árvore semântica; a senha, pela conta das teclas do bloco secreto, depois do Enter; o Enter, contado — e o ritmo que se adapta à perda de teclas, um fator de respiro por máquina que dobra a cada perda, até 8×, e vale até o fim da rodada, também depois dos cortes de energia; cada texto, menos o apagar e o Enter, começa com o shift sozinho, apertado e solto, contra o shift preso de um soltar perdido
 ├── disco_hostil.rs  o disco hostil da bancada: um servidor NBD com cache volátil que o corte perde, inteiro ou em parte, sem devolver o disco à máquina cortada, erros de mídia por faixa e respostas retidas; o fim espera a conexão em curso
 ├── disponibilidade.rs a bancada da disponibilidade: a máquina de produção, a serial e o TCP sondados de 50 em 50 ms enquanto o `incansavel` de outro titular — ou de dois — pede sem parar, ou só gira — a ida e volta, o maior silêncio, o agente novo que tenta entrar, os contadores do kernel, a conta dos filhos contra a do kernel, o atraso do pulso e o do relógio da barra; não reprova pelo número: só a máquina que não sobe e a carga que não é lançada, não acaba ou não confere
 ├── firmware.rs      onde parou a máquina que não atendeu: o módulo de cada processador — a imagem PE abaixo do endereço, lida pelo QMP, com o nome do CodeView dela ou do módulo de mesmo cabeçalho no arquivo do firmware, aberto pelo `xz` — e os valores da pilha que caem no código de uma imagem
@@ -2691,11 +2691,12 @@ linha não fixa um valor de dentro dela na hora que escolhe. Os relatórios dize
 os despertares e a fila do teclado), `threads.stats` (as trocas e os
 quanta vencidos), `threads.list` e `process.list` (o `scheduled`),
 `user.stats` (as chamadas, as leituras, as escritas, os pedidos nativos e
-os mapeamentos), `heap.stats` (as alocações e os bytes) e o
-`core_wakeups_sent` do `system.info`; e, desde o sub-lote (e), as contas
+os mapeamentos), `heap.stats` (as alocações e os bytes); e, desde o sub-lote (e), as contas
 das teclas do `keyboard.read` (`pressed`, `dropped`, `device_events`,
 `usb_reports`), que só o `sistema` lê: o histórico dele deixa a senha de
 fora, e a conta dava ao mesmo leitor o comprimento e o ritmo dela, ao vivo.
+O `core_wakeups_sent` do `system.info` também fica retido, mas esse
+relatório não diz `held`.
 Os relatórios continuam dados a quem eram, e fora de uma linha secreta
 mostram o de agora, como antes; as bancadas que digitam uma senha a
 conferem pela conta do bloco secreto inteiro, depois do Enter que o fecha,
@@ -12908,9 +12909,10 @@ teclado antes de tratá-la —, e não mais direto no console, por onde o
 histórico não a via (o item 8 do adversário do lote B2). E afirma o que o
 desenho promete, e não "em lugar nenhum": o que veio na linha não vai à
 auditoria, nem ao journal, nem aos relatórios; a linha de comando
-digitada ecoa, e fica no histórico — é por isso que `senha <algo>` é
-recusado: ela já teria ecoado —, e o caso confere que ela ficou, a prova
-de que as teclas passaram pelo teclado; a senha do login, digitada sem
+digitada ecoa — é por isso que `senha <algo>` é recusado: ela já teria
+ecoado — e fica no histórico, menos o que vem depois de `senha ` (a DT-1,
+o sub-lote (d)); o caso confere que o `senha ` ficou, a prova de que as
+teclas passaram pelo teclado, e que o resto não; a senha do login, digitada sem
 eco, não fica. A resposta é a mesma
 para o comando que existe e para o que não existe: quem digitou não fica
 sabendo se ele existe. O comando recusado assim, ou a linha que não é
@@ -12944,11 +12946,12 @@ digitada junto do comando, por engano — `senha segredo` numa linha de
 comando, que o console recusa no Enter —: enquanto a linha começa por
 `senha ` (a palavra e o espaço, conferidos no consumo de cada tecla), o que
 vem depois não entra no histórico, no físico e num Terminal; o `senha `
-entra (a DT-1, o sub-lote (d)). Só o histórico: essa senha — e a digitada
-depois de `login <nome> ` — continua no eco do console, no valor da linha
+entra (a DT-1, o sub-lote (d)). Só o histórico: essa senha continua no eco do console, no valor da linha
 de comando que a árvore mostra (o `ui.read`, que o papel `observador`
-tem) e na versão dela, que sobe tecla a tecla; mascarar a árvore e o eco
-de uma linha de comando é uma decisão levada ao dono. Um agente não edita — nem
+tem) e na versão dela, que sobe tecla a tecla; a digitada depois de
+`login <nome> ` não tem nem a regra do histórico, e entra em tudo;
+mascarar a árvore e o eco de uma linha de comando é uma decisão levada ao
+dono. Um agente não edita — nem
 para esvaziar — nem confirma a linha que pede nome ou senha, e não
 confirma `login` nem `logout`: o login é de quem está no teclado. Vale
 para a linha do console físico e para a de cada Terminal, que a árvore
@@ -16440,7 +16443,8 @@ que os delega; o `sistema`, não. Ver "A própria senha" em
 Cinco casos `senha:` e um `smp: senha:` na suíte, e a bancada
 `cargo xtask senha`, com a pessoa no teclado da máquina — o `sendkey` do
 monitor do emulador, no Terminal, o comando conferido na tela antes do
-Enter e cada senha pela conta das teclas do kernel, para que uma recusa
+Enter e cada senha pela conta das teclas do bloco secreto, depois do
+Enter, para que uma recusa
 seja da senha e não de uma tecla perdida (ver [A pessoa no teclado das
 bancadas](docs/ENLACE.md#a-pessoa-no-teclado-das-bancadas)) —, nas duas
 arquiteturas: a nova sobrevive ao corte de energia; a queda em
@@ -17828,9 +17832,9 @@ quatro coisas, e nada mais:
 Num Terminal, desde a DT-1 (a 3(a)), a senha digitada adiantado na janela
 também fica de fora: a tecla entra quando o console do Terminal a consome
 (`caminho: a senha digitada adiantado num terminal nao entra no
-historico`). A linha de comando entra inteira, como no físico — também o
-que se digite depois de `senha` nela: uma senha não se digita numa linha de
-comando, e o console não a usa —, e as linhas de credencial ficam de fora
+historico`). A linha de comando entra como no físico — menos o que se
+digite depois de `senha `, que não entra (a DT-1, o sub-lote (d)) —, e as
+linhas de credencial ficam de fora
 (`senha: a prova, a nova e a desistencia` confere as duas coisas pelo
 Terminal). O que o dono do pseudo-terminal escreve sem a marca da árvore
 chega ao console como a tecla da Pessoa, e entra como ela — só o Terminal
@@ -21301,22 +21305,29 @@ padronizado.
 Os incrementos que pedem uma decisão estão reunidos, com a ordem
 recomendada, em [`docs/DECISOES.md`](docs/DECISOES.md).
 
-**O estado das decisões, em 30/11/2026.** Aprovadas, por risco,
+**O estado das decisões, em 1/12/2026.** Aprovadas, por risco,
 prioridade e dependência. **Feitas:** a AUD-CAMPO; a COTA-SOMA (com o lote
-COTA-2); a M-EXEC; e, da DT-1 (o caminho seguro da Pessoa), os sub-lotes
-(a), os nomes e as linhas de credencial, (b), o controle do foco, e (c), a
-sequência de atenção segura (2d).
-**A seguir:** o resto da DT-1 — os rastros indiretos do teclado (3c e
-3d); da auditoria, a AUD-JUNTO, a AUD-FALHA e a AUD-ANEL; da gestão de
+COTA-2); a M-EXEC; a DT-1 (o caminho seguro da Pessoa), nos sub-lotes (a),
+os nomes e as linhas de credencial, (b), o controle do foco, (c), a
+sequência de atenção segura (2d), (d), o rastro da tecla (3c e 3d), e (e),
+as contas do teclado retidas e a primeira leitura — com os residuais na
+[fechada](docs/DECISOES.md#dt-1-fechada) —; e, da auditoria, a AUD-JUNTO,
+a AUD-ANEL e a AUD-FALHA.
+**A seguir:** da gestão de
 certificados, a regra das raízes (R12-CERT-RAIZ); a cadeia de boot medida
 (R13-BOOT), só depois das demonstrações que o dono exigiu — o Secure Boot
 fica no roteiro como proteção complementar —; e o handoff (R15-HANDOFF),
 que depende da M-EXEC e da DT-1. Abertas: a P-HISTORIA, não aprovada —
 investigação e nova proposta [C] autorizadas —, e a revogação de
 certificados, aprovada só provisoriamente e a reavaliar antes do mTLS. Com
-o dono, três [C] que o desenvolvimento descobriu: a
-[POL-RAIZ](docs/DECISOES.md#pol-raiz), a COTA-ORFAO e a AUD-CAMPO-RESUMO —
-isoladas, sem parar o resto. Os detalhes estão em
+o dono, as [C] que o desenvolvimento descobriu: a
+[POL-RAIZ](docs/DECISOES.md#pol-raiz), a COTA-ORFAO e a AUD-CAMPO-RESUMO;
+e, da DT-1, as regras novas que a fechada deixa como riscos residuais — a
+janela de outro principal que cobre o Terminal sem a sequência, a linha de
+comando do físico sem a sequência, o físico que engole até o Enter na
+queda de uma janela, a linha do físico com o console por cima contra o
+`set_value` do agente, e mascarar a árvore e o eco depois de `senha ` e
+de `login <nome> ` —, todas isoladas, sem parar o resto. Os detalhes estão em
 [`docs/DECISOES.md`](docs/DECISOES.md#as-decididas-em-30112026).
 
 - [x] **Fase 0 — Base.** Boot bare-metal em x86_64 e aarch64, serial,

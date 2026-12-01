@@ -329,7 +329,7 @@ compartilhada, a nuvem e a conta central.
 - **Bancada de duas máquinas** (`cargo xtask pareamento`): dois Dukes de pé
   ao mesmo tempo, e a Pessoa no teclado dos dois — a bancada lê o código de
   cada tela pela árvore semântica e o digita no outro, conferido na tela
-  antes do Enter, com a senha, conferida pela conta das teclas do kernel; o
+  antes do Enter, com a senha, conferida pela conta das teclas do bloco secreto, depois do Enter; o
   ritmo da digitação se adapta à perda de teclas, como nas outras bancadas
   de duas máquinas (ver [A pessoa no teclado das
   bancadas](ENLACE.md#a-pessoa-no-teclado-das-bancadas)). Uma
@@ -383,7 +383,8 @@ suíte): o que pede com a ação a caminho não depende do meio segundo.
   minutos na CI. A cerimônia completa (B01, com a entrega do estágio 1 pela
   relação nova), uns 20 s — quase tudo é o teclado do emulador, uma tecla
   de cada vez, conferida na tela antes do Enter. Com a senha conferida pela
-  conta das teclas do kernel e o Enter contado (ver [A pessoa no teclado
+  conta das teclas do kernel e o Enter contado (a medida é de antes do
+  sub-lote (e) da DT-1, quando a conta ainda se lia antes do Enter) (ver [A pessoa no teclado
   das bancadas](ENLACE.md#a-pessoa-no-teclado-das-bancadas)), o par
   aarch64→aarch64 levou 230 s no hospedeiro de desenvolvimento, e o
   x86_64→aarch64, 299 s; o B01, 20 s nos dois.
