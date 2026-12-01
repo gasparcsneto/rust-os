@@ -2664,9 +2664,37 @@ dono, os avisos e os bytes que saíram do anel sem ninguém lê-los. Contava
 também as teclas digitadas, e deixou de contar (N3, no passo 1 da
 continuidade): a conta crescia um por caractere de uma senha digitada num
 Terminal, e dava a quem lê o relatório — `system.read`, o `observador`
-também — o tamanho e o ritmo dela. Outros relatórios do `system.read` ainda
-andam com cada tecla — o `scheduled` do fio do Terminal, por exemplo: ver
-[Decisões pendentes](#decisões-pendentes).
+também — o tamanho e o ritmo dela.
+
+**Os contadores retidos** (a DT-1, a 3(c)). Outros relatórios do
+`system.read` andavam com cada tecla, também a de uma senha — medidos pela
+sonda `rastro:` da suíte, no Terminal: o `scheduled` do fio do Terminal e o
+do ocioso do núcleo que ele acorda, em `threads.list` e `process.list`; a
+linha do teclado e a do aviso entre núcleos em `irq.stats`, e o total;
+duas trocas de contexto e três chamadas de sistema por tecla, em
+`threads.stats` e `user.stats`; o `core_wakeups_sent` do `system.info`; e
+as alocações do `heap.stats`. Enquanto algum console pede uma senha — o
+modo secreto da linha, ou o resto de uma senha que ele engole: o mesmo bit
+que tira a tecla do histórico do teclado —, esses contadores ficam
+**retidos** (`kernel/src/rastro.rs`): cada um mostra o valor da última
+leitura de antes — ou, se ninguém o leu, o da primeira durante a linha — e
+não anda até o Enter que a tira do modo secreto; então volta a ser o de
+agora, com o que se acumulou no meio; a linha de interrupção que dispara
+pela primeira vez durante ela só aparece depois. Os relatórios dizem
+`"held": true` enquanto retêm: `irq.stats` (todas as contas), `tasks.stats` (os avanços,
+os despertares e a fila do teclado), `threads.stats` (as trocas e os
+quanta vencidos), `threads.list` e `process.list` (o `scheduled`),
+`user.stats` (as chamadas, as leituras, as escritas, os pedidos nativos e
+os mapeamentos), `heap.stats` (as alocações e os bytes) e o
+`core_wakeups_sent` do `system.info`. Os relatórios continuam dados a
+quem eram, e fora de uma linha secreta mostram o de agora, como antes; as
+bancadas que os contam não digitam senha. Não fecham: o estado e o núcleo
+de cada fio, de agora; o salto do Enter, que soma tudo o que se acumulou —
+o da linha do teclado, num sistema parado, é o número de teclas, o
+comprimento da senha, e o ritmo não —; a senha digitada adiantado, antes
+de a linha pedir a senha; e o tempo — quanto a linha secreta durou, e a
+CPU que cada tecla toma de quem roda no mesmo núcleo. Ver a
+[fechada da DT-1](docs/DECISOES.md#dt-1-fechada).
 
 Com as pessoas, o Terminal deixou de ser outra janela sobre o mesmo
 interpretador: cada um tem um pseudo-terminal e um console seus, com a
@@ -6943,9 +6971,14 @@ duração ou de consumidores comerciais sensíveis; e as demais do dossiê.
   [Consoles](#consoles)). **Feito, no sub-lote (c):** a sequência de
   atenção segura (2d) — Ctrl+Alt+Del, só do teclado, traz o console físico
   por cima de todas as janelas, com o foco segurado nele até o `Esc`, e
-  solta os arrendamentos da linha dele (ver [Consoles](#consoles)). O
-  rastro (3c, 3d) é do sub-lote seguinte; o texto abaixo é o da exposição
-  antes da decisão. A barra entrega o `ABRIR` a quem escuta os
+  solta os arrendamentos da linha dele (ver [Consoles](#consoles)).
+  **Feito, no sub-lote (d):** o rastro da tecla (3d, 3c) — numa linha de
+  credencial, a versão e o prazo do campo e o `revision` da árvore só andam
+  no Enter (ver [Coordenação](#coordenação)), e, enquanto um console pede
+  uma senha, os contadores dos relatórios do `system.read` ficam retidos
+  (ver [Userspace](#userspace)); o que sobra dos canais do comprimento e do
+  ritmo está na [fechada](docs/DECISOES.md#dt-1-fechada). O texto abaixo é
+  o da exposição antes da decisão. A barra entrega o `ABRIR` a quem escuta os
   nomes `terminal` e `janelas`, e `escutar` não reserva nome nenhum; e
   qualquer processo dono de uma superfície, até invisível, pede o foco do
   teclado quando quer. Um processo de outro principal que tomou um desses
@@ -13584,6 +13617,18 @@ adversário da rodada 6). A conferência também
 não vê o resumo do campo `parametros` da auditoria, só os cinco campos de
 texto — ver a [AUD-CAMPO](docs/DECISOES.md#aud-campo).
 
+**O rastro da tecla** (a DT-1, o sub-lote (d): a 3(d) e a 3(c)). A senha
+não ecoa, vai vazia à árvore e fica fora do histórico; e o que andava com
+cada caractere dela deixou de andar até o Enter: a versão e o prazo da
+linha, o `revision` da árvore no físico (ver [Coordenação](#coordenação)),
+e os contadores dos relatórios do `system.read`, retidos enquanto um
+console pede uma senha (ver [Userspace](#userspace)). A sonda `rastro:` da
+suíte confere, no físico e no Terminal, no login e na troca da senha, que
+nada do que um processo de outro principal lê anda tecla a tecla, e que o
+Enter anda. O que sobra — o comprimento no salto do Enter, a duração da
+linha, o tempo de CPU, a senha digitada adiantado — está na
+[fechada](docs/DECISOES.md#dt-1-fechada).
+
 ### Coordenação
 
 Pessoas e agentes dividem a mesma tela, e a mesma tela não aceita dois
@@ -13636,6 +13681,22 @@ de um `ui.claim` que passou pela conferência com a linha ainda pedindo um
 comando —, gravado como `lease.invalidate` em nome de quem o tinha. Só
 nessas linhas — e na de comando do físico com o console por cima, depois
 da sequência de atenção — a Pessoa tem prioridade; no resto, a regra fica.
+
+**E nelas a versão só anda no Enter** (a DT-1, a 3(d)). Numa linha de
+credencial, a tecla da Pessoa não arrenda a linha, não sobe a versão e não
+renova o prazo: só solta o arrendamento de outro. O Enter sobe a versão uma
+vez, se a linha tinha algo e há quem digitou — a Pessoa entrada, na troca
+da própria senha ou na cerimônia; no login, sem ninguém entrado, nada sobe,
+nem antes —, renovando o arrendamento dela, se ela tem um
+(`coordenacao::confirmar_a_credencial`). A tecla do físico também não anda
+o `revision` da árvore numa linha de credencial: a linha secreta vai vazia
+à árvore, e a tecla não muda nada do que ela mostra; o Enter o anda. O eco
+do nome e do código do par muda o texto do console, e o `revision` anda
+com o texto, quando ele é escrito — o nome e o código não são segredo, e
+aparecem na tela. Antes, a versão e o prazo andavam com cada caractere da
+senha, e o `revision` também, no físico: quem lê a árvore tinha o tamanho
+e o ritmo dela. É a exceção à regra de a versão subir com cada mudança que
+valeu, e vale só nessas linhas, que os agentes já não editam.
 
 **E com o console por cima** (a DT-1, a 2(d)). A sequência de atenção solta
 o arrendamento de outro titular na linha de comando do console físico,

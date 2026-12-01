@@ -4518,6 +4518,89 @@ teclado.** Decidida em 30/11/2026.
       para si — a tira da Pessoa. A bancada que a aperta pelo emulador
       (`sendkey ctrl-alt-delete`) ainda não existe: a suíte a aperta pelos
       eventos de cada driver.
+- **Feito, no sub-lote (d)** — a 3(d) e a 3(c): o rastro da tecla.
+  - **A medida, antes do código.** A sonda `rastro:` da suíte lê tudo o que
+    um processo de outro principal lê — os relatórios do `system.read` sem
+    parâmetro, a árvore, a versão e o prazo do campo, o `revision` —
+    antes e depois de cada tecla da senha, e em outros tantos intervalos
+    parados. No código de antes, no Terminal (x86_64, 4 núcleos), cada
+    tecla andava: o `scheduled` do Terminal em `threads.list` e
+    `process.list` (+1), o do ocioso do núcleo que ele acorda (+1), a linha
+    do aviso entre núcleos em `irq.stats` (+1) e a do teclado (as duas
+    interrupções do aperto e do soltar), o total, as trocas de contexto
+    (+2), as chamadas de sistema (+3), o `core_wakeups_sent` do
+    `system.info` (+1) e as alocações do `heap.stats` (de 6 a 27 a mais
+    que parado) — nada disso andava nos intervalos parados, menos o total
+    e as alocações, que andavam menos; e, na troca da senha, com a Pessoa
+    entrada, a versão do campo (+1) e o prazo do arrendamento dela (+8,7 s
+    por tecla). No físico, o `revision` andava com cada tecla, também a da
+    senha (o `ui::mudou` do fim da tecla). Não andavam: a árvore no
+    Terminal (a linha secreta não ecoa nem se redesenha), o valor da linha
+    (vazio), o `display.info` e a memória. O relatório do sub-lote tem os
+    números.
+  - **A 3(d).** Numa linha de credencial, a tecla da Pessoa só solta o
+    arrendamento de outro: não arrenda a linha, não sobe a versão, não
+    renova o prazo; o Enter sobe a versão uma vez, se a linha tinha algo e
+    há quem digitou, na mesma seção da tabela que solta o de outro
+    (`coordenacao::confirmar_a_credencial`); no login, sem ninguém
+    entrado, nada sobe, como antes. A tecla do físico não anda o
+    `revision` numa linha de credencial; o Enter anda. O eco do nome e do
+    código do par muda o texto do console, e o `revision` anda com o
+    texto: o nome e o código não são segredo, e aparecem na tela.
+  - **A 3(c).** A opção "dobrá-los com a versão": enquanto algum console
+    pede uma senha — o bit que já tira a tecla do histórico do teclado
+    (`teclado::pedindo_alguma_senha`) —, os contadores que a medida achou
+    ficam retidos (`kernel/src/rastro.rs`): cada um mostra o valor da
+    última leitura de antes, ou o da primeira durante a linha, conferido
+    com a tabela na mão, e só volta a andar no Enter que tira a linha do
+    modo secreto. Os relatórios dizem `"held": true`. A escolha, pela
+    medida: agregar por janela de tempo deixava o ritmo na resolução da
+    janela e mudava, sempre, o que os casos e as bancadas leem; omitir
+    tirava os contadores de todos, sempre, e as trocas, as chamadas e as
+    alocações andam com a tecla misturadas ao resto. A retenção só vale
+    com uma linha secreta: fora dela, os relatórios são os de antes, dados
+    a quem eram — nada se restringiu ao `sistema`, nenhuma permissão nova.
+  - **A pendência do histórico.** O texto depois de `senha ` numa linha de
+    comando entra no histórico tecla a tecla, antes de o Enter mostrar que
+    a linha leva uma senha. Tirá-lo pede regra nova — o histórico gravar a
+    linha no Enter, ou apagar o que já gravou, que um leitor pode já ter
+    lido —: ficou como proposta [C] ao dono, no relatório do sub-lote.
+  - **Os testes.** Quatro casos `rastro:` — a sonda no físico e no
+    Terminal, no login e na troca, com o Enter que anda a versão uma vez;
+    fora da linha secreta, tudo como antes (a linha de comando arrenda e
+    sobe a versão a cada tecla, a do nome espera o Enter e ecoa, os
+    relatórios ao vivo); e três leitores em vários núcleos contra a linha
+    que vira secreta, três vezes. As mutações, uma de cada vez, no
+    relatório do sub-lote.
+  - **Os riscos residuais** — o que o sub-lote (d) não fecha, e não alega:
+    - **O comprimento, no Enter.** O salto de cada contador no Enter soma
+      tudo o que se acumulou durante a linha secreta. A linha do teclado,
+      num sistema parado, dá o número de interrupções do teclado — o
+      comprimento da senha, com as correções e as teclas de maiúscula —;
+      as trocas, as chamadas e as alocações, uma estimativa dele. O ritmo,
+      não. Esconder o comprimento pede tirar os contadores de todos, ou
+      restringi-los — muda o que os relatórios prometem, ou a quem: com o
+      dono.
+    - **O tempo da linha.** Quando a linha secreta começa e acaba se vê —
+      a retenção começa e acaba, a árvore mostra o prompt, a tela também —:
+      a duração dela é uma estimativa do comprimento.
+    - **O estado e o núcleo de cada fio.** Não são contadores, e são os de
+      agora: uma leitura em laço de `threads.list` pode pegar o Terminal
+      pronto ou rodando no meio do trabalho de uma tecla.
+    - **O tempo de CPU.** Cada tecla toma CPU — a interrupção, a tarefa do
+      console, o Terminal — de quem roda no mesmo núcleo: um processo que
+      mede o próprio tempo em laço vê os buracos. Nenhum relatório o
+      mostra; o relógio do processo, sim.
+    - **A senha digitada adiantado**, antes de a linha pedir a senha: o
+      console ainda não sabe, e os contadores andam com ela.
+    - **A linha que não é secreta.** O nome e o código do par ecoam: a tela
+      e o texto do console mostram cada caractere, e o ritmo deles.
+    - **Os relatórios fora da lista.** A medida cobriu os do `system.read`
+      sem parâmetro e a árvore, num x86_64 e num aarch64 com quatro
+      núcleos, com as teclas pelo caminho do teclado da suíte (sem a
+      interrupção de verdade, que a sonda conta à mão). Um contador novo
+      que ande com a tecla precisa entrar na retenção — a sonda o pega se
+      estiver num relatório sem parâmetro.
 - **O registro.** A proposta completa, com as evidências, está em
   [DT-1](#dt-1).
 
