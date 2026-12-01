@@ -502,13 +502,19 @@ pub(super) fn caminho_o_ui_claim_na_linha_de_credencial() -> Resultado {
             }
 
             // Entrada, na troca da própria senha: a tecla dela não solta o
-            // arrendamento dela.
+            // arrendamento dela. Desde a 3(d), a tecla de uma linha de
+            // credencial não arrenda a linha — o Enter que a levou à senha
+            // atual soltou o da linha de comando —: o dela, tomado aqui,
+            // fica como estava, sem renovar.
+            super::digitar_no_console(Console::Fisico, "senha\n");
+            let dela = crate::coordenacao::titular(crate::ui::Origem::Pessoa, Console::Fisico)
+                .ok_or("a pessoa entrada nao e titular")?;
+            let tomado = crate::coordenacao::tomar(&recurso, dela, 60_000)
+                .map_err(|_| "a pessoa nao tomou a linha da senha atual")?;
             let seq = super::seq_da_auditoria();
-            super::digitar_no_console(Console::Fisico, "senha\nab");
+            super::digitar_no_console(Console::Fisico, "ab");
             if crate::interpretador::modo() != Modo::SenhaAtual
-                || !crate::coordenacao::estado(&recurso)
-                    .arrendamento
-                    .is_some_and(|a| a.titular.e_pessoa())
+                || crate::coordenacao::estado(&recurso).arrendamento != Some(tomado)
                 || !super::registros_depois(seq, |e| {
                     e.metodo == "lease.invalidate"
                         && e.detalhe == crate::coordenacao::SOLTO_PELA_CREDENCIAL

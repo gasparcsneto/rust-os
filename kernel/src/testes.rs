@@ -40,6 +40,7 @@ mod fluxo;
 mod nascimento;
 mod orcamento;
 mod pareamento;
+mod rastro;
 mod recolhimento;
 mod sdk;
 mod trava_da_auditoria;
@@ -42736,6 +42737,22 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "caminho: a tecla no console por cima passa com o ui.claim em laco",
         f: caminho::caminho_a_tecla_no_console_por_cima_passa_com_o_claim_em_laco,
+    },
+    Caso {
+        nome: "rastro: a tecla secreta no fisico nao anda os rastros",
+        f: rastro::rastro_a_tecla_secreta_no_fisico,
+    },
+    Caso {
+        nome: "rastro: a tecla secreta no terminal nao anda os rastros",
+        f: rastro::rastro_a_tecla_secreta_no_terminal,
+    },
+    Caso {
+        nome: "rastro: fora da linha secreta tudo anda como antes",
+        f: rastro::rastro_fora_da_linha_secreta_tudo_anda_como_antes,
+    },
+    Caso {
+        nome: "rastro: a retencao contra leitores em varios nucleos",
+        f: rastro::rastro_a_retencao_contra_leitores_em_varios_nucleos,
     },
     Caso {
         nome: "terminal: so se solta o arrendamento que as edicoes recusadas deixaram",
