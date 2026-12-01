@@ -5016,9 +5016,12 @@ em 30/11/2026.
   pura e pela auditoria, contra as contas do kernel —; cada regra tem uma
   mutação reprovada por um caso (ver o relatório do lote).
   - **Os riscos residuais.** A seleção do x86 lê os bytes da instrução no
-    tratador do `#GP`, sem o SMAP (o `-cpu` da bancada não o liga) e com o
-    processo de um fio só; um SMAP ligado, ou processos com vários fios,
-    pedem a leitura com a proteção desligada e uma conferência de novo. O
+    tratador do `#GP`, sem o SMAP — quem não o liga é o kernel
+    (`cr4_do_kernel`), com qualquer `-cpu` — e com o processo de um fio só;
+    no ARM, a palavra, com o `SPAN` em 1 e o `PSTATE.PAN` nunca escrito. Um
+    SMAP ou um PAN ligados, ou processos com vários fios, pedem a leitura
+    com a proteção desligada e uma conferência de novo. Uma instrução de 16
+    bytes ou mais pode ser selecionada a mais, nunca a menos. O
     registro é gravado pelo coletor depois de o fio sair da tabela: entre
     a saída e o registro há uma janela curta, em que quem procura o
     registro pelo fio ainda não o acha — a suíte espera o recolhimento
@@ -5027,6 +5030,29 @@ em 30/11/2026.
     do kernel, sem o principal — a conta fica exata, e a atribuição, só a
     do principal que achou vaga. O NSF lê o registro, mas nenhuma regra
     dele o usa ainda: uma regra para as sondagens seria outro incremento.
+    O nome `process.fault` não é reservado: um pedido com esse método grava
+    um `INVALID_ARGUMENT` com o mesmo método, em nome de quem pediu — nunca
+    o `ERROR` com a categoria, nem em nome de outro —, e quem lê as mortes
+    filtra pelo método e pelo `ERROR`. Reservar os nomes que só o kernel
+    grava muda o que a auditoria guarda do pedido desconhecido, e é uma
+    [C]: fica para quando uma regra do NSF usar o registro. Depois da
+    primeira supressão, a pergunta barata do resumo das suprimidas deixa de
+    ser barata; sob uma enxurrada longa, o resumo de um terceiro pode
+    esperar o fim dela (suspeito, não medido). Um registro feito antes de
+    `autorizacao::carregar` some sem conta, e a medida da AUD-ANEL não o
+    veria — hoje nenhum caminho do boot audita antes disso.
+  - **O adversário** (em 1/12, sobre `fccaefe`) não achou nada alto nem
+    médio, e cinco baixos, corrigidos: a seleção sem as privilegiadas dos
+    processadores de verdade (o `xsetbv`, o `wrmsrns`, o `invpcid`, o
+    `xsaves`, o `rdpru` e as outras; no ARM, o `eretaa`, o `eretab` e o
+    `drps`); a morte gravada depois do fim da sessão sem a pessoa — as
+    sessões encerradas lembram a dona, só para a auditoria; quem decide não
+    a acha —; o `process.fault` de um pedido contado como morte pela
+    suíte; e dois casos que faltavam, o filho zumbi e as dezesseis vagas,
+    que reprovam as mutações que antes sobreviviam. A leitura da
+    instrução, a atribuição por pid ou vaga reaproveitados, a negação de
+    serviço (no máximo 32 + 4/s registros, numa trava que nenhuma decisão
+    toma) e a AUD-ANEL não quebraram.
 
 #### AUD-CAMPO (fechada)
 **A chave de JSON que a Pessoa digita no console, no detalhe da auditoria.**
