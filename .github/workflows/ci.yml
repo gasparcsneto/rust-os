@@ -153,6 +153,7 @@ jobs:
       # mesma razão.
       - name: O TPM e o servidor HTTP/2 dos testes do hospedeiro
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends swtpm nghttp2-server
 
@@ -334,6 +335,7 @@ jobs:
       # a dependência esteja escrita, e não só presente por acaso.
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -512,6 +514,7 @@ jobs:
       # As mesmas da máquina do job de testes: o disco, o TPM e a rede.
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -605,6 +608,7 @@ jobs:
       # As mesmas da máquina do job de testes: o disco, o TPM e a rede.
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -696,6 +700,7 @@ jobs:
 
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -780,6 +785,7 @@ jobs:
 
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -861,6 +867,7 @@ jobs:
 
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -941,6 +948,7 @@ jobs:
 
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -1020,6 +1028,7 @@ jobs:
 
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -1109,6 +1118,7 @@ jobs:
 
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -1198,6 +1208,7 @@ jobs:
 
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -1285,6 +1296,7 @@ jobs:
 
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -1435,6 +1447,7 @@ jobs:
 
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \
@@ -1523,6 +1536,7 @@ jobs:
       # produção com o disco, o TPM e a rede da fumaça.
       - name: Instalar o emulador e as ferramentas de disco
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-arm \

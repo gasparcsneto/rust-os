@@ -21243,6 +21243,13 @@ num commit próprio, com o caso que reprovava:
   - na 574 e na 583, a perda do runner;
   - na 584, o `rustup` sem o manifesto do canal.
 
+Na 593 (`04d767d`) e na 594 (`1128302`), seis jobs morreram de novo no `apt`,
+no download do `swtpm` de `security.ubuntu.com` ("Could not wait for server
+fd"). Desde então, cada passo que instala pacotes, na CI e no canário, grava
+antes do `apt-get update` um `Acquire::Retries "5"`: o `apt` tenta de novo
+cada download que falha, em vez de derrubar o job na primeira queda do
+espelho.
+
 As bancadas da 590 passaram inteiras: a troca da senha pelo bloco secreto nas
 duas arquiteturas, o pareamento, o enlace, os fluxos e o SDK de duas máquinas
 e as de tempo.
