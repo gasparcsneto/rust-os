@@ -2,8 +2,8 @@
 
 Este documento é o **desenho** do primeiro marco do handoff, antes da
 implementação: o que ele faz, com que mensagens, em que programas, com que
-testes e em que ordem se constrói. Nada daqui está implementado ainda; o
-que muda quando estiver é o estado de cada incremento, no fim.
+testes e em que ordem se constrói. A implementação segue os incrementos,
+e o estado de cada um está [no fim](#o-estado).
 
 As decisões são as do dono, de 30/11/2026 ([a
 fechada](DECISOES.md#r15-handoff-fechada); a proposta, com as evidências,
@@ -818,4 +818,61 @@ O que este desenho não fecha, e não alega:
 
 ## O estado
 
-O desenho. Nenhum incremento começou.
+| Incremento | Estado |
+|---|---|
+| 1. O protocolo, puro | **feito** — [`protocolo/src/handoff.rs`](../protocolo/src/handoff.rs) |
+| 2. A política | **feito** — as duas intenções nas linhas de [`politica/src/lib.rs`](../politica/src/lib.rs) e no exemplo de produção |
+| 3 a 7 | não começaram; a fonte do código do aceite em B espera a DH-4 |
+
+### O que os incrementos 1 e 2 fizeram
+
+- **As mensagens.** Os dois domínios são dois tipos, `Continuar` e
+  `Retomar`, cada um com o conjunto fechado dele: um tipo do outro domínio
+  é desconhecido. A `OFERTA` tem 19 bytes; a versão e a atividade vão como
+  vieram, para B as recusar com o motivo e o id. O estado vai com o
+  comprimento em 2 bytes antes, e o teto recusa pelo comprimento, antes de
+  olhar os bytes. O maior corpo, o `ESTADO` no teto, tem 8211 bytes: é o
+  teto do leitor de quadros de quem lê.
+- **O estado.** A conversa: o número de linhas (até 6), cada linha e o
+  rascunho com o comprimento antes; o formulário: o nome e o sobrenome.
+  Cada texto até 512 bytes, UTF-8, sem caractere de controle (nem tabulação,
+  nem quebra de linha), e nada depois do último campo. A origem ajusta o
+  que mostra antes da fotografia (`handoff::ajustar`): uma linha recebida
+  pela conversa pode ter controle, ou passar de 512 bytes — o prefixo
+  `> `/`< ` e a troca do UTF-8 inválido a alongam.
+- **O código.** Sorteado por rejeição sobre um `u32` (o maior múltiplo de
+  10⁶ que cabe), conferido em tempo constante, e o `Debug` não mostra os
+  dígitos. A origem manda o `CODIGO_ERRADO` com 2 e depois com 1; no
+  terceiro erro acaba o fluxo sem mensagem. O acolhedor só aceita a contagem
+  que corresponde aos aceites que mandou.
+- **A tabela.** Lembra o id da `OFERTA` que começou um handoff — a
+  recusada pela versão, pela atividade ou por ocupado não entra, e assim
+  uma rajada de ofertas recusadas não tira da tabela o id em curso.
+- **Os prazos.** Os do desenho, em milissegundos, contados de: a `OFERTA`
+  (A, 90 s, também durante os códigos errados); a pergunta (B, 60 s — de
+  novo a cada pergunta, depois de um código errado); o `ACEITO` (B, 30 s);
+  o `ESTADO` aceito (B, 10 s até o `PEDIR`) e o `TOMA` (B, 10 s até o
+  `ASSUMI`); o `ESTADO` mandado (A, 40 s). A resposta à `CONSULTA` tem o
+  prazo do `CONTINUADO`, 40 s, que o desenho não numerava; sem ela, a
+  dúvida continua.
+- **A origem.** Antes do `ESTADO`, o fim do fluxo, o prazo, o `RECUSADO` e
+  qualquer erro deixam a atividade em A; depois, só o `CONTINUADO` do id
+  solta, o `RECUSADO` do estado ou do retomado deixa a atividade em A, e o
+  resto é a dúvida. Na `CONSULTA`, solta só com os bytes do estado de agora
+  iguais aos da fotografia.
+- **O acolhedor.** Um handoff de cada vez; o fluxo do handoff que cai antes
+  do `TOMA` esquece o estado (o retomado lançado ouve `NADA`); depois do
+  `TOMA`, o `ASSUMI` ainda grava o id como continuado, para a `CONSULTA`.
+  Depois do `CONTINUADO`, ele espera o `SOLTO` (ou o fim) naquele fluxo, e já
+  aceita outro handoff. O `TOMA` vai só a quem o runtime diz ser o programa
+  da atividade (o `from.program` conferido, sem editor).
+- **A política.** `handoff.continuar` e `handoff.retomar` no fim das linhas
+  `fabric.offer`, `fabric.send` e `fabric.stream` do `operador` e do teto do
+  `administrador` (nas duas embutidas); só `handoff.continuar` nas
+  `fabric.send` e `fabric.stream` do `dispositivo` e do `remoto`; nada no
+  `sistema`. O teste `o_sistema_e_maximo_e_enumerado` passa a contar as
+  intenções do handoff entre o que é da Pessoa, como o `fabric.remote` e o
+  `device.pair`.
+- **Os testes.** No hospedeiro: `cargo test -p protocolo --features alloc`
+  (22 do handoff) e `cargo test -p politica` (`as_intencoes_do_handoff`).
+  As mutações M1, M3, M4, M7, M9 e M12, uma de cada vez, cada uma reprovada.
