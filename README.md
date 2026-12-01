@@ -21207,6 +21207,46 @@ palavra dentro de outro nome no `[patch]`, a chamada do grafo dos
 programas tirada do `invariantes`, um dos dois alvos tirado e o grafo
 pedido sem a lista.
 
+Das CIs 562 a 590, de 30/11 a 1/12, as frentes aprovadas pelo dono em 30/11,
+dezessete passaram verdes e doze reprovaram. Desde a política de eficiência
+(CLAUDE.md 6), elas foram conferidas pela conclusão e pela primeira linha de
+erro de cada job, sem os logs inteiros. Nenhuma reprovação foi do Gate, da
+Policy nem do que os lotes prometiam; cada uma teve a causa achada e corrigida
+num commit próprio, com o caso que reprovava:
+
+- **A 569** (`9995dfc`) reprovou num caso estrito demais, a sonda do cutucão
+  do coletor. Sem núcleo ocioso, o alvo vazio é legítimo: a sonda não decide
+  essa rodada e tenta até 12 vezes por três decididas (`8f3f267`).
+- **A 572 e a 573**, e com elas a 574 e a 575, tinham duas causas:
+  - desde a DT-1 (b), a janela abre sem o foco, e a fumaça do formulário e a
+    bancada do SDK digitavam sem clicar nela;
+  - o caso do giro da cota tirava o retrato da tabela com um morto por
+    recolher.
+
+  O `931f78a` clica antes e recolhe os mortos antes do retrato.
+- **A 581** (`9da787d`) tinha um defeito latente do caso da troca da imagem
+  desde a M-EXEC: os três fios de carga mandavam como a pessoa e gastavam o
+  balde da taxa dela, o mesmo do `oferecer` da imagem nova, que ouvia
+  `RATE_LIMIT`. O `b739da9` põe um envio a cada 150 ms por fio.
+- **A 582 e a 585** reprovaram no release, em
+  `coordenacao: pessoa e agente simetricos`. O caso contava o `ui.claim`
+  numa janela dos últimos 1024 registros, e a borda andava com os registros
+  novos da AUD-JUNTO. O `fce8771` conta pela sequência, depois do último
+  registro.
+- **A 589 e a 590** reprovaram por uma dependência de ordem: os casos
+  `rastro:` novos abriam o console físico do zero e não devolviam a pessoa de
+  teste, e o `toolkit: o agente preenche um formulario` seguinte não recebia
+  o teclado. O `3864c4c` devolve a pessoa, e o executor agora confere e
+  restaura alguém entrado no físico depois de cada caso, com um controle.
+- **Infraestrutura, que passou na rodada seguinte:**
+  - na 573 e na 581, o `apt` sem os pacotes;
+  - na 574 e na 583, a perda do runner;
+  - na 584, o `rustup` sem o manifesto do canal.
+
+As bancadas da 590 passaram inteiras: a troca da senha pelo bloco secreto nas
+duas arquiteturas, o pareamento, o enlace, os fluxos e o SDK de duas máquinas
+e as de tempo.
+
 Os runners variam — o mesmo trabalho levou de 0,6 a 1,6 vez entre as CI
 505 e 506, e a mesma parte 2/3 da persistência do x86 levou 44 minutos na
 508 e 58 na 509 —, e o que sobra até o piso é a ordem da fila, que não se
