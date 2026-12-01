@@ -36,6 +36,8 @@
 extern crate alloc;
 
 pub mod dns;
+#[cfg(feature = "alloc")]
+pub mod handoff;
 pub mod json;
 pub mod mapa;
 pub mod partes;

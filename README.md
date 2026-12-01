@@ -555,6 +555,7 @@ protocolo/src/       as ABIs: do iniciador com o kernel, e do kernel com os prog
 ├── lib.rs           o que é entregue ao kernel, com mágica e versão
 ├── json.rs          JSON sem alocação (streaming + varredura), do kernel e dos programas
 ├── dns.rs           a pergunta e a resposta do DNS, sem alocar: do programa que resolve, do NSF e da bancada
+├── handoff.rs       o handoff entre dois Dukes da Pessoa: as mensagens dos dois fluxos, o estado das atividades e as máquinas puras da origem e do acolhedor — o código em tempo constante, a tabela dos ids, os prazos e a dúvida
 ├── mapa.rs          onde cada coisa mora no espaço virtual
 ├── partes.rs        a parte `k/n` de uma rodada — o item de índice `i` na parte `k` sse `i % n == k - 1` —: a regra que o `xtask` e o kernel da suíte dividida usam, numa declaração só
 ├── quadro.rs        as mensagens sobre os bytes de um fluxo: o tamanho em quatro bytes antes do corpo, e o leitor que junta os pedaços com o teto de quem lê
