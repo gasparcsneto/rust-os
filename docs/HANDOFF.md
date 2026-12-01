@@ -876,5 +876,40 @@ O que este desenho não fecha, e não alega:
   intenções do handoff entre o que é da Pessoa, como o `fabric.remote` e o
   `device.pair`.
 - **Os testes.** No hospedeiro: `cargo test -p protocolo --features alloc`
-  (22 do handoff) e `cargo test -p politica` (`as_intencoes_do_handoff`).
+  (26 do handoff) e `cargo test -p politica` (`as_intencoes_do_handoff`).
   As mutações M1, M3, M4, M7, M9 e M12, uma de cada vez, cada uma reprovada.
+
+### O adversário dos incrementos 1 e 2 (1/12/2026, sobre `17f8188`)
+
+Não fez a origem soltar sem continuar. Atacou o `CONTINUADO` forjado, o de
+outro id, o fora de ordem, o repetido, o tardio e o que vem depois do
+`RECUSADO` ou de três erros, e injetou `SOLTO` e `ASSUMI` na origem. Mais:
+- **Fuzz.** 400 mil corpos contra os decodificadores, sem pânico, estouro ou
+  alocação sem teto.
+- **Sondas.** 20 mil rodadas das duas máquinas ligadas ao acaso.
+- **Mutações.** 39 novas: 34 no protocolo e 5 na política.
+
+Os achados:
+- **Médio, um teste que faltava.** A `CONSULTA` respondida com "o id foi
+  visto" no lugar de "o id continuou" sobrevivia à suíte, e faria A soltar um
+  id que B viu e não continuou. O código estava certo; agora três casos novos
+  matam essa mutação e as outras duas que sobreviviam, o `TOMA` que clona o
+  estado e o fluxo em curso sem o `vivo`.
+  - Duas sobreviventes são equivalentes: a conferência com saída antecipada,
+    porque o tempo constante não se vê num teste funcional, e um contador
+    cujo caminho o decodificador já recusa.
+- **Baixo, uma resposta falsa.** A `CONSULTA` do id ainda em curso em B ouvia
+  `DESCONHECIDO`, e A dizia "não continuou" enquanto o retomado assumia.
+  Agora o acolhedor fecha o fluxo sem resposta, e A segue na dúvida, como em
+  [Na dúvida, a origem não solta](#na-dúvida-a-origem-não-solta).
+- **Para o incremento 4:**
+  - os textos do estado aceitam os caracteres de direção, os de largura zero,
+    U+2028/2029 e U+FEFF: o leitor e o `ajustar` só recusam o controle. A
+    janela que mostra o estado recusa ou neutraliza esses caracteres;
+  - o programa chama `tempo()` antes de cada `receber`, para que um
+    `CONTINUADO` tardio não valha;
+  - o `sortear` não termina com uma fonte que devolve sempre o mesmo valor
+    alto. O programa limita as tentativas e falha fechado;
+  - o código e o estado não são zerados na memória ao fim;
+  - nenhum teste compara as linhas do handoff do exemplo de produção com as
+    da política embutida. Hoje elas são iguais.
