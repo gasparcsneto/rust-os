@@ -842,7 +842,9 @@ pub(super) fn rastro_a_tabela_nao_cresce_com_fios_efemeros() -> Resultado {
     })();
     efemeros::SOLTOS_ATE.store(base + FIOS, SeqCst);
     crate::interpretador::abrir_console(Console::Fisico);
+    crate::pessoas::esquecer_registradas();
     crate::teclado::esvaziar();
+    crate::coordenacao::esquecer();
     r
 }
 
@@ -880,7 +882,9 @@ pub(super) fn rastro_a_linha_nao_some_numa_leitura_cortada() -> Resultado {
         Ok(())
     })();
     crate::interpretador::abrir_console(Console::Fisico);
+    crate::pessoas::esquecer_registradas();
     crate::teclado::esvaziar();
+    crate::coordenacao::esquecer();
     r
 }
 
@@ -1038,7 +1042,9 @@ pub(super) fn rastro_a_primeira_leitura_nao_mostra_o_de_dentro() -> Resultado {
             .map_err(|_| "o fio girante nao parou")
     });
     crate::interpretador::abrir_console(Console::Fisico);
+    crate::pessoas::esquecer_registradas();
     crate::teclado::esvaziar();
+    crate::coordenacao::esquecer();
     r.and(parou)
 }
 
@@ -1103,6 +1109,8 @@ pub(super) fn rastro_o_teclado_nao_conta_a_senha() -> Resultado {
         Ok(())
     })();
     crate::interpretador::abrir_console(Console::Fisico);
+    crate::pessoas::esquecer_registradas();
     crate::teclado::esvaziar();
+    crate::coordenacao::esquecer();
     r
 }

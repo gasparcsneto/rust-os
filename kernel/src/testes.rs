@@ -47165,6 +47165,10 @@ static CASOS: &[Caso] = &[
         nome: "suite: o executor ve e solta o shift que o caso deixou apertado",
         f: suite_o_executor_ve_e_solta_o_shift_apertado,
     },
+    Caso {
+        nome: "suite: o executor ve e devolve a pessoa que o caso tirou do fisico",
+        f: suite_o_executor_devolve_alguem_ao_fisico,
+    },
     // O lote ICACHE-3, no fim pelo mesmo motivo — as partes são
     // intercaladas, e um caso no meio mudaria a parte de todos os de depois
     // —: o controle da conferência do registro de identidade (o achado 2 do
@@ -65923,6 +65927,7 @@ fn estado_da_suite_devolvido() -> Resultado {
     let segurado = crate::persistencia::auditoria_segurada_de_teste();
     let shift = crate::teclado::shift_apertado_de_teste();
     let por_cima = crate::superficies::console_por_cima();
+    let sem_ninguem = !crate::interpretador::alguem_no_fisico_para_teste();
     let registro =
         crate::identidade::impressao_do_registro_de_teste() != IMPRESSAO_DO_REGISTRO.load(SeqCst);
     let politica = !politica_como_no_comeco();
@@ -65950,6 +65955,9 @@ fn estado_da_suite_devolvido() -> Resultado {
         anotar_as_pessoas("depois do caso");
         crate::pessoas::esquecer_registradas();
     }
+    if sem_ninguem {
+        crate::interpretador::pessoa_padrao_para_teste();
+    }
     if solto {
         return Err("o caso deixou o coletor da auditoria solto");
     }
@@ -65970,6 +65978,9 @@ fn estado_da_suite_devolvido() -> Resultado {
     }
     if pessoas {
         return Err("o caso deixou o registro de pessoas mudado");
+    }
+    if sem_ninguem {
+        return Err("o caso deixou o console fisico sem ninguem entrado");
     }
     Ok(())
 }
@@ -67615,6 +67626,34 @@ fn suite_o_executor_ve_e_solta_o_shift_apertado() -> Resultado {
     }
     if letra != Some('a') {
         return Err("depois do executor, a tecla ainda saiu maiuscula");
+    }
+    o_da_suite.map_err(|_| "o executor reprovou o estado da suite")
+}
+
+/// O executor confere que o caso devolveu alguém entrado no console físico
+/// ([`estado_da_suite_devolvido`]): o físico aberto do zero, sem ninguém,
+/// reprova, e o executor põe a pessoa de teste de volta. Sem a conferência,
+/// os casos `rastro:` que abriam o físico e não a devolviam faziam reprovar
+/// o do formulário, que vem depois e digita numa janela (as CIs 589 e 590).
+///
+/// Como o do shift, o controle chama a conferência ele mesmo.
+fn suite_o_executor_devolve_alguem_ao_fisico() -> Resultado {
+    crate::interpretador::abrir_console(crate::pessoas::Console::Fisico);
+    let vazio = !crate::interpretador::alguem_no_fisico_para_teste();
+    let visto = estado_da_suite_devolvido();
+    let devolvido = crate::interpretador::alguem_no_fisico_para_teste();
+    let o_da_suite = estado_da_suite_devolvido();
+    if !vazio {
+        return Err("o console fisico aberto do zero ainda tinha alguem entrado");
+    }
+    if visto != Err("o caso deixou o console fisico sem ninguem entrado") || !devolvido {
+        crate::log_error!(
+            "teste",
+            "o executor disse {:?}; devolvido? {}",
+            visto,
+            devolvido
+        );
+        return Err("o executor nao viu, ou nao devolveu, o fisico sem ninguem entrado");
     }
     o_da_suite.map_err(|_| "o executor reprovou o estado da suite")
 }

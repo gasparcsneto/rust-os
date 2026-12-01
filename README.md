@@ -19461,7 +19461,12 @@ estado global que um caso muda e o seguinte da mesma parte herda: o
 executor confere o que cada caso devolve (`estado_da_suite_devolvido`) — o
 coletor e o journal desde a CI 509, o shift desde esta, o registro de
 identidade desde o lote ICACHE-3, e a política em vigor e o registro de
-pessoas desde o lote ICACHE-4 (abaixo) —, o caso do HID solta o shift e
+pessoas desde o lote ICACHE-4 (abaixo), e alguém entrado no console
+físico desde as CIs 589 e 590 — os casos `rastro:` novos da DT-1 abriam o
+físico do zero e não devolviam a pessoa de teste, e o do formulário, que
+vem depois e digita numa janela, reprovava em toda parte da suíte; o
+controle `suite: o executor ve e devolve a pessoa que o caso tirou do
+fisico` prova a conferência —, o caso do HID solta o shift e
 confere a minúscula, e um caso no fim da tabela é o controle da
 conferência — da função; que o laço do executor a chama depois de cada
 caso, prova outro, desde o lote ICACHE-4; e um terceiro prova, desde o lote

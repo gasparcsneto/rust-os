@@ -3064,14 +3064,23 @@ pub fn desativar_para_teste() {
 /// [`abrir_console`], e devolvem este estado ao terminar.
 #[cfg(feature = "modo-teste")]
 pub fn pessoa_padrao_para_teste() {
-    if sessao_do_console(Console::Fisico)
-        .is_some_and(|id| matches!(crate::pessoas::sessao(id), EstadoDaSessao::Ativa { .. }))
-    {
+    if alguem_no_fisico_para_teste() {
         return;
     }
     let id =
         crate::pessoas::sessao_de_teste(Console::Fisico, PESSOA_DE_TESTE, PAPEL_DA_PESSOA_DE_TESTE);
     com_estado(Console::Fisico, |e| e.sessao = Some(id));
+}
+
+/// O console físico tem alguém entrado, com a sessão ativa — o estado em
+/// que a suíte o deixa entre os casos ([`pessoa_padrao_para_teste`]). O
+/// executor confere, depois de cada caso, que ele o devolveu: sem ninguém
+/// entrado, a tecla da Pessoa numa janela é recusada, e o caso seguinte que
+/// digita reprovava longe da causa.
+#[cfg(feature = "modo-teste")]
+pub fn alguem_no_fisico_para_teste() -> bool {
+    sessao_do_console(Console::Fisico)
+        .is_some_and(|id| matches!(crate::pessoas::sessao(id), EstadoDaSessao::Ativa { .. }))
 }
 
 /// Separa o nome do comando dos parâmetros.
