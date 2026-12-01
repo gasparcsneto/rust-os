@@ -1179,8 +1179,11 @@ pub fn adotar_auditoria(mut do_journal: Cadeia) {
     // ainda segura —, no máximo dois por registro do boot, que tem no
     // máximo um anel.
     let mut soltar = Vec::with_capacity(2 * CAPACIDADE_DA_AUDITORIA);
-    let a_do_boot = crate::arch::sem_interrupcoes(|| {
+    let (a_do_boot, no_anel) = crate::arch::sem_interrupcoes(|| {
         let mut a = AUDITORIA.lock();
+        // Quantos registros do boot ainda estão no anel dele: só a conta da
+        // ocupação, que é dita fora da trava (a AUD-ANEL).
+        let no_anel = a.as_ref().map_or(0, |boot| boot.guardados());
         let _copiados = match a.as_mut() {
             Some(boot) => do_journal.continuar_tirando_de(boot, &mut soltar),
             None => 0,
@@ -1189,12 +1192,119 @@ pub fn adotar_auditoria(mut do_journal: Cadeia) {
         COPIADOS_NA_ADOCAO.store(_copiados as u64, Ordering::Release);
         ULTIMO_REGISTRO.store(do_journal.ultima_seq(), Ordering::Release);
         crate::persistencia::gravada_na_adocao(gravada);
-        a.replace(do_journal)
+        (a.replace(do_journal), no_anel)
     });
+    // Quantos registros o boot fez antes de o journal ser lido — a cadeia
+    // do boot guarda a próxima sequência depois de esvaziada —, e o aviso,
+    // fora da trava, se a conta passou da margem (a AUD-ANEL).
+    let feitos = a_do_boot.as_ref().map_or(0, |boot| boot.ultima_seq());
+    anotar_o_boot_no_anel(feitos, no_anel);
     // A cadeia do boot — com o anel já vazio — e o que a continuação soltou
     // são soltos fora da trava.
     drop(a_do_boot);
     drop(soltar);
+}
+
+/// A margem do boot no anel da auditoria (a AUD-ANEL): quantos registros o
+/// boot pode fazer antes de o journal ser lido sem que o kernel avise. A
+/// continuação da adoção só leva o anel da cadeia do boot — mais de
+/// [`CAPACIDADE_DA_AUDITORIA`] registros antes do journal perderiam os
+/// primeiros, sem lacuna —, e a margem é a metade dele: o boot de hoje faz
+/// uns poucos (a medida está em `docs/PERSISTENCIA.md`, "Os registros do
+/// boot antes do journal"), e a metade avisa muito antes da perda. Passar
+/// dela não perde nada ainda: é o aviso de que a alternativa (a) da
+/// AUD-ANEL, a lacuna marcada, voltou à mesa — uma decisão \[C\].
+pub const MARGEM_DO_BOOT_NO_ANEL: u64 = CAPACIDADE_DA_AUDITORIA as u64 / 2;
+
+/// Como os registros do boot antes do journal ficaram no anel — ver
+/// [`MARGEM_DO_BOOT_NO_ANEL`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OcupacaoDoBoot {
+    /// Até a margem.
+    NaMargem,
+    /// Acima da margem, e todos ainda no anel: o aviso.
+    AcimaDaMargem,
+    /// Mais do que o anel: tantos saíram dele antes do journal, sem lacuna.
+    Perdeu(u64),
+}
+
+/// A ocupação de um boot que fez `feitos` registros antes do journal, com
+/// `no_anel` ainda no anel na hora da adoção.
+pub fn ocupacao_do_boot(feitos: u64, no_anel: usize) -> OcupacaoDoBoot {
+    let perdidos = feitos.saturating_sub(no_anel as u64);
+    if perdidos > 0 {
+        OcupacaoDoBoot::Perdeu(perdidos)
+    } else if feitos > MARGEM_DO_BOOT_NO_ANEL {
+        OcupacaoDoBoot::AcimaDaMargem
+    } else {
+        OcupacaoDoBoot::NaMargem
+    }
+}
+
+/// Os registros do boot antes do journal na última adoção, e na primeira —
+/// a do boot de verdade: a suíte reabre a persistência depois, com cadeias
+/// do boot que ela monta. `u64::MAX` antes de qualquer adoção.
+static DO_BOOT_NA_ADOCAO: AtomicU64 = AtomicU64::new(u64::MAX);
+static DO_BOOT_NA_PRIMEIRA_ADOCAO: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// Quantas adoções passaram da margem — o aviso no log —, desde o boot.
+static BOOTS_ACIMA_DA_MARGEM: AtomicU64 = AtomicU64::new(0);
+
+/// Guarda a conta do boot na adoção e a diz no log: a linha de informação
+/// com a margem, o aviso acima dela, o erro com a perda — a detecção em
+/// produção, e não só na suíte. Nenhum registro de auditoria: o limite é
+/// uma limitação escrita (a alternativa (b) da AUD-ANEL).
+fn anotar_o_boot_no_anel(feitos: u64, no_anel: usize) {
+    DO_BOOT_NA_ADOCAO.store(feitos, Ordering::Release);
+    let _ = DO_BOOT_NA_PRIMEIRA_ADOCAO.compare_exchange(
+        u64::MAX,
+        feitos,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    );
+    match ocupacao_do_boot(feitos, no_anel) {
+        OcupacaoDoBoot::NaMargem => crate::log_info!(
+            "auditoria",
+            "o boot fez {} registro(s) antes do journal: margem de {} no anel de {}",
+            feitos,
+            MARGEM_DO_BOOT_NO_ANEL,
+            CAPACIDADE_DA_AUDITORIA
+        ),
+        OcupacaoDoBoot::AcimaDaMargem => {
+            BOOTS_ACIMA_DA_MARGEM.fetch_add(1, Ordering::Relaxed);
+            crate::log_warn!(
+                "auditoria",
+                "o boot fez {} registros antes do journal, acima da margem de {} no anel de {}: perto de perder os primeiros",
+                feitos,
+                MARGEM_DO_BOOT_NO_ANEL,
+                CAPACIDADE_DA_AUDITORIA
+            );
+        }
+        OcupacaoDoBoot::Perdeu(perdidos) => {
+            BOOTS_ACIMA_DA_MARGEM.fetch_add(1, Ordering::Relaxed);
+            crate::log_error!(
+                "auditoria",
+                "o boot fez {} registros antes do journal: {} sairam do anel de {} sem lacuna",
+                feitos,
+                perdidos,
+                CAPACIDADE_DA_AUDITORIA
+            );
+        }
+    }
+}
+
+/// Só para a suíte: os registros do boot antes do journal — os da primeira
+/// adoção, a do boot de verdade, e os da última —, e quantas adoções
+/// passaram da margem. `None` antes de qualquer adoção. Fora da suíte, a
+/// conta é a linha do log.
+#[cfg(feature = "modo-teste")]
+pub fn registros_do_boot_no_anel_de_teste() -> (Option<u64>, Option<u64>, u64) {
+    let ler = |a: &AtomicU64| Some(a.load(Ordering::Acquire)).filter(|&n| n != u64::MAX);
+    (
+        ler(&DO_BOOT_NA_PRIMEIRA_ADOCAO),
+        ler(&DO_BOOT_NA_ADOCAO),
+        BOOTS_ACIMA_DA_MARGEM.load(Ordering::Relaxed),
+    )
 }
 
 /// Só na suíte: quantos registros do boot a última adoção copiou, em vez de

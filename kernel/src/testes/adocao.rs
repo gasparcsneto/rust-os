@@ -986,3 +986,137 @@ fn produtores_e_um_leitor_durante_a_reabertura_por_dentro() -> Resultado {
     );
     a_cadeia_do_journal_confere()
 }
+
+// ---------------------------------------------------------------------------
+// Os registros do boot antes do journal, e a margem do anel (a AUD-ANEL)
+// ---------------------------------------------------------------------------
+
+/// O boot de verdade — o da suíte, com o disco de testes — fez poucos
+/// registros antes de o journal ser lido, dentro da margem do anel
+/// ([`crate::autorizacao::MARGEM_DO_BOOT_NO_ANEL`]): reprova perto do anel,
+/// antes da perda. E a conta acima da margem avisa no log — a detecção de
+/// produção, pelo caminho da adoção —, a da margem não avisa, e a que passa
+/// do anel diz quantos saíram.
+pub(super) fn o_boot_cabe_no_anel_com_margem() -> Resultado {
+    com_o_registro_devolvido(o_boot_cabe_no_anel_com_margem_por_dentro)
+}
+
+/// Os métodos dos registros `1..=feitos` do journal — os do boot da suíte,
+/// cujo journal começou vazio —, com quantos de cada, para o log; vazio se o
+/// journal já foi compactado e não os tem.
+fn metodos_do_boot(feitos: u64) -> Vec<(alloc::string::String, usize)> {
+    let mut metodos: alloc::collections::BTreeMap<alloc::string::String, usize> =
+        alloc::collections::BTreeMap::new();
+    let _ = persistencia::percorrer_a_auditoria_de_teste(|a| {
+        if let AuditoriaNoJournal::Registro(seq, e) = a
+            && (1..=feitos).contains(&seq)
+        {
+            *metodos.entry(e.metodo.clone()).or_default() += 1;
+        }
+    });
+    metodos.into_iter().collect()
+}
+
+/// Reabre a persistência com `n` registros na cadeia do boot — a auditoria
+/// recomeçada, como num boot, e `n` registros antes do journal, além dos
+/// que a reabertura da suíte faz —, e devolve a conta que a adoção guardou e
+/// quantas adoções passaram da margem, antes e depois.
+fn reabrir_com_o_boot_de(n: u64) -> Result<(u64, u64, u64), &'static str> {
+    let (_, _, acima_antes) = crate::autorizacao::registros_do_boot_no_anel_de_teste();
+    com_a_persistencia_fechada(|| {
+        crate::autorizacao::recomecar_a_auditoria_de_teste();
+        for i in 0..n {
+            auditar("teste.adocao.margem", &alloc::format!("{i}"));
+        }
+    });
+    if persistencia::estado() != persistencia::Estado::Disponivel {
+        return Err("a reabertura deixou a persistencia indisponivel");
+    }
+    let (_, ultima, acima_depois) = crate::autorizacao::registros_do_boot_no_anel_de_teste();
+    Ok((
+        ultima.ok_or("a reabertura nao chegou a adocao")?,
+        acima_antes,
+        acima_depois,
+    ))
+}
+
+/// A linha da auditoria no log, entre as últimas, com `texto`.
+fn no_log_da_auditoria(texto: &str) -> bool {
+    let mut achou = false;
+    crate::log::ultimos(256, crate::log::Level::Trace, |r| {
+        achou |= r.subsistema == "auditoria" && r.mensagem().contains(texto);
+    });
+    achou
+}
+
+/// O corpo de [`o_boot_cabe_no_anel_com_margem`].
+fn o_boot_cabe_no_anel_com_margem_por_dentro() -> Resultado {
+    use crate::autorizacao::{MARGEM_DO_BOOT_NO_ANEL as MARGEM, OcupacaoDoBoot, ocupacao_do_boot};
+    // A medida: o boot de verdade, na primeira adoção.
+    let (primeira, _, _) = crate::autorizacao::registros_do_boot_no_anel_de_teste();
+    let feitos = primeira.ok_or("o boot da suite nao adotou a auditoria do journal")?;
+    let metodos = metodos_do_boot(feitos);
+    crate::log_info!(
+        "teste",
+        "AUD-ANEL: o boot da suite fez {} registro(s) antes do journal (margem {}, anel {}): {:?}",
+        feitos,
+        MARGEM,
+        CAPACIDADE,
+        metodos
+    );
+    if feitos == 0 {
+        return Err("o boot nao fez registro nenhum antes do journal: a conta esta cega");
+    }
+    if feitos > MARGEM {
+        return Err(
+            "o boot passou da margem do anel antes do journal: a lacuna marcada (a AUD-ANEL) voltou a mesa",
+        );
+    }
+    // A regra da conta.
+    let cap = CAPACIDADE as u64;
+    for (f, n, esperada) in [
+        (1, 1, OcupacaoDoBoot::NaMargem),
+        (MARGEM, MARGEM as usize, OcupacaoDoBoot::NaMargem),
+        (
+            MARGEM + 1,
+            MARGEM as usize + 1,
+            OcupacaoDoBoot::AcimaDaMargem,
+        ),
+        (cap, CAPACIDADE, OcupacaoDoBoot::AcimaDaMargem),
+        (cap + 5, CAPACIDADE, OcupacaoDoBoot::Perdeu(5)),
+    ] {
+        if ocupacao_do_boot(f, n) != esperada {
+            crate::log_error!("teste", "{} feitos, {} no anel", f, n);
+            return Err("a ocupacao do boot no anel nao e a da margem");
+        }
+    }
+    // A detecção pelo caminho da adoção. A reabertura da suíte registra
+    // alguns antes da adoção — a política da imagem de volta —: contados
+    // numa reabertura sem nada a mais, e descontados.
+    let (da_reabertura, antes, depois) = reabrir_com_o_boot_de(0)?;
+    if da_reabertura > MARGEM || depois != antes {
+        crate::log_error!(
+            "teste",
+            "{} da reabertura, avisos {} -> {}",
+            da_reabertura,
+            antes,
+            depois
+        );
+        return Err("a reabertura sozinha passou da margem, ou avisou");
+    }
+    // Na margem, nenhum aviso; acima, o aviso, uma vez.
+    let (n, antes, depois) = reabrir_com_o_boot_de(MARGEM - da_reabertura)?;
+    if n != MARGEM || depois != antes {
+        crate::log_error!("teste", "{} feitos, avisos {} -> {}", n, antes, depois);
+        return Err("a adocao com o boot na margem nao contou os registros, ou avisou");
+    }
+    let (n, antes, depois) = reabrir_com_o_boot_de(MARGEM + 1 - da_reabertura)?;
+    if n != MARGEM + 1 || depois != antes + 1 {
+        crate::log_error!("teste", "{} feitos, avisos {} -> {}", n, antes, depois);
+        return Err("a adocao com o boot acima da margem nao avisou");
+    }
+    if !no_log_da_auditoria("acima da margem") {
+        return Err("o aviso do boot acima da margem nao esta no log");
+    }
+    a_cadeia_do_journal_confere()
+}

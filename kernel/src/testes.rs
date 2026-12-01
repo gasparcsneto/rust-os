@@ -42439,6 +42439,13 @@ static CASOS: &[Caso] = &[
         nome: "adocao: o journal com poucos registros: o anel que ele refaz fica pela metade, e a cadeia adotada e a do journal continuada com a do boot",
         f: adocao::o_journal_com_poucos_registros,
     },
+    // Também logo depois: a medida é a do boot de verdade, e a reabertura
+    // que ele faz com o boot acima da margem vai ao journal, que ainda tem
+    // os registros do boot da suíte.
+    Caso {
+        nome: "adocao: o boot de verdade fez poucos registros antes do journal, dentro da margem do anel, e a adocao acima da margem avisa no log",
+        f: adocao::o_boot_cabe_no_anel_com_margem,
+    },
     Caso {
         nome: "json: desescapa os substitutos",
         f: json_desescapa_substitutos,
