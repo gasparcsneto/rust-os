@@ -368,8 +368,8 @@ impl DePe {
     }
 
     /// A pessoa digita a `senha` na linha que pede `prompt`: não ecoa, e se
-    /// confere pela conta das teclas do kernel antes do Enter. Ver
-    /// [`digitacao::senha`].
+    /// confere pela conta das teclas do kernel — retida durante a linha, a
+    /// do bloco secreto inteiro, depois do Enter. Ver [`digitacao::senha`].
     pub(crate) fn senha(&mut self, prompt: &str, senha: &str) -> Result<(), String> {
         digitacao::senha(
             &mut self.m,

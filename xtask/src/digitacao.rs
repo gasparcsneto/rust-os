@@ -47,16 +47,43 @@
 //! - o campo de uma janela — a `conversa` do SDK —: o mesmo, pelo valor do
 //!   campo na árvore;
 //! - a senha, que não ecoa: pela conta das teclas do kernel — o `pressed` e o
-//!   `dropped` de `keyboard.read` —, que tem de subir exatamente o tamanho
-//!   dela, sem descarte; a que chega com tecla a menos se apaga pela mesma
-//!   conta, sem nada na tela nem no log. A conta não vê um shift perdido:
-//!   as senhas das bancadas não têm tecla com shift, e começam com ele
-//!   solto — ver *O shift preso*. A serial das bancadas lê o teclado — é
-//!   `sistema`, também na imagem de produção que elas montam —; numa
-//!   política em que ela não leia, a senha e o Enter só se confeririam pelo
-//!   resultado;
+//!   `dropped` de `keyboard.read` —, que tem de subir exatamente o que se
+//!   digitou, sem descarte. A conta não vê um shift perdido: as senhas das
+//!   bancadas não têm tecla com shift, e começam com ele solto — ver *O
+//!   shift preso*. A serial das bancadas lê o teclado — é `sistema`, também
+//!   na imagem de produção que elas montam —; numa política em que ela não
+//!   leia, a senha e o Enter só se confeririam pelo resultado;
 //! - o Enter: contado do mesmo jeito. O que não chega ao kernel vai de novo:
 //!   a linha ainda espera por ele, e nada roda duas vezes.
+//!
+//! # A conta retida
+//!
+//! Enquanto um console pede uma senha, o kernel retém a conta das teclas —
+//! o `keyboard.read` diz `"held": true`, e o `pressed` e o `dropped` mostram
+//! o valor de antes da linha, até o Enter que a fecha (a DT-1, a 3(c); o A4
+//! do adversário do sub-lote (d)): a conta ao vivo dava a quem lê o teclado
+//! o comprimento e o ritmo da senha. Então a bancada não vê as teclas da
+//! senha antes do Enter, e confere o **bloco secreto** inteiro depois dele
+//! ([`Bloco`]):
+//!
+//! - o Enter que abre a linha secreta — o do nome no login, o do comando
+//!   `senha`, o do código do pareamento — é contado como antes, ou visto
+//!   pela virada do `held`; a conta viva com ele é a âncora do bloco;
+//! - cada senha do bloco vai inteira, com o Enter; o Enter de uma linha
+//!   secreta que leva a outra — a atual à nova, a nova à confirmação — se
+//!   vê pelo prompt seguinte na tela;
+//! - quando a conta volta a andar — o Enter que fecha o bloco —, ela tem de
+//!   ter subido exatamente as teclas de todas as linhas dele, e os Enters,
+//!   sem descarte: cada tecla de cada senha chegou ao kernel. O desfecho —
+//!   o login, a troca —, quem chama confere na auditoria, como antes.
+//!
+//! O que isso muda: a tecla que se perdeu numa senha não se apaga mais antes
+//! do Enter — a linha já foi —; a bancada vê a perda depois, pela conta do
+//! bloco, e a dá como erro (o ritmo dobra para a próxima tentativa de quem
+//! repete o login). O último Enter de um bloco que a máquina não sobrevive
+//! ([`Fim::Solto`]) não tem conta depois: a troca que ele manda se confere
+//! pelo desfecho, no boot seguinte. Com um kernel que não retém — sem o
+//! `held` —, a senha se confere tecla a tecla antes do Enter, como antes.
 //!
 //! # O shift preso
 //!
@@ -263,6 +290,9 @@ pub(crate) struct Teclado {
     /// recusado uma vez —, e a conta não se pede mais: uma recusa atrás da
     /// outra só encheria a auditoria e o perfil da serial.
     sem_conta: bool,
+    /// O bloco secreto em que a bancada digita, ou que o último Enter
+    /// contado pode ter aberto — ver [`Bloco`].
+    bloco: Option<Bloco>,
 }
 
 impl Teclado {
@@ -272,6 +302,7 @@ impl Teclado {
             ritmo,
             quem,
             sem_conta: false,
+            bloco: None,
         }
     }
 
@@ -476,37 +507,102 @@ impl Onde<'_> {
 // A conta das teclas do kernel
 // ---------------------------------------------------------------------------
 
-/// A conta das teclas do kernel: as que viraram caractere desde o boot, e as
-/// que as filas dele descartaram — o `pressed` e o `dropped` de
-/// `keyboard.read`. Nada, se a serial não pode ler o teclado: depois da
-/// primeira recusa, nem se pede. O texto do histórico que vem junto não se
-/// olha nem se mostra: com `max` 1, uma tecla só, e nunca uma da senha — o
-/// kernel não grava no histórico com um console pedindo senha, e a bancada
-/// só a digita com o prompt dela à mostra.
-fn conta(m: &mut Ligada, t: &mut Teclado) -> Result<Option<(u64, u64)>, String> {
+/// A conta das teclas do kernel, como o `keyboard.read` a mostra.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Conta {
+    /// As que viraram caractere desde o boot: o `pressed`.
+    teclas: u64,
+    /// As que as filas dele descartaram: o `dropped`.
+    descartes: u64,
+    /// O kernel a retém — algum console pede uma senha —: o `held`. Retida,
+    /// ela mostra o valor de antes da linha secreta, e não anda até o Enter
+    /// que a fecha — ver *A conta retida*, no doc do módulo.
+    retida: bool,
+}
+
+/// A conta, lida da resposta do `keyboard.read`. Sem o `held` — um kernel
+/// de antes da retenção —, não retida.
+fn conta_da_resposta(r: &str) -> Option<Conta> {
+    let numero = |chave: &str| super::valor_de(r, chave).and_then(|v| v.parse::<u64>().ok());
+    let (teclas, descartes) = numero(r#""pressed":"#).zip(numero(r#""dropped":"#))?;
+    Some(Conta {
+        teclas,
+        descartes,
+        retida: r.contains(r#""held":true"#),
+    })
+}
+
+/// A conta das teclas do kernel — ver [`Conta`]. Nada, se a serial não pode
+/// ler o teclado: depois da primeira recusa, nem se pede. O texto do
+/// histórico que vem junto não se olha nem se mostra: com `max` 1, uma
+/// tecla só, e nunca uma da senha — o kernel não grava no histórico com um
+/// console pedindo senha, e a bancada só a digita com o prompt dela à
+/// mostra.
+fn conta(m: &mut Ligada, t: &mut Teclado) -> Result<Option<Conta>, String> {
     if t.sem_conta {
         return Ok(None);
     }
     let r = m.pedir("keyboard.read", r#"{"max":1}"#)?;
-    let numero = |chave: &str| super::valor_de(&r, chave).and_then(|v| v.parse::<u64>().ok());
-    let conta = numero(r#""pressed":"#).zip(numero(r#""dropped":"#));
+    let conta = conta_da_resposta(&r);
     t.sem_conta = conta.is_none();
     Ok(conta)
 }
 
+/// O bloco secreto: as linhas de senha seguidas de um console, em que a
+/// conta das teclas fica retida — ver *A conta retida*, no doc do módulo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Bloco {
+    /// A conta viva de antes do bloco, com o Enter que o abriu.
+    teclas: u64,
+    descartes: u64,
+    /// As teclas que a bancada digitou no bloco desde então, com os Enters.
+    digitadas: u64,
+}
+
+impl Bloco {
+    /// O bloco que o Enter abriu: a conta `antes` dele, viva, e ele.
+    fn aberto_pelo_enter(antes: Conta) -> Bloco {
+        Bloco {
+            teclas: antes.teclas + 1,
+            descartes: antes.descartes,
+            digitadas: 0,
+        }
+    }
+
+    /// O bloco cuja âncora é a conta viva `agora`, que já tem o Enter.
+    fn ancorado_em(agora: Conta) -> Bloco {
+        Bloco {
+            teclas: agora.teclas,
+            descartes: agora.descartes,
+            digitadas: 0,
+        }
+    }
+
+    /// O bloco fechado, com a conta viva `agora`: chegaram exatamente as
+    /// teclas digitadas, sem descarte? Senão, quantas chegaram.
+    fn conferir(self, agora: Conta) -> Result<(), u64> {
+        let chegaram = agora.teclas.saturating_sub(self.teclas);
+        if !agora.retida && chegaram == self.digitadas && agora.descartes == self.descartes {
+            Ok(())
+        } else {
+            Err(chegaram)
+        }
+    }
+}
+
 /// Espera a conta subir `n` desde `antes`, no prazo do `ritmo`: a conta de
-/// agora. Para antes, se ela passar de `n`, ou se alguma fila descartar.
-fn esperar_conta(
-    m: &mut Ligada,
-    t: &mut Teclado,
-    antes: (u64, u64),
-    n: u64,
-) -> Result<(u64, u64), String> {
+/// agora. Para antes, se ela passar de `n`, se alguma fila descartar, ou se
+/// a retenção virar — uma linha secreta abriu ou fechou.
+fn esperar_conta(m: &mut Ligada, t: &mut Teclado, antes: Conta, n: u64) -> Result<Conta, String> {
     let limite = Instant::now() + ESPERA_PELA_CONTA * t.ritmo().fator();
     loop {
         let agora = conta(m, t)?.unwrap_or(antes);
-        let chegaram = agora.0.saturating_sub(antes.0);
-        if chegaram >= n || agora.1 != antes.1 || Instant::now() >= limite {
+        let chegaram = agora.teclas.saturating_sub(antes.teclas);
+        if chegaram >= n
+            || agora.descartes != antes.descartes
+            || agora.retida != antes.retida
+            || Instant::now() >= limite
+        {
             return Ok(agora);
         }
         std::thread::sleep(ENTRE_LEITURAS);
@@ -618,8 +714,8 @@ fn digitar_conferido(
         if linha == vazia
             && let Some(antes) = antes
             && let Some(agora) = conta(m, t)?
-            && agora.0.saturating_sub(antes.0) >= texto.chars().count() as u64
-            && agora.1 == antes.1
+            && agora.teclas.saturating_sub(antes.teclas) >= texto.chars().count() as u64
+            && agora.descartes == antes.descartes
         {
             return Err(format!(
                 "{}: as teclas de `{certa}` chegaram ao kernel, e nao a {}: o teclado esta com outra janela",
@@ -671,20 +767,38 @@ pub(crate) fn no_campo(
 }
 
 /// O Enter, contado: a conta das teclas do kernel tem de subir um, sem
-/// descarte. O que não sobe se perdeu antes do kernel — a linha ainda
-/// espera por ele, e nada rodou —, e vai outro, no ritmo novo. Sem a conta,
-/// só manda.
+/// descarte — ou virar retida: o Enter chegou, e a linha que ele fechou
+/// abriu uma que pede senha. O que não sobe se perdeu antes do kernel — a
+/// linha ainda espera por ele, e nada rodou —, e vai outro, no ritmo novo.
+/// A conta viva com ele fica como a âncora do bloco secreto que ele pode
+/// ter aberto ([`Bloco`]). Sem a conta, só manda.
+///
+/// Com a conta já retida — outro console pedindo uma senha —, o Enter não
+/// se conta, e a bancada não o manda às cegas: é erro.
 pub(crate) fn enter(m: &mut Ligada, t: &mut Teclado) -> Result<(), String> {
     let Some(mut antes) = conta(m, t)? else {
         return t.mandar("\n");
     };
+    if antes.retida {
+        return Err(format!(
+            "{}: a conta das teclas esta retida — um console pede uma senha — e o Enter nao se conta",
+            t.quem()
+        ));
+    }
     for _ in 0..VEZES_DE_DIGITAR {
         t.mandar("\n")?;
         let agora = esperar_conta(m, t, antes, 1)?;
-        if agora.0 > antes.0 && agora.1 == antes.1 {
+        if agora.retida {
+            // Um descarte junto da virada fica escondido pela retenção: a
+            // conta do bloco o vê quando ele fechar.
+            t.bloco = Some(Bloco::aberto_pelo_enter(antes));
             return Ok(());
         }
-        t.perda(if agora.1 != antes.1 {
+        if agora.teclas > antes.teclas && agora.descartes == antes.descartes {
+            t.bloco = Some(Bloco::ancorado_em(agora));
+            return Ok(());
+        }
+        t.perda(if agora.descartes != antes.descartes {
             "o Enter caiu numa fila cheia do kernel"
         } else {
             "o Enter nao chegou ao kernel"
@@ -709,11 +823,20 @@ pub(crate) enum Fim {
 }
 
 /// A senha, na linha de `tela` que pede `prompt`: não ecoa, e se confere
-/// pela conta das teclas do kernel — tem de subir exatamente o tamanho dela,
-/// sem descarte —, antes do Enter. A que chega com tecla a menos se apaga
-/// pela mesma conta — o apagar a mais numa linha vazia não faz nada — e se
-/// digita de novo, no ritmo novo. Nada dela sai na mensagem: só quantas
-/// teclas chegaram.
+/// pela conta das teclas do kernel.
+///
+/// - Com a conta retida — o kernel de agora, com a linha pedindo a senha —,
+///   pelo bloco secreto ([`Bloco`], e *A conta retida* no doc do módulo): a
+///   senha vai inteira, com o Enter; se a linha seguinte também é secreta,
+///   o prompt dela na tela mostra que o Enter chegou; quando a conta volta
+///   a andar, ela tem de ter subido exatamente todas as teclas do bloco,
+///   sem descarte. Uma perda aqui é erro: a linha já foi.
+/// - Sem a retenção, como antes: a conta tem de subir exatamente o tamanho
+///   dela, sem descarte, antes do Enter; a que chega com tecla a menos se
+///   apaga pela mesma conta — o apagar a mais numa linha vazia não faz
+///   nada — e se digita de novo, no ritmo novo.
+///
+/// Nada dela sai na mensagem: só quantas teclas chegaram.
 pub(crate) fn senha(
     m: &mut Ligada,
     t: &mut Teclado,
@@ -730,10 +853,13 @@ pub(crate) fn senha(
             t.mandar(senha)?;
             return t.mandar("\n");
         };
+        if antes.retida {
+            return senha_no_bloco(m, t, tela, prompt, senha, fim);
+        }
         t.mandar(senha)?;
         let agora = esperar_conta(m, t, antes, n)?;
-        let chegaram = agora.0.saturating_sub(antes.0);
-        if chegaram == n && agora.1 == antes.1 {
+        let chegaram = agora.teclas.saturating_sub(antes.teclas);
+        if chegaram == n && agora.descartes == antes.descartes {
             return match fim {
                 Fim::Contado => enter(m, t),
                 Fim::Solto => t.mandar("\n"),
@@ -741,7 +867,7 @@ pub(crate) fn senha(
         }
         t.perda(&format!(
             "a senha chegou ao kernel com {chegaram} de {n} teclas{}",
-            if agora.1 != antes.1 {
+            if agora.descartes != antes.descartes {
                 ", e uma fila dele descartou"
             } else {
                 ""
@@ -749,7 +875,7 @@ pub(crate) fn senha(
         ));
         // O resto dela que ainda vinha chega antes do apagar: a conta parada.
         let parada = conta_parada(m, t, agora)?;
-        apagar_contado(m, t, parada.0.saturating_sub(antes.0) + 2)?;
+        apagar_contado(m, t, parada.teclas.saturating_sub(antes.teclas) + 2)?;
     }
     Err(format!(
         "{}: a senha nao chegou inteira ao kernel em {VEZES_DE_DIGITAR} vezes",
@@ -757,13 +883,97 @@ pub(crate) fn senha(
     ))
 }
 
-/// A conta das teclas do kernel, parada: igual em duas leituras com meio
-/// segundo entre elas, até [`ESPERA_PELO_ECO`].
-fn conta_parada(
+/// A senha numa linha secreta, com a conta retida: ver [`senha`].
+fn senha_no_bloco(
     m: &mut Ligada,
     t: &mut Teclado,
-    mut agora: (u64, u64),
-) -> Result<(u64, u64), String> {
+    tela: Tela,
+    prompt: &str,
+    senha: &str,
+    fim: Fim,
+) -> Result<(), String> {
+    let Some(mut bloco) = t.bloco.take() else {
+        return Err(format!(
+            "{}: a linha `{}` pede a senha sem a conta de antes dela: nenhum Enter contado abriu o bloco",
+            t.quem(),
+            prompt.trim_end()
+        ));
+    };
+    t.mandar(senha)?;
+    bloco.digitadas += senha.chars().count() as u64;
+    if fim == Fim::Solto {
+        // A máquina não sobrevive a este Enter: o bloco se confere pelo
+        // desfecho, no boot seguinte.
+        return t.mandar("\n");
+    }
+    t.mandar("\n")?;
+    bloco.digitadas += 1;
+    let linha_da_senha = Onde::Tela(tela, prompt).vazia();
+    // O prazo de uma linha: o Enter da senha de uma cerimônia de pareamento
+    // só fecha a linha quando a cerimônia anda, e isso espera a outra
+    // máquina.
+    let limite = Instant::now() + ESPERA_PELA_LINHA;
+    loop {
+        let Some(agora) = conta(m, t)? else {
+            return Err(format!(
+                "{}: a conta das teclas sumiu no meio do bloco secreto",
+                t.quem()
+            ));
+        };
+        if !agora.retida {
+            // O bloco fechou: a conta viva tem de ter subido exatamente o
+            // que se digitou nele.
+            return match bloco.conferir(agora) {
+                Ok(()) => Ok(()),
+                Err(chegaram) => {
+                    t.perda(&format!(
+                        "as linhas secretas chegaram ao kernel com {chegaram} de {} teclas{}",
+                        bloco.digitadas,
+                        if agora.descartes != bloco.descartes {
+                            ", e uma fila dele descartou"
+                        } else {
+                            ""
+                        }
+                    ));
+                    Err(format!(
+                        "{}: as linhas secretas chegaram ao kernel com {chegaram} de {} teclas",
+                        t.quem(),
+                        bloco.digitadas
+                    ))
+                }
+            };
+        }
+        // Ainda retida: a linha seguinte da troca também pede uma senha — o
+        // prompt dela, vazio, na tela, mostra que este Enter chegou.
+        let linha = Onde::Tela(tela, prompt).ler(m)?.unwrap_or_default();
+        if linha != linha_da_senha && segue_secreta(&linha) {
+            t.bloco = Some(bloco);
+            return Ok(());
+        }
+        if Instant::now() >= limite {
+            t.perda("o Enter de uma linha secreta nao chegou ao kernel");
+            return Err(format!(
+                "{}: a linha `{linha_da_senha}` nao fechou em {} s (mostra `{linha}`)",
+                t.quem(),
+                ESPERA_PELA_LINHA.as_secs()
+            ));
+        }
+        std::thread::sleep(ENTRE_LEITURAS);
+    }
+}
+
+/// A linha `linha` da tela é o prompt vazio de uma linha secreta que vem
+/// depois de outra, sem a conta voltar a andar: a nova senha e a
+/// confirmação dela, na troca.
+fn segue_secreta(linha: &str) -> bool {
+    [PROMPT_DA_NOVA, PROMPT_DE_NOVO]
+        .iter()
+        .any(|p| linha == p.trim_end())
+}
+
+/// A conta das teclas do kernel, parada: igual em duas leituras com meio
+/// segundo entre elas, até [`ESPERA_PELO_ECO`].
+fn conta_parada(m: &mut Ligada, t: &mut Teclado, mut agora: Conta) -> Result<Conta, String> {
     let limite = Instant::now() + ESPERA_PELO_ECO;
     loop {
         std::thread::sleep(Duration::from_millis(500));
@@ -785,7 +995,7 @@ fn apagar_contado(m: &mut Ligada, t: &mut Teclado, n: u64) -> Result<(), String>
         };
         t.mandar(&"\u{8}".repeat(n as usize))?;
         let agora = esperar_conta(m, t, antes, n)?;
-        if agora.0.saturating_sub(antes.0) >= n && agora.1 == antes.1 {
+        if agora.teclas.saturating_sub(antes.teclas) >= n && agora.descartes == antes.descartes {
             return Ok(());
         }
     }
@@ -1034,5 +1244,84 @@ mod testes {
                 "`{senha}` tem tecla com shift, ou que o monitor nao digita"
             );
         }
+    }
+
+    /// A conta sai da resposta do `keyboard.read`, com a retenção: o `held`
+    /// verdadeiro a retém; falso, ou ausente — um kernel de antes dela —,
+    /// não. Sem o `pressed` ou o `dropped`, nenhuma conta.
+    #[test]
+    fn a_conta_sai_da_resposta_com_a_retencao() {
+        let retida = r#"{"held":true,"pressed":12,"dropped":0,"text":"","read":0}"#;
+        assert_eq!(
+            conta_da_resposta(retida),
+            Some(Conta {
+                teclas: 12,
+                descartes: 0,
+                retida: true
+            })
+        );
+        let viva = r#"{"held":false,"pressed":15,"dropped":2,"text":"a"}"#;
+        assert_eq!(
+            conta_da_resposta(viva),
+            Some(Conta {
+                teclas: 15,
+                descartes: 2,
+                retida: false
+            })
+        );
+        let antiga = r#"{"pressed":3,"dropped":1,"text":""}"#;
+        assert_eq!(conta_da_resposta(antiga).map(|c| c.retida), Some(false));
+        assert_eq!(conta_da_resposta(r#"{"ok":false}"#), None);
+    }
+
+    /// O bloco secreto fecha só com exatamente as teclas digitadas, sem
+    /// descarte, e com a conta viva: uma tecla a menos, uma a mais, um
+    /// descarte ou a conta ainda retida, não. A âncora do Enter que abriu o
+    /// bloco o conta.
+    #[test]
+    fn o_bloco_secreto_fecha_so_com_todas_as_teclas() {
+        let antes = Conta {
+            teclas: 100,
+            descartes: 4,
+            retida: false,
+        };
+        let mut bloco = Bloco::aberto_pelo_enter(antes);
+        assert_eq!(
+            bloco,
+            Bloco::ancorado_em(Conta {
+                teclas: 101,
+                ..antes
+            })
+        );
+        // `senha` e o Enter dela.
+        bloco.digitadas += 6;
+        let viva = |teclas, descartes| Conta {
+            teclas,
+            descartes,
+            retida: false,
+        };
+        assert_eq!(bloco.conferir(viva(107, 4)), Ok(()));
+        assert_eq!(bloco.conferir(viva(106, 4)), Err(5));
+        assert_eq!(bloco.conferir(viva(108, 4)), Err(7));
+        assert_eq!(bloco.conferir(viva(107, 5)), Err(6));
+        assert_eq!(
+            bloco.conferir(Conta {
+                retida: true,
+                ..viva(107, 4)
+            }),
+            Err(6)
+        );
+    }
+
+    /// Só a nova senha e a confirmação seguem outra linha secreta sem a
+    /// conta voltar: o prompt da senha do login, um comando ou uma saída não.
+    #[test]
+    fn so_a_troca_segue_de_uma_linha_secreta_a_outra() {
+        assert!(segue_secreta(PROMPT_DA_NOVA.trim_end()));
+        assert!(segue_secreta(PROMPT_DE_NOVO.trim_end()));
+        assert!(!segue_secreta(PROMPT_DA_SENHA.trim_end()));
+        assert!(!segue_secreta(PROMPT_DA_ATUAL.trim_end()));
+        assert!(!segue_secreta(PROMPT.trim_end()));
+        assert!(!segue_secreta("negado: a senha nao confere"));
     }
 }
