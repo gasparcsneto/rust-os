@@ -21766,7 +21766,10 @@ de `login <nome> ` —, todas isoladas, sem parar o resto. Os detalhes estão em
       e o desenho do primeiro marco — as atividades, o protocolo, o
       acolhedor, o aceite e os incrementos — está em
       [docs/HANDOFF.md](docs/HANDOFF.md), com a DH-4 (de onde vem o aceite
-      confiável) esperando o dono.
+      confiável) esperando o dono. Dos sete incrementos, estão feitos o 1, o
+      protocolo puro (`protocolo::handoff`), e o 2, as duas intenções
+      enumeradas na política; o 3, o acolhedor, é o seguinte, e só a fonte
+      do código do aceite nele espera a DH-4.
 
 ## Licença
 
