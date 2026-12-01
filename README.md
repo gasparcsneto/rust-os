@@ -21368,7 +21368,9 @@ certificados, a regra das raízes (R12-CERT-RAIZ); a cadeia de boot medida
 (R13-BOOT), só depois das demonstrações que o dono exigiu — o Secure Boot
 fica no roteiro como proteção complementar —; e o handoff (R15-HANDOFF),
 que depende da M-EXEC e da DT-1. Abertas: a P-HISTORIA, não aprovada —
-investigação e nova proposta [C] autorizadas —, e a revogação de
+a investigação e as medições estão feitas (`cargo xtask historia`), e a
+[proposta nova](docs/DECISOES.md#a-proposta-nova-1122026) espera o dono —,
+e a revogação de
 certificados, aprovada só provisoriamente e a reavaliar antes do mTLS. Com
 o dono, as [C] que o desenvolvimento descobriu: a
 [POL-RAIZ](docs/DECISOES.md#pol-raiz), a COTA-ORFAO e a AUD-CAMPO-RESUMO;
