@@ -288,6 +288,10 @@ unsafe extern "C" {
     static PRIVILEGIADO_INICIO: u8;
     #[link_name = "programa_privilegiado_fim"]
     static PRIVILEGIADO_FIM: u8;
+    #[link_name = "programa_bifurcado_inicio"]
+    static BIFURCADO_INICIO: u8;
+    #[link_name = "programa_bifurcado_fim"]
+    static BIFURCADO_FIM: u8;
 }
 
 // Os programas das exceções do anel sem privilégio — ver
@@ -827,6 +831,17 @@ pub const CODIGO_DE_FALHA_DO_ORFAO: i64 = 10;
 pub fn bytes_do_orfao() -> &'static [u8] {
     // SAFETY: ver `entre`.
     unsafe { entre(&raw const ORFAO_INICIO, &raw const ORFAO_FIM) }
+}
+
+/// A imagem ELF do programa que bifurca e gira, sem colher, e cujo filho
+/// executa uma instrução privilegiada na primeira instrução dele — o `hlt`
+/// no x86, o `mrs` do `SCTLR_EL1` no ARM. O filho fica zumbi, e a morte
+/// dele vai à auditoria pela passada dos zumbis (a AUD-FALHA); o pai só
+/// sai pelo término pedido. Não está em `/bin`: só a suíte o roda.
+#[cfg_attr(not(feature = "modo-teste"), allow(dead_code))]
+pub fn bytes_do_bifurcado() -> &'static [u8] {
+    // SAFETY: ver `entre`.
+    unsafe { entre(&raw const BIFURCADO_INICIO, &raw const BIFURCADO_FIM) }
 }
 
 /// A imagem ELF do programa que lê o contador de ciclos — o `rdtsc` no x86,
@@ -2575,6 +2590,31 @@ programa_excecao_troca_com_flags_inicio:
 .Lfim_nota_tfl:
 .global programa_excecao_troca_com_flags_fim
 programa_excecao_troca_com_flags_fim:
+
+// --- o bifurcado: o filho morre de instrucao privilegiada, o pai gira -------
+//
+// O pai bifurca e gira sem colher: o filho e um zumbi quando o coletor o ve,
+// e a morte dele vai a auditoria pela passada dos zumbis (a AUD-FALHA). O
+// pai so sai pelo termino pedido.
+.balign 8
+.global programa_bifurcado_inicio
+programa_bifurcado_inicio:
+    ELF_DE_UM_SEGMENTO .Lelf_bif, .Lcodigo_bif, .Lfim_codigo_bif
+.Lcodigo_bif:
+    // bifurcar()
+    mov     eax, 4
+    syscall
+    test    rax, rax
+    jz      .Lfilho_bif
+.Lpai_bif:
+    pause
+    jmp     .Lpai_bif
+.Lfilho_bif:
+    hlt
+    SOBREVIVEU .Lprender_bif
+.Lfim_codigo_bif:
+.global programa_bifurcado_fim
+programa_bifurcado_fim:
 "#
 );
 
@@ -3583,6 +3623,29 @@ programa_excecao_wfi_inicio:
 .Lfim_codigo_wfi:
 .global programa_excecao_wfi_fim
 programa_excecao_wfi_fim:
+
+// --- o bifurcado: o filho morre de instrucao privilegiada, o pai gira -------
+//
+// O pai bifurca e gira sem colher: o filho e um zumbi quando o coletor o ve,
+// e a morte dele vai a auditoria pela passada dos zumbis (a AUD-FALHA). O
+// pai so sai pelo termino pedido.
+.balign 8
+.global programa_bifurcado_inicio
+programa_bifurcado_inicio:
+    ELF_DE_UM_SEGMENTO .Lelf_bif, .Lcodigo_bif, .Lfim_codigo_bif
+.Lcodigo_bif:
+    mov     x8, #4
+    svc     #0
+    cbz     x0, .Lfilho_bif
+.Lpai_bif:
+    yield
+    b       .Lpai_bif
+.Lfilho_bif:
+    mrs     x1, sctlr_el1
+    SOBREVIVEU .Lprender_bif
+.Lfim_codigo_bif:
+.global programa_bifurcado_fim
+programa_bifurcado_fim:
 
 // --- o lote B4 do #448 ------------------------------------------------------
 

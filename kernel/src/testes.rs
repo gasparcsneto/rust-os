@@ -46815,6 +46815,10 @@ static CASOS: &[Caso] = &[
         f: morte::o_limite_e_a_conta_dos_suprimidos,
     },
     Caso {
+        nome: "morte: o filho bifurcado que morre de instrucao privilegiada e fica zumbi: a passada dos zumbis grava a morte, e o recolhimento nao a grava de novo",
+        f: morte::o_filho_zumbi_tem_um_registro_so,
+    },
+    Caso {
         nome: "morte: uma enxurrada de mortes em todos os nucleos, de cinco principais: o teto de todos, a conta exata pela auditoria, o anel e o gate",
         f: morte::a_enxurrada_nao_enche_o_anel,
     },

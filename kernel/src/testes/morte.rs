@@ -166,6 +166,7 @@ fn imagem(qual: u64) -> &'static [u8] {
     match qual {
         0 => crate::usuario::exemplo::bytes_do_contador(),
         1 => crate::usuario::exemplo::bytes_do_privilegiado(),
+        3 => crate::usuario::exemplo::bytes_do_bifurcado(),
         _ => crate::usuario::exemplo::bytes_invasores(),
     }
 }
@@ -776,4 +777,94 @@ fn a_morte_depois_da_saida_por_dentro(sessao: crate::pessoas::IdSessao) -> Resul
         return Err("a morte gravada depois da saida nao diz a pessoa que lancou o processo");
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// O filho zumbi
+// ---------------------------------------------------------------------------
+
+/// O filho de uma bifurcação que morre de uma instrução privilegiada e fica
+/// zumbi — o pai gira, sem colher —: a passada dos zumbis grava a morte com
+/// o filho ainda na tabela, e o recolhimento, depois do término do pai, não
+/// a grava de novo. Um registro só, pelo caminho que os outros casos não
+/// percorrem: os processos deles nascem de fios do kernel, sem pai, e saem
+/// pelo recolhimento.
+pub(super) fn o_filho_zumbi_tem_um_registro_so() -> Resultado {
+    crate::autorizacao::esquecer_mortes_de_teste();
+    let cpu = nucleos().last().copied().unwrap_or(0);
+    let desde = super::seq_da_auditoria();
+    // Com o nome dos processos: o término pedido só alcança um deles.
+    let pai = crate::fios::criar_no_nucleo_como_de_teste(
+        crate::fios::NOME_DO_PROCESSO,
+        hospedar,
+        3,
+        cpu,
+        Autoridade::Sistema,
+    )?
+    .numero();
+    let r = o_filho_zumbi_por_dentro(pai, desde);
+    // O pai gira no anel 3: o término pedido o tira no tique seguinte.
+    crate::fios::pedir_termino(pai).map_err(|_| "o termino do pai do zumbi foi recusado")?;
+    esperar_ate(
+        || !crate::fios::na_tabela_de_teste(pai) && !crate::fios::recolhendo_de_teste(),
+        400,
+    )
+    .map_err(|_| "o pai do zumbi nao saiu")?;
+    let filho = r?;
+    // O filho sai da tabela com o pai, e o recolhimento não grava de novo.
+    esperar_ate(
+        || !crate::fios::na_tabela_de_teste(filho) && !crate::fios::recolhendo_de_teste(),
+        400,
+    )
+    .map_err(|_| "o zumbi nao foi recolhido depois do pai")?;
+    let pelo = alloc::format!("pelo processo {filho} (");
+    let dele = mortes_desde(desde)
+        .into_iter()
+        .filter(|r| r.evento.detalhe.starts_with(&pelo))
+        .count();
+    if dele != 1 {
+        crate::log_error!("teste", "{} registros da morte do zumbi {}", dele, filho);
+        return Err("a morte do filho zumbi nao deu um registro so");
+    }
+    Ok(())
+}
+
+/// Onde está a instrução do filho, da entrada do `bifurcado`: o `bifurcar`,
+/// o teste e o salto, e o laço do pai — `mov`, `syscall`, `test`, `jz`,
+/// `pause` e `jmp`, 16 bytes, no x86; cinco instruções no ARM.
+#[cfg(target_arch = "x86_64")]
+const DO_FILHO: u64 = 16;
+#[cfg(target_arch = "aarch64")]
+const DO_FILHO: u64 = 20;
+
+/// O filho morto e ainda zumbi, e a morte dele já na auditoria: o id dele.
+fn o_filho_zumbi_por_dentro(pai: u64, desde: u64) -> Result<u64, &'static str> {
+    let mut filho = None;
+    esperar_ate(
+        || {
+            filho = crate::fios::filho_parado_de_teste(pai);
+            filho.is_some()
+        },
+        400,
+    )
+    .map_err(|_| "o filho bifurcado nao morreu")?;
+    let filho = filho.ok_or("o filho bifurcado nao morreu")?;
+    esperar_ate(|| morte_do(filho, desde).is_some(), 400)
+        .map_err(|_| "a morte do filho zumbi nao foi registrada")?;
+    // Gravada pela passada dos zumbis: o filho ainda está na tabela, com o
+    // pai vivo, que não o colheu.
+    if !crate::fios::na_tabela_de_teste(filho) || !crate::fios::vivo(pai) {
+        return Err("a morte do filho nao foi gravada com ele zumbi");
+    }
+    let r = morte_do(filho, desde).ok_or("a morte do filho zumbi nao foi registrada")?;
+    confere(
+        &r,
+        Categoria::InstrucaoPrivilegiada,
+        filho,
+        entrada(imagem(3))? + DO_FILHO,
+        Titular::Sistema,
+        "sistema",
+        None,
+    )?;
+    Ok(filho)
 }
