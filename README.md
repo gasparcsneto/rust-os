@@ -15912,7 +15912,10 @@ o pedido; o boot o reaplica por cima da imagem, antes de abrir as portas.
   acordo das fontes de hora —, com um piso que é o tempo do último registro
   gravado.
 - **O journal se compacta sem esquecer.** A partição tem duas regiões, e o
-  journal vive numa. Passados três quartos dela, o boot ou o coletor — só
+  journal vive numa. Passados três quartos dela — e, depois de uma
+  compactação, só quando o journal cresceu metade da folga que a base
+  deixou, para que uma base acima de três quartos não se compacte em laço
+  —, o boot ou o coletor — só
   num ponto seguro, sem gravação pendente — escrevem na outra uma base: a
   história inteira da autoridade, com cada mudança ao lado da decisão que
   a autorizou, as mensagens vivas e as lápides, e a cadeia da auditoria

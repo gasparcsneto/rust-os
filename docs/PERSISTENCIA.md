@@ -638,7 +638,9 @@ mesma geração. A base contém:
    registro de boot; ou no coletor. Nos dois, nenhuma operação está no
    meio, nada está pendente para o journal, e a ordem das gravações está
    na mão: o que está na memória é exatamente o que está no journal.
-2. A região passou de três quartos.
+2. A região passou de três quartos — e, se já houve uma compactação desde
+   a abertura, o journal cresceu depois da base dela pelo menos metade da
+   folga que ela deixou (ver [A região cheia](#a-região-cheia)).
 3. As partes e o fecho são escritos na outra região, **uma descarga**, e
    **um avanço do contador** do TPM — que agora aponta para a base.
 4. Só então a escrita passa para a região nova.
@@ -663,6 +665,61 @@ geração muda.
   conferências.
 - **Uma falha do disco ou do TPM** na compactação deixa a persistência
   indisponível, como numa gravação qualquer.
+- **A base que cabe, mas passa de três quartos.** Compactar só adianta se
+  libera espaço. Até a correção, o critério olhava só os três quartos:
+  uma base acima deles, e que ainda cabia, deixava a região "passada do
+  ponto" logo depois de escrita, e o coletor compactava de novo a cada
+  volta, para sempre, com a máquina parada. Medido na P-HISTORIA
+  (`DUKE_HISTORIA=ciclos`, base de 499 setores numa região de 561): **25
+  compactações em 60 s sem nenhuma operação**, a âncora indo de 315 a
+  338. Cada uma reescrevia a base inteira, avançava o contador do TPM —
+  cujas escritas um TPM físico limita —, gravava um `persistence.compact`
+  e segurava a ordem das gravações; as operações administrativas
+  esperavam de 4 a 60 s.
+
+  Agora a compactação guarda os setores da base que escreveu, e o coletor,
+  quem toma a ordem e o boot só compactam de novo quando, além dos três
+  quartos, o journal cresceu depois dessa base **metade da folga que ela
+  deixou** — `usados - base >= ⌈(total - base) / 2⌉`, no mínimo um setor.
+  Com a máquina parada o journal só cresce com a auditoria — o serviço de
+  hora audita cada tentativa, e o coletor a grava —, e compacta-se uma vez
+  por metade da folga gravada, não a cada volta; perto do teto,
+  compacta-se na metade do que resta, uma vez por metade, e nunca em laço.
+  Na bancada (*a base acima de três quartos*, base de 216 setores numa
+  região de 259, x86_64 em depuração): **2 compactações em 60 s parada**,
+  com 124 eventos de auditoria gravados, e a âncora andando exatamente com
+  elas; com operações, a compactação veio na 7ª, com o journal em 240 de
+  259 setores.
+
+  O ganho se mede no journal, e só é espaço liberado quando o anel da
+  auditoria já está cheio: o anel vai inteiro na base, e enquanto ele não
+  deu a volta a compactação só muda a auditoria do journal para a base.
+  Uma região menor que a base com o anel cheio enche de qualquer jeito — a
+  bancada viu isso com a região estreitada a 142 setores e o anel pela
+  metade: a base cresceu a cada compactação até a região encher. Com as
+  regiões de 8 MiB, o anel cheio é uma fração pequena delas. Com a base
+  até metade da região a conta dá os três quartos de antes; entre a
+  metade e os três quartos, a compactação vem um pouco depois deles, com
+  pelo menos um oitavo da região ainda livre. A base de
+  cada compactação vale até a próxima abertura: o boot não a conhece, e
+  compacta pelos três quartos, como antes — é o que recupera a região
+  cheia. Muda só **quando** se compacta: o formato, a âncora, a ordem das
+  gravações, a reposição no boot, a semântica das entradas e o caminho da
+  base que não cabe ficam como estavam.
+
+  O preço: com a base acima de três quartos, a folga garantida a quem grava
+  entre uma conferência e a seguinte é metade do que a base deixou, e não
+  tudo — o laço a mantinha compactada antes de cada operação, ao custo de
+  uma compactação por operação. Um registro maior que essa metade pode
+  encontrar a região cheia, e falha fechado, como qualquer gravação que não
+  cabe.
+- **A recuperação do boot só vale com folga.** O boot que compacta a
+  região cheia volta quando a base cabe na outra região **com folga** para
+  o que ele ainda grava — o registro de boot, com a auditoria do boot. Com
+  a base no teto, ela cabe, mas o registro de boot não: a persistência fica
+  indisponível em **todo** boot (medido na P-HISTORIA, região de 420
+  setores). É o estado permanente que a P-HISTORIA trata, ainda aberta; a
+  "região cheia" desta seção é o estado transitório.
 
 ### A criação interrompida, com as regiões
 
@@ -720,6 +777,8 @@ duas regiões.
 | a base que não cabe tratada como falha; a nova tentativa sem esperar depois de uma base que não coube | suíte: *a base que não cabe, a região que enche* |
 | o boot sem compactar | bancada: *a região cheia falha fechada* |
 | o coletor sem compactar; compactar só com a região cheia | suíte: *a região que enche, e o coletor* |
+| sem o critério de ganho (o laço de volta) | bancada: *a base acima de três quartos* — parada, a segunda janela compacta; suíte: *a base que não cabe, a região que enche* |
+| o ganho que nunca se cumpre | bancada: *a base acima de três quartos* — com operações, a região enche sem compactar |
 | a operação na região cheia sem fechar a persistência | suíte: *a gravação que falha*, *a região que enche* |
 
 Nenhuma sobreviveu. A última foi **a nova tentativa logo depois de uma
@@ -756,7 +815,14 @@ lápides repostas. Cada uma ganhou o caso que faltava.
   deixa a persistência indisponível até o próximo boot compactar; não há
   compactação em tempo de execução depois disso, porque a indisponível é
   justamente o estado em que nada é gravado. É o desenho conservador: o
-  coletor compacta muito antes, a três quartos.
+  coletor compacta muito antes, a três quartos — ou, com uma base acima
+  deles, na metade da folga que ela deixou.
+- **A base no teto não tem saída.** A recuperação do boot depende de a
+  base caber com folga (ver [A região cheia](#a-região-cheia)); quando a
+  base cresce até a região, a persistência fica indisponível em todo boot.
+  O critério de ganho tira o laço de compactações do caminho até lá, mas
+  não muda o fim: a história continua crescendo. Esse fim é a P-HISTORIA,
+  ainda aberta, e nada aqui a decide.
 - **O TPM físico, a sessão autenticada no barramento e a proteção da
   credencial do contador** seguiram para o 7.7 — ver abaixo. A
   compactação não mudou nada disso: ela usa o mesmo contador, com o mesmo
