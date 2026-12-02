@@ -1239,6 +1239,10 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
         rodar: a_regiao_cheia_falha_fechada,
     },
     Cenario {
+        nome: "a base acima de tres quartos: parada, a maquina nao compacta em laco; com operacoes, compacta antes de a regiao encher",
+        rodar: a_base_acima_de_tres_quartos,
+    },
+    Cenario {
         nome: "o coletor nao grava nada antes da abertura do journal",
         rodar: o_coletor_espera_a_abertura,
     },
@@ -8005,6 +8009,154 @@ fn a_regiao_cheia_falha_fechada(arch: Arquitetura, artefato: &Artefato) -> Resul
         "{ops} operacoes ate encher; a seguinte falhou fechada, e o boot compactou e voltou"
     ))
 }
+
+/// A base passa de três quartos da região e ainda cabe — a região estreitada
+/// pelo plano a um quinto a mais que a base. Antes, o coletor compactava de
+/// novo a cada volta, para sempre, com a máquina parada: a base inteira
+/// reescrita, o contador do TPM avançado e um `persistence.compact` gravado
+/// a cada vez (a P-HISTORIA mediu 25 em 60 s). Agora ele só compacta de novo
+/// depois de o journal crescer metade da folga que a base deixou.
+///
+/// O anel da auditoria vai inteiro na base. Antes de estreitar, a máquina o
+/// enche, com leituras do `system.info`: com o anel cheio, cada evento novo
+/// empurra um velho, a base não cresce com a auditoria, e o que o journal
+/// ganha de auditoria a compactação libera. Com o anel por encher, a
+/// auditoria só muda do journal para a base, e uma região estreita demais
+/// enche de qualquer jeito.
+///
+/// - **Parada**, a máquina ainda audita — o serviço de hora tenta as fontes
+///   dele, e cada tentativa vai para a auditoria e, pelo coletor, para o
+///   journal. As compactações não param de todo: vêm uma por metade da
+///   folga de auditoria gravada, e não a cada volta — no máximo
+///   [`COMPACTACOES_PARADA`] em 60 s. A âncora anda exatamente com elas: a
+///   auditoria do coletor não gasta o contador.
+/// - **Com operações**, a compactação ainda vem, com todas elas gravadas e
+///   a persistência disponível: a região não enche antes.
+fn a_base_acima_de_tres_quartos(arch: Arquitetura, artefato: &Artefato) -> Result<String, String> {
+    let chaves = super::chaves::Chaves::garantir()?;
+    let disco = disco_de_testes()?;
+    let fixo = [0xDA; 32];
+    let atribuir = |m: &mut Ligada, i: u32| -> Result<(), String> {
+        let papel = if i % 2 == 0 { "operador" } else { "observador" };
+        let r = administrar(
+            m,
+            &chaves.administrador,
+            "policy.assign",
+            &format!(r#"{{"agent":"laco-fixo","role":"{papel}"}}"#),
+        )?;
+        if executou(&r) {
+            Ok(())
+        } else {
+            Err(format!("a atribuicao {i} nao foi gravada\n  {r}"))
+        }
+    };
+    // Um pouco de história e o anel da auditoria cheio, numa região do
+    // tamanho de sempre.
+    let mut m = Ligada::subir(arch, artefato, None)?;
+    let r = (|| -> Result<Persistencia, String> {
+        registrar(&mut m, &chaves, &fixo, "laco-fixo")?;
+        for i in 0..20 {
+            atribuir(&mut m, i)?;
+        }
+        for _ in 0..ANEL_DA_AUDITORIA + 100 {
+            m.pedir("system.info", "{}")?;
+        }
+        persistencia_de(&mut m)
+    })();
+    m.cortar_a_energia()?;
+    let antes = r?;
+    // O tamanho da base: uma região em que o journal passa de três quartos,
+    // e o boot compacta.
+    plano(
+        &disco,
+        Plano {
+            limite: Some((antes.usados * 4 / 3).max(antes.usados + 1)),
+            bandeiras: COLETOR_NAO_COMPACTA,
+            ..Plano::default()
+        },
+    )?;
+    let mut m = Ligada::subir(arch, artefato, None)?;
+    let p = persistencia_de(&mut m);
+    m.cortar_a_energia()?;
+    let base = p?.usados;
+    // A região estreita: a base a cinco sextos dela, e o coletor solto.
+    let estreita = base + base / 5;
+    plano(
+        &disco,
+        Plano {
+            limite: Some(estreita),
+            ..Plano::default()
+        },
+    )?;
+    let mut m = Ligada::subir(arch, artefato, None)?;
+    let r = (|| -> Result<String, String> {
+        let p0 = persistencia_de(&mut m)?;
+        std::thread::sleep(Duration::from_secs(30));
+        let p1 = persistencia_de(&mut m)?;
+        std::thread::sleep(Duration::from_secs(30));
+        let p2 = persistencia_de(&mut m)?;
+        let feitas = p2.compactacoes - p0.compactacoes;
+        let parada = format!(
+            "base {base} de {estreita} setores; parada, em 60 s: compactacoes {} -> {} -> {}, ancora {:?} -> {:?} -> {:?}, auditoria gravada {} -> {}",
+            p0.compactacoes,
+            p1.compactacoes,
+            p2.compactacoes,
+            p0.ancora,
+            p1.ancora,
+            p2.ancora,
+            p0.auditoria_gravada,
+            p2.auditoria_gravada
+        );
+        if [&p0, &p1, &p2].iter().any(|p| p.estado != "available") || p0.usados * 4 < p0.setores * 3
+        {
+            return Err(format!(
+                "a regiao estreita nao ficou acima de tres quartos e disponivel: {} ({}), {} de {}; {parada}",
+                p2.estado, p2.motivo, p0.usados, p0.setores
+            ));
+        }
+        let andou = p2.ancora.zip(p0.ancora).map(|(a, b)| a - b);
+        if feitas > COMPACTACOES_PARADA || andou != Some(feitas) {
+            return Err(format!(
+                "com a maquina parada, o coletor compacta em laco: {parada}"
+            ));
+        }
+        // Com operações: a compactação vem, e nenhuma falha antes dela.
+        let mut maior = p2.usados;
+        for i in 0..300u32 {
+            atribuir(&mut m, i)?;
+            let p = persistencia_de(&mut m)?;
+            if p.estado != "available" {
+                return Err(format!(
+                    "a persistencia ficou {} ({}) com operacoes; {parada}",
+                    p.estado, p.motivo
+                ));
+            }
+            if p.compactacoes > p2.compactacoes {
+                return Ok(format!(
+                    "{parada}; com operacoes, compactou depois de {} delas, com o journal em {maior} de {} setores",
+                    i + 1,
+                    p.setores
+                ));
+            }
+            maior = maior.max(p.usados);
+        }
+        Err(format!(
+            "300 operacoes, e a regiao estreita nao compactou: {maior} setores; {parada}"
+        ))
+    })();
+    m.cortar_a_energia()?;
+    r
+}
+
+/// Os eventos do anel da auditoria do kernel: passados eles, cada evento
+/// novo empurra o mais velho, na memória e na base.
+const ANEL_DA_AUDITORIA: u32 = 1024;
+
+/// Quantas compactações a máquina parada pode fazer em 60 s com a base acima
+/// de três quartos: uma por metade da folga de auditoria gravada — o serviço
+/// de hora audita cada tentativa —, e uma pela auditoria do boot. O laço de
+/// antes fazia uma a cada volta do coletor, umas 25 em 60 s.
+const COMPACTACOES_PARADA: u64 = 4;
 
 /// O primeiro boot espera, com a persistência já disponível e a abertura
 /// por gravar, duas voltas do coletor — que tem a auditoria do boot para
