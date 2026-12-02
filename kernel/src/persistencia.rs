@@ -151,6 +151,10 @@ struct Aberta {
     chave: [u8; 32],
     /// O cofre, aberto no boot depois de a âncora confirmar o journal.
     selagem: Option<Selagem>,
+    /// Os setores que a base ocupou na última compactação desde a
+    /// abertura; `None` antes de qualquer uma — o boot não a conhece. É o
+    /// que diz se compactar de novo adianta: ver [`precisa_compactar`].
+    base: Option<u64>,
 }
 
 /// O cofre, como o boot o encontrou: o índice de geração, a geração em que
@@ -1419,6 +1423,7 @@ fn abrir_de_fato() -> Result<Estado, &'static str> {
             ancora,
             chave,
             selagem: None,
+            base: None,
         });
         p.estado = Estado::Disponivel;
     });
@@ -2270,6 +2275,35 @@ pub fn gravar_auditoria_se_preciso() {
 /// coletor e o seguinte.
 const COMPACTAR_A_PARTIR_DE_QUARTOS: u64 = 3;
 
+/// O que o journal tem de ter crescido depois da última base para que
+/// compactar de novo adiante: metade da folga que ela deixou na região —
+/// `total - base` —, e no mínimo um setor.
+///
+/// # Por que um ganho, e não só os três quartos
+///
+/// Uma base que já passa de três quartos da região, e ainda cabe, deixava a
+/// região "passada do ponto" logo depois da compactação: o coletor
+/// compactava de novo a cada volta, para sempre, mesmo com a máquina
+/// ociosa — reescrevendo a base inteira, avançando o contador do TPM,
+/// gravando um `persistence.compact` e segurando a ordem das gravações a
+/// cada vez (medido: 25 compactações em 60 s sem nenhuma operação). Com o
+/// ganho, compacta-se de novo só depois de o journal consumir metade do que
+/// a base deixou livre: parado, ele só cresce com a auditoria que o coletor
+/// grava — o serviço de hora audita cada tentativa —, e compacta-se uma vez
+/// por metade dela, não a cada volta; perto do teto, compacta-se na metade
+/// do que resta, uma vez por metade.
+///
+/// O ganho se mede no journal. Só é espaço liberado de verdade com o anel
+/// da auditoria cheio: o anel vai inteiro na base, e antes de ele dar a
+/// volta a compactação só muda a auditoria do journal para a base.
+///
+/// Não é um intervalo fixo de registros: a conta é em setores, e a
+/// compactação vem sempre com metade da folga ainda livre — a mesma conta
+/// que, com a base até metade da região, dá os três quartos de antes.
+fn ganho_que_adianta(base: u64, total: u64) -> u64 {
+    total.saturating_sub(base).div_ceil(2).max(1)
+}
+
 /// Depois de uma base que não coube na outra região, quantos registros
 /// esperar antes de tentar de novo: o estado só diminui com operações, e
 /// tentar a cada olhar do coletor seria ler a região inteira à toa.
@@ -2303,7 +2337,9 @@ impl From<&'static str> for FalhaDaCompactacao {
     }
 }
 
-/// Se a região passou do ponto de compactar.
+/// Se a região passou do ponto de compactar: dos três quartos, e — depois
+/// de uma compactação nesta abertura — do ganho que adianta
+/// ([`ganho_que_adianta`]); e sem uma base que não coube há pouco.
 fn precisa_compactar() -> bool {
     com(|p| {
         let Some(a) = p.aberta.as_ref() else {
@@ -2311,8 +2347,14 @@ fn precisa_compactar() -> bool {
         };
         let (usados, total) = a.escritor.ocupacao();
         let nao_coube = NAO_COUBE_EM.load(Ordering::Acquire);
+        // Sem base conhecida — o boot, ou antes da primeira compactação
+        // desde a abertura —, o critério é só o dos três quartos.
+        let adianta = a
+            .base
+            .is_none_or(|base| usados.saturating_sub(base) >= ganho_que_adianta(base, total));
         p.estado == Estado::Disponivel
             && usados * 4 >= total * COMPACTAR_A_PARTIR_DE_QUARTOS
+            && adianta
             && (nao_coube == u64::MAX || p.registros >= nao_coube + ESPERAR_DEPOIS_DE_NAO_CABER)
     })
 }
@@ -2938,6 +2980,9 @@ fn compactar_sozinho() -> Result<(usize, u64, u64, u64), FalhaDaCompactacao> {
     let nova = 1 - regiao;
     com(|p| {
         if let Some(a) = p.aberta.as_mut() {
+            // A base que ficou: daqui o journal tem de crescer metade da
+            // folga antes de a próxima compactação adiantar.
+            a.base = Some(escritor.ocupacao().0);
             a.escritor = escritor;
         }
         p.regiao = nova;
@@ -4933,14 +4978,25 @@ pub fn pausar_a_compactacao_de_teste(pausada: bool) {
     COMPACTACAO_PAUSADA.store(pausada, Ordering::Release);
 }
 
-/// Só para a suíte: esquece a base que não coube, para o coletor tentar de
-/// novo já.
 /// Só na suíte: se o boot ou o coletor compactariam agora.
 #[cfg(feature = "modo-teste")]
 pub fn precisa_compactar_de_teste() -> bool {
     precisa_compactar()
 }
 
+/// Só na suíte: os setores da base da última compactação desde a abertura,
+/// e o crescimento do journal depois dela que faz a próxima adiantar.
+#[cfg(feature = "modo-teste")]
+pub fn base_e_ganho_de_teste() -> Option<(u64, u64)> {
+    com(|p| {
+        let a = p.aberta.as_ref()?;
+        let base = a.base?;
+        Some((base, ganho_que_adianta(base, a.escritor.ocupacao().1)))
+    })
+}
+
+/// Só para a suíte: esquece a base que não coube, para o coletor tentar de
+/// novo já.
 #[cfg(feature = "modo-teste")]
 pub fn esquecer_o_que_nao_coube_de_teste() {
     NAO_COUBE_EM.store(u64::MAX, Ordering::Release);

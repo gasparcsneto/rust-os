@@ -26473,7 +26473,9 @@ fn compactacao_so_em_ponto_seguro() -> Resultado {
 /// autoridade muda até a próxima compactação, no boot. E a região que passa
 /// de três quartos é compactada pelo coletor sozinho, e por quem toma a
 /// ordem para gravar sozinho — sem o coletor, que pode perder a corrida
-/// pela ordem para quem grava sem parar.
+/// pela ordem para quem grava sem parar. Uma base que já passa de três
+/// quartos não pede compactação logo depois de compactada: só quando o
+/// journal cresceu metade da folga que ela deixou.
 fn compactacao_e_a_regiao_cheia() -> Resultado {
     let anterior = crate::persistencia::estado();
     let resultado = (|| -> Resultado {
@@ -26514,13 +26516,28 @@ fn compactacao_e_a_regiao_cheia() -> Resultado {
         let politica_antes = crate::autorizacao::com_politica(|p| p.texto());
         let mut n = 0u32;
         let mut esperou = false;
+        let mut sem_ganho = false;
         let falhou = loop {
-            // Passando de três quartos, uma base que não cabe na outra
-            // região: nada muda, e ninguém tenta de novo antes de mais
-            // registros — o coletor não refaz a cada volta uma base que
-            // não cabe, regravando partes e enchendo a auditoria de erros.
+            // A base já passa de três quartos da região: logo depois da
+            // compactação, compactar de novo não adianta, e ninguém pede —
+            // o coletor não compacta a cada volta, para sempre, com a
+            // máquina parada. Só depois de o journal crescer metade da
+            // folga que a base deixou.
             let (_, _, usados, total) = crate::persistencia::regiao();
-            if !esperou && usados * 4 >= total * 3 {
+            let (base, ganho) = crate::persistencia::base_e_ganho_de_teste()
+                .ok_or("a compactacao nao deixou a base conhecida")?;
+            let adianta = usados.saturating_sub(base) >= ganho;
+            if !esperou && usados * 4 >= total * 3 && !adianta {
+                sem_ganho = true;
+                if crate::persistencia::precisa_compactar_de_teste() {
+                    return Err("a base acima de tres quartos pede compactacao sem ganho");
+                }
+            }
+            // Passando de três quartos, e com ganho, uma base que não cabe
+            // na outra região: nada muda, e ninguém tenta de novo antes de
+            // mais registros — o coletor não refaz a cada volta uma base que
+            // não cabe, regravando partes e enchendo a auditoria de erros.
+            if !esperou && usados * 4 >= total * 3 && adianta {
                 esperou = true;
                 if !crate::persistencia::precisa_compactar_de_teste() {
                     return Err("a regiao passou de tres quartos e nao pede compactacao");
@@ -26552,7 +26569,10 @@ fn compactacao_e_a_regiao_cheia() -> Resultado {
         };
         let _ = politica_antes;
         if !esperou {
-            return Err("a regiao encheu sem passar de tres quartos");
+            return Err("a regiao encheu sem passar de tres quartos com ganho");
+        }
+        if !sem_ganho {
+            return Err("a base nao passou de tres quartos: o caso do ganho nao se viu");
         }
         if !falhou.0.contains("cheia")
             || crate::autorizacao::com_politica(|p| p.texto()) != falhou.1
