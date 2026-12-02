@@ -26804,6 +26804,42 @@ fn compactacao_a_folga_do_maior_registro() -> Resultado {
     resultado
 }
 
+/// O critério do ganho, com os números escritos à mão — e não tirados do
+/// próprio critério —: a metade da folga arredondada para cima, a folga do
+/// maior registro, o mínimo de oito setores, e a fronteira de cada um.
+fn compactacao_o_ganho_nas_fronteiras() -> Resultado {
+    use crate::persistencia::adianta_de_teste as adianta;
+    // (base, total, o crescimento que adianta): o primeiro que adianta, e o
+    // de um setor a menos, que não.
+    const CASOS: &[(u64, u64, u64, &str)] = &[
+        (8192, 16384, 4096, "a metade da folga"),
+        (16000, 16384, 192, "a metade, acima de duas reservas"),
+        (16200, 16384, 56, "a reserva do maior registro"),
+        (16250, 16384, 8, "o minimo, perto da reserva"),
+        (1001, 1300, 150, "a metade arredondada para cima"),
+        (216, 259, 22, "a bancada"),
+    ];
+    for &(base, total, ganho, nome) in CASOS {
+        if !adianta(base + ganho, Some(base), total) {
+            crate::log_error!("teste", "{}: {} nao adianta", nome, ganho);
+            return Err("o crescimento do ganho nao adianta");
+        }
+        if adianta(base + ganho - 1, Some(base), total) {
+            crate::log_error!("teste", "{}: {} adianta", nome, ganho - 1);
+            return Err("um setor antes do ganho ja adianta");
+        }
+    }
+    // A folga menor que o mínimo: nada adianta dentro da região.
+    if adianta(16384, Some(16380), 16384) || adianta(16384, Some(16383), 16384) {
+        return Err("a base no teto adianta com a regiao cheia");
+    }
+    // Sem base conhecida, adianta sempre: o boot compacta pelos tres quartos.
+    if !adianta(0, None, 16384) || !adianta(16384, None, 16384) {
+        return Err("sem base conhecida, o ganho nao adianta");
+    }
+    Ok(())
+}
+
 /// Uma entrada de registro: o tipo e os campos.
 type Entrada = (u16, alloc::vec::Vec<alloc::vec::Vec<u8>>);
 
@@ -43426,6 +43462,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "compactacao: a folga do maior registro",
         f: compactacao_a_folga_do_maior_registro,
+    },
+    Caso {
+        nome: "compactacao: o ganho nas fronteiras",
+        f: compactacao_o_ganho_nas_fronteiras,
     },
     Caso {
         nome: "auditoria: a decisao vai no registro da operacao que ela autorizou",

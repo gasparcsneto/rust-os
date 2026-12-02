@@ -2334,6 +2334,14 @@ fn ganho_que_adianta(base: u64, total: u64) -> u64 {
 /// em quantos registros precisar, e um anel inteiro dela passa da reserva.
 const RESERVA: u64 = diario::MAIOR_REGISTRO_EM_SETORES as u64;
 
+/// Se o journal, com `usados` setores de `total`, cresceu o bastante depois
+/// da `base` da última compactação para que compactar de novo adiante. Sem
+/// base conhecida — o boot, ou antes da primeira compactação desde a
+/// abertura —, adianta sempre, e o critério é só o dos três quartos.
+fn adianta(usados: u64, base: Option<u64>, total: u64) -> bool {
+    base.is_none_or(|base| usados.saturating_sub(base) >= ganho_que_adianta(base, total))
+}
+
 /// O menor crescimento do journal que justifica compactar de novo, em
 /// setores: 4 KiB.
 ///
@@ -2398,14 +2406,9 @@ fn precisa_compactar() -> bool {
         };
         let (usados, total) = a.escritor.ocupacao();
         let nao_coube = NAO_COUBE_EM.load(Ordering::Acquire);
-        // Sem base conhecida — o boot, ou antes da primeira compactação
-        // desde a abertura —, o critério é só o dos três quartos.
-        let adianta = a
-            .base
-            .is_none_or(|base| usados.saturating_sub(base) >= ganho_que_adianta(base, total));
         p.estado == Estado::Disponivel
             && usados * 4 >= total * COMPACTAR_A_PARTIR_DE_QUARTOS
-            && adianta
+            && adianta(usados, a.base, total)
             && (nao_coube == u64::MAX || p.registros >= nao_coube + ESPERAR_DEPOIS_DE_NAO_CABER)
     })
 }
@@ -5044,6 +5047,13 @@ pub fn base_e_ganho_de_teste() -> Option<(u64, u64)> {
         let base = a.base?;
         Some((base, ganho_que_adianta(base, a.escritor.ocupacao().1)))
     })
+}
+
+/// Só na suíte: o termo do ganho de `precisa_compactar`, com os números
+/// que o caso escolhe.
+#[cfg(feature = "modo-teste")]
+pub fn adianta_de_teste(usados: u64, base: Option<u64>, total: u64) -> bool {
+    adianta(usados, base, total)
 }
 
 /// Só para a suíte: esquece a base que não coube, para o coletor tentar de

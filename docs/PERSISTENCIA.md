@@ -806,6 +806,7 @@ duas regiões.
 | o ganho que nunca se cumpre | bancada: *a base acima de três quartos* — com operações, a região enche sem compactar |
 | o ganho de um setor (sem o mínimo) | suíte: *a base no teto não se compacta em laço* |
 | sem a reserva do maior registro | suíte: *a folga do maior registro* |
+| `>=` trocado por `>` no ganho; a metade sem arredondar para cima; o ganho a um quarto da folga | suíte: *o ganho nas fronteiras* |
 | a operação na região cheia sem fechar a persistência | suíte: *a gravação que falha*, *a região que enche* |
 
 Nenhuma sobreviveu. A última foi **a nova tentativa logo depois de uma
