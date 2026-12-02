@@ -26723,6 +26723,87 @@ fn compactacao_a_base_no_teto_nao_se_compacta_em_laco() -> Resultado {
     resultado
 }
 
+/// Com a base perto do teto, mas deixando mais que o maior registro, a
+/// compactação vem antes de a folga livre cair abaixo dele: só a metade da
+/// folga deixava um registro grande — uma política inteira, a auditoria
+/// pendente de uma operação — achar a região cheia, e a persistência
+/// ficava indisponível até o boot.
+fn compactacao_a_folga_do_maior_registro() -> Resultado {
+    let anterior = crate::persistencia::estado();
+    let reserva = u64::from(diario::MAIOR_REGISTRO_EM_SETORES);
+    let resultado = (|| -> Resultado {
+        crate::identidade::registrar_administrador_de_teste(
+            sigilo::publica_de(&ADMIN_DE_TESTE),
+            "administrador",
+        );
+        // Uma base maior que a folga, para os três quartos virem antes da
+        // metade dela: o anel da auditoria cheio vai inteiro na base. Gravado
+        // aos pedaços, nenhum evento se perde.
+        for i in 0..1100u32 {
+            crate::autorizacao::auditar_do_kernel(
+                "test.reserve",
+                "",
+                politica::Codigo::Allow,
+                "um evento para a base crescer com o anel cheio",
+            );
+            if i % 200 == 199 {
+                crate::persistencia::gravar_auditoria()?;
+            }
+        }
+        crate::persistencia::gravar_auditoria()?;
+        crate::persistencia::compactar_de_teste()?;
+        let (base, _) = crate::persistencia::base_e_ganho_de_teste()
+            .ok_or("a compactacao nao deixou a base conhecida")?;
+        // A região com a folga de uma reserva e um pouco: a metade dela é
+        // menos que a reserva.
+        crate::persistencia::fixar_limite_de_teste(Some(base + reserva + 40));
+        let r = crate::persistencia::compactar_de_teste();
+        crate::persistencia::fixar_limite_de_teste(None);
+        r?;
+        let (base, _) = crate::persistencia::base_e_ganho_de_teste()
+            .ok_or("a compactacao nao deixou a base conhecida")?;
+        let mut visto = false;
+        for n in 0..200u32 {
+            let (_, _, usados, total) = crate::persistencia::regiao();
+            if usados * 4 >= total * 3
+                && total.saturating_sub(usados) <= reserva
+                && usados.saturating_sub(base) >= 8
+            {
+                visto = true;
+                // Na metade da folga o critério de antes já pedia: o caso
+                // só confere a reserva antes dela.
+                if usados - base >= (total - base).div_ceil(2) {
+                    crate::log_error!("teste", "base {} usados {} de {}", base, usados, total);
+                    return Err("a reserva so se viu depois da metade da folga");
+                }
+                if !crate::persistencia::precisa_compactar_de_teste() {
+                    crate::log_error!("teste", "base {} usados {} de {}", base, usados, total);
+                    return Err("a folga caiu abaixo do maior registro sem pedir compactacao");
+                }
+                break;
+            }
+            let p = alloc::format!(r#"{{"line":"taxa observador {} 18"}}"#, 5 + n % 4);
+            let r = executar_admin_com(0, &ADMIN_DE_TESTE, "policy.write", &p, &p)?;
+            if !r.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{}", r);
+                return Err("a regiao encheu antes de a folga cair a reserva");
+            }
+        }
+        if !visto {
+            return Err("a folga livre nao caiu a reserva");
+        }
+        Ok(())
+    })();
+    crate::persistencia::fixar_limite_de_teste(None);
+    crate::persistencia::esquecer_o_que_nao_coube_de_teste();
+    if crate::persistencia::estado() != crate::persistencia::Estado::Disponivel {
+        crate::persistencia::forcar_estado_de_teste(anterior);
+    }
+    let _ = crate::persistencia::compactar_de_teste();
+    de_volta_a_imagem();
+    resultado
+}
+
 /// Uma entrada de registro: o tipo e os campos.
 type Entrada = (u16, alloc::vec::Vec<alloc::vec::Vec<u8>>);
 
@@ -43341,6 +43422,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "compactacao: a base no teto nao se compacta em laco",
         f: compactacao_a_base_no_teto_nao_se_compacta_em_laco,
+    },
+    Caso {
+        nome: "compactacao: a folga do maior registro",
+        f: compactacao_a_folga_do_maior_registro,
     },
     Caso {
         nome: "auditoria: a decisao vai no registro da operacao que ela autorizou",

@@ -721,11 +721,23 @@ geração muda.
   base que não cabe ficam como estavam.
 
   O preço: com a base acima de três quartos, a folga garantida a quem grava
-  entre uma conferência e a seguinte é metade do que a base deixou, e não
-  tudo — o laço a mantinha compactada antes de cada operação, ao custo de
-  uma compactação por operação. Um registro maior que essa metade pode
-  encontrar a região cheia, e falha fechado, como qualquer gravação que não
-  cabe.
+  entre uma conferência e a seguinte não é mais tudo o que a base deixou —
+  o laço a mantinha compactada antes de cada operação, ao custo de uma
+  compactação por operação. A conferência é só na tomada da ordem, e o que
+  uma tomada grava vai junto: a auditoria pendente, em quantos registros
+  precisar, e o registro da operação. Por isso a compactação procura
+  deixar livre, além da metade, **o maior registro** (64 KiB, 128 setores):
+  com a folga da base entre uma e duas vezes ele, compacta-se quando a
+  folga livre cai a ele, e não na metade — mais vezes, mas nunca mais que
+  uma a cada oito setores. Numa região de 8 MiB é a base entre 98,4% e
+  99,2% dela. Fora disso nada garante a folga: o que precisa caber não é
+  um registro, é tudo o que uma tomada da ordem grava — a auditoria
+  pendente e o registro da operação, juntos —, e uma tomada que grava mais
+  que a folga livre — mais que a metade do que a base deixa, ou, na faixa
+  da reserva, mais que ela: um anel inteiro de auditoria pendente passa de
+  128 setores — encontra a região cheia e falha fechado, como qualquer
+  gravação que não cabe. Quem produz eventos auditados depressa, sem
+  autoridade nenhuma, faz a auditoria pendente crescer.
 - **A recuperação do boot só vale com folga.** O boot que compacta a
   região cheia volta quando a base cabe na outra região **com folga** para
   o que ele ainda grava — o registro de boot, com a auditoria do boot. Com
@@ -793,6 +805,7 @@ duas regiões.
 | sem o critério de ganho (o laço de volta) | bancada: *a base acima de três quartos* — parada, a segunda janela compacta; suíte: *a base que não cabe, a região que enche* |
 | o ganho que nunca se cumpre | bancada: *a base acima de três quartos* — com operações, a região enche sem compactar |
 | o ganho de um setor (sem o mínimo) | suíte: *a base no teto não se compacta em laço* |
+| sem a reserva do maior registro | suíte: *a folga do maior registro* |
 | a operação na região cheia sem fechar a persistência | suíte: *a gravação que falha*, *a região que enche* |
 
 Nenhuma sobreviveu. A última foi **a nova tentativa logo depois de uma

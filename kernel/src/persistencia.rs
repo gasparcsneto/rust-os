@@ -2277,7 +2277,8 @@ const COMPACTAR_A_PARTIR_DE_QUARTOS: u64 = 3;
 
 /// O que o journal tem de ter crescido depois da última base para que
 /// compactar de novo adiante: metade da folga que ela deixou na região —
-/// `total - base` —, e no mínimo [`GANHO_MINIMO`].
+/// `total - base` —, ou menos, para a folga livre não cair abaixo de
+/// [`RESERVA`]; e no mínimo [`GANHO_MINIMO`].
 ///
 /// # Por que um ganho, e não só os três quartos
 ///
@@ -2301,8 +2302,37 @@ const COMPACTAR_A_PARTIR_DE_QUARTOS: u64 = 3;
 /// compactação vem sempre com metade da folga ainda livre — a mesma conta
 /// que, com a base até metade da região, dá os três quartos de antes.
 fn ganho_que_adianta(base: u64, total: u64) -> u64 {
-    total.saturating_sub(base).div_ceil(2).max(GANHO_MINIMO)
+    let folga = total.saturating_sub(base);
+    let metade = folga.div_ceil(2);
+    let ate_a_reserva = folga.saturating_sub(RESERVA);
+    let ganho = if ate_a_reserva == 0 {
+        metade
+    } else {
+        metade.min(ate_a_reserva)
+    };
+    ganho.max(GANHO_MINIMO)
 }
+
+/// A folga livre que a compactação procura deixar a quem grava entre uma
+/// conferência e a seguinte: o maior registro, 64 KiB.
+///
+/// # Por que além da metade
+///
+/// A metade da folga só é muito numa base longe do teto. Com a base perto
+/// dele, a metade do que ela deixa pode ser menos que um registro grande —
+/// uma política inteira, ou a auditoria pendente que vai junto com uma
+/// operação —, e a gravação que não cabe deixa a persistência indisponível
+/// até o boot: uma revogação inclusive. O laço de antes deixava a folga
+/// inteira a cada operação; a metade, só a metade. Com a reserva, enquanto
+/// a base deixa mais que ela, a compactação vem antes de a folga livre
+/// cair abaixo dela — mais cedo que a metade só quando a folga é menor que
+/// duas reservas, e nunca mais que uma vez a cada [`GANHO_MINIMO`] setores.
+/// Com a base deixando menos que a reserva, nada a garante, e vale a
+/// metade.
+///
+/// Não cobre tudo o que uma tomada da ordem grava: a auditoria pendente vai
+/// em quantos registros precisar, e um anel inteiro dela passa da reserva.
+const RESERVA: u64 = diario::MAIOR_REGISTRO_EM_SETORES as u64;
 
 /// O menor crescimento do journal que justifica compactar de novo, em
 /// setores: 4 KiB.
