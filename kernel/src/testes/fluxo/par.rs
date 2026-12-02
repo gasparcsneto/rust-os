@@ -431,8 +431,16 @@ fn com_linha<R>(f: impl FnOnce(&mut Linha) -> R) -> Option<R> {
     crate::arch::sem_interrupcoes(|| LINHA.lock().as_mut().map(f))
 }
 
+/// Espera o fio da sessão daqui, saindo, acabar: a próxima sessão — o
+/// fluxo seguinte do caso — começa uma linha nova, e a anterior não pode
+/// estar de pé.
+pub(in crate::testes) fn esperar_a_sessao_acabar() -> Resultado {
+    esperar_no_par(|| com_linha(|l| l.acabou).unwrap_or(true), TETO)
+        .map_err(|_| "a sessao daqui nao acabou")
+}
+
 /// Fecha a linha: a sessão daqui ouve a conexão cair.
-fn fechar_a_linha() {
+pub(in crate::testes) fn fechar_a_linha() {
     let w = com_linha(|l| {
         l.fechada = true;
         l.waker.take()
@@ -511,14 +519,14 @@ extern "C" fn sessao_saindo(n: u64) -> ! {
 }
 
 /// Uma linha nova, e o fio da sessão do fluxo `n` sobre ela.
-fn lancar_a_sessao_saindo(n: u64) -> Resultado {
+pub(in crate::testes) fn lancar_a_sessao_saindo(n: u64) -> Resultado {
     crate::arch::sem_interrupcoes(|| *LINHA.lock() = Some(Linha::default()));
     crate::fios::criar("teste-fluxo-par", sessao_saindo, n).map(|_| ())
 }
 
 /// O Duke de lá aceitando: a suíte, com a chave de teste do dispositivo,
 /// do outro lado da linha.
-struct ParQueAceita {
+pub(in crate::testes) struct ParQueAceita {
     privada: [u8; 32],
     leitor: Leitor,
     transporte: Option<Transporte>,
@@ -527,7 +535,7 @@ struct ParQueAceita {
 }
 
 impl ParQueAceita {
-    fn novo(n: u8) -> ParQueAceita {
+    pub(in crate::testes) fn novo(n: u8) -> ParQueAceita {
         ParQueAceita {
             privada: privada_de_dispositivo(n),
             leitor: Leitor::novo(),
@@ -599,7 +607,7 @@ impl ParQueAceita {
         Ok(c)
     }
 
-    fn mandar(&mut self, m: &Mensagem) -> Resultado {
+    pub(in crate::testes) fn mandar(&mut self, m: &Mensagem) -> Resultado {
         let c = self.cifrada(m)?;
         self.mandar_quadro(Tipo::Dados, &c);
         Ok(())
@@ -636,8 +644,18 @@ impl ParQueAceita {
         Ok(())
     }
 
+    /// A próxima mensagem da sessão daqui, decifrada — ou `None`, se a sessão
+    /// acabou sem mandar mais nenhuma: o fim do fluxo, visto de lá.
+    pub(in crate::testes) fn proxima(&mut self) -> Result<Option<Vec<u8>>, &'static str> {
+        match self.mensagem() {
+            Ok(m) => Ok(Some(m)),
+            Err("a sessao daqui acabou sem mandar o quadro") => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// A próxima mensagem da sessão daqui, decifrada.
-    fn mensagem(&mut self) -> Result<Vec<u8>, &'static str> {
+    pub(in crate::testes) fn mensagem(&mut self) -> Result<Vec<u8>, &'static str> {
         let (tipo, corpo) = self.quadro()?;
         if tipo != Tipo::Dados {
             crate::log_error!("teste", "{:?}", tipo);
@@ -654,7 +672,9 @@ impl ParQueAceita {
 
     /// A primeira mensagem do IK, respondida: a carga dela e a chave de
     /// quem abriu.
-    fn aceitar_o_aperto(&mut self) -> Result<(Vec<u8>, [u8; 32]), &'static str> {
+    pub(in crate::testes) fn aceitar_o_aperto(
+        &mut self,
+    ) -> Result<(Vec<u8>, [u8; 32]), &'static str> {
         let (tipo, corpo) = self.quadro()?;
         if tipo != Tipo::InicioFluxo {
             return Err("a sessao daqui nao abriu com o quadro do fluxo");

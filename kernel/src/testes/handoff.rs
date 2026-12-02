@@ -73,31 +73,33 @@ fn oferta(i: Id) -> Continuar {
 // ---------------------------------------------------------------------------
 
 /// O `acolhedor` lançado como a Pessoa: os dois endpoints e o canal dele.
-struct Acolhedor {
+pub(super) struct Acolhedor {
     #[allow(dead_code)]
     p: NaMalha,
-    continuar: String,
-    canal: String,
+    pub(super) continuar: String,
+    pub(super) retomar: String,
+    pub(super) canal: String,
 }
 
 impl Acolhedor {
     /// Lança o `acolhedor` com `autoridade` e espera ele dizer que está de
     /// pé: `acolhedor: pronto <continuar> <retomar> <canal>`.
-    fn lancar(autoridade: Autoridade) -> Result<Acolhedor, &'static str> {
+    pub(super) fn lancar(autoridade: Autoridade) -> Result<Acolhedor, &'static str> {
         let (p, resto) = NaMalha::lancar("acolhedor", autoridade, "acolhedor: pronto ")?;
         let mut partes = resto.split(' ');
         let continuar = partes.next().ok_or("o acolhedor nao disse o endpoint")?;
-        let _retomar = partes.next().ok_or("o acolhedor nao disse o 2o endpoint")?;
+        let retomar = partes.next().ok_or("o acolhedor nao disse o 2o endpoint")?;
         let canal = partes.next().ok_or("o acolhedor nao disse o canal")?;
         Ok(Acolhedor {
             p,
             continuar: String::from(continuar),
+            retomar: String::from(retomar),
             canal: String::from(canal),
         })
     }
 
     /// Pede o fim do programa e espera ele sair.
-    fn encerrar(&self) -> Resultado {
+    pub(super) fn encerrar(&self) -> Resultado {
         encerrar_na_malha(&self.canal, SAIDA)
     }
 }
@@ -227,7 +229,7 @@ impl DeA {
 // ---------------------------------------------------------------------------
 
 /// A camada da janela de título `titulo`, se ela está na tela.
-fn camada_de(titulo: &str) -> Option<u32> {
+pub(super) fn camada_de(titulo: &str) -> Option<u32> {
     let mut achada = None;
     crate::grafico::camadas(|c| {
         if achada.is_none()
@@ -258,7 +260,7 @@ fn esperar_sem_pergunta(erro: &'static str) -> Resultado {
 }
 
 /// O valor do elemento `rotulo` da janela `camada`.
-fn valor_de(camada: u32, rotulo: &str) -> Option<String> {
+pub(super) fn valor_de(camada: u32, rotulo: &str) -> Option<String> {
     crate::superficies::com_descricao(camada, |d| {
         d.elementos
             .iter()
@@ -288,7 +290,7 @@ fn pergunta_confere(camada: u32, restantes: u8) -> Resultado {
 
 /// A camada `camada` está na tela e visível? A janela nasce oculta, e a
 /// descrição dela já existe antes do `mostrar` do programa.
-fn camada_visivel(camada: u32) -> bool {
+pub(super) fn camada_visivel(camada: u32) -> bool {
     let mut visivel = false;
     crate::grafico::camadas(|c| {
         if c.id == camada && c.opacidade > 0 {
@@ -306,7 +308,7 @@ fn camada_visivel(camada: u32) -> bool {
 /// e confere que o ponto do elemento cai nela, e não noutra. Sem isso, numa máquina
 /// lenta, o clique caía fora de toda janela antes do `mostrar` (a CI 599,
 /// a tela virtio-gpu do aarch64).
-fn clicar_no(camada: u32, rotulo: &str) -> Resultado {
+pub(super) fn clicar_no(camada: u32, rotulo: &str) -> Resultado {
     let tela = crate::tela::tela_fisica().ok_or("sem tela")?;
     esperar_no_par(|| camada_visivel(camada), TETO)
         .map_err(|_| "a janela nao apareceu na tela para o clique")?;
@@ -380,7 +382,7 @@ impl Ela {
 
 /// Espera `ms` milissegundos do relógio da máquina, atendendo os pedidos dos
 /// processos.
-fn esperar_ms(ms: u64) -> Resultado {
+pub(super) fn esperar_ms(ms: u64) -> Resultado {
     let fim = crate::tempo::uptime_ms() + ms;
     let teto = u64::from(crate::tempo::frequencia_hz()) * (ms / 1000 + 2) * 3;
     esperar_no_par(|| crate::tempo::uptime_ms() >= fim, teto)
@@ -1019,7 +1021,7 @@ pub(super) fn handoff_o_fluxo_local_nao_pergunta() -> Resultado {
 // ---------------------------------------------------------------------------
 
 /// A camada da janela da conversa que não é `outra`, esperada.
-fn janela_da_conversa(outra: Option<u32>) -> Result<u32, &'static str> {
+pub(super) fn janela_da_conversa(outra: Option<u32>) -> Result<u32, &'static str> {
     let mut achada = None;
     let _ = esperar_no_par(
         || {
@@ -1041,7 +1043,7 @@ fn janela_da_conversa(outra: Option<u32>) -> Result<u32, &'static str> {
 }
 
 /// Se a janela `camada` tem o foco do teclado.
-fn com_o_foco(camada: u32) -> bool {
+pub(super) fn com_o_foco(camada: u32) -> bool {
     crate::superficies::janela_com_foco().is_some_and(|j| j.camada == camada)
 }
 

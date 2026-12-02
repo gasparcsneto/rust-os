@@ -38,6 +38,7 @@ mod enlace;
 mod excecoes;
 mod fluxo;
 mod handoff;
+mod handoff_origem;
 mod morte;
 mod nascimento;
 mod orcamento;
@@ -46742,6 +46743,70 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "handoff: o nome inteiro do dispositivo",
         f: handoff::handoff_o_nome_inteiro_do_dispositivo,
+    },
+    Caso {
+        nome: "handoff origem: o caminho feliz",
+        f: handoff_origem::handoff_origem_o_caminho_feliz,
+    },
+    Caso {
+        nome: "handoff origem: o codigo errado tres vezes",
+        f: handoff_origem::handoff_origem_o_codigo_errado_tres_vezes,
+    },
+    Caso {
+        nome: "handoff origem: o RECUSADO",
+        f: handoff_origem::handoff_origem_o_recusado,
+    },
+    Caso {
+        nome: "handoff origem: o CONTINUADO perdido e a CONSULTA",
+        f: handoff_origem::handoff_origem_o_continuado_perdido,
+    },
+    Caso {
+        nome: "handoff origem: a duvida com edicao depois da fotografia",
+        f: handoff_origem::handoff_origem_a_duvida_com_edicao,
+    },
+    Caso {
+        nome: "handoff origem: o CONTINUADO fora do lugar",
+        f: handoff_origem::handoff_origem_o_continuado_fora_do_lugar,
+    },
+    Caso {
+        nome: "handoff origem: a revogacao no meio",
+        f: handoff_origem::handoff_origem_a_revogacao_no_meio,
+    },
+    Caso {
+        nome: "handoff origem: a morte no meio",
+        f: handoff_origem::handoff_origem_a_morte_no_meio,
+    },
+    Caso {
+        nome: "handoff origem: o nome que nao existe e o de outra Pessoa",
+        f: handoff_origem::handoff_origem_o_nome_que_nao_existe,
+    },
+    Caso {
+        nome: "handoff origem: a relacao ocupada",
+        f: handoff_origem::handoff_origem_a_relacao_ocupada,
+    },
+    Caso {
+        nome: "handoff origem: o retomado",
+        f: handoff_origem::handoff_origem_o_retomado,
+    },
+    Caso {
+        nome: "handoff origem: outro programa pede o estado",
+        f: handoff_origem::handoff_origem_outro_pede_o_estado,
+    },
+    Caso {
+        nome: "handoff origem: desistir antes do estado",
+        f: handoff_origem::handoff_origem_desistir,
+    },
+    Caso {
+        nome: "handoff origem: a escolha do acolhedor",
+        f: handoff_origem::handoff_origem_a_escolha_do_acolhedor,
+    },
+    Caso {
+        nome: "handoff origem: o CONTINUADO tardio",
+        f: handoff_origem::handoff_origem_o_continuado_tardio,
+    },
+    Caso {
+        nome: "handoff origem: o agente na janela",
+        f: handoff_origem::handoff_origem_o_agente_na_janela,
     },
     Caso {
         nome: "sdk: o programa de fora do repositorio com o coletor segurado",

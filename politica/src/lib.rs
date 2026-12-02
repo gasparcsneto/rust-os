@@ -1979,4 +1979,62 @@ mod testes {
             }
         }
     }
+
+    /// As linhas do handoff do exemplo de produção (`docs/exemplos/producao`)
+    /// são as da política embutida, uma a uma: as três do `operador` e as três
+    /// do teto do `administrador` — e nenhuma outra com `handoff.`, nem
+    /// uma que o exemplo tenha e a embutida não. O exemplo é o que uma
+    /// máquina de produção copia: uma linha dele que divergisse da embutida
+    /// deixaria o handoff funcionar na suíte e falhar (ou abrir demais) onde
+    /// o dono o instala.
+    #[test]
+    fn o_exemplo_de_producao_tem_as_linhas_do_handoff_da_embutida() {
+        const EXEMPLO: &str = include_str!("../../docs/exemplos/producao/politica");
+        let linhas = |texto: &'static str| -> alloc::vec::Vec<&'static str> {
+            texto
+                .lines()
+                .filter(|l| !l.trim_start().starts_with('#') && l.contains("handoff."))
+                .collect()
+        };
+        let exemplo = linhas(EXEMPLO);
+        let embutida = linhas(PADRAO);
+        let de = |papel: &str, v: &[&'static str]| -> alloc::vec::Vec<&'static str> {
+            v.iter()
+                .copied()
+                .filter(|l| l.split_whitespace().nth(1) == Some(papel))
+                .collect()
+        };
+        // O exemplo não tem `dispositivo` nem `remoto`: o handoff falha
+        // fechado até o dono os pôr. Os papéis dele são os dois da Pessoa.
+        for l in &exemplo {
+            let papel = l.split_whitespace().nth(1).unwrap_or("");
+            assert!(
+                papel == "operador" || papel == "administrador",
+                "papel inesperado no exemplo: {l}"
+            );
+        }
+        for papel in ["operador", "administrador"] {
+            let (e, b) = (de(papel, &exemplo), de(papel, &embutida));
+            assert_eq!(e.len(), 3, "{papel}: as tres linhas do handoff");
+            assert_eq!(e, b, "{papel}: o exemplo diverge da politica embutida");
+            for (l, perm) in e
+                .iter()
+                .zip(["fabric.offer", "fabric.send", "fabric.stream"])
+            {
+                assert_eq!(l.split_whitespace().nth(2), Some(perm), "{l}");
+                let i: alloc::vec::Vec<&str> = l.split_whitespace().skip(3).collect();
+                assert!(i.contains(&"intencao:handoff.continuar"), "{l}");
+                assert!(i.contains(&"intencao:handoff.retomar"), "{l}");
+                assert!(i.iter().all(|x| x.starts_with("intencao:")), "{l}");
+            }
+        }
+        // As da embutida que o exemplo não tem são só as de outro Duke.
+        for l in &embutida {
+            if !exemplo.contains(l) {
+                let papel = l.split_whitespace().nth(1).unwrap_or("");
+                assert!(papel == "dispositivo" || papel == "remoto", "{l}");
+                assert!(!l.contains("handoff.retomar"), "{l}");
+            }
+        }
+    }
 }
