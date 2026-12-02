@@ -326,8 +326,8 @@ enumerado: `fabric.offer` e `fabric.stream` (as intenções
 `handoff.continuar` e `handoff.retomar`), `process.run` e as permissões da
 janela. Não declara `fabric.send`: não procura ninguém, nem manda
 entregas — e descarta as que chegam ao endpoint dele. **Não** declara `system.listen`: não escuta nome do sistema, e por
-isso não ganha o foco ao abrir (DT-1 2(f)). Não declara `fabric.remote`:
-ele não fala com outro Duke, só aceita.
+isso não ganha o foco ao abrir (DT-1 2(f)). (O implementado declara também
+`fabric.remote` e `system.read`: ver [o incremento 3](#o-que-o-incremento-3-fez).)
 
 **Quem o lança.** A Pessoa, em B, na sessão dela — no Terminal, como
 qualquer programa dela (`user.run`). Sem ele no ar, a descoberta de A não
@@ -528,7 +528,7 @@ pode ser outro.
 |---|---|---|
 | a origem (processo da Pessoa em A) | descobre no par, abre, escreve, lê | `fabric.send` (a descoberta) e `fabric.stream` sobre `intencao:handoff.continuar`, e `fabric.remote` sobre `dispositivo:<nome>`, no papel dela e no manifesto do programa — a cada operação |
 | A, como dispositivo, em B | o `abrir` e cada `dados` | Pessoa ∩ relação ∩ `remoto` sobre `intencao:handoff.continuar`, no gate de B (DF-5) |
-| o acolhedor (processo da Pessoa em B) | oferece, aceita, lê, escreve; lança | `fabric.offer` e `fabric.stream` sobre as duas intenções; `process.run` sobre o caminho da tabela, no papel dela |
+| o acolhedor (processo da Pessoa em B) | oferece, aceita, lê, escreve; lança | `fabric.offer` e `fabric.stream` sobre as duas intenções; `fabric.remote` sobre o dispositivo, a cada leitura e escrita do fluxo de A; `process.run` sobre o caminho da tabela, no papel dela |
 | o retomado (processo da Pessoa em B) | descobre e abre `handoff.retomar`; depois, tudo o que ele faz | `fabric.send` (a descoberta) e `fabric.stream` sobre `intencao:handoff.retomar`; o papel dela em B, e o manifesto dele |
 | o kernel | nada do handoff: aplica cada decisão e grava | — |
 
@@ -824,7 +824,8 @@ O que este desenho não fecha, e não alega:
 |---|---|
 | 1. O protocolo, puro | **feito** — [`protocolo/src/handoff.rs`](../protocolo/src/handoff.rs) |
 | 2. A política | **feito** — as duas intenções nas linhas de [`politica/src/lib.rs`](../politica/src/lib.rs) e no exemplo de produção |
-| 3 a 7 | não começaram; a fonte do código do aceite em B espera a DH-4 |
+| 3. O acolhedor, sem a fonte do código | **feito** — [`programas/src/bin/acolhedor.rs`](../programas/src/bin/acolhedor.rs) e [`programas/src/handoff.rs`](../programas/src/handoff.rs); a **fonte do código** do aceite e os casos que pedem um aceite esperam a DH-4 |
+| 4 a 7 | não começaram |
 
 ### O que os incrementos 1 e 2 fizeram
 
@@ -878,6 +879,74 @@ O que este desenho não fecha, e não alega:
 - **Os testes.** No hospedeiro: `cargo test -p protocolo --features alloc`
   (26 do handoff) e `cargo test -p politica` (`as_intencoes_do_handoff`).
   As mutações M1, M3, M4, M7, M9 e M12, uma de cada vez, cada uma reprovada.
+
+### O que o incremento 3 fez
+
+O programa e o laço dele, sem a fonte do código do aceite — que espera a
+DH-4 [C], do dono — e sem nenhuma das quatro alternativas (a) a (d): nada
+monta código das teclas, lê uma entrega de remetente nulo ou pergunta no
+console, e nenhuma porta da suíte aceita no lugar da Pessoa.
+
+- **O programa** (`acolhedor`). Escuta o laço e oferece `handoff.continuar` e
+  `handoff.retomar`, com o aviso. **Não abre janela ao começar**: a janela é
+  a pergunta, abre com a `OFERTA` conferida e some com o fim do handoff. O
+  manifesto é `fabric.offer`, `fabric.stream`, `fabric.remote`,
+  `process.run` e `system.read`. Duas permissões não estavam no desenho:
+  `system.read`, porque o relógio dos prazos é `system.uptime`; e
+  `fabric.remote`, porque o gate a decide a cada leitura e escrita de um
+  fluxo cujo par é outro Duke — também o **aceito** (`dispositivo_do_pedido`,
+  `kernel/src/fluxo.rs`) —, com o manifesto de quem lê: sem ela, a primeira
+  leitura é `DENY_PERMISSION`. Ambas o `operador` já tem. O programa não abre
+  fluxo a dispositivo nenhum. **Sem** `fabric.send` e `system.listen`.
+- **A pergunta.** Cinco rótulos — o título, a atividade da tabela
+  ("continuar a conversa"), o nome que o registro de B dá a A ("vinda de
+  dispositivo:par": o `from.device`, sem controle nem caractere de direção, até
+  40 caracteres), a instrução e o campo do código (`______`) — e o botão
+  Recusar. Não há campo editável: a árvore vê o pedido só em rótulos. O
+  **clique** da Pessoa no botão, ou na caixa de fechar, recusa. A `TECLA`, a
+  `ACAO` da árvore — `press`, `confirm`, `cancel` e `set_value`, de um agente ou
+  não — e o resto **não são lidos**: nem aceitam, nem recusam, nem fecham. A
+  janela não pede o foco ao abrir: a Pessoa clica nela.
+- **A fonte do código** é `codigo_do_aceite()` no programa, uma função só, sem
+  argumento — nenhuma alternativa da DH-4 tem a forma dela escolhida — e
+  `None` sempre: "sem código". A pergunta nunca se completa, e a atividade
+  fica em A até a recusa, o prazo ou o fim do fluxo.
+- **Os fluxos.** Só um fluxo de `handoff.continuar` com **dispositivo** é
+  guardado; um aberto por um programa local é fechado — o handoff é entre dois
+  Dukes. O de `handoff.retomar` guarda a atividade de quem abriu: o nome do
+  programa que o kernel conferiu, da tabela, **sem** `from.publisher` (o
+  `fluxo::Origem` do runtime passa a lê-lo; nenhuma mudança no kernel nem no
+  contrato) e sem dispositivo. As entregas que chegam aos endpoints são
+  descartadas.
+- **Os prazos.** Antes de cada mensagem e de cada evento o laço lê o relógio e
+  deixa a máquina vencer o que passou. **O laço do runtime não tem
+  temporizador:** o prazo de B vence ao acordar seguinte — uma mensagem de A,
+  o fim do fluxo, o clique —, e não sozinho; a origem (90 s) e a inatividade do
+  fluxo (120 s) acordam o acolhedor. É uma limitação do laço, e não do
+  protocolo; um temporizador no laço seria kernel ou contrato, e [C].
+- **O lançamento.** `caminho(atividade)` é a tabela fechada
+  (`/programas/<arquitetura>/conversa` e `/formulario`); `lancar` é
+  `bifurcar` e `executar` nela, e o filho não faz mais nada. O pai não espera o
+  filho (`esperar` bloqueia, e o laço não pode): o retomado que sai fica
+  zumbi, na cota de processos da Pessoa, até o acolhedor sair. Um
+  `executar` que falha não chega ao pai: o `PEDIR` não vem, e o prazo (10 s)
+  recusa — a máquina diz `RECUSADO` (retomado).
+- **O log.** O id (8 hex), a atividade, o tipo e o tamanho de cada mensagem,
+  o motivo de cada recusa. Nunca o texto do estado, o código ou texto de A.
+
+**Os casos** (`kernel/src/testes/handoff.rs`, com o `DeLa` fazendo A, o
+acolhedor de verdade lançado como a Pessoa e a pergunta lida pela árvore): HO02,
+HO03, HO04 (o `ui.claim` que nega, e a árvore que não decide), HO05, HO06, HO07,
+HO08 (antes do `ESTADO`), HO09 (na pergunta), HO10, HO13 e HO14 — e o HO15, que
+o desenho não numerava: o fluxo de `handoff.continuar` aberto por um programa
+local é fechado, sem pergunta. O HO13 passa pelo teto de um fluxo por relação
+(`DENY_POLICY`): o `RECUSADO` (ocupado) da máquina pura não se alcança pela
+relação, e a `CONSULTA` do id em curso, também não.
+
+**O que espera a DH-4**, e não está na suíte: o HO01 (o caminho feliz); o HO04
+na parte de que a `ACAO` não aceita; o HO08 depois do `ACEITO`; o HO09 depois
+da pergunta; o HO11 (o retomado que falha); e o HO12 (o filho do acolhedor:
+sem aceite não há lançamento, e o filho não existe).
 
 ### O adversário dos incrementos 1 e 2 (1/12/2026, sobre `17f8188`)
 
