@@ -8078,7 +8078,8 @@ fn a_base_acima_de_tres_quartos(arch: Arquitetura, artefato: &Artefato) -> Resul
     let mut m = Ligada::subir(arch, artefato, None)?;
     let p = persistencia_de(&mut m);
     m.cortar_a_energia()?;
-    let base = p?.usados;
+    let p = p?;
+    let base = p.usados;
     // A região estreita: a base a cinco sextos dela, e o coletor solto.
     let estreita = base + base / 5;
     plano(
@@ -8091,6 +8092,15 @@ fn a_base_acima_de_tres_quartos(arch: Arquitetura, artefato: &Artefato) -> Resul
     let mut m = Ligada::subir(arch, artefato, None)?;
     let r = (|| -> Result<String, String> {
         let p0 = persistencia_de(&mut m)?;
+        // O boot compacta uma vez, pelos três quartos, e a base que ele
+        // escreveu fica conhecida: logo depois dele nada mais compacta —
+        // o journal ainda não cresceu a metade da folga.
+        if p0.compactacoes != p.compactacoes + 1 {
+            return Err(format!(
+                "o boot da regiao estreita compactou {} vezes, e nao uma: a base do boot nao ficou conhecida",
+                p0.compactacoes - p.compactacoes
+            ));
+        }
         std::thread::sleep(Duration::from_secs(30));
         let p1 = persistencia_de(&mut m)?;
         std::thread::sleep(Duration::from_secs(30));
