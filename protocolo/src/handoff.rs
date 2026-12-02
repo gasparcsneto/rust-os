@@ -242,15 +242,41 @@ impl Codigo {
         loop {
             let x = fonte();
             if x < LIMITE_DO_SORTEIO {
-                let mut n = x % 1_000_000;
-                let mut d = [b'0'; DIGITOS];
-                for c in d.iter_mut().rev() {
-                    *c = b'0' + (n % 10) as u8;
-                    n /= 10;
-                }
-                return Codigo(d);
+                return Codigo::de_numero(x % 1_000_000);
             }
         }
+    }
+
+    /// Como [`Codigo::sortear`], com no máximo `tentativas` números da
+    /// `fonte`: uma fonte que só devolve o que a rejeição descarta — uma
+    /// constante alta, um gerador quebrado — esgota as tentativas e dá
+    /// `None`, e quem sorteia **falha fechado**, sem código e sem handoff, em
+    /// vez de girar para sempre. Cada tentativa é descartada com a
+    /// probabilidade de 0,02 %: 16 seguidas não acontecem por acaso.
+    pub fn sortear_limitado(mut fonte: impl FnMut() -> u32, tentativas: usize) -> Option<Codigo> {
+        for _ in 0..tentativas {
+            let x = fonte();
+            if x < LIMITE_DO_SORTEIO {
+                return Some(Codigo::de_numero(x % 1_000_000));
+            }
+        }
+        None
+    }
+
+    /// O código de um número de 0 a 999 999, com zeros à esquerda.
+    fn de_numero(mut n: u32) -> Codigo {
+        let mut d = [b'0'; DIGITOS];
+        for c in d.iter_mut().rev() {
+            *c = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+        Codigo(d)
+    }
+
+    /// Esquece os dígitos na memória (ver [`zerar`]): o melhor que o Rust dá —
+    /// o que já foi copiado para outro lugar não se alcança.
+    pub fn zerar(&mut self) {
+        zerar(&mut self.0);
     }
 
     /// O código de seis dígitos ASCII, e só deles.
@@ -287,6 +313,84 @@ impl fmt::Debug for Codigo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Codigo(******)")
     }
+}
+
+/// O nome que o manifesto do acolhedor diz, e pelo qual a origem e o retomado
+/// o escolhem entre os que oferecem a intenção.
+pub const ACOLHEDOR: &str = "acolhedor";
+
+/// Um candidato da descoberta, como a origem e o retomado o veem: o nome que o
+/// manifesto diz, o resumo da imagem — o que o kernel atestou — e o editor
+/// que a selou, se veio de fora da imagem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Candidatura<'a> {
+    /// O nome do manifesto.
+    pub programa: &'a str,
+    /// O resumo da imagem, em hexadecimal.
+    pub resumo: &'a str,
+    /// O editor que a selou, se ela não é da imagem do disco dos programas.
+    pub editor: Option<&'a str>,
+}
+
+/// Por que nenhum candidato serviu de acolhedor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SemAcolhedor {
+    /// Nenhum se chama `acolhedor` e é da imagem, sem editor.
+    Nenhum,
+    /// Há mais de um, de imagens diferentes: a origem não escolhe entre eles.
+    Divergentes,
+}
+
+/// O acolhedor entre os `candidatos` de uma descoberta: o que se chama
+/// [`ACOLHEDOR`] e é **da imagem** — sem editor, o código do disco dos
+/// programas do Duke de lá, e não um selado de fora que pôs o mesmo nome. Se
+/// há mais de um, todos têm de ser da mesma imagem (o mesmo resumo
+/// atestado): dois acolhedores iguais — a Pessoa lançou o programa duas vezes
+/// — dão o primeiro; imagens diferentes com o nome do acolhedor, nenhum. A
+/// origem não tem como saber qual é o resumo "certo" de um acolhedor em outro
+/// Duke: o que ela confere é o que o kernel de lá atestou, e que esse atestado
+/// não é ambíguo.
+pub fn escolher_acolhedor(candidatos: &[Candidatura<'_>]) -> Result<usize, SemAcolhedor> {
+    let mut escolhido: Option<usize> = None;
+    for (i, c) in candidatos.iter().enumerate() {
+        if c.programa != ACOLHEDOR || c.editor.is_some() {
+            continue;
+        }
+        match escolhido {
+            None => escolhido = Some(i),
+            Some(j) if candidatos[j].resumo == c.resumo => {}
+            Some(_) => return Err(SemAcolhedor::Divergentes),
+        }
+    }
+    escolhido.ok_or(SemAcolhedor::Nenhum)
+}
+
+/// Quantos números de 32 bits o sorteio do código tira do acaso, no máximo:
+/// o limite com que a origem falha fechado.
+pub const TENTATIVAS_DO_SORTEIO: usize = 16;
+
+/// Quantos bytes do `random.read` o começo de um handoff pede: o id e as
+/// tentativas do código.
+pub const BYTES_DO_ACASO: usize = TAMANHO_DO_ID + 4 * TENTATIVAS_DO_SORTEIO;
+
+/// O id e o código de um handoff, dos [`BYTES_DO_ACASO`] bytes que o
+/// `random.read` deu — e `None`, **sem handoff**, se o acaso não é de
+/// confiança: o tamanho que não é o pedido, bytes todos iguais (uma fonte
+/// parada, uma constante) ou números que a rejeição descartou todos. O
+/// gerador do kernel não dá nada disso; o que o programa não confere é o que
+/// uma fonte quebrada faria passar.
+pub fn id_e_codigo_do_acaso(acaso: &[u8]) -> Option<(Id, Codigo)> {
+    if acaso.len() != BYTES_DO_ACASO || acaso.iter().all(|b| *b == acaso[0]) {
+        return None;
+    }
+    let mut id = [0u8; TAMANHO_DO_ID];
+    id.copy_from_slice(&acaso[..TAMANHO_DO_ID]);
+    let mut numeros = acaso[TAMANHO_DO_ID..].as_chunks::<4>().0.iter();
+    let codigo = Codigo::sortear_limitado(
+        || numeros.next().map_or(u32::MAX, |n| u32::from_le_bytes(*n)),
+        TENTATIVAS_DO_SORTEIO,
+    )?;
+    Some((Id(id), codigo))
 }
 
 /// O motivo de um `RECUSADO`.
@@ -677,6 +781,115 @@ pub fn ajustar(s: &str) -> String {
     r
 }
 
+/// Se `c` é um caractere que não se vê, ou que muda o que se vê em volta:
+/// o hífen suave, o separador de texto do árabe (U+061C), o separador de
+/// vogal mongol, os de largura zero e as marcas de direção
+/// (U+200B a U+200F), os separadores de linha e de parágrafo e os de
+/// direção embutida (U+2028 a U+202E), o juntador de palavras, os
+/// invisíveis e os isoladores de direção (U+2060 a U+206F), o U+FEFF, as
+/// anotações entrelinhas (U+FFF9 a U+FFFB) e as etiquetas (U+E0000 a
+/// U+E007F). O estado da atividade os aceita — é texto da Pessoa, e o
+/// leitor só recusa o controle —, mas a janela não os mostra como vieram:
+/// quem lê uma linha da conversa vê o que ela é.
+pub fn invisivel(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00ad}'
+            | '\u{061c}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e007f}'
+    )
+}
+
+/// `s` como a janela o mostra: cada caractere de controle e cada
+/// [`invisivel`] vira `?`, e o resto fica como veio. Mostrar não muda o
+/// que é a decisão de ninguém — a janela só deixa de enganar quem lê: uma
+/// marca de direção não vira o fim de uma linha do começo dela, e um
+/// separador de linha não a parte em duas.
+pub fn para_a_tela(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_control() || invisivel(c) {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// Esquece `bytes` na memória: cada um vira zero por uma escrita volátil,
+/// que o compilador não tira por o valor não ser lido depois, e uma barreira
+/// o segura antes do que vem. É o melhor que o Rust dá — uma cópia que o
+/// programa já fez em outro lugar, ou num registrador, não se alcança.
+pub fn zerar(bytes: &mut [u8]) {
+    for b in bytes.iter_mut() {
+        // SAFETY: `b` é uma referência válida e alinhada a um `u8`.
+        unsafe { core::ptr::write_volatile(b, 0) };
+    }
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+}
+
+/// Se `nome` é um nome de dispositivo como o registro o escreve: de 1 a 32
+/// letras minúsculas, dígitos, `-`, `_` e `.` — a regra de
+/// `politica::arquivo::nome_valido`. É só a forma que a janela aceita antes de
+/// perguntar ao gate: que o nome exista, e seja da Pessoa, é do gate, e a
+/// mesma recusa vale para o que não existe e para o de outra Pessoa.
+pub fn nome_de_dispositivo_valido(nome: &str) -> bool {
+    !nome.is_empty()
+        && nome.len() <= 32
+        && nome
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
+}
+
+/// Quebra `texto` em linhas de até `largura` caracteres — nas palavras, e no
+/// meio de uma palavra que sozinha não cabe —, respeita o `\n` e fica com
+/// as primeiras `max` linhas. É o texto que a janela da atividade mostra
+/// sobre o handoff, que não rola nem quebra por si.
+pub fn quebrar_em_linhas(texto: &str, largura: usize, max: usize) -> String {
+    let largura = largura.max(1);
+    let mut linhas: Vec<String> = Vec::new();
+    for paragrafo in texto.split('\n') {
+        let mut atual = String::new();
+        for palavra in paragrafo.split(' ').filter(|p| !p.is_empty()) {
+            let mut resto = palavra;
+            loop {
+                let separador = usize::from(!atual.is_empty());
+                if atual.chars().count() + separador + resto.chars().count() <= largura {
+                    if separador == 1 {
+                        atual.push(' ');
+                    }
+                    atual.push_str(resto);
+                    break;
+                }
+                if !atual.is_empty() {
+                    linhas.push(core::mem::take(&mut atual));
+                    continue;
+                }
+                // Uma palavra maior que a linha: parte-a.
+                let corte = resto
+                    .char_indices()
+                    .nth(largura)
+                    .map_or(resto.len(), |(i, _)| i);
+                linhas.push(String::from(&resto[..corte]));
+                resto = &resto[corte..];
+                if resto.is_empty() {
+                    break;
+                }
+            }
+        }
+        linhas.push(atual);
+    }
+    linhas.truncate(max);
+    linhas.join("\n")
+}
+
 /// Escreve um texto do estado, conferido.
 fn escrever_texto(v: &mut Vec<u8>, s: &str) -> Result<(), Erro> {
     if s.len() > MAIOR_TEXTO {
@@ -901,7 +1114,12 @@ pub enum Passo {
 /// Só solta com o `CONTINUADO` do id dela, depois do `ESTADO`, no fluxo que
 /// abriu — ou, na dúvida, na resposta à `CONSULTA`, se nada mudou desde a
 /// fotografia.
-#[derive(Clone, Debug)]
+///
+/// O estado da fotografia e o código moram aqui só o tempo de serem
+/// precisos: o código é esquecido (ver [`zerar`]) assim que confere, ou que o
+/// handoff acaba; a fotografia, quando a origem solta ou fica. O `Debug` não
+/// mostra nenhum dos dois, e largar a máquina também os esquece.
+#[derive(Clone)]
 pub struct Origem {
     id: Id,
     codigo: Codigo,
@@ -910,6 +1128,23 @@ pub struct Origem {
     fase: FaseOrigem,
     desde: u64,
     fotografia: Vec<u8>,
+}
+
+impl fmt::Debug for Origem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Origem")
+            .field("id", &self.id)
+            .field("atividade", &self.atividade)
+            .field("fase", &self.fase)
+            .field("restantes", &self.restantes)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Origem {
+    fn drop(&mut self) {
+        self.esquecer();
+    }
 }
 
 impl Origem {
@@ -949,9 +1184,23 @@ impl Origem {
         self.fase
     }
 
+    /// Esquece o código e a fotografia na memória.
+    fn esquecer(&mut self) {
+        self.codigo.zerar();
+        zerar(&mut self.fotografia);
+        self.fotografia.clear();
+    }
+
+    /// Os dígitos que a origem mostra na tela dela — só enquanto espera o
+    /// `ACEITO` (a fase [`FaseOrigem::Oferecida`]); depois disso o código já
+    /// foi esquecido, e é `None`.
+    pub fn codigo_na_tela(&self) -> Option<&[u8; DIGITOS]> {
+        (self.fase == FaseOrigem::Oferecida).then(|| self.codigo.digitos())
+    }
+
     fn ficar(&mut self, porque: PorQue, mandar: Option<Continuar>) -> Passo {
         self.fase = FaseOrigem::Ficou;
-        self.fotografia = Vec::new();
+        self.esquecer();
         Passo::Fica { porque, mandar }
     }
 
@@ -962,7 +1211,7 @@ impl Origem {
 
     fn soltar(&mut self) -> Passo {
         self.fase = FaseOrigem::Solta;
-        self.fotografia = Vec::new();
+        self.esquecer();
         Passo::Solta(Continuar::Solto { id: self.id })
     }
 
@@ -993,6 +1242,8 @@ impl Origem {
         match (self.fase, m) {
             (FaseOrigem::Oferecida, Continuar::Aceito { codigo, .. }) => {
                 if self.codigo.confere(&codigo) {
+                    // O código serviu: esquecido já, e não só no fim.
+                    self.codigo.zerar();
                     self.fase = FaseOrigem::Fotografando;
                     Passo::Fotografar
                 } else {
@@ -3249,6 +3500,331 @@ mod testes {
                 Saida::Mandar(F2, Continuar::Desconhecido { id: OUTRO }),
                 Saida::Fechar(F2)
             ]
+        );
+    }
+
+    /// O sorteio com limite: a fonte que só dá o que a rejeição descarta — a
+    /// constante alta de um gerador quebrado — esgota as tentativas e falha
+    /// fechado (`None`), em vez de girar; com zero tentativas, também; e uma
+    /// rejeição no começo não impede o código de sair.
+    #[test]
+    fn o_sorteio_limitado_falha_fechado() {
+        assert!(Codigo::sortear_limitado(|| u32::MAX, 16).is_none());
+        assert!(Codigo::sortear_limitado(|| LIMITE_DO_SORTEIO, 1000).is_none());
+        assert!(Codigo::sortear_limitado(|| 7, 0).is_none());
+        let mut n = 0u32;
+        let k = Codigo::sortear_limitado(
+            || {
+                n += 1;
+                if n < 3 { u32::MAX } else { 482_913 }
+            },
+            16,
+        )
+        .unwrap();
+        assert_eq!(k.digitos(), b"482913");
+        assert_eq!(n, 3);
+        // Com a tentativa certa na última, ainda sai; na seguinte, não.
+        let mut m = 0u32;
+        let ultima = Codigo::sortear_limitado(
+            || {
+                m += 1;
+                if m < 4 { u32::MAX } else { 5 }
+            },
+            4,
+        );
+        assert_eq!(ultima.unwrap().digitos(), b"000005");
+        let mut m = 0u32;
+        let tarde = Codigo::sortear_limitado(
+            || {
+                m += 1;
+                if m < 5 { u32::MAX } else { 5 }
+            },
+            4,
+        );
+        assert!(tarde.is_none());
+        // O mesmo resultado do sorteio sem limite, quando a fonte coopera.
+        for x in [0u32, 1, 999_999, 1_000_000, 482_913, LIMITE_DO_SORTEIO - 1] {
+            assert_eq!(
+                Codigo::sortear_limitado(|| x, 1).unwrap().digitos(),
+                Codigo::sortear(|| x).digitos()
+            );
+        }
+    }
+
+    /// Esquecer na memória: os bytes viram zero, e o código também.
+    #[test]
+    fn o_esquecimento_zera() {
+        let mut b = *b"estado da Pessoa";
+        zerar(&mut b);
+        assert_eq!(b, [0u8; 16]);
+        zerar(&mut []);
+        let mut k = cod(b"482913");
+        k.zerar();
+        assert_eq!(k.digitos(), &[0u8; DIGITOS]);
+    }
+
+    /// A origem esquece: o código só aparece na tela enquanto espera o
+    /// `ACEITO`; conferido ele é zerado, e a fotografia some quando a
+    /// origem solta ou fica; o `Debug` não mostra nenhum dos dois.
+    #[test]
+    fn a_origem_esquece_o_codigo_e_o_estado() {
+        let k = cod(b"482913");
+        let (mut o, _) = Origem::nova(ID, k, Atividade::Conversa, 0);
+        assert_eq!(o.codigo_na_tela(), Some(b"482913"));
+        let d = alloc::format!("{o:?}");
+        assert!(!d.contains("482913") && !d.contains("913"), "{d}");
+        // Um erro não o esquece: a Pessoa tenta de novo.
+        let errado = c(&Continuar::Aceito {
+            id: ID,
+            codigo: cod(b"000000"),
+        });
+        assert!(matches!(o.receber(&errado, 1), Passo::Mandar(_)));
+        assert_eq!(o.codigo_na_tela(), Some(b"482913"));
+        let aceito = c(&Continuar::Aceito { id: ID, codigo: k });
+        assert_eq!(o.receber(&aceito, 2), Passo::Fotografar);
+        assert_eq!(o.codigo_na_tela(), None);
+        assert_eq!(o.codigo.digitos(), &[0u8; DIGITOS]);
+        let e = conversa();
+        o.fotografia(&e, 3);
+        assert_eq!(o.fotografia, e);
+        let d = alloc::format!("{o:?}");
+        assert!(!d.contains("tudo bem"), "{d}");
+        o.receber(&c(&Continuar::Continuado { id: ID }), 4);
+        assert_eq!(o.fase(), FaseOrigem::Solta);
+        assert!(o.fotografia.is_empty());
+        // Ficar também: depois de um código errado nas três, o código sai.
+        let (mut o, _) = Origem::nova(ID, k, Atividade::Conversa, 0);
+        for i in 0..TENTATIVAS {
+            let p = o.receber(&errado, 1 + u64::from(i));
+            assert!(matches!(p, Passo::Mandar(_) | Passo::Fica { .. }));
+        }
+        assert_eq!(o.fase(), FaseOrigem::Ficou);
+        assert_eq!(o.codigo_na_tela(), None);
+        assert_eq!(o.codigo.digitos(), &[0u8; DIGITOS]);
+    }
+
+    /// O que a janela mostra: o controle e os invisíveis viram `?`, e o
+    /// resto — o acento, o emoji, o árabe sem marca — fica como veio.
+    #[test]
+    fn o_texto_para_a_tela() {
+        assert_eq!(para_a_tela("ola, tudo bem?"), "ola, tudo bem?");
+        assert_eq!(
+            para_a_tela("coração ação 日本 \u{1f600}"),
+            "coração ação 日本 \u{1f600}"
+        );
+        // A direção (U+202E inverte o resto da linha), o de largura zero, os
+        // separadores e o U+FEFF.
+        for c in [
+            '\u{202e}',
+            '\u{202a}',
+            '\u{202b}',
+            '\u{202c}',
+            '\u{202d}',
+            '\u{2066}',
+            '\u{2067}',
+            '\u{2068}',
+            '\u{2069}',
+            '\u{200e}',
+            '\u{200f}',
+            '\u{061c}',
+            '\u{200b}',
+            '\u{200c}',
+            '\u{200d}',
+            '\u{2060}',
+            '\u{feff}',
+            '\u{2028}',
+            '\u{2029}',
+            '\u{00ad}',
+            '\u{180e}',
+            '\u{206a}',
+            '\u{fff9}',
+            '\u{e0001}',
+            '\u{e007f}',
+            '\u{0}',
+            '\u{7}',
+            '\u{1b}',
+            '\u{85}',
+            '\n',
+            '\t',
+        ] {
+            assert_eq!(
+                para_a_tela(&alloc::format!("a{c}b")),
+                "a?b",
+                "U+{:04X}",
+                c as u32
+            );
+        }
+        // O que está ao lado dos intervalos não é tocado.
+        for c in [
+            '\u{200a}',
+            '\u{2010}',
+            '\u{2027}',
+            '\u{202f}',
+            '\u{205f}',
+            '\u{2070}',
+            '\u{fffc}',
+            '\u{e0080}',
+        ] {
+            assert!(!invisivel(c), "U+{:04X}", c as u32);
+        }
+        // Não muda o tamanho em caracteres, e o resultado é um texto do estado.
+        let hostil = "x\u{202e}y\u{2028}z";
+        assert_eq!(para_a_tela(hostil).chars().count(), hostil.chars().count());
+        assert!(texto_valido(&para_a_tela(hostil)));
+    }
+
+    /// O id e o código do acaso: o tamanho do pedido, a fonte constante e a
+    /// que só dá o que a rejeição descarta falham fechado; uma rejeição no
+    /// começo não impede.
+    #[test]
+    fn o_id_e_o_codigo_do_acaso() {
+        let mut b = alloc::vec![0u8; BYTES_DO_ACASO];
+        for (i, x) in b.iter_mut().enumerate() {
+            *x = (i as u8).wrapping_mul(37).wrapping_add(11);
+        }
+        // O primeiro número é descartado (os quatro bytes de 0xff), o seguinte vale.
+        b[TAMANHO_DO_ID..TAMANHO_DO_ID + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        b[TAMANHO_DO_ID + 4..TAMANHO_DO_ID + 8].copy_from_slice(&482_913u32.to_le_bytes());
+        let (id, k) = id_e_codigo_do_acaso(&b).unwrap();
+        assert_eq!(id.0, b[..TAMANHO_DO_ID]);
+        assert_eq!(k.digitos(), b"482913");
+        // Um tamanho que não é o pedido.
+        assert!(id_e_codigo_do_acaso(&b[1..]).is_none());
+        assert!(id_e_codigo_do_acaso(&[]).is_none());
+        let mut longo = b.clone();
+        longo.push(1);
+        assert!(id_e_codigo_do_acaso(&longo).is_none());
+        // A fonte parada: bytes iguais, de qualquer valor — também o que daria
+        // um código e um id válidos.
+        for v in [0u8, 1, 0x7f, 0xff] {
+            assert!(
+                id_e_codigo_do_acaso(&alloc::vec![v; BYTES_DO_ACASO]).is_none(),
+                "{v}"
+            );
+        }
+        // Todos os números descartados: o limite acaba, sem girar.
+        let mut tudo = b.clone();
+        for n in tudo[TAMANHO_DO_ID..].as_chunks_mut::<4>().0 {
+            *n = u32::MAX.to_le_bytes();
+        }
+        assert!(id_e_codigo_do_acaso(&tudo).is_none());
+        // O último número ainda vale.
+        let mut ultimo = tudo.clone();
+        let n = ultimo.len();
+        ultimo[n - 4..].copy_from_slice(&7u32.to_le_bytes());
+        assert_eq!(
+            id_e_codigo_do_acaso(&ultimo).unwrap().1.digitos(),
+            b"000007"
+        );
+    }
+
+    /// A escolha do acolhedor entre os candidatos: o nome e a imagem, sem
+    /// editor; dois iguais dão o primeiro; imagens diferentes, nenhum.
+    #[test]
+    fn a_escolha_do_acolhedor() {
+        let c = |programa, resumo, editor| Candidatura {
+            programa,
+            resumo,
+            editor,
+        };
+        assert_eq!(escolher_acolhedor(&[]), Err(SemAcolhedor::Nenhum));
+        assert_eq!(
+            escolher_acolhedor(&[c("conversa", "aa", None), c("correio", "bb", None)]),
+            Err(SemAcolhedor::Nenhum)
+        );
+        assert_eq!(escolher_acolhedor(&[c("acolhedor", "aa", None)]), Ok(0));
+        assert_eq!(
+            escolher_acolhedor(&[c("conversa", "bb", None), c("acolhedor", "aa", None)]),
+            Ok(1)
+        );
+        // Um selado de fora, com o mesmo nome, nao e o da imagem.
+        assert_eq!(
+            escolher_acolhedor(&[c("acolhedor", "aa", Some("editor"))]),
+            Err(SemAcolhedor::Nenhum)
+        );
+        assert_eq!(
+            escolher_acolhedor(&[
+                c("acolhedor", "aa", Some("editor")),
+                c("acolhedor", "bb", None)
+            ]),
+            Ok(1)
+        );
+        // Dois da mesma imagem: o primeiro. De imagens diferentes: nenhum.
+        assert_eq!(
+            escolher_acolhedor(&[c("acolhedor", "aa", None), c("acolhedor", "aa", None)]),
+            Ok(0)
+        );
+        assert_eq!(
+            escolher_acolhedor(&[c("acolhedor", "aa", None), c("acolhedor", "bb", None)]),
+            Err(SemAcolhedor::Divergentes)
+        );
+        assert_eq!(
+            escolher_acolhedor(&[
+                c("acolhedor", "aa", None),
+                c("outro", "cc", None),
+                c("acolhedor", "aa", None),
+                c("acolhedor", "bb", None),
+            ]),
+            Err(SemAcolhedor::Divergentes)
+        );
+        // O nome e exato.
+        assert_eq!(
+            escolher_acolhedor(&[c("Acolhedor", "aa", None), c("acolhedor ", "aa", None)]),
+            Err(SemAcolhedor::Nenhum)
+        );
+    }
+
+    /// O nome do dispositivo que a janela aceita, e a situação quebrada em
+    /// linhas que cabem.
+    #[test]
+    fn o_nome_e_as_linhas_da_situacao() {
+        for ok in ["par", "a", "notebook-do-escritorio-da-bia-01", "p_1.x", "9"] {
+            assert!(nome_de_dispositivo_valido(ok), "{ok}");
+        }
+        let longo = "x".repeat(33);
+        for ruim in [
+            "",
+            "Par",
+            "par ",
+            " par",
+            "pa r",
+            "par;x",
+            "dispositivo:par",
+            "*",
+            "p\u{e3}o",
+            "a\nb",
+            "a/b",
+            "a:b",
+            &longo,
+        ] {
+            assert!(!nome_de_dispositivo_valido(ruim), "{ruim:?}");
+        }
+        assert_eq!(
+            quebrar_em_linhas("digite 482913 no par\ntentativas: 3", 34, 4),
+            "digite 482913 no par\ntentativas: 3"
+        );
+        // O nome de 32 caracteres, depois do prefixo, passa para a linha seguinte.
+        let nome = "n".repeat(32);
+        let q = quebrar_em_linhas(&alloc::format!("digite 482913 no {nome}"), 34, 4);
+        assert_eq!(q, alloc::format!("digite 482913 no\n{nome}"));
+        // Uma palavra maior que a linha é partida; as linhas passam do máximo, e cortam.
+        let q = quebrar_em_linhas(&"z".repeat(80), 34, 4);
+        assert_eq!(
+            q.split('\n').map(str::len).collect::<Vec<_>>(),
+            [34, 34, 12]
+        );
+        let muitas = "a b c d e f g h i j k l m n o p q r s t u v w x y z ".repeat(5);
+        let q = quebrar_em_linhas(&muitas, 10, 4);
+        assert_eq!(q.split('\n').count(), 4);
+        assert!(q.split('\n').all(|l| l.chars().count() <= 10));
+        assert_eq!(quebrar_em_linhas("", 34, 4), "");
+        assert_eq!(quebrar_em_linhas("a\n\nb", 34, 4), "a\n\nb");
+        // Os acentos contam como um caractere cada.
+        let acentos = "ação ".repeat(10);
+        assert!(
+            quebrar_em_linhas(&acentos, 34, 4)
+                .split('\n')
+                .all(|l| l.chars().count() <= 34)
         );
     }
 }
