@@ -286,10 +286,30 @@ fn pergunta_confere(camada: u32, restantes: u8) -> Resultado {
     Ok(())
 }
 
+/// A camada `camada` está na tela e visível? A janela nasce oculta, e a
+/// descrição dela já existe antes do `mostrar` do programa.
+fn camada_visivel(camada: u32) -> bool {
+    let mut visivel = false;
+    crate::grafico::camadas(|c| {
+        if c.id == camada && c.opacidade > 0 {
+            visivel = true;
+        }
+    });
+    visivel
+}
+
 /// O clique da Pessoa no centro do elemento `rotulo` da janela `camada`,
 /// pelo ponteiro: o mesmo caminho do mouse, e não o da árvore.
+///
+/// A janela é achada pela descrição, que o programa publica antes de a
+/// mostrar: o clique espera ela aparecer, como a Pessoa só clica no que vê,
+/// e confere que o ponto do elemento cai nela, e não noutra. Sem isso, numa máquina
+/// lenta, o clique caía fora de toda janela antes do `mostrar` (a CI 599,
+/// a tela virtio-gpu do aarch64).
 fn clicar_no(camada: u32, rotulo: &str) -> Resultado {
     let tela = crate::tela::tela_fisica().ok_or("sem tela")?;
+    esperar_no_par(|| camada_visivel(camada), TETO)
+        .map_err(|_| "a janela nao apareceu na tela para o clique")?;
     let m = crate::superficies::com_descricao(camada, |d| {
         d.elementos
             .iter()
@@ -307,6 +327,12 @@ fn clicar_no(camada: u32, rotulo: &str) -> Resultado {
     let (cx, cy) = onde.ok_or("a camada nao esta na tela")?;
     let x = (cx + (m.x + m.largura / 2) as i32).max(0) as u32;
     let y = (cy + (m.y + m.altura / 2) as i32).max(0) as u32;
+    if crate::grafico::camada_em(x, y).map(|c| c.id) != Some(camada)
+        || !crate::ponteiro::janela_recebe(x, y)
+    {
+        crate::log_error!("teste", "camada {} {} em {},{}", camada, rotulo, x, y);
+        return Err("o ponto do elemento nao alcanca a janela");
+    }
     crate::ponteiro::absoluto(x, y, tela.largura - 1, tela.altura - 1);
     crate::ponteiro::sincronizar();
     crate::ponteiro::botao(true);
