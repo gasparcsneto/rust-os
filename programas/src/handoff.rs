@@ -42,7 +42,9 @@
 //! # O que fica no log
 //!
 //! O id (os 8 primeiros dígitos), a atividade, o tipo e o tamanho de cada
-//! mensagem. Nunca o texto do estado, nem o código, nem texto de A.
+//! mensagem. Nunca o texto do estado, nem o código, nem texto de A — nem o
+//! motivo que A pôs no `fechar` do fluxo, que o kernel devolve como
+//! `par: <texto>` e o log reduz a `par`.
 //!
 //! # Os prazos
 //!
@@ -101,8 +103,11 @@ const TENTATIVAS_NA_JANELA: u32 = 6;
 /// O que o campo do código mostra enquanto nenhum dígito entrou.
 const CAMPO_VAZIO: &str = "______";
 
-/// Quantos caracteres do nome do dispositivo a pergunta mostra.
-const MAIOR_NOME: usize = 40;
+/// Quantos caracteres do nome do dispositivo a pergunta mostra: o
+/// `dispositivo:` (12) e o maior nome que o registro aceita (32,
+/// `politica::arquivo::MAIOR_NOME`) — o nome inteiro, sempre. Um corte
+/// faria dois dispositivos que só diferem no fim aparecerem iguais.
+const MAIOR_NOME: usize = 12 + 32;
 
 /// O programa de cada atividade, no disco dos programas — a tabela fechada
 /// do lançamento. Ela só restringe: o acolhedor lança o que está aqui, e o
@@ -169,6 +174,16 @@ pub fn nome_para_a_tela(nome: &str) -> String {
             }
         })
         .collect()
+}
+
+/// O motivo do fim de um fluxo como o log o diz. O kernel guarda o motivo
+/// que o par mandou no `fechar` como `par: <texto>` — texto de A, até 40
+/// caracteres —; o log diz só `par`, e o resto, que é do kernel, como veio.
+fn sem_o_par(motivo: &str) -> &str {
+    match motivo.find("par:") {
+        Some(i) => &motivo[..i + 3],
+        None => motivo,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,11 +404,15 @@ impl Acolhedor {
                     break true;
                 }
                 Err(e) => {
-                    // O motivo é o do kernel ou do quadro, e não texto de A.
+                    // O motivo é o do kernel ou do quadro — e, do `fechar`
+                    // de A, só que veio do par: o texto dele não vai ao log.
                     let _ = match e {
-                        FalhaDoQuadro::Fluxo(f) => {
-                            escreverln!("acolhedor: fluxo {} {} {}", numero, f.codigo(), f.motivo())
-                        }
+                        FalhaDoQuadro::Fluxo(f) => escreverln!(
+                            "acolhedor: fluxo {} {} {}",
+                            numero,
+                            f.codigo(),
+                            sem_o_par(f.motivo())
+                        ),
                         FalhaDoQuadro::Quadro(q) => {
                             escreverln!("acolhedor: fluxo {} quadro {:?}", numero, q)
                         }

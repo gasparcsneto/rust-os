@@ -901,7 +901,8 @@ console, e nenhuma porta da suíte aceita no lugar da Pessoa.
 - **A pergunta.** Cinco rótulos — o título, a atividade da tabela
   ("continuar a conversa"), o nome que o registro de B dá a A ("vinda de
   dispositivo:par": o `from.device`, sem controle nem caractere de direção, até
-  40 caracteres), a instrução e o campo do código (`______`) — e o botão
+  44 caracteres — o prefixo e o maior nome do registro: o nome inteiro), a
+  instrução e o campo do código (`______`) — e o botão
   Recusar. Não há campo editável: a árvore vê o pedido só em rótulos. O
   **clique** da Pessoa no botão, ou na caixa de fechar, recusa. A `TECLA`, a
   `ACAO` da árvore — `press`, `confirm`, `cancel` e `set_value`, de um agente ou
@@ -932,7 +933,9 @@ console, e nenhuma porta da suíte aceita no lugar da Pessoa.
   `executar` que falha não chega ao pai: o `PEDIR` não vem, e o prazo (10 s)
   recusa — a máquina diz `RECUSADO` (retomado).
 - **O log.** O id (8 hex), a atividade, o tipo e o tamanho de cada mensagem,
-  o motivo de cada recusa. Nunca o texto do estado, o código ou texto de A.
+  o motivo de cada recusa. Nunca o texto do estado, o código ou texto de A —
+  nem o motivo que A põe no `fechar` do fluxo: o kernel o devolve na leitura
+  como `par: <texto>`, e o log diz só `par`.
 
 **Os casos** (`kernel/src/testes/handoff.rs`, com o `DeLa` fazendo A, o
 acolhedor de verdade lançado como a Pessoa e a pergunta lida pela árvore): HO02,
