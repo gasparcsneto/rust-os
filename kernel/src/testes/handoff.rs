@@ -1,5 +1,5 @@
 //! Os casos do acolhedor do handoff — o incremento 3 do R15-HANDOFF
-//! (`docs/HANDOFF.md`): HO02 a HO10, HO13 e HO14.
+//! (`docs/HANDOFF.md`): HO02 a HO10, HO13 a HO17.
 //!
 //! A suíte faz o outro Duke — o `DeLa` dos fluxos entre dois Dukes — no papel
 //! de A: abre um fluxo de `handoff.continuar` ao `acolhedor` daqui, pelo
@@ -30,8 +30,8 @@ use super::fluxo::par::{
     geracao,
 };
 use super::{
-    NaMalha, Resultado, ditas_na_malha, dito_na_malha, encerrar_na_malha, fs_pedir, fs_texto,
-    registros_depois,
+    NaMalha, Resultado, ditas_na_malha, dito_na_malha, encerrar_na_malha, fs_ok, fs_pedir,
+    fs_texto, registros_depois, simulado_na_malha,
 };
 use crate::autorizacao::{Autoridade, Chamador};
 use crate::fluxo::par::Mensagem;
@@ -39,7 +39,7 @@ use crate::pessoas::{Console, IdSessao};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use protocolo::handoff::{Atividade, Codigo, Continuar, Id, MAIOR_CORPO, Motivo, VERSAO};
+use protocolo::handoff::{Atividade, Codigo, Continuar, Estado, Id, MAIOR_CORPO, Motivo, VERSAO};
 use protocolo::quadro::Leitor;
 
 /// O código com que o `acolhedor` sai no fim pedido.
@@ -1065,5 +1065,152 @@ pub(super) fn handoff_o_foco() -> Resultado {
         })();
         let fim1 = encerrar_na_malha(&canal1, SAIDA_DA_CONVERSA);
         r.and(fim1)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// HO16 — nada de A no log, e as entregas descartadas
+// ---------------------------------------------------------------------------
+
+/// A marca que A põe em tudo o que escolhe: ela não aparece em linha
+/// nenhuma do acolhedor.
+const MARCA: &str = "MARCA-DE-A";
+
+/// O que A escolhe não chega ao log do acolhedor — nem o texto de um
+/// `ESTADO` fora de hora, nem o motivo do `fechar` que A manda (o kernel o
+/// guarda como `par: <texto>`) —, e uma entrega ao endpoint de
+/// `handoff.continuar`, de um processo da Pessoa, é descartada: confirmada
+/// (`acked`) sem resposta, e nada lançado.
+pub(super) fn handoff_nada_de_a_no_log() -> Resultado {
+    com_o_acolhedor(|a, antes, ela| {
+        let desde = crate::log::total_emitidos();
+        // O `ESTADO` com o texto de A, na pergunta: protocolo, e o fluxo
+        // acaba.
+        let mut de_a = DeA::abrir(a, VAGA)?;
+        de_a.mandar(&oferta(id(0xc1)))?;
+        esperar_a_pergunta()?;
+        let estado = Estado::Conversa {
+            linhas: alloc::vec![String::from(MARCA)],
+            rascunho: String::from(MARCA),
+        }
+        .codificar()
+        .map_err(|_| "o estado dos casos nao se codifica")?;
+        de_a.mandar(&Continuar::Estado {
+            id: id(0xc1),
+            estado,
+        })?;
+        de_a.fim_sem_mais()?;
+        esperar_sem_pergunta("o ESTADO fora de hora nao tirou a pergunta")?;
+        sem_a_marca(desde)?;
+        // O `fechar` de A, com o motivo dele.
+        let desde = crate::log::total_emitidos();
+        let mut de_a = DeA::abrir(a, VAGA)?;
+        de_a.mandar(&oferta(id(0xc2)))?;
+        esperar_a_pergunta()?;
+        de_a.la.mandar(&Mensagem::Fechar(MARCA))?;
+        esperar_sem_pergunta("o fechar de A nao tirou a pergunta")?;
+        let _ = de_a.la.esperar_o_fim()?;
+        dito(desde, "acolhedor: fluxo ")?;
+        sem_a_marca(desde)?;
+        // A entrega ao endpoint: confirmada sem resposta.
+        let desde = crate::log::total_emitidos();
+        let quem = simulado_na_malha(7_898_100, ela.autoridade, "fabric.send");
+        let r = fs_pedir(
+            quem,
+            "fabric.send",
+            &format!(
+                r#"{{"endpoint":"{}","intent":"{CONTINUAR}","body":"{MARCA}","nonce":1}}"#,
+                a.continuar
+            ),
+        );
+        let entrega = fs_texto(&r, "id").ok_or_else(|| {
+            crate::log_error!("teste", "{}", r);
+            "a entrega ao acolhedor nao saiu"
+        })?;
+        let status = || fs_pedir(quem, "fabric.status", &format!(r#"{{"id":"{entrega}"}}"#));
+        let confirmada = |r: &str| fs_ok(r) && fs_texto(r, "state").as_deref() == Some("acked");
+        if esperar_no_par(|| confirmada(&status()), TETO).is_err() {
+            crate::log_error!("teste", "{}", status());
+            return Err("o acolhedor nao descartou a entrega");
+        }
+        sem_a_marca(desde)?;
+        if camada_da_pergunta().is_some() {
+            return Err("a entrega abriu uma pergunta");
+        }
+        nada_lancado(antes)
+    })
+}
+
+/// Nenhuma linha de programa depois de `desde` tem a [`MARCA`] — o
+/// acolhedor escreve no log pelo subsistema `usuario`.
+fn sem_a_marca(desde: u64) -> Resultado {
+    let mut com_a_marca = None;
+    crate::log::ultimos(usize::MAX, crate::log::Level::Trace, |r| {
+        if com_a_marca.is_none()
+            && r.seq >= desde
+            && r.subsistema == "usuario"
+            && r.mensagem().contains(MARCA)
+        {
+            com_a_marca = Some(String::from(r.mensagem()));
+        }
+    });
+    match com_a_marca {
+        None => Ok(()),
+        Some(l) => {
+            crate::log_error!("teste", "{}", l);
+            Err("o texto de A chegou ao log do acolhedor")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HO17 — o nome inteiro do dispositivo
+// ---------------------------------------------------------------------------
+
+/// Um nome de dispositivo do tamanho mais longo que o registro aceita (32).
+const NOME_LONGO: &str = "notebook-do-escritorio-da-bia-01";
+
+/// A pergunta mostra o nome que o registro daqui dá a A **inteiro**, também o
+/// mais longo que o registro aceita: dois dispositivos da Pessoa que só
+/// diferem no fim do nome não aparecem iguais na pergunta.
+pub(super) fn handoff_o_nome_inteiro_do_dispositivo() -> Resultado {
+    com_o_acolhedor(|a, antes, ela| {
+        if NOME_LONGO.len() != 32 {
+            return Err("o nome longo dos casos nao tem 32 bytes");
+        }
+        crate::dispositivos::esquecer_de_teste();
+        relacionar(ela.pessoa, NOME_LONGO, DO_PAR, "dispositivo", RELACAO)?;
+        // O `fabric.remote` da Pessoa sobre o nome novo: a leitura do
+        // acolhedor decide sobre ele.
+        let guardada = crate::autorizacao::com_politica(|p| p.clone());
+        let texto = guardada.texto();
+        let linha = "recurso operador fabric.remote dispositivo:par dispositivo:par-2";
+        let com = texto.replace(linha, &format!("{linha} dispositivo:{NOME_LONGO}"));
+        if com == texto {
+            return Err("a troca da politica nao achou o trecho");
+        }
+        let nova = politica::Politica::ler(&com).map_err(|_| "a politica com o nome longo")?;
+        crate::autorizacao::restaurar_politica(nova);
+        let r = (|| -> Resultado {
+            let mut de_a = DeA::abrir(a, VAGA)?;
+            de_a.mandar(&oferta(id(0xe1)))?;
+            let camada = esperar_a_pergunta()?;
+            let esperado = format!("vinda de dispositivo:{NOME_LONGO}");
+            let de = valor_de(camada, "de");
+            let mostrou = if de.as_deref() == Some(esperado.as_str()) {
+                Ok(())
+            } else {
+                crate::log_error!("teste", "{:?}", de);
+                Err("a pergunta cortou o nome do dispositivo")
+            };
+            clicar_no(camada, "Recusar")?;
+            de_a.recusado(id(0xe1), Motivo::Pessoa)?;
+            de_a.fim_sem_mais()?;
+            mostrou
+        })();
+        crate::autorizacao::restaurar_politica(guardada);
+        crate::dispositivos::esquecer_de_teste();
+        let refeita = relacionar(ela.pessoa, NOME_DO_PAR, DO_PAR, "dispositivo", RELACAO);
+        r.and(refeita).and_then(|()| nada_lancado(antes))
     })
 }

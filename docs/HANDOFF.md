@@ -939,7 +939,11 @@ acolhedor de verdade lançado como a Pessoa e a pergunta lida pela árvore): HO0
 HO03, HO04 (o `ui.claim` que nega, e a árvore que não decide), HO05, HO06, HO07,
 HO08 (antes do `ESTADO`), HO09 (na pergunta), HO10, HO13 e HO14 — e o HO15, que
 o desenho não numerava: o fluxo de `handoff.continuar` aberto por um programa
-local é fechado, sem pergunta. O HO13 passa pelo teto de um fluxo por relação
+local é fechado, sem pergunta. Do adversário do incremento 3, o HO16 — nada
+do que A escolhe chega ao log do acolhedor: nem o texto de um `ESTADO` fora de
+hora, nem o motivo do `fechar` dele; e a entrega ao endpoint é descartada,
+confirmada sem resposta — e o HO17 — a pergunta mostra o nome do dispositivo
+inteiro, também o de 32 bytes. O HO13 passa pelo teto de um fluxo por relação
 (`DENY_POLICY`): o `RECUSADO` (ocupado) da máquina pura não se alcança pela
 relação, e a `CONSULTA` do id em curso, também não.
 

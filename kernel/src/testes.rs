@@ -46542,6 +46542,14 @@ static CASOS: &[Caso] = &[
         f: handoff::handoff_o_foco,
     },
     Caso {
+        nome: "handoff: nada de A no log, e as entregas descartadas",
+        f: handoff::handoff_nada_de_a_no_log,
+    },
+    Caso {
+        nome: "handoff: o nome inteiro do dispositivo",
+        f: handoff::handoff_o_nome_inteiro_do_dispositivo,
+    },
+    Caso {
         nome: "sdk: o programa de fora do repositorio com o coletor segurado",
         f: sdk::sdk_o_programa_de_fora_do_repositorio_com_o_coletor_segurado,
     },
