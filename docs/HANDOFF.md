@@ -655,7 +655,8 @@ dos casos (`HO`) e das mutações (`M`) são os deste desenho.
   código na janela, a edição congelada, a dúvida com Conferir e Continuar
   aqui, e o soltar (a janela fecha, e o processo sai com um código
   próprio); e, no começo, o `handoff.retomar`. O manifesto ganha
-  `random.read`.
+  `random.read` e `system.read` (o relógio dos prazos: ver
+  [O que o incremento 4 fez](#o-que-o-incremento-4-fez)).
 - **Os casos da suíte** (com o par que aceita da suíte, o `ParQueAceita`,
   fazendo B):
   - **HO20** o caminho feliz: A solta só depois do `CONTINUADO`.
@@ -679,6 +680,11 @@ dos casos (`HO`) e das mutações (`M`) são os deste desenho.
   - **HO30** o retomado sem estado esperando: `NADA`, e começa vazio; o
     segundo retomado do mesmo estado: `NADA`.
   - **HO31** outro programa pedindo o estado da conversa: `NADA`.
+  - Os que o desenho não numerava, do incremento 4: **HO32** desistir antes
+    do `ESTADO` (o `DESISTO`); **HO33** a escolha do acolhedor — o nome e a
+    imagem atestada, sem editor —; **HO34** o `CONTINUADO` depois do prazo
+    não solta; **HO35** o agente na janela: o `set_value` com direção e
+    largura zero, e a edição congelada.
 - **As mutações.** A origem que solta no `ACEITO` ou ao mandar o `ESTADO`
   (M1, HO20 e HO23); o código mandado na `OFERTA` (M13: o caso confere que
   nenhuma mensagem de A o leva).
@@ -825,7 +831,8 @@ O que este desenho não fecha, e não alega:
 | 1. O protocolo, puro | **feito** — [`protocolo/src/handoff.rs`](../protocolo/src/handoff.rs) |
 | 2. A política | **feito** — as duas intenções nas linhas de [`politica/src/lib.rs`](../politica/src/lib.rs) e no exemplo de produção |
 | 3. O acolhedor, sem a fonte do código | **feito** — [`programas/src/bin/acolhedor.rs`](../programas/src/bin/acolhedor.rs) e [`programas/src/handoff.rs`](../programas/src/handoff.rs); a **fonte do código** do aceite e os casos que pedem um aceite esperam a DH-4 |
-| 4 a 7 | não começaram |
+| 4. A origem e o retomado, na conversa | **feito** — [`programas/src/continuacao.rs`](../programas/src/continuacao.rs) e [`programas/src/bin/conversa.rs`](../programas/src/bin/conversa.rs), com os casos HO20 a HO34 em [`kernel/src/testes/handoff_origem.rs`](../kernel/src/testes/handoff_origem.rs); o aceite em B, que não depende da origem, espera a DH-4 |
+| 5 a 7 | não começaram |
 
 ### O que os incrementos 1 e 2 fizeram
 
@@ -995,3 +1002,124 @@ Os achados:
   - o código e o estado não são zerados na memória ao fim;
   - nenhum teste compara as linhas do handoff do exemplo de produção com as
     da política embutida. Hoje elas são iguais.
+
+### O que o incremento 4 fez
+
+A origem e o retomado, na `conversa`, sem tocar no kernel, no contrato, na
+política nem no Gate, e sem a fonte do código do aceite em B, que espera a
+DH-4: a origem gera e mostra o código, e quem o digita em B é da DH-4. Nenhuma
+alternativa dela foi escolhida, e nada do programa aceita no lugar da Pessoa.
+
+- **O módulo** `programas::continuacao` (`programas/src/continuacao.rs`) é o
+  runtime da origem e do retomado, sobre as máquinas puras de
+  `protocolo::handoff` — e serve ao `formulario` do incremento 6, que só põe a
+  janela dele em cima. A máquina `Origem` decide cada passo; o módulo descobre o
+  acolhedor, abre o fluxo, escreve, lê e fecha, e lhe diz o que aconteceu.
+- **A conversa.** Depois do botão "Enviar", a janela ganha a situação do
+  handoff (quatro linhas de 34 caracteres, sempre da mesma altura), o campo do
+  nome do outro Duke e os botões "Continuar em", "Conferir" e "Continuar aqui".
+  - **"Continuar em"** (ou o Enter no campo): o nome tem de ser um nome de
+    dispositivo como o registro o escreve — de 1 a 32 letras minúsculas,
+    dígitos, `-`, `_` e `.`; qualquer outro nem chega ao gate —, e o resto é o
+    gate: o nome que não existe e o dispositivo de outra Pessoa dão a mesma
+    recusa, `DENY_RESOURCE`, na janela. A conversa descobre no dispositivo,
+    tira do `random.read` o id e os números do código, abre o fluxo com o aviso
+    e deixa a `OFERTA` na fila — ela sai com o aviso da abertura. A janela diz
+    "digite 482913 no `<nome>`" e as tentativas que restam; a Pessoa continua
+    editando.
+  - **Congelada** a edição, do código que conferiu até o `CONTINUADO`, o prazo
+    ou o fim do fluxo: a tecla não é lida, o `set_value` de um agente é
+    descartado — o texto dele espera no kernel, e a conversa o tira — e as
+    linhas que chegam do fluxo com a outra conversa esperam, e aparecem quando
+    a edição volta. A fotografia é a das linhas e do rascunho **de agora**, e
+    é o que o `ESTADO` leva.
+  - **Soltar** é só com o `CONTINUADO` do id, ou, na dúvida, o da `CONSULTA`
+    com o estado igual ao da fotografia: a conversa manda o `SOLTO`, diz
+    `continuada em <nome>` no log, esquece o estado e sai com o código 60.
+  - **A dúvida**: a situação diz "nao sei se continuou em `<nome>`", a edição
+    volta, **Conferir** abre um fluxo novo ao **mesmo endpoint** do acolhedor
+    do handoff — e não ao que a descoberta de agora mostrar — e manda a
+    `CONSULTA`, e **Continuar aqui** esquece o handoff. O mesmo botão, antes
+    do `ESTADO`, desiste: o `DESISTO`, e a conversa fica.
+  - **O retomado.** No começo, antes da janela, a conversa procura
+    `handoff.retomar` localmente e, se há o acolhedor da imagem, manda o
+    `PEDIR`; com o `TOMA` ela confere o estado como entrada não confiável,
+    mostra as linhas e o rascunho — sem o controle, a direção e a largura zero
+    — e só depois diz `ASSUMI`; com `NADA`, sem acolhedor ou com qualquer erro,
+    começa vazia, como sempre; com um estado que não confere, `NAO_ASSUMI` e
+    vazia. Espera no máximo uns 8 s (o acolhedor dá 10).
+- **O manifesto** ganha `random.read` — o id e o código — e `system.read` — o
+  relógio dos prazos (`system.uptime`). A segunda não está na lista da
+  especificação; é a mesma que o acolhedor ganhou no incremento 3, o
+  `operador` já a tem, e sem ela a origem não tem prazo — a máquina pura os
+  mede por `agora`, e o laço não tem outro relógio. O relógio só é lido quando
+  um handoff está em curso, e não a cada movimento do ponteiro.
+- **A escolha do acolhedor** (I-4 do adversário do incremento 3) cabe sem
+  kernel nem contrato: é o candidato de nome `acolhedor` e **da imagem** — sem
+  `publisher`, o código do disco dos programas de lá, que o kernel de B atestou
+  —; havendo mais de um, têm de ter o mesmo resumo (os dois iguais dão o
+  primeiro), e de imagens diferentes não há acolhedor. O que a origem **não**
+  tem é o resumo "certo" do acolhedor de outro Duke: uma tabela de resumos
+  conhecidos seria uma âncora de confiança nova, e é [C] (a proposta está no
+  relatório do incremento). O retomado faz a mesma escolha, no Duke dele.
+- **As cinco pendências do adversário**:
+  - a janela **neutraliza** — não recusa — os caracteres de controle, as marcas
+    de direção, os de largura zero, o U+2028/2029 e o U+FEFF
+    (`protocolo::handoff::para_a_tela`): cada um vira `?`, nas linhas que chegam,
+    no rascunho e no estado que o retomado recebe; o estado em si continua a
+    aceitá-los, como texto da Pessoa;
+  - o `tempo()` roda antes de cada mensagem dada à máquina: um `CONTINUADO`
+    depois dos 40 s já encontra a dúvida, e o fluxo fechado;
+  - o código sai de `id_e_codigo_do_acaso`: um só `random.read` de 80 bytes, e
+    no máximo 16 números por rejeição; uma fonte constante, de bytes iguais, ou
+    que só dá o que a rejeição descarta, não dá código — a conversa diz "sem
+    acaso", e não há handoff;
+  - o código é zerado na máquina assim que confere (e quando o handoff acaba), a
+    fotografia quando a origem solta ou fica, o `ESTADO` codificado e o quadro
+    depois de entrar na fila, a fila de escrita depois de escoar, e, na saída, as
+    linhas, o rascunho e a situação — com `write_volatile` e uma barreira
+    (`protocolo::handoff::zerar`), e a janela é sobrescrita com espaços antes. É o
+    melhor que o Rust deixa: uma cópia que o `format!` fez, uma resposta do
+    kernel que ainda está num buffer, ou um registrador não se alcançam. O
+    `Debug` da máquina da origem não mostra o código nem o estado;
+  - um teste do `politica` compara as linhas do handoff do exemplo de produção
+    com as da política embutida, uma a uma.
+
+**Os casos** (`kernel/src/testes/handoff_origem.rs`): a conversa de verdade, lançada
+como a Pessoa; a janela lida pela árvore; o clique e as teclas, pelo ponteiro e
+pelo teclado; **B é o `ParQueAceita`** e a descoberta de A no outro Duke é
+respondida pelo `ParQueResponde` do enlace. A suíte lê o código na janela de A,
+como um agente que a Pessoa deixa ler, e o devolve no `ACEITO`. HO20 a HO29,
+HO31, e os HO32 a HO35 acima. No HO20 o código não está em mensagem nenhuma de A,
+nem em linha de log, nem o rascunho; a conversa **não sai** com o `ACEITO` nem
+com o `ESTADO`, e só sai com o `CONTINUADO`.
+
+Onde o caso difere do desenho:
+- **HO27**: a morte da origem (`ENCERRAR`) antes do `ACEITO` e depois do
+  `ESTADO` acaba o fluxo para B, que vê o fim. O `exec` da conversa não se
+  provoca da suíte, e o fim do fluxo por um `exec` é o do fim do processo, dos
+  casos do fluxo; o estado que B esquece é do acolhedor (HO08 e o hospedeiro).
+- **HO29**: o teto que a origem encontra ao abrir é o de **dois** fluxos daqui a
+  outros dispositivos (`REMOTOS_QUE_SAEM`): o de **um por relação**
+  (`REMOTOS_POR_RELACAO`) é dos fluxos que o outro Duke abre para cá. O caso
+  enche os dois, com o `fluxos`, e a abertura do handoff é `DENY_POLICY`: a
+  janela diz "nao abri em `<nome>`" e o código.
+- **HO30**: o retomado só corre até o `NADA`. O acolhedor de verdade só tem
+  estado depois do aceite — a DH-4 —, e a suíte não consegue oferecer o nome
+  `acolhedor` por um processo simulado, porque a descoberta só mostra quem tem
+  dono vivo. O `TOMA` — conferir, mostrar sem a direção, `ASSUMI` depois de
+  mostrar, `NAO_ASSUMI` — fica para a bancada de duas máquinas (o incremento 5,
+  com a DH-4); o que é puro está no hospedeiro. Pelo mesmo motivo o **HO31** diz
+  `NADA` a quem pede sem ter estado; que o acolhedor só entrega ao programa da
+  atividade e sem editor é da máquina (`o_toma_de_uma_vez`).
+- **HO34** leva 41 s: é o prazo de verdade.
+
+**As mutações** (uma de cada vez, a árvore restaurada e o SHA-256 conferido, em
+`x86_64`): ver o relatório do incremento.
+
+Os limites que ficam: o laço não tem temporizador, e os prazos de A (90 s e
+40 s) vencem no acordar seguinte — um evento da Pessoa, uma mensagem, o fim do
+fluxo, a inatividade dele (120 s) —, o que é só mais um motivo para a [C]
+do temporizador; uma linha que chega à conversa entre a fotografia e o
+`CONTINUADO` espera e, se a origem solta, vai-se com ela — a outra conversa vê
+"a outra saiu".
