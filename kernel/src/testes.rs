@@ -26658,6 +26658,71 @@ fn compactacao_e_a_regiao_cheia() -> Resultado {
     resultado
 }
 
+/// A base no teto da região — uma folga de um ou dois setores — não pede
+/// compactação a cada registro de auditoria. Toda compactação audita um
+/// `persistence.compact`, e o coletor o grava num setor; com o ganho de um
+/// setor, esse setor bastava para a compactação seguinte, e a máquina
+/// parada compactava a cada volta do coletor, para sempre, avançando o
+/// contador do TPM a cada vez.
+fn compactacao_a_base_no_teto_nao_se_compacta_em_laco() -> Resultado {
+    let anterior = crate::persistencia::estado();
+    let resultado = (|| -> Resultado {
+        crate::persistencia::compactar_de_teste()?;
+        let (mut base, _) = crate::persistencia::base_e_ganho_de_teste()
+            .ok_or("a compactacao nao deixou a base conhecida")?;
+        // A região do tamanho da base e um ou dois setores: o que não
+        // couber tenta com um a mais.
+        let mut alvo = base + 1;
+        let mut no_teto = false;
+        // A auditoria pendente vai antes, na região inteira: na do teto só
+        // cabe a de uma compactação.
+        crate::persistencia::gravar_auditoria()?;
+        for _ in 0..12 {
+            crate::persistencia::fixar_limite_de_teste(Some(alvo));
+            let r = crate::persistencia::compactar_de_teste();
+            crate::persistencia::fixar_limite_de_teste(None);
+            crate::persistencia::esquecer_o_que_nao_coube_de_teste();
+            if r.is_err() {
+                alvo += 1;
+                continue;
+            }
+            base = crate::persistencia::base_e_ganho_de_teste()
+                .ok_or("a compactacao nao deixou a base conhecida")?
+                .0;
+            let (_, _, _, total) = crate::persistencia::regiao();
+            // Um ou dois setores livres: o registro de auditoria de uma
+            // compactação ainda cabe.
+            if (1..=2).contains(&total.saturating_sub(base)) {
+                no_teto = true;
+                break;
+            }
+            alvo = base + 1;
+        }
+        if !no_teto {
+            return Err("a base nao chegou ao teto da regiao");
+        }
+        // O que a compactação auditou vai ao journal, como o coletor faria
+        // na volta seguinte: um registro só de auditoria, de um setor.
+        crate::persistencia::gravar_auditoria()?;
+        let (_, _, usados, total) = crate::persistencia::regiao();
+        if usados <= base || usados > total {
+            return Err("a auditoria da compactacao nao foi ao journal");
+        }
+        if crate::persistencia::precisa_compactar_de_teste() {
+            crate::log_error!("teste", "base {} usados {} de {}", base, usados, total);
+            return Err("a base no teto pede compactacao a cada registro de auditoria: o laco");
+        }
+        Ok(())
+    })();
+    crate::persistencia::fixar_limite_de_teste(None);
+    crate::persistencia::esquecer_o_que_nao_coube_de_teste();
+    if crate::persistencia::estado() != crate::persistencia::Estado::Disponivel {
+        crate::persistencia::forcar_estado_de_teste(anterior);
+    }
+    let _ = crate::persistencia::compactar_de_teste();
+    resultado
+}
+
 /// Uma entrada de registro: o tipo e os campos.
 type Entrada = (u16, alloc::vec::Vec<alloc::vec::Vec<u8>>);
 
@@ -43272,6 +43337,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "compactacao: a base que nao cabe, a regiao que enche, e o coletor",
         f: compactacao_e_a_regiao_cheia,
+    },
+    Caso {
+        nome: "compactacao: a base no teto nao se compacta em laco",
+        f: compactacao_a_base_no_teto_nao_se_compacta_em_laco,
     },
     Caso {
         nome: "auditoria: a decisao vai no registro da operacao que ela autorizou",

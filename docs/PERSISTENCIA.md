@@ -677,14 +677,27 @@ geração muda.
   e segurava a ordem das gravações; as operações administrativas
   esperavam de 4 a 60 s.
 
-  Agora a compactação guarda os setores da base que escreveu, e o coletor,
-  quem toma a ordem e o boot só compactam de novo quando, além dos três
+  Agora a compactação guarda os setores da base que escreveu, e o coletor
+  e quem toma a ordem só compactam de novo quando, além dos três
   quartos, o journal cresceu depois dessa base **metade da folga que ela
-  deixou** — `usados - base >= ⌈(total - base) / 2⌉`, no mínimo um setor.
+  deixou** — `usados - base >= ⌈(total - base) / 2⌉`, no mínimo oito
+  setores (4 KiB).
   Com a máquina parada o journal só cresce com a auditoria — o serviço de
   hora audita cada tentativa, e o coletor a grava —, e compacta-se uma vez
   por metade da folga gravada, não a cada volta; perto do teto,
-  compacta-se na metade do que resta, uma vez por metade, e nunca em laço.
+  compacta-se na metade do que resta, uma vez por metade.
+
+  O mínimo de oito setores fecha o laço no teto. Toda compactação audita
+  um `persistence.compact`, que o coletor grava num registro de um setor;
+  com a folga de um ou dois setores, a metade dela era esse setor, e a
+  compactação rearmava a seguinte sozinha — uma a cada volta do coletor
+  (2 s), sem operação nenhuma, para sempre, o contador do TPM avançando a
+  cada vez. Com o mínimo, a auditoria de uma compactação nunca basta para
+  a próxima, e a máquina parada compacta no máximo uma vez a cada oito
+  setores de auditoria que outros produziram. Com a folga abaixo de oito
+  setores o tempo de execução não compacta mais: a região enche e falha
+  fechado, e o boot compacta pelos três quartos — é o fim da história, e
+  compactar ali só gastaria o contador.
   Na bancada (*a base acima de três quartos*, base de 216 setores numa
   região de 259, x86_64 em depuração): **2 compactações em 60 s parada**,
   com 124 eventos de auditoria gravados, e a âncora andando exatamente com
@@ -779,6 +792,7 @@ duas regiões.
 | o coletor sem compactar; compactar só com a região cheia | suíte: *a região que enche, e o coletor* |
 | sem o critério de ganho (o laço de volta) | bancada: *a base acima de três quartos* — parada, a segunda janela compacta; suíte: *a base que não cabe, a região que enche* |
 | o ganho que nunca se cumpre | bancada: *a base acima de três quartos* — com operações, a região enche sem compactar |
+| o ganho de um setor (sem o mínimo) | suíte: *a base no teto não se compacta em laço* |
 | a operação na região cheia sem fechar a persistência | suíte: *a gravação que falha*, *a região que enche* |
 
 Nenhuma sobreviveu. A última foi **a nova tentativa logo depois de uma

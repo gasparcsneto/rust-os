@@ -2277,7 +2277,7 @@ const COMPACTAR_A_PARTIR_DE_QUARTOS: u64 = 3;
 
 /// O que o journal tem de ter crescido depois da última base para que
 /// compactar de novo adiante: metade da folga que ela deixou na região —
-/// `total - base` —, e no mínimo um setor.
+/// `total - base` —, e no mínimo [`GANHO_MINIMO`].
 ///
 /// # Por que um ganho, e não só os três quartos
 ///
@@ -2301,8 +2301,29 @@ const COMPACTAR_A_PARTIR_DE_QUARTOS: u64 = 3;
 /// compactação vem sempre com metade da folga ainda livre — a mesma conta
 /// que, com a base até metade da região, dá os três quartos de antes.
 fn ganho_que_adianta(base: u64, total: u64) -> u64 {
-    total.saturating_sub(base).div_ceil(2).max(1)
+    total.saturating_sub(base).div_ceil(2).max(GANHO_MINIMO)
 }
+
+/// O menor crescimento do journal que justifica compactar de novo, em
+/// setores: 4 KiB.
+///
+/// # Por que não um setor
+///
+/// Toda compactação audita um `persistence.compact`, e o coletor o grava na
+/// volta seguinte, num registro de um setor. Com a base no teto — a folga de
+/// um ou dois setores —, a metade da folga era esse setor: a compactação
+/// rearmava a seguinte sozinha, e o coletor compactava a cada
+/// [`INTERVALO_DA_AUDITORIA_MS`], sem operação nenhuma, para sempre — o laço
+/// que o ganho tirou, de volta no fim da região, com o contador do TPM
+/// avançando a cada vez. Com o mínimo, a auditoria de uma compactação nunca
+/// basta para a próxima, e a máquina parada compacta no máximo uma vez a
+/// cada oito setores de auditoria que outros produziram.
+///
+/// Com a folga abaixo do mínimo, o tempo de execução não compacta mais: a
+/// região enche e a gravação falha fechada, e o boot, que não conhece a
+/// base, compacta pelos três quartos. É o fim da história — a base no teto
+/// —, e compactar ali só gastaria o contador.
+const GANHO_MINIMO: u64 = 8;
 
 /// Depois de uma base que não coube na outra região, quantos registros
 /// esperar antes de tentar de novo: o estado só diminui com operações, e
