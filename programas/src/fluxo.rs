@@ -158,6 +158,11 @@ impl Falha {
 pub struct Origem {
     pub programa: Option<(String, String)>,
     pub dispositivo: Option<String>,
+    /// O editor que selou a imagem de quem abriu — o `from.publisher` que o
+    /// kernel já escreve, só para um código de fora da imagem —, ou `None`:
+    /// o programa é da imagem do disco dos programas, sem selo. É o que o
+    /// acolhedor confere do retomado (`programas::handoff`).
+    pub publisher: Option<String>,
 }
 
 impl Origem {
@@ -320,6 +325,7 @@ fn aceitar_com(
     let origem = Origem {
         programa: texto(de, "program").zip(texto(de, "digest")),
         dispositivo: texto(de, "device"),
+        publisher: texto(de, "publisher"),
     };
     Ok(Some((Fluxo { id }, origem)))
 }
