@@ -14,7 +14,8 @@
 //! - **A `OFERTA`** de A num fluxo de `handoff.continuar` — aceito pelo aviso
 //!   `PEDIDO`, de um Duke de fora — é conferida (a versão, o id que não viu, a
 //!   atividade da tabela, nenhum handoff em curso); então a janela pergunta:
-//!   a atividade, o nome que o registro de B dá a A, e o campo do código.
+//!   a atividade, o nome que o registro de B dá a A, o campo do código e as
+//!   tentativas.
 //!   Nenhum texto de A aparece.
 //! - **Recusar** — o botão ou a caixa de fechar, pelo ponteiro — manda o
 //!   `RECUSADO`; o prazo também.

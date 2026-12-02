@@ -680,8 +680,9 @@ geração muda.
   Agora a compactação guarda os setores da base que escreveu, e o coletor
   e quem toma a ordem só compactam de novo quando, além dos três
   quartos, o journal cresceu depois dessa base **metade da folga que ela
-  deixou** — `usados - base >= ⌈(total - base) / 2⌉`, no mínimo oito
-  setores (4 KiB).
+  deixou** — `usados - base >= ⌈(total - base) / 2⌉`, ou menos quando a
+  folga está entre uma e duas reservas (ver o preço, abaixo) —, no mínimo
+  oito setores (4 KiB).
   Com a máquina parada o journal só cresce com a auditoria — o serviço de
   hora audita cada tentativa, e o coletor a grava —, e compacta-se uma vez
   por metade da folga gravada, não a cada volta; perto do teto,

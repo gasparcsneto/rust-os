@@ -858,7 +858,7 @@ programas/           os programas de usuário, compilados à parte do kernel
         ├── eco-malha.rs  o exemplo do SDK do servidor de vários clientes: um processo, uma espera só, ecoando cada fluxo aceito pelos avisos
         ├── conversa.rs   o exemplo do SDK da janela e do fluxo: a entrada da janela e os avisos no mesmo laço, as linhas de duas conversas da mesma Pessoa, aqui ou entre dois Dukes
         ├── copiador.rs   o exemplo do SDK das mensagens sobre um fluxo: um arquivo do armazém mandado a outro copiador, que o grava pelo `fs.write` dele — o fluxo não dá escrita nenhuma
-        ├── acolhedor.rs  o acolhedor da Pessoa do handoff (R15-HANDOFF): oferece `handoff.continuar` e `handoff.retomar`, pergunta na janela se a atividade de outro Duke continua aqui — a atividade, o nome do dispositivo e o campo do código —, e lança o programa da tabela fechada; a fonte do código do aceite espera a DH-4, e hoje a pergunta não se completa: a atividade fica em A
+        ├── acolhedor.rs  o acolhedor da Pessoa do handoff (R15-HANDOFF): oferece `handoff.continuar` e `handoff.retomar`, pergunta na janela se a atividade de outro Duke continua aqui — a atividade, o nome do dispositivo, o campo do código e as tentativas —, e lança o programa da tabela fechada; a fonte do código do aceite espera a DH-4, e hoje a pergunta não se completa: a atividade fica em A
         ├── gestor.rs     os canisters de uma chave, por um pedido que quem o lançou grava no armazém: o saldo, criar, instalar até 8 MiB, o estado, parar, iniciar, os ajustes, desinstalar, apagar e as cargas — com o arrendamento do pedido, o registro que não executa duas vezes e o pedido em andamento que se retoma
         └── terminal.rs   o Terminal: o interpretador numa janela, pelo pseudo-terminal
 
@@ -21780,8 +21780,8 @@ de `login <nome> ` —, todas isoladas, sem parar o resto. Os detalhes estão em
       protocolo puro (`protocolo::handoff`), o 2, as duas intenções
       enumeradas na política, e o 3, o acolhedor (`programas::handoff` e o
       programa `acolhedor`), sem a fonte do código do aceite, que espera a
-      DH-4: a pergunta abre, a Pessoa a recusa ou o prazo a vence, e a
-      atividade fica em A; o 4, a origem e o retomado na conversa, é o
+      DH-4: a pergunta abre, a Pessoa a recusa ou o prazo a vence — no
+      acordar seguinte: o laço não tem temporizador —, e a atividade fica em A; o 4, a origem e o retomado na conversa, é o
       seguinte.
 
 ## Licença

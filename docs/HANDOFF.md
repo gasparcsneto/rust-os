@@ -898,12 +898,12 @@ console, e nenhuma porta da suíte aceita no lugar da Pessoa.
   `kernel/src/fluxo.rs`) —, com o manifesto de quem lê: sem ela, a primeira
   leitura é `DENY_PERMISSION`. Ambas o `operador` já tem. O programa não abre
   fluxo a dispositivo nenhum. **Sem** `fabric.send` e `system.listen`.
-- **A pergunta.** Cinco rótulos — o título, a atividade da tabela
+- **A pergunta.** Seis rótulos — o título, a atividade da tabela
   ("continuar a conversa"), o nome que o registro de B dá a A ("vinda de
   dispositivo:par": o `from.device`, sem controle nem caractere de direção, até
   44 caracteres — o prefixo e o maior nome do registro: o nome inteiro), a
-  instrução e o campo do código (`______`) — e o botão
-  Recusar. Não há campo editável: a árvore vê o pedido só em rótulos. O
+  instrução, o campo do código (`______`) e as tentativas que restam
+  ("tentativas: 3") — e o botão Recusar. Não há campo editável: a árvore vê o pedido só em rótulos. O
   **clique** da Pessoa no botão, ou na caixa de fechar, recusa. A `TECLA`, a
   `ACAO` da árvore — `press`, `confirm`, `cancel` e `set_value`, de um agente ou
   não — e o resto **não são lidos**: nem aceitam, nem recusam, nem fecham. A
@@ -923,7 +923,9 @@ console, e nenhuma porta da suíte aceita no lugar da Pessoa.
   deixa a máquina vencer o que passou. **O laço do runtime não tem
   temporizador:** o prazo de B vence ao acordar seguinte — uma mensagem de A,
   o fim do fluxo, o clique —, e não sozinho; a origem (90 s) e a inatividade do
-  fluxo (120 s) acordam o acolhedor. É uma limitação do laço, e não do
+  fluxo (120 s) acordam o acolhedor, de modo que a pergunta de 60 s pode
+  durar, no pior caso, até uns 180 s, se A a segurar com dados soltos — meio
+  quadro pouco antes dos 60 s, e nada mais até a inatividade. É uma limitação do laço, e não do
   protocolo; um temporizador no laço seria kernel ou contrato, e [C].
 - **O lançamento.** `caminho(atividade)` é a tabela fechada
   (`/programas/<arquitetura>/conversa` e `/formulario`); `lancar` é
@@ -931,9 +933,12 @@ console, e nenhuma porta da suíte aceita no lugar da Pessoa.
   filho (`esperar` bloqueia, e o laço não pode): o retomado que sai fica
   zumbi, na cota de processos da Pessoa, até o acolhedor sair. Um
   `executar` que falha não chega ao pai: o `PEDIR` não vem, e o prazo (10 s)
-  recusa — a máquina diz `RECUSADO` (retomado).
+  só vence quando algo acordar o acolhedor — o fim do fluxo de A ou a
+  inatividade do fluxo local (120 s) —; então a máquina diz `RECUSADO`
+  (retomado).
 - **O log.** O id (8 hex), a atividade, o tipo e o tamanho de cada mensagem,
-  o motivo de cada recusa. Nunca o texto do estado, o código ou texto de A —
+  o motivo de cada recusa, e do fluxo, a origem que o registro de B dá a A
+  (`aceitei`, `pergunta`, `lancei`). Nunca o texto do estado, o código ou texto de A —
   nem o motivo que A põe no `fechar` do fluxo: o kernel o devolve na leitura
   como `par: <texto>`, e o log diz só `par`.
 
@@ -947,8 +952,9 @@ do que A escolhe chega ao log do acolhedor: nem o texto de um `ESTADO` fora de
 hora, nem o motivo do `fechar` dele; e a entrega ao endpoint é descartada,
 confirmada sem resposta — e o HO17 — a pergunta mostra o nome do dispositivo
 inteiro, também o de 32 bytes. O HO13 passa pelo teto de um fluxo por relação
-(`DENY_POLICY`): o `RECUSADO` (ocupado) da máquina pura não se alcança pela
-relação, e a `CONSULTA` do id em curso, também não.
+(`DENY_POLICY`), e aceita também o `RECUSADO` (ocupado) da máquina; que a
+relação não alcance esse `RECUSADO`, nem a `CONSULTA` do id em curso, é a
+conta do teto, e não do caso.
 
 **O que espera a DH-4**, e não está na suíte: o HO01 (o caminho feliz); o HO04
 na parte de que a `ACAO` não aceita; o HO08 depois do `ACEITO`; o HO09 depois
