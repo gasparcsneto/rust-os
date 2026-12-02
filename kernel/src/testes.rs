@@ -37,6 +37,7 @@ mod cota;
 mod enlace;
 mod excecoes;
 mod fluxo;
+mod handoff;
 mod morte;
 mod nascimento;
 mod orcamento;
@@ -46471,6 +46472,54 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "sdk: o programa de fora do repositorio, selado, instalado e rodado",
         f: sdk::sdk_o_programa_de_fora_do_repositorio,
+    },
+    Caso {
+        nome: "handoff: a Pessoa recusa, pelo botao e pela caixa de fechar",
+        f: handoff::handoff_a_pessoa_recusa,
+    },
+    Caso {
+        nome: "handoff: o prazo da pergunta",
+        f: handoff::handoff_o_prazo_da_pergunta,
+    },
+    Caso {
+        nome: "handoff: o agente nao decide pela Pessoa",
+        f: handoff::handoff_o_agente_nao_decide_pela_pessoa,
+    },
+    Caso {
+        nome: "handoff: o replay e a CONSULTA",
+        f: handoff::handoff_o_replay_e_a_consulta,
+    },
+    Caso {
+        nome: "handoff: a OFERTA duplicada acaba o fluxo",
+        f: handoff::handoff_a_oferta_duplicada_acaba_o_fluxo,
+    },
+    Caso {
+        nome: "handoff: as mensagens ruins",
+        f: handoff::handoff_as_mensagens_ruins,
+    },
+    Caso {
+        nome: "handoff: a queda antes do ESTADO",
+        f: handoff::handoff_a_queda_antes_do_estado,
+    },
+    Caso {
+        nome: "handoff: a revogacao na pergunta",
+        f: handoff::handoff_a_revogacao_na_pergunta,
+    },
+    Caso {
+        nome: "handoff: o acolhedor de outro titular",
+        f: handoff::handoff_o_acolhedor_de_outro_titular,
+    },
+    Caso {
+        nome: "handoff: ocupado",
+        f: handoff::handoff_ocupado,
+    },
+    Caso {
+        nome: "handoff: o fluxo local nao pergunta",
+        f: handoff::handoff_o_fluxo_local_nao_pergunta,
+    },
+    Caso {
+        nome: "handoff: o foco",
+        f: handoff::handoff_o_foco,
     },
     Caso {
         nome: "sdk: o programa de fora do repositorio com o coletor segurado",

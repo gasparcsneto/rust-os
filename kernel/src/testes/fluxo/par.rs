@@ -29,15 +29,15 @@ use sigilo::Transporte;
 use sigilo::quadro::{self, Leitor, Tipo};
 
 /// A relação dos casos: o mesmo identificador nos dois lados.
-const RELACAO: &str = "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1";
+pub(in crate::testes) const RELACAO: &str = "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1";
 
 /// A relação de outro dispositivo, de outra pessoa.
 const RELACAO_DE_OUTRO: &str = "f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2";
 
 /// O dispositivo de teste que faz o outro Duke, e o nome dele aqui — no
 /// alcance de `fabric.remote` do operador.
-const DO_PAR: u8 = 7;
-const NOME_DO_PAR: &str = "par";
+pub(in crate::testes) const DO_PAR: u8 = 7;
+pub(in crate::testes) const NOME_DO_PAR: &str = "par";
 
 /// Outro dispositivo, de outra pessoa.
 const DO_OUTRO: u8 = 8;
@@ -50,7 +50,7 @@ const EPOCA_DE_LA: [u8; 8] = [0x0e; 8];
 const CREDITO: u64 = politica::fluxo::BUFFER_DO_SENTIDO as u64;
 
 /// O teto das esperas do par.
-const TETO: u64 = TETO_DA_MALHA;
+pub(in crate::testes) const TETO: u64 = TETO_DA_MALHA;
 
 fn relacao(texto: &str) -> [u8; 16] {
     politica::dispositivos::ler_id(texto).unwrap_or([0; 16])
@@ -58,7 +58,10 @@ fn relacao(texto: &str) -> [u8; 16] {
 
 /// Espera `condicao`, atendendo os pedidos dos processos e cedendo a CPU
 /// aos fios das sessões.
-fn esperar_no_par(mut condicao: impl FnMut() -> bool, teto: u64) -> Resultado {
+pub(in crate::testes) fn esperar_no_par(
+    mut condicao: impl FnMut() -> bool,
+    teto: u64,
+) -> Resultado {
     let limite = crate::tempo::ticks().saturating_add(teto);
     loop {
         if condicao() {
@@ -104,7 +107,7 @@ fn colher(v: u8, g: u64) -> Vec<NaVagaDeTeste> {
 
 /// O que chegou de uma sessão daqui.
 #[derive(Debug)]
-enum Chegada {
+pub(in crate::testes) enum Chegada {
     /// A segunda mensagem do aperto.
     Resposta(Vec<u8>),
     /// A recusa em claro.
@@ -116,7 +119,7 @@ enum Chegada {
 /// O outro Duke abrindo um fluxo para este: a suíte, com a chave de teste
 /// do dispositivo, falando com o respondedor de verdade de uma vaga do
 /// enlace.
-struct DeLa {
+pub(in crate::testes) struct DeLa {
     lado: crate::enlace::Lado,
     ponta: PontaDeTeste,
     v: u8,
@@ -138,7 +141,7 @@ struct DeLa {
 
 impl DeLa {
     /// O dispositivo de teste `n`, na vaga `v`, na conexão `g`.
-    fn novo(v: u8, g: u64, n: u8) -> DeLa {
+    pub(in crate::testes) fn novo(v: u8, g: u64, n: u8) -> DeLa {
         let mut lado = crate::enlace::Lado::nova(v, 0);
         lado.conexao(g);
         DeLa {
@@ -207,7 +210,7 @@ impl DeLa {
 
     /// O que chegar primeiro: uma chegada, ou `None` com a conexão
     /// encerrada sem mais nada.
-    fn proxima(&mut self) -> Result<Option<Chegada>, &'static str> {
+    pub(in crate::testes) fn proxima(&mut self) -> Result<Option<Chegada>, &'static str> {
         let mut erro = None;
         esperar_no_par(
             || {
@@ -226,7 +229,7 @@ impl DeLa {
     }
 
     /// A próxima mensagem do fluxo, decifrada.
-    fn mensagem(&mut self) -> Result<Vec<u8>, &'static str> {
+    pub(in crate::testes) fn mensagem(&mut self) -> Result<Vec<u8>, &'static str> {
         match self.proxima()? {
             Some(Chegada::Claro(c)) => Ok(c),
             outra => {
@@ -238,7 +241,7 @@ impl DeLa {
 
     /// Espera a conexão encerrar, sem mais mensagens; devolve o `fechar`
     /// que tiver chegado antes.
-    fn esperar_o_fim(&mut self) -> Result<Option<String>, &'static str> {
+    pub(in crate::testes) fn esperar_o_fim(&mut self) -> Result<Option<String>, &'static str> {
         let mut fechar = None;
         loop {
             match self.proxima()? {
@@ -260,7 +263,7 @@ impl DeLa {
 
     /// O aperto, com o prólogo do fluxo: `Ok(Ok)` com o transporte aberto,
     /// `Ok(Err)` com a recusa em claro.
-    fn apertar(&mut self) -> Result<Result<(), String>, &'static str> {
+    pub(in crate::testes) fn apertar(&mut self) -> Result<Result<(), String>, &'static str> {
         let duke = crate::identidade::publica_do_duke().ok_or("o Duke nao tem chave")?;
         let efemera = crate::aleatorio::chave().map_err(|_| "sem entropia")?;
         let mut buf = vec![0u8; 256];
@@ -302,23 +305,34 @@ impl DeLa {
         Ok(())
     }
 
-    fn mandar(&mut self, m: &Mensagem) -> Resultado {
+    pub(in crate::testes) fn mandar(&mut self, m: &Mensagem) -> Resultado {
         self.mandar_claro(&m.escrever())
     }
 
     /// O `abrir` ao endpoint `endpoint`, pela relação `rel`.
     fn abrir_com(&mut self, rel: &str, endpoint: &str) -> Resultado {
+        self.abrir_em(rel, endpoint, INTENCAO)
+    }
+
+    /// O `abrir` ao endpoint `endpoint` que oferece `intencao`, pela relação
+    /// `rel`.
+    pub(in crate::testes) fn abrir_em(
+        &mut self,
+        rel: &str,
+        endpoint: &str,
+        intencao: &str,
+    ) -> Resultado {
         self.mandar(&Mensagem::Abrir(Abertura {
             relacao: relacao(rel),
             programa: PROGRAMA_DE_LA,
             endpoint,
-            intencao: INTENCAO,
+            intencao,
             epoca: EPOCA_DE_LA,
         }))
     }
 
     /// O `aceito` da sessão daqui: o id do fluxo de lá.
-    fn aceito(&mut self) -> Result<String, &'static str> {
+    pub(in crate::testes) fn aceito(&mut self) -> Result<String, &'static str> {
         let m = self.mensagem()?;
         match Mensagem::ler(&m) {
             Some(Mensagem::Aceito(id)) => {
@@ -333,7 +347,7 @@ impl DeLa {
     }
 
     /// O `recusado` da sessão daqui: o código e o motivo.
-    fn recusado(&mut self) -> Result<(String, String), &'static str> {
+    pub(in crate::testes) fn recusado(&mut self) -> Result<(String, String), &'static str> {
         let m = self.mensagem()?;
         match Mensagem::ler(&m) {
             Some(Mensagem::Recusado { codigo, motivo }) => {
@@ -669,7 +683,7 @@ impl ParQueAceita {
 /// Roda `f` com o registro de dispositivos, a malha e os fluxos vazios, a
 /// saída das vagas guardada para a suíte, e confere no fim que nenhuma
 /// sessão ficou de pé e a tabela ficou coerente.
-fn com_o_par(f: impl FnOnce() -> Resultado) -> Resultado {
+pub(in crate::testes) fn com_o_par(f: impl FnOnce() -> Resultado) -> Resultado {
     com_o_enlace(|| {
         crate::fluxo::esvaziar_de_teste();
         crate::fluxo::par::saida_de_teste(true);
@@ -701,7 +715,7 @@ fn com_o_par(f: impl FnOnce() -> Resultado) -> Resultado {
 
 /// A pessoa `bia`, relacionada ao dispositivo do par com o papel `papel`:
 /// a autoridade dela, a sessão e o identificador.
-fn bia_relacionada(
+pub(in crate::testes) fn bia_relacionada(
     papel: &str,
 ) -> Result<
     (
@@ -717,7 +731,7 @@ fn bia_relacionada(
 }
 
 /// Uma geração de conexão nova, para os casos não se cruzarem.
-fn geracao() -> u64 {
+pub(in crate::testes) fn geracao() -> u64 {
     static G: AtomicU64 = AtomicU64::new(9_100_000);
     G.fetch_add(1, SeqCst)
 }
