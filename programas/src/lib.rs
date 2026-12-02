@@ -34,7 +34,10 @@
 //! - **o handoff** — [`handoff`], o laço do acolhedor da Pessoa: o endpoint,
 //!   a janela da pergunta e os fluxos de uma continuação de atividade entre
 //!   dois Dukes, sobre a máquina de [`protocolo::handoff`]. Não concede
-//!   nada: cada passo é do gate. Ver `docs/HANDOFF.md`.
+//!   nada: cada passo é do gate; e [`continuacao`], a origem do handoff —
+//!   o programa da atividade em A que oferece, mostra o código, manda o
+//!   estado e solta — e o retomado que pede o estado ao acolhedor. Ver
+//!   `docs/HANDOFF.md`.
 //!
 //! # Como um programa se escreve
 //!
@@ -64,6 +67,7 @@
 extern crate alloc;
 
 pub mod conexao;
+pub mod continuacao;
 pub mod desenho;
 pub mod dns;
 pub mod fluxo;

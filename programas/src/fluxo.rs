@@ -100,9 +100,20 @@ impl EscritaPendente {
             }
             self.inicio += n;
         }
+        // O que já foi sai da memória, e não só da fila: o estado de uma
+        // atividade, um código — o que o programa escreve pode ser segredo.
+        protocolo::handoff::zerar(&mut self.pendente);
         self.pendente.clear();
         self.inicio = 0;
         Ok(true)
+    }
+
+    /// Esquece o que espera e o que já foi: os bytes são zerados na memória, e
+    /// a fila fica vazia. Para quem fecha o fluxo sem escoar tudo.
+    pub fn esquecer(&mut self) {
+        protocolo::handoff::zerar(&mut self.pendente);
+        self.pendente.clear();
+        self.inicio = 0;
     }
 
     /// Quantos bytes esperam.
