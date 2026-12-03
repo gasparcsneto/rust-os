@@ -121,7 +121,7 @@ fn tamanho_do_evento(area: &[u8], inicio: usize, primeiro: bool) -> Option<usize
 pub fn relatar(sistema: &efi::Sistema, boot: &efi::ServicosDeBoot) {
     corpo(boot);
     eventos_finais(sistema);
-    relatar!("tcg2: fim do relatorio");
+    relatar!("tcg2: fim do tcg2");
 }
 
 fn corpo(boot: &efi::ServicosDeBoot) {

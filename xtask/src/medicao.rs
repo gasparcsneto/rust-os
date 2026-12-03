@@ -304,7 +304,7 @@ pub(crate) fn extrair(texto: &str) -> Result<Captura, String> {
                 .and_then(reg::de_hex)
                 .ok_or("eventos finais sem cabeçalho")?;
             c.eventos_finais = Some(h);
-        } else if linha == "fim do relatorio" {
+        } else if linha == "fim do tcg2" {
             c.completo = true;
         } else if linha.starts_with("o ultimo evento") || linha.starts_with("registro maior") {
             c.avisos.push(linha.to_string());
@@ -1222,7 +1222,7 @@ fn um_boot(ins: &Insumos, c: &Cenario, vez: u32) -> Result<(Boot, String), Strin
     let mut terminou = false;
     while inicio.elapsed() < TETO_DO_BOOT {
         if let Ok(b) = std::fs::read(&log)
-            && String::from_utf8_lossy(&b).contains(&format!("{PREFIXO}fim do relatorio"))
+            && String::from_utf8_lossy(&b).contains(&format!("{PREFIXO}fim do tcg2"))
         {
             terminou = true;
             break;
@@ -1513,7 +1513,7 @@ mod testes {
             registro.len(),
             crc32(registro)
         ));
-        t.push_str("iniciador: tcg2: fim do relatorio\r\n");
+        t.push_str("iniciador: tcg2: fim do tcg2\r\n");
         t
     }
 
@@ -1582,7 +1582,7 @@ mod testes {
     fn um_log_sem_relatorio_da_captura_vazia_e_a_ausencia_e_um_dado() {
         let c = extrair("nada de tcg2 aqui\n").unwrap();
         assert!(!c.presente && !c.completo && c.ausente.is_none());
-        let c = extrair("iniciador: tcg2: ausente (o firmware devolveu 0x800000000000000e)\niniciador: tcg2: fim do relatorio\n").unwrap();
+        let c = extrair("iniciador: tcg2: ausente (o firmware devolveu 0x800000000000000e)\niniciador: tcg2: fim do tcg2\n").unwrap();
         assert!(c.ausente.is_some() && c.completo);
         assert!(resumo(&c, None)[0].contains("AUSENTE"));
     }
