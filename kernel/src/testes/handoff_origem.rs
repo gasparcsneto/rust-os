@@ -1304,8 +1304,9 @@ pub(super) fn handoff_origem_o_continuado_tardio() -> Resultado {
 /// campo um texto com a marca de direção, a de largura zero e o separador de
 /// linha: o campo é do agente e fica como veio, mas o estado que viaja leva o
 /// texto como a janela o mostra, com `?` no lugar deles. Com a edição
-/// congelada — depois do `ESTADO` —, o `set_value` seguinte **não** muda o
-/// campo: nem o que B tem, nem o que A guarda, divergem pela mão de um agente.
+/// congelada — depois do `ESTADO` —, nem o `set_value` seguinte nem o
+/// `cancel`, que esvazia o campo, o mudam: nem o que B tem, nem o que A
+/// guarda, divergem pela mão de um agente.
 pub(super) fn handoff_origem_o_agente_na_janela() -> Resultado {
     use crate::ui::{Acao, Origem};
     com_a_conversa(|a, _| {
@@ -1351,6 +1352,12 @@ pub(super) fn handoff_origem_o_agente_na_janela() -> Resultado {
         esperar_ms(500)?;
         if valor_de(a.camada, "mensagem").as_deref() != Some(hostil) {
             return Err("o agente mudou o campo com a edicao congelada");
+        }
+        // Nem o `cancel`, que esvazia o campo: congelado, ele fica.
+        let _ = crate::ui::agir(elemento, Acao::Cancelar, None, Origem::Agente(0));
+        esperar_ms(500)?;
+        if valor_de(a.camada, "mensagem").as_deref() != Some(hostil) {
+            return Err("o agente esvaziou o campo com a edicao congelada");
         }
         a.continua(desde)?;
         // E o estado que B tem continua o da fotografia.

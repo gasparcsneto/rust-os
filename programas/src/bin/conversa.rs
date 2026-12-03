@@ -42,7 +42,7 @@
 //! - **A edição congelada**: com o código certo, a conversa tira a fotografia
 //!   do estado — as linhas e o rascunho — e **congela** a edição até o
 //!   `CONTINUADO`, o prazo ou o fim do fluxo: nem a tecla, nem o `set_value`
-//!   de um agente, nem uma linha que chega a mudam; o que chega espera, e
+//!   ou o `cancel` de um agente, nem uma linha que chega a mudam; o que chega espera, e
 //!   aparece quando a edição volta.
 //! - **A dúvida**: o `CONTINUADO` que não veio deixa a atividade aqui, e a
 //!   janela diz "nao sei se continuou": **Conferir** pergunta ao mesmo
@@ -725,6 +725,9 @@ fn principal() -> i64 {
                         let _ = sistema::valor(c.janela.descritor(), &mut lixo);
                         Gesto::Nada
                     }
+                    // Nem o `cancel`, que esvazia um campo: o rascunho fica o
+                    // da fotografia.
+                    tipo::ACAO if c.congelada() && b == acao::CANCELAR => Gesto::Nada,
                     tipo::ACAO => {
                         mexeu = true;
                         c.janela.acao(a, b).unwrap_or(Gesto::Nada)

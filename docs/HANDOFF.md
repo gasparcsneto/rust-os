@@ -1029,7 +1029,8 @@ alternativa dela foi escolhida, e nada do programa aceita no lugar da Pessoa.
     editando.
   - **Congelada** a edição, do código que conferiu até o `CONTINUADO`, o prazo
     ou o fim do fluxo: a tecla não é lida, o `set_value` de um agente é
-    descartado — o texto dele espera no kernel, e a conversa o tira — e as
+    descartado — o texto dele espera no kernel, e a conversa o tira —, o
+    `cancel` dele não esvazia o campo, e as
     linhas que chegam do fluxo com a outra conversa esperam, e aparecem quando
     a edição volta. A fotografia é a das linhas e do rascunho **de agora**, e
     é o que o `ESTADO` leva.
