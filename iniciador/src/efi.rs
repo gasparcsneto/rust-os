@@ -576,3 +576,43 @@ pub struct Tela {
     pub pixels_por_linha: u32,
     pub bytes_por_pixel: u32,
 }
+
+/// `EFI_TCG2_PROTOCOL`: o que o firmware oferece para falar com o TPM e
+/// para ler o registro de eventos que ele guardou do boot.
+pub const GUID_DO_TCG2: Guid = Guid {
+    a: 0x607f_766c,
+    b: 0x7455,
+    c: 0x42be,
+    d: [0x93, 0x0b, 0xe4, 0xd7, 0x6d, 0xb2, 0x72, 0x0f],
+};
+
+/// `EFI_TCG2_FINAL_EVENTS_TABLE_GUID`: a tabela de configuração dos eventos
+/// que o firmware registrou depois de entregar o registro a quem o pediu.
+pub const GUID_DOS_EVENTOS_FINAIS: Guid = Guid {
+    a: 0x1e2e_d096,
+    b: 0x30e2,
+    c: 0x4254,
+    d: [0xbd, 0x89, 0x86, 0x3b, 0xbe, 0xf8, 0x22, 0x47],
+};
+
+/// O protocolo do TPM. Só as quatro funções que o relatório chama têm
+/// assinatura; as outras três (`HashLogExtendEvent` e as de trocar os
+/// bancos) ficam declaradas como ponteiros opacos — este programa **não**
+/// estende PCR nenhum nem muda os bancos —, para os deslocamentos ficarem
+/// honestos.
+#[repr(C)]
+pub struct Tcg2 {
+    /// `GetCapability`: preenche a estrutura de capacidades, que o chamador
+    /// aloca com o tamanho no primeiro byte.
+    pub capacidade: unsafe extern "efiapi" fn(*mut Tcg2, *mut u8) -> Status,
+    /// `GetEventLog`: o formato, o endereço do registro, o do último evento
+    /// e se o registro foi truncado (`BOOLEAN`, um byte).
+    pub registro: unsafe extern "efiapi" fn(*mut Tcg2, u32, *mut u64, *mut u64, *mut u8) -> Status,
+    _hash_log_extend_event: *const c_void,
+    /// `SubmitCommand`: um comando cru ao TPM e a resposta crua.
+    pub submeter: unsafe extern "efiapi" fn(*mut Tcg2, u32, *const u8, u32, *mut u8) -> Status,
+    /// `GetActivePcrBanks`: a máscara dos bancos que o firmware estende.
+    pub bancos_ativos: unsafe extern "efiapi" fn(*mut Tcg2, *mut u32) -> Status,
+    _definir_bancos_ativos: *const c_void,
+    _resultado_dos_bancos: *const c_void,
+}

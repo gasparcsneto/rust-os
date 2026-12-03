@@ -64,6 +64,7 @@ mod fdt;
 mod paginas;
 mod salto;
 mod slots;
+mod tcg2;
 
 use core::fmt::Write;
 use core::panic::PanicInfo;
@@ -151,6 +152,11 @@ fn relatorio(
         "os servicos de execucao",
     )?;
     relatar!("as tres tabelas conferem, por assinatura e por crc");
+
+    // O que o firmware e o TPM entregam (R13-BOOT, I0): só relata — nenhum
+    // PCR é estendido aqui. Antes de tudo o resto, para a bancada ler os
+    // PCR no estado em que o firmware os deixou.
+    tcg2::relatar(sistema, boot);
 
     let fim_da_ram = descrever_memoria(boot)?;
     let video = descrever_video(boot)?;
