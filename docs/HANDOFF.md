@@ -659,11 +659,13 @@ dos casos (`HO`) e das mutações (`M`) são os deste desenho.
   [O que o incremento 4 fez](#o-que-o-incremento-4-fez)).
 - **Os casos da suíte** (com o par que aceita da suíte, o `ParQueAceita`,
   fazendo B):
-  - **HO20** o caminho feliz: A solta só depois do `CONTINUADO`.
+  - **HO20** o caminho feliz: A solta só depois do `CONTINUADO`; congelada,
+    nem a caixa de fechar a fecha.
   - **HO21** o código errado três vezes: A acaba e fica.
   - **HO22** o `RECUSADO`: A fica, e volta a editar.
-  - **HO23** o `CONTINUADO` perdido: a dúvida; a `CONSULTA` com
-    `CONTINUADO` solta; com `DESCONHECIDO`, fica.
+  - **HO23** o `CONTINUADO` perdido: a dúvida — uma vez pelo prazo, que
+    vence na tecla da Pessoa com a edição congelada, outra pela queda —; a
+    `CONSULTA` com `CONTINUADO` solta; com `DESCONHECIDO`, fica.
   - **HO24** a dúvida com edição depois da fotografia: o `CONTINUADO` da
     `CONSULTA` não solta.
   - **HO25** o `CONTINUADO` de outro id, ou antes do `ESTADO`: protocolo, e
@@ -831,7 +833,7 @@ O que este desenho não fecha, e não alega:
 | 1. O protocolo, puro | **feito** — [`protocolo/src/handoff.rs`](../protocolo/src/handoff.rs) |
 | 2. A política | **feito** — as duas intenções nas linhas de [`politica/src/lib.rs`](../politica/src/lib.rs) e no exemplo de produção |
 | 3. O acolhedor, sem a fonte do código | **feito** — [`programas/src/bin/acolhedor.rs`](../programas/src/bin/acolhedor.rs) e [`programas/src/handoff.rs`](../programas/src/handoff.rs); a **fonte do código** do aceite e os casos que pedem um aceite esperam a DH-4 |
-| 4. A origem e o retomado, na conversa | **feito** — [`programas/src/continuacao.rs`](../programas/src/continuacao.rs) e [`programas/src/bin/conversa.rs`](../programas/src/bin/conversa.rs), com os casos HO20 a HO34 em [`kernel/src/testes/handoff_origem.rs`](../kernel/src/testes/handoff_origem.rs); o aceite em B, que não depende da origem, espera a DH-4 |
+| 4. A origem e o retomado, na conversa | **feito** — [`programas/src/continuacao.rs`](../programas/src/continuacao.rs) e [`programas/src/bin/conversa.rs`](../programas/src/bin/conversa.rs), com os casos HO20 a HO36 em [`kernel/src/testes/handoff_origem.rs`](../kernel/src/testes/handoff_origem.rs); o aceite em B, que não depende da origem, espera a DH-4 |
 | 5 a 7 | não começaram |
 
 ### O que os incrementos 1 e 2 fizeram
@@ -1030,10 +1032,16 @@ alternativa dela foi escolhida, e nada do programa aceita no lugar da Pessoa.
   - **Congelada** a edição, do código que conferiu até o `CONTINUADO`, o prazo
     ou o fim do fluxo: a tecla não é lida, o `set_value` de um agente é
     descartado — o texto dele espera no kernel, e a conversa o tira —, o
-    `cancel` dele não esvazia o campo, e as
-    linhas que chegam do fluxo com a outra conversa esperam, e aparecem quando
-    a edição volta. A fotografia é a das linhas e do rascunho **de agora**, e
-    é o que o `ESTADO` leva.
+    `cancel` dele não esvazia o campo, e as linhas que chegam do fluxo com a
+    outra conversa esperam, e aparecem quando a edição volta. A fotografia é
+    a das linhas e do rascunho **de agora**, e é o que o `ESTADO` leva. A
+    tecla ignorada, o `set_value` e o `cancel` descartados ainda **acordam os
+    prazos**: depois dos 40 s, a dúvida aparece no evento seguinte da Pessoa,
+    e não só no clique ou no ocioso. E a **caixa de fechar espera** — também o
+    `press` de um agente na moldura —: o estado está a caminho de B, que o
+    esquece se o fluxo acaba antes do `TOMA`, e fechar agora perderia a
+    atividade nos dois Dukes; o log diz `conversa: fechar espera o handoff`.
+    O `ENCERRAR` do sistema continua valendo.
   - **Soltar** é só com o `CONTINUADO` do id, ou, na dúvida, o da `CONSULTA`
     com o estado igual ao da fotografia: a conversa manda o `SOLTO`, diz
     `continuada em <nome>` no log, esquece o estado e sai com o código 60.

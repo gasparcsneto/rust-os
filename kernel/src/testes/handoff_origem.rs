@@ -1,5 +1,5 @@
 //! Os casos da origem e do retomado do handoff — o incremento 4 do
-//! R15-HANDOFF (`docs/HANDOFF.md`): HO20 a HO34, na `conversa`.
+//! R15-HANDOFF (`docs/HANDOFF.md`): HO20 a HO36, na `conversa`.
 //!
 //! A origem é o programa de verdade, da imagem, lançado como a Pessoa: a
 //! janela dela é lida pela árvore, e o que a Pessoa faz — clicar, digitar o
@@ -544,8 +544,8 @@ fn com_estado(a: &A) -> Resultado {
 /// o código; B o devolve no `ACEITO`; A manda o `ESTADO` — a fotografia das
 /// linhas e do rascunho —, congela a edição, **e continua de pé** até o
 /// `CONTINUADO`; só então manda o `SOLTO` e sai com o código de quem soltou.
-/// O código não está em mensagem nenhuma de A, e nem ele nem o estado estão
-/// no log. (A mutação M1 — soltar no `ACEITO` ou ao mandar o `ESTADO` — e a
+/// Congelada, nem a caixa de fechar a fecha. O código não está em mensagem
+/// nenhuma de A, e nem ele nem o estado estão no log. (A mutação M1 — soltar no `ACEITO` ou ao mandar o `ESTADO` — e a
 /// M13 — o código na `OFERTA` — são mortas aqui.)
 pub(super) fn handoff_origem_o_caminho_feliz() -> Resultado {
     com_a_conversa(|a, _| {
@@ -587,6 +587,20 @@ pub(super) fn handoff_origem_o_caminho_feliz() -> Resultado {
         if a.valor("mensagem") != format!("{RASCUNHO}mais") {
             return Err("a edicao nao ficou congelada");
         }
+        // A caixa de fechar espera: o estado está a caminho de B, e fechar
+        // agora perderia a atividade nos dois.
+        let moldura = crate::ui::id_do_elemento(a.camada, 0)
+            .ok_or("a moldura da conversa nao tem id na arvore")?;
+        let desde_do_fechar = crate::log::total_emitidos();
+        crate::ui::agir(
+            moldura,
+            crate::ui::Acao::Pressionar,
+            None,
+            crate::ui::Origem::Agente(0),
+        )
+        .map_err(|_| "o agente nao apertou a caixa de fechar")?;
+        dito_na_malha(desde_do_fechar, "conversa: fechar espera o handoff")
+            .map_err(|_| "a caixa de fechar nao esperou o handoff")?;
         a.continua(desde_do_aceito)?;
         // O `CONTINUADO`: A manda o `SOLTO` e sai.
         let desde_do_continuado = crate::log::total_emitidos();
@@ -707,7 +721,9 @@ pub(super) fn handoff_origem_o_recusado() -> Resultado {
 // HO23 — o CONTINUADO perdido
 // ---------------------------------------------------------------------------
 
-/// O `CONTINUADO` perdido — a conexão cai depois do `ESTADO`: a dúvida. A
+/// O `CONTINUADO` perdido: a dúvida. Na primeira vez B se cala, e o prazo
+/// vence na **tecla** da Pessoa — ignorada, com a edição congelada, mas um
+/// evento dela, que acorda o laço; na segunda, a conexão cai. A
 /// janela diz "nao sei se continuou", a edição volta, e **Conferir** abre um
 /// fluxo novo ao **mesmo** acolhedor e manda a `CONSULTA` do id: com o
 /// `DESCONHECIDO`, A fica; com o `CONTINUADO`, solta — e o `SOLTO` vai no fluxo
@@ -720,9 +736,20 @@ pub(super) fn handoff_origem_o_continuado_perdido() -> Resultado {
         let (mut b, id, codigo) = comecar(a, desde)?;
         b.aceito(id, &codigo)?;
         let estado = b.estado(id)?;
-        b.cair()?;
-        a.esperar_situacao("nao sei se continuou em par")?;
-        // A edição voltou.
+        // B se cala; o prazo passa com o laço dormindo, e a tecla da Pessoa o
+        // acorda — sem nenhum aviso do fluxo nem clique.
+        esperar_ms(protocolo::handoff::PRAZO_DO_CONTINUADO + 1500)?;
+        if !com_o_foco(a.camada) {
+            return Err("a conversa perdeu o foco antes da tecla");
+        }
+        digitar_pelo_teclado("z")?;
+        so_a_janela();
+        a.esperar_situacao("nao sei se continuou em par")
+            .map_err(|_| "a tecla com a edicao congelada nao acordou o prazo")?;
+        // A dúvida fechou o fluxo do handoff.
+        let _ = b.fim_sem_mais();
+        esperar_a_sessao_acabar()?;
+        // A edição voltou — e a tecla que a acordou não foi lida.
         a.digitar("mensagem", "q")?;
         esperar_no_par(|| a.valor("mensagem") == format!("{RASCUNHO}q"), TETO)
             .map_err(|_| "a edicao nao voltou na duvida")?;

@@ -26,7 +26,8 @@
 //! ([`MAIOR_MENSAGEM`]), e só o que é texto aparece — sem os caracteres de
 //! controle, nem os de direção e de largura zero, que viram `?`
 //! ([`protocolo::handoff::para_a_tela`]). O `ENCERRAR` no canal, ou a caixa
-//! de fechar, encerra com [`CODIGO`].
+//! de fechar, encerra com [`CODIGO`] — a caixa, não com a edição congelada
+//! (abaixo).
 //!
 //! # Continuar em outro Duke (o handoff, `docs/HANDOFF.md`)
 //!
@@ -42,8 +43,10 @@
 //! - **A edição congelada**: com o código certo, a conversa tira a fotografia
 //!   do estado — as linhas e o rascunho — e **congela** a edição até o
 //!   `CONTINUADO`, o prazo ou o fim do fluxo: nem a tecla, nem o `set_value`
-//!   ou o `cancel` de um agente, nem uma linha que chega a mudam; o que chega espera, e
-//!   aparece quando a edição volta.
+//!   ou o `cancel` de um agente, nem uma linha que chega a mudam; o que chega
+//!   espera, e aparece quando a edição volta. A tecla ignorada ainda acorda
+//!   os prazos, e a caixa de fechar espera: o estado está a caminho de B, que
+//!   o esquece se o fluxo acaba antes do `TOMA`.
 //! - **A dúvida**: o `CONTINUADO` que não veio deixa a atividade aqui, e a
 //!   janela diz "nao sei se continuou": **Conferir** pergunta ao mesmo
 //!   acolhedor, e **Continuar aqui** esquece o handoff. Antes do estado, o
@@ -709,8 +712,12 @@ fn principal() -> i64 {
                             Gesto::Nada
                         }
                     }
-                    // Com a edição congelada a tecla não é lida.
-                    tipo::TECLA if c.congelada() => Gesto::Nada,
+                    // Com a edição congelada a tecla não é lida — mas acorda
+                    // os prazos: é um evento da Pessoa.
+                    tipo::TECLA if c.congelada() => {
+                        mexeu = true;
+                        Gesto::Nada
+                    }
                     tipo::TECLA => {
                         mexeu = true;
                         match u32::try_from(a).ok().and_then(char::from_u32) {
@@ -721,13 +728,17 @@ fn principal() -> i64 {
                     // Nem o texto que um agente quer pôr: ele espera no kernel
                     // e se descarta, um por aviso, para não ficar na fila.
                     tipo::ACAO if c.congelada() && b == acao::DEFINIR_VALOR => {
+                        mexeu = true;
                         let mut lixo = [0u8; protocolo::usuario::descricao::MAIOR_TEXTO];
                         let _ = sistema::valor(c.janela.descritor(), &mut lixo);
                         Gesto::Nada
                     }
                     // Nem o `cancel`, que esvazia um campo: o rascunho fica o
                     // da fotografia.
-                    tipo::ACAO if c.congelada() && b == acao::CANCELAR => Gesto::Nada,
+                    tipo::ACAO if c.congelada() && b == acao::CANCELAR => {
+                        mexeu = true;
+                        Gesto::Nada
+                    }
                     tipo::ACAO => {
                         mexeu = true;
                         c.janela.acao(a, b).unwrap_or(Gesto::Nada)
@@ -748,6 +759,14 @@ fn principal() -> i64 {
                 Gesto::Acionado(CONTINUAR_EM) => c.continuar_em(),
                 Gesto::Acionado(CONFERIR) => c.conferir(),
                 Gesto::Acionado(CONTINUAR_AQUI) => c.continuar_aqui(),
+                // Com a edição congelada o estado está a caminho de B, que o
+                // esquece se o fluxo acaba antes do `TOMA`: fechar agora
+                // perderia a atividade nos dois. A caixa de fechar espera o
+                // `CONTINUADO`, o prazo ou o fim do fluxo; o `ENCERRAR` do
+                // sistema continua valendo.
+                Gesto::Fechar if c.congelada() => {
+                    let _ = escreverln!("conversa: fechar espera o handoff");
+                }
                 Gesto::Fechar => {
                     let _ = escreverln!("conversa: fechada");
                     return CODIGO;
