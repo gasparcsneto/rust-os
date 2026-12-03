@@ -836,7 +836,7 @@ O que este desenho não fecha, e não alega:
 | 3. O acolhedor, sem a fonte do código | **feito** — [`programas/src/bin/acolhedor.rs`](../programas/src/bin/acolhedor.rs) e [`programas/src/handoff.rs`](../programas/src/handoff.rs); a **fonte do código** do aceite e os casos que pedem um aceite esperam a DH-4 |
 | 4. A origem e o retomado, na conversa | **feito** — [`programas/src/continuacao.rs`](../programas/src/continuacao.rs) e [`programas/src/bin/conversa.rs`](../programas/src/bin/conversa.rs), com os casos HO20 a HO36 em [`kernel/src/testes/handoff_origem.rs`](../kernel/src/testes/handoff_origem.rs); o aceite em B, que não depende da origem, espera a DH-4 |
 | 5. A bancada de duas máquinas | não começou |
-| 6. O formulário | **feito** — [`programas/src/bin/formulario.rs`](../programas/src/bin/formulario.rs) e [`programas/src/passagem.rs`](../programas/src/passagem.rs), com os casos HO37 a HO43 em [`kernel/src/testes/handoff_origem/formulario.rs`](../kernel/src/testes/handoff_origem/formulario.rs); como no 4, o aceite em B espera a DH-4 |
+| 6. O formulário | **feito** — [`programas/src/bin/formulario.rs`](../programas/src/bin/formulario.rs) e [`programas/src/passagem.rs`](../programas/src/passagem.rs), com os casos HO37 a HO44 em [`kernel/src/testes/handoff_origem/formulario.rs`](../kernel/src/testes/handoff_origem/formulario.rs); como no 4, o aceite em B espera a DH-4 |
 | 7. O adversário e a validação | não começou |
 
 ### O que os incrementos 1 e 2 fizeram
@@ -1194,11 +1194,14 @@ módulo, e a conversa **não mudou de comportamento**.
   - **O formulário de hoje não mudou**: o `CODIGO` 71, o canal
     `teste-formulario`, a `SONDAR` e as linhas `formulario: …` são os mesmos —
     inclusive `agora [..] [..]` e `acionado N [..] [..]`, que dizem os valores
-    dos campos: é a instrumentação da suíte do toolkit. **Só durante um
-    handoff em curso** (`Passagem::em_curso`) esses valores saem do log
+    dos campos: é a instrumentação da suíte do toolkit. **Durante um handoff
+    em curso** (`Passagem::em_curso`) esses valores saem do log
     (`formulario: agora`, `formulario: acionado N`): o estado a caminho de B
-    não vai ao log. Os valores digitados antes do handoff, que a suíte do
-    toolkit lê desse log, ficaram nele.
+    não vai ao log; e **o retomado** nunca os diz. Os valores digitados antes
+    do handoff, que a suíte do toolkit lê desse log, ficaram nele. O canal
+    `teste-formulario` é o do formulário quando está livre; tomado — outro
+    formulário aberto, de qualquer principal —, ele escuta um canal só dele
+    (`laco-<id>`), como a conversa (HO44).
 - **O manifesto** passa de nenhuma permissão a `fabric.send` (a descoberta, no
   outro Duke e a local do retomado), `fabric.stream`, `fabric.remote`,
   `random.read` e `system.read` — as da origem da conversa, menos a `fabric.offer`
@@ -1209,7 +1212,7 @@ módulo, e a conversa **não mudou de comportamento**.
   O programa passa a escutar o canal `teste-formulario` pelo laço
   (`Laco::com_nome`), o que lhe dá os avisos do fluxo.
 
-**Os casos** (`kernel/src/testes/handoff_origem/formulario.rs`, HO37 a HO43), o
+**Os casos** (`kernel/src/testes/handoff_origem/formulario.rs`, HO37 a HO44), o
 formulário de verdade lançado como a Pessoa, com o par B da suíte — os mesmos
 auxiliares dos casos da conversa, com `Atv` descrevendo o programa:
 - **HO37** o caminho feliz, de **HO20** — com o estado que a árvore editou: o
@@ -1228,7 +1231,18 @@ auxiliares dos casos da conversa, com `Atv` descrevendo o programa:
   acolhedor de verdade — `PEDIR` da atividade `formulario` e `NADA` —; e, com o
   endpoint de `handoff.retomar` trocado pela suíte, o `TOMA` mostra os **dois**
   campos antes do `ASSUMI`, o que não confere ouve `NAO_ASSUMI`, e um programa
-  que não é o acolhedor não recebe o pedido.
+  que não é o acolhedor não recebe o pedido. Depois do `ASSUMI`, um gesto que
+  redesenha um campo não leva ao log o estado recebido: **o retomado nunca diz
+  os valores** (`formulario: agora`, `formulario: acionado N`), como o
+  acolhedor, que não escreve o texto recebido no log.
+- **HO44** o retomado com o **canal tomado** (do adversário do incremento): o
+  canal do formulário é um nome fixo, o da suíte, e um nome é do primeiro
+  processo que o escuta, de qualquer principal, sem decisão; com ele tomado —
+  outro formulário aberto em B, o da Pessoa ou o de outro principal —, o
+  retomado saía com 1 antes do `PEDIR`, e o handoff do formulário para esse
+  Duke acabava sempre no `RECUSADO` do prazo do retomado. Agora, com o nome
+  tomado, o formulário escuta um canal só dele (`laco-<id>`) e sobe; o caso
+  toma o nome pela suíte e confere o `PEDIR` ao acolhedor de verdade.
 
 **As mutações** (uma de cada vez, a árvore restaurada e o SHA-256 conferido, em
 `x86_64`), cada uma morta por um caso: o formulário que manda o sobrenome
@@ -1239,8 +1253,8 @@ congelada (HO37); a tecla congelada que não acorda os prazos (HO39); o texto
 dos campos que viaja sem neutralizar a direção (HO41); e o log que diz os
 valores durante o handoff (HO37).
 
-Os limites que ficam: os de HO20 a HO36, que são os mesmos. O formulário
-repete, para o texto digitado **antes** do handoff, o que o log dele sempre
+Os limites que ficam: os de HO20 a HO36, que são os mesmos. O formulário de
+A repete, para o texto digitado **antes** do handoff, o que o log dele sempre
 fez; e o campo do nome do outro Duke, onde a Pessoa digita antes de clicar em
 "Continuar em", também está nele nesse trecho — é a instrumentação da suíte do
 toolkit, e só muda se ela mudar.
