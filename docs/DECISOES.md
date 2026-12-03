@@ -1173,6 +1173,118 @@ nasce no primeiro boot, selada neste TPM, e nunca se clona. O ICP-5 — a
 custódia continua do kernel. O grupo C — o pânico deixa a máquina parada e
 inspecionável: nada de reinício automático quando a medição recusa.
 
+#### As demonstrações e as [C] novas
+
+> **Pendentes, de 03/12/2026.** As demonstrações que a decisão pede antes de
+> consolidar a implementação mostraram que a direção aprovada não basta
+> sozinha: quatro decisões [C] novas, conferidas por um adversário, que as
+> confirmou e corrigiu três recomendações. Nenhuma recomendação abaixo traz
+> uma raiz de confiança nova, e nenhuma está implementada; a C-1 bloqueia a
+> consolidação da R13.
+
+##### C-1 — R13-RAIZ: a configuração da raiz fora da medição (BLOQUEIA a R13)
+- **Problema.** `/etc/duke` (administradores, agentes, atualização, domínios,
+  a política com o quórum) é lido da raiz btrfs (só crc32c) antes do selo
+  (`kernel/src/main.rs:502-531`); o N do quórum é o tamanho do grupo do disco
+  (`administracao.rs:1030`). Quem grava o disco uma vez (em trânsito, cópia
+  restaurada, minutos de acesso) troca M chaves mantendo N, boota o Duke
+  legítimo (a medição confere), forma o quórum pela rede, instala um kernel
+  seu, e a (b1) sela a identidade para ele: a exportação da chave.
+- **Gravidade.** Hoje informativa (o B2 já abre em outro sistema). Com a R13:
+  alta na I4 (a governança), crítica na I5 (a exportação).
+- **Alternativas.**
+  - (a1) o journal vira a fonte da configuração de confiança depois de uma
+    linha de base; mudança só por quórum. Muda o R1 ("imagem menos
+    lápides", PERSISTENCIA:54-58) e o provisionamento; a conferência da
+    imagem sai de antes do journal.
+  - (a2) o journal guarda só o resumo aprovado pelo quórum; a raiz continua
+    a fonte e tem de casar com ele (um estado "pendente" com dois resumos).
+  - (a3) mínima: fixar só o que autoriza a (b1). Fecha a exportação, não a
+    governança.
+  - (b) o kernel mede a configuração de confiança (no PCR 8 ou num PCR
+    próprio) antes de abrir o selo; a mudança legítima é uma "(b1) da
+    configuração" pelo quórum, determinística (o conteúdo novo vem no
+    pedido). Não muda o R1 nem o journal; muda a forma da política dos
+    selos. Custo: o btrfs e os leitores da raiz rodam sobre bytes hostis
+    antes da abertura (sem `unsafe`: negação de serviço, não execução); a
+    edição da raiz por fora tranca o selo — o fluxo "acrescentar na raiz
+    antes de instalar" (ATUALIZACAO:475) passa a ser pelo quórum.
+  - (c) a configuração no manifesto: reabre o B1. (d) aceitar: a R13 perde o
+    adversário físico.
+- **Recomendação.** (b): fica dentro do boot medido aprovado, não muda a
+  persistência nem o R1, fecha a exportação e a governança. (a2) se o dono
+  quiser manter a edição da raiz por fora.
+- **Validação.** `a_raiz_reescrita` mantendo o N com a política já no
+  journal; a variante "só o disco, depois só a rede"; `/etc/duke/dominios`
+  e a chave em arquivo (`selo.rs:86-104`); mutações: a conferência que olha
+  a chave e não o papel, e a configuração lida mas não medida.
+
+##### C-2 — R13-REVOGA: os selos de versões superadas continuam abrindo
+- **Problema.** Uma cópia antiga da área (dois setores) abre o selo numa
+  versão velha assinada que tenha falha explorável. Os B2 existentes,
+  migrados, deixam a cópia v1 abrir em qualquer código.
+- **Gravidade.** Hoje nenhuma; com a R13 média; alta para os B2 migrados (e1).
+- **Alternativas.** (b) a identidade presa ao índice de geração pelo
+  `PolicyNV` — **muda o mecanismo do ICP-5 (CLOSED)**: redefinir o índice
+  muda o nome e uma queda perde todas as sementes, a menos de um segundo
+  índice; (b') o selo em dois estágios: um selado só com a medição guarda a
+  senha do índice, e a identidade se prende ao índice por ela — não muda o
+  índice nem o ICP-5; custa um selado a mais por M vivo; (b'') o
+  `POLICYREAD` no índice (troca o nome, como a (b)); (c) contra o B1;
+  (d) aceitar. Em todas com a identidade presa ao índice, cada morte de
+  chave sela a identidade de novo: a área guarda o selo pendente k+1 ao lado
+  do atual, e o boot tenta os dois.
+  - Os B2 existentes: (e1) migrar e aceitar a janela das cópias antigas;
+    (e2) não migrar: reinstalar e nascer medido.
+- **Recomendação.** (b') e (e2), se não há máquina em campo.
+- **Validação.** a cópia antiga da área numa versão superada recusa; o corte
+  entre o avanço do índice e o selo k+1 não tranca; mutação: o selo sem o
+  segundo estágio.
+
+##### C-3 — R13-TROCA: trocar firmware, ROM, Secure Boot ou o iniciador tranca os selos
+- **Problema.** Disponibilidade: sem preparo, a troca é a perda da identidade.
+- **Correções do adversário.** A janela "só o PCR 8" sai (o evento de M é
+  público; qualquer sistema estende o PCR 8: alta). A janela "PCR 4 + 8"
+  adota para sempre uma ROM ou um `Driver####` posto na ESP (PCR 2).
+- **Alternativas.** (p) prever os PCRs a partir dos artefatos que o quórum
+  aprova — o PCR 4 do iniciador novo (Authenticode), o PCR 7 das variáveis
+  do Secure Boot —; (j) uma janela mínima, de uso único, preparada pelo
+  quórum, que tira só o PCR que muda (para o PCR 0, que não se prevê sem o
+  fabricante); (r) reinstalar.
+- **Recomendação.** (p) para o iniciador e o Secure Boot; (j) só para o
+  firmware (PCR 0), com o risco escrito; nenhuma janela sem o PCR 2 e o 4.
+  Depende da C-2.
+- **Validação.** `um_driver_antes` (I0): um `Driver####` benigno muda o PCR 2
+  e não o 4, e a política inteira recusa; a previsão do PCR 4 confere com a
+  medição; a janela de uso único não abre duas vezes.
+
+##### C-4 — R13-RAIZES: o que a promessa vale em cada máquina
+- **Problema.** A garantia depende da classe: swtpm (nenhuma física),
+  discreto (fecha o outro sistema e a escuta passiva, não o barramento
+  ativo), integrado/PTT (fecha o barramento se a partida for protegida).
+- **Faltavam (adversário).** O reset do TPM pelo S3 num firmware vulnerável
+  (CVE-2018-6622, vale também para o PTT); o DMA (o Duke não programa a
+  IOMMU, e a máquina de referência tem a 82574L num slot PCIe); o banco
+  SHA-256 alocado e não estendido pelo firmware (os PCR 0–7 em zero,
+  reproduzíveis: a conferência do registro de eventos é [B]).
+- **Alternativas para a máquina sem boot medido válido.** (f1) fechar: nem
+  nascer nem migrar sem medição, e dizer por quê; (f2) o B2 como hoje, com
+  um aviso — um rebaixamento explícito.
+- **Recomendação.** Documentar a promessa por classe, com as seis
+  limitações; (f1) nas imagens de produção; exigir o Boot Guard e o firmware
+  corrigido na máquina de referência; a IOMMU entra no roteiro como
+  limitação escrita. A aarch64 da suíte sobe pelo `-kernel`, sem firmware:
+  o modo de teste é [B] e vem antes da I4.
+
+##### O plano, corrigido
+- **Começam já, sem [C]:** I0 (medir o que OVMF, AAVMF e swtpm entregam —
+  nas bancadas que sobem pelo AAVMF), I1 (as políticas medidas no
+  `ancora`), I2 (a medição no iniciador), I3 (o registro de eventos
+  conferido e o fecho no kernel, também no pânico; o leitor do registro é
+  TCB antes do fecho: adversário ou fuzzing).
+- **Esperam as decisões:** a I4 (a forma da política dos selos depende da
+  C-1 e da C-2; sozinha quebra a A/B: entra junto da I5) e a I5.
+
 ## As outras
 
 Na ordem recomendada. Cada uma: o problema, as alternativas, a
