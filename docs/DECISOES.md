@@ -1285,6 +1285,89 @@ inspecionável: nada de reinício automático quando a medição recusa.
 - **Esperam as decisões:** a I4 (a forma da política dos selos depende da
   C-1 e da C-2; sozinha quebra a A/B: entra junto da I5) e a I5.
 
+##### I0 — o que o firmware e o `swtpm` entregam (medido)
+
+> **Dados, não decisão.** Medido em 03/12/2026 com `cargo xtask medicao
+> rodar` (o iniciador relata em `iniciador/src/tcg2.rs`; o leitor do
+> registro e a reprodução dos PCR estão em `xtask/src/registro_tcg.rs` e
+> `xtask/src/medicao.rs`; o que o `swtpm` aceita de política, em
+> `ancora/tests/politicas_medidas.rs`). Nada aqui estende um PCR, sela ou
+> muda uma política: o iniciador só **lê**. Os números valem para o que
+> rodou: o OVMF e o AAVMF do Ubuntu 24.04 (edk2 `2024.02-2ubuntu0.10`, a
+> `EV_S_CRTM_VERSION` do registro), o QEMU 8.2.2 e o `swtpm` 0.7.3. A CI
+> usa outro OVMF (2025.11); o comando é o instrumento para repetir.
+> A máquina é a enxuta — os mesmos dispositivos que o firmware enumera na
+> bancada, sem o kernel, que não é preciso: o relatório sai antes de o
+> iniciador procurá-lo.
+
+**As respostas.** `ok` é o que se mediu, em dois boots de cada um de 12 a 13
+cenários, com o `swtpm` e o NVRAM novos a cada boot.
+
+| pergunta | x86_64, OVMF | aarch64, AAVMF |
+|---|---|---|
+| o `EFI_TCG2_PROTOCOL` existe | sim: protocolo 1.1, o TPM presente, o fabricante `IBM` (o `swtpm`), comando e resposta de até 4096 bytes | sim, igual |
+| os bancos ativos (`GetActivePcrBanks`) | `0xf`: SHA-1, SHA-256, SHA-384 e SHA-512 | `0xf`, os mesmos |
+| o banco SHA-256 é **estendido** | sim: os PCR 0 a 7 ficam não-zero (os PCR 3 e 6 só com o separador); o PCR 8 em zero | sim, igual |
+| o registro de eventos | formato 2 (crypto-agile), Spec ID 2.0 errata 0, UINTN de 64 bits, 4 algoritmos; 29 eventos; os separadores nos PCR 0 a 6 e o do PCR 7 | igual; 21 eventos |
+| o registro **reproduz** os PCR | sim, nos bancos SHA-256, 384 e 512 (os 16 PCR lidos), em todo cenário e boot; o SHA-1 não é calculado pelo leitor | sim, igual |
+| TIS e CRB | os dois funcionam com o mesmo `swtpm`; o CRB muda só o PCR 1 (a tabela ACPI do TPM) | só o TIS (`tpm-tis-device`; a `virt` não tem CRB) |
+| o iniciador no PCR 4 | **sim**: `EV_EFI_ACTION` "Calling EFI Application from Boot Option", o separador, e o `EV_EFI_BOOT_SERVICES_APPLICATION` com o resumo PE/Authenticode da imagem; o mesmo arquivo dá o mesmo PCR 4 em todo cenário; outro iniciador (debug e release), outro PCR 4 | **não**: o PCR 4 só tem a ação e o separador — **o AAVMF não mede a imagem que carrega**; trocar o iniciador não muda nenhum PCR |
+| o PCR 7 | só o estado do Secure Boot desligado: `SecureBoot`, `PK`, `KEK`, `db` e `dbx` com o valor vazio, e o separador; igual em todo cenário, **o mesmo nas duas arquiteturas** (nada de assinatura de ninguém) | igual |
+| o PCR 2 e a ROM da placa | a ROM da placa muda o PCR 2: a virtio com a ROM, `0cf5df18…`; a e1000e com a ROM, `74dc0a23…`; **sem ROM** (`romfile=`) ou sem placa, só o separador (`3d458cfe…`). Um `Driver0000` benigno na ESP muda o PCR 2 (`EV_EFI_BOOT_SERVICES_DRIVER`) e **não** o PCR 4 | **a ROM não é medida** (o PCR 2 é só o separador com ou sem `romfile=`) e o driver da ESP **não é medido** — o PCR 2 não muda: o `romfile` não simula a troca de firmware no ARM |
+| o PCR 1 | muda com o CRB, o NVMe, a memória, o número de núcleos e a presença da placa (as tabelas ACPI e as variáveis de boot): **não serve numa política** — já fora da seleção | muda só com o NVMe e com um `Driver####` (a ordem de boot); a memória e os núcleos não entram |
+| o PCR 5 | a GPT: muda com o disco montado de novo (os GUIDs das partições), não com o `romfile`, a memória ou o TPM | **não** há evento da GPT: o PCR 5 é só o separador |
+| o PCR 0 | o mesmo em todo cenário (o mesmo firmware) | o mesmo em todo cenário |
+| a estabilidade entre boots | `medicao_estavel_por_cenario`: os PCR 0 a 15 iguais nos dois boots de cada cenário, e com o NVRAM persistido entre três boots | igual |
+
+**O que isto diz, sem decidir nada:**
+- O banco SHA-256 não é "alocado e não estendido": o caso do adversário
+  (C-4, item 3) não aparece nestes firmwares, e o `medicao` o acusa
+  (`ALERTA`) se aparecer.
+- O PCR 0 e o PCR 4 do x86 são os estáveis que uma política mediria; o PCR 2,
+  só com a placa sem ROM ou com a mesma ROM. O PCR 4 é o resumo da **imagem
+  que está na ESP**: o resumo muda com qualquer byte do `.efi` — e, pelo `CLAUDE.md` (4.4), o
+  ligador grava a hora da ligação no PE, de modo que cada ligação deve dar
+  outro (isto não foi medido aqui: o mesmo arquivo deu o mesmo PCR 4) —; a
+  política tem de ser selada para o arquivo instalado, não para o commit.
+- No AAVMF o iniciador **não está na cadeia medida**: o que ele estende no
+  PCR 8 não tem, abaixo dele, um PCR 4 que prove qual iniciador o carregou.
+  Isto é o dado da C-4(f) para o ARM; nenhuma decisão foi tomada.
+- O PCR 7, com o Secure Boot desligado, é constante: não prova nada sobre o
+  iniciador ou o kernel.
+
+**O `swtpm` e as políticas** (`ancora/tests/politicas_medidas.rs`, três
+casos, sem mudar a âncora): o `TPM2_PolicyPCR` com o resumo vazio, o
+`TPM2_PolicyNV` e o `TPM2_PolicyAuthorizeNV` são aceitos, e o resumo de
+política de cada um é o que a conta em software dá. Com a política medida,
+o índice recusa (`TPM_RC_POLICY_FAIL`, `0x99D`) a medição que mudou;
+reescrever o índice de aprovação do `PolicyAuthorizeNV` troca a política
+aprovada sem tocar no objeto protegido; e o `PolicyNV` com o contador que
+avançou é recusado pelo próprio comando. Medido: a **segunda** operação
+sobre a mesma sessão de política, depois de a primeira a usar, volta
+`POLICY_FAIL` — uma sessão por operação, como o `cofre` já faz.
+
+**O que o iniciador custa.** O relatório do TCG2 (o `tcg2.rs`, as
+declarações do protocolo no `efi.rs` e a chamada) aumentou o `.efi`:
+
+| alvo, perfil | antes | depois | cresceu |
+|---|---|---|---|
+| x86_64, release | 84 480 | 91 136 | 6 656 (7,9 %) |
+| x86_64, debug | 250 368 | 263 168 | 12 800 (5,1 %) |
+| aarch64, release | 67 584 | 73 728 | 6 144 (9,1 %) |
+| aarch64, debug | 208 384 | 219 136 | 10 752 (5,2 %) |
+
+O iniciador não tem teto próprio — a ESP tem 48 MiB; o teto citado
+(`MAIOR_KERNEL`, 32 MiB) é o do kernel que ele lê. Nenhum `unsafe` novo além
+das chamadas dos protocolos do firmware e da leitura do registro, cada um com o
+`SAFETY`; o iniciador não decide nada com o que lê.
+
+**O que não foi medido.** A bancada real (com o kernel, a rede e os discos
+de verdade) — a máquina enxuta tem os mesmos dispositivos que o firmware vê, mas
+não a mesma linha de comando; o OVMF da CI (2025.11); o OVMF com o Secure
+Boot ligado (`OVMF_CODE_4M.secboot.fd`, que pede a máquina `q35` com SMM); um
+TPM físico. Para o ARM, qual dos dois (o AAVMF da CI, ou o do metal) mede a
+imagem é a pergunta que o comando responde em qualquer máquina nova.
+
 ## As outras
 
 Na ordem recomendada. Cada uma: o problema, as alternativas, a
