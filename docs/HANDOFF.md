@@ -1076,7 +1076,12 @@ alternativa dela foi escolhida, e nada do programa aceita no lugar da Pessoa.
   relatório do incremento). O retomado faz a mesma escolha, no Duke dele.
 - **As cinco pendências do adversário**:
   - a janela **neutraliza** — não recusa — os caracteres de controle, as marcas
-    de direção, os de largura zero, o U+2028/2029 e o U+FEFF
+    de direção, os de largura zero, o U+2028/2029 e o U+FEFF — e, desde o I-2
+    do adversário do incremento 4, os que não reordenam nada mas não se veem: o
+    juntador de grafemas, os preenchimentos do hangul, as vogais inerentes do
+    khmer, os seletores mongóis, os seletores de variação (o U+FE0F do emoji
+    também: o emoji fica, com um `?` ao lado) e os controles de formato dos
+    hieróglifos, da taquigrafia e da música
     (`protocolo::handoff::para_a_tela`): cada um vira `?`, nas linhas que chegam,
     no rascunho e no estado que o retomado recebe; o estado em si continua a
     aceitá-los, como texto da Pessoa;

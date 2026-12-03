@@ -782,27 +782,44 @@ pub fn ajustar(s: &str) -> String {
 }
 
 /// Se `c` é um caractere que não se vê, ou que muda o que se vê em volta:
-/// o hífen suave, o separador de texto do árabe (U+061C), o separador de
-/// vogal mongol, os de largura zero e as marcas de direção
-/// (U+200B a U+200F), os separadores de linha e de parágrafo e os de
-/// direção embutida (U+2028 a U+202E), o juntador de palavras, os
-/// invisíveis e os isoladores de direção (U+2060 a U+206F), o U+FEFF, as
-/// anotações entrelinhas (U+FFF9 a U+FFFB) e as etiquetas (U+E0000 a
-/// U+E007F). O estado da atividade os aceita — é texto da Pessoa, e o
-/// leitor só recusa o controle —, mas a janela não os mostra como vieram:
-/// quem lê uma linha da conversa vê o que ela é.
+/// o hífen suave, o juntador de grafemas (U+034F), o separador de texto do
+/// árabe (U+061C), os preenchimentos do hangul (U+115F, U+1160, U+3164 e
+/// U+FFA0), as vogais inerentes do khmer (U+17B4 e U+17B5), os seletores de
+/// forma e o separador de vogal mongóis (U+180B a U+180F), os de largura
+/// zero e as marcas de direção (U+200B a U+200F), os separadores de linha e
+/// de parágrafo e os de direção embutida (U+2028 a U+202E), o juntador de
+/// palavras, os invisíveis e os isoladores de direção (U+2060 a U+206F), os
+/// seletores de variação (U+FE00 a U+FE0F e U+E0100 a U+E01EF), o U+FEFF,
+/// as anotações entrelinhas (U+FFF9 a U+FFFB), os controles de formato dos
+/// hieróglifos (U+13430 a U+1343F), da taquigrafia (U+1BCA0 a U+1BCA3) e da
+/// música (U+1D173 a U+1D17A), e as etiquetas (U+E0000 a U+E007F). O estado
+/// da atividade os aceita — é texto da Pessoa, e o leitor só recusa o
+/// controle —, mas a janela não os mostra como vieram: quem lê uma linha da
+/// conversa vê o que ela é. Um seletor de variação some sem deixar marca —
+/// por isso vira `?` também o U+FE0F que pede a forma de emoji: o emoji
+/// continua, com o `?` ao lado.
 pub fn invisivel(c: char) -> bool {
     matches!(
         c,
         '\u{00ad}'
+            | '\u{034f}'
             | '\u{061c}'
-            | '\u{180e}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
             | '\u{200b}'..='\u{200f}'
             | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}'
+            | '\u{ffa0}'
             | '\u{fff9}'..='\u{fffb}'
+            | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
             | '\u{e0000}'..='\u{e007f}'
+            | '\u{e0100}'..='\u{e01ef}'
     )
 }
 
@@ -3640,6 +3657,28 @@ mod testes {
             '\u{fff9}',
             '\u{e0001}',
             '\u{e007f}',
+            // Os que não reordenam nada, mas não se veem (I-2 do adversário
+            // do incremento 4).
+            '\u{034f}',
+            '\u{115f}',
+            '\u{1160}',
+            '\u{17b4}',
+            '\u{17b5}',
+            '\u{180b}',
+            '\u{180d}',
+            '\u{180f}',
+            '\u{3164}',
+            '\u{ffa0}',
+            '\u{fe00}',
+            '\u{fe0f}',
+            '\u{e0100}',
+            '\u{e01ef}',
+            '\u{13430}',
+            '\u{1343f}',
+            '\u{1bca0}',
+            '\u{1bca3}',
+            '\u{1d173}',
+            '\u{1d17a}',
             '\u{0}',
             '\u{7}',
             '\u{1b}',
@@ -3664,6 +3703,28 @@ mod testes {
             '\u{2070}',
             '\u{fffc}',
             '\u{e0080}',
+            '\u{034e}',
+            '\u{0350}',
+            '\u{115e}',
+            '\u{1161}',
+            '\u{17b3}',
+            '\u{17b6}',
+            '\u{180a}',
+            '\u{1810}',
+            '\u{3163}',
+            '\u{3165}',
+            '\u{fdff}',
+            '\u{fe10}',
+            '\u{ff9f}',
+            '\u{ffa1}',
+            '\u{1342f}',
+            '\u{13440}',
+            '\u{1bc9f}',
+            '\u{1bca4}',
+            '\u{1d172}',
+            '\u{1d17b}',
+            '\u{e00ff}',
+            '\u{e01f0}',
         ] {
             assert!(!invisivel(c), "U+{:04X}", c as u32);
         }
