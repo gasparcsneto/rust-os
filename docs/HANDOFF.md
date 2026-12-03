@@ -713,6 +713,7 @@ dos casos (`HO`) e das mutações (`M`) são os deste desenho.
   retomado, com os dois campos. Os casos HO20, HO22 e HO30 de novo, com ele,
   e o estado que a árvore editou antes do handoff (é dado; viaja como está).
 - Pode sair do marco sem mexer no resto.
+- **Feito**: ver [o que o incremento 6 fez](#o-que-o-incremento-6-fez).
 
 ### 7. O adversário e a validação
 
@@ -834,7 +835,9 @@ O que este desenho não fecha, e não alega:
 | 2. A política | **feito** — as duas intenções nas linhas de [`politica/src/lib.rs`](../politica/src/lib.rs) e no exemplo de produção |
 | 3. O acolhedor, sem a fonte do código | **feito** — [`programas/src/bin/acolhedor.rs`](../programas/src/bin/acolhedor.rs) e [`programas/src/handoff.rs`](../programas/src/handoff.rs); a **fonte do código** do aceite e os casos que pedem um aceite esperam a DH-4 |
 | 4. A origem e o retomado, na conversa | **feito** — [`programas/src/continuacao.rs`](../programas/src/continuacao.rs) e [`programas/src/bin/conversa.rs`](../programas/src/bin/conversa.rs), com os casos HO20 a HO36 em [`kernel/src/testes/handoff_origem.rs`](../kernel/src/testes/handoff_origem.rs); o aceite em B, que não depende da origem, espera a DH-4 |
-| 5 a 7 | não começaram |
+| 5. A bancada de duas máquinas | não começou |
+| 6. O formulário | **feito** — [`programas/src/bin/formulario.rs`](../programas/src/bin/formulario.rs) e [`programas/src/passagem.rs`](../programas/src/passagem.rs), com os casos HO37 a HO43 em [`kernel/src/testes/handoff_origem/formulario.rs`](../kernel/src/testes/handoff_origem/formulario.rs); como no 4, o aceite em B espera a DH-4 |
+| 7. O adversário e a validação | não começou |
 
 ### O que os incrementos 1 e 2 fizeram
 
@@ -1140,3 +1143,104 @@ fluxo, a inatividade dele (120 s) —, o que é só mais um motivo para a [C]
 do temporizador; uma linha que chega à conversa entre a fotografia e o
 `CONTINUADO` espera e, se a origem solta, vai-se com ela — a outra conversa vê
 "a outra saiu".
+
+### O que o incremento 6 fez
+
+O `formulario` como a segunda atividade — a origem e o retomado, com os dois
+campos —, sem tocar no kernel, no contrato, na política nem no Gate, e sem a
+fonte do código do aceite em B, que espera a DH-4. O que a janela da
+`conversa` tem de comum com a do `formulario` saiu do programa dela para um
+módulo, e a conversa **não mudou de comportamento**.
+
+- **O que foi fatorado.** `programas::passagem` (`programas/src/passagem.rs`)
+  é a origem na **janela** da atividade: o handoff em curso, o texto da
+  situação — trocado sem deixar o código antigo na janela —, o campo do nome
+  do outro Duke, "Continuar em", "Conferir" e "Continuar aqui", o tempo e os
+  avisos do fluxo, e o que a origem pede de volta ao programa: a fotografia —
+  que ele tira por uma função `atual`, que dá o estado de agora em bytes — e a
+  saída com o `CONTINUADO`. A atividade só faz o que é dela: **congelar a
+  edição** enquanto `Passagem::congelada`, dizer o estado, e mostrar o que
+  esperou. A `conversa` passou a usá-lo (as linhas que chegam durante o
+  congelamento, o único resto dela, ficam no programa). O `programas::continuacao`
+  só ganhou o prefixo do log pelo nome da atividade — `conversa: handoff …`,
+  `formulario: handoff …` —; para a conversa, as linhas são as mesmas.
+- **O formulário.** Depois dos botões OK e Limpar, a janela ganha a situação
+  (quatro linhas de 34 caracteres), o campo do nome do outro Duke e os três
+  botões, na mesma ordem da conversa — os campos continuam os de índice 2 e 3
+  da árvore, que a suíte do toolkit lê assim. O estado é
+  `Estado::Formulario { nome, sobrenome }` com o texto dos dois campos
+  **como a árvore os tem**: o que a Pessoa digitou e o que um agente pôs com o
+  `set_value` antes do handoff — é dado, e viaja como está, com `?` no lugar
+  da direção e da largura zero, como na conversa, e sem controle. Nada do
+  arrendamento nem da versão da coordenação viaja.
+  - **Congelada** a edição (do código que conferiu até o `CONTINUADO`, o prazo
+    ou o fim do fluxo): a tecla não é lida, o `set_value` é descartado — o
+    texto dele espera no kernel, e o formulário o tira —, o `cancel` não
+    esvazia o campo, e os três ainda **acordam os prazos**. A caixa de fechar
+    — também o `press` de um agente na moldura — espera, e o log diz
+    `formulario: fechar espera o handoff`; o `ENCERRAR` do sistema continua
+    valendo. O clique da Pessoa num campo move o cursor e o foco, e não muda o
+    texto.
+  - **A dúvida** e **soltar** são os da conversa. A comparação do estado de agora
+    com a fotografia — o que decide se o `CONTINUADO` da `CONSULTA` solta — é
+    a dos dois campos. Quem solta sai com o código **72** (o fim pedido pela
+    suíte continua o **71**), depois de sobrescrever e esvaziar os campos.
+  - **O retomado.** No começo, antes da janela, o formulário pergunta ao
+    acolhedor local pelo estado da atividade `formulario`; com o `TOMA` confere
+    como entrada não confiável, **preenche os dois campos antes de a janela
+    aparecer** e só então diz `ASSUMI` (`formulario: assumi`); com `NADA`, sem
+    acolhedor ou com qualquer erro, abre vazio, como sempre; com um estado que
+    não confere, `NAO_ASSUMI` e vazio.
+  - **O formulário de hoje não mudou**: o `CODIGO` 71, o canal
+    `teste-formulario`, a `SONDAR` e as linhas `formulario: …` são os mesmos —
+    inclusive `agora [..] [..]` e `acionado N [..] [..]`, que dizem os valores
+    dos campos: é a instrumentação da suíte do toolkit. **Só durante um
+    handoff em curso** (`Passagem::em_curso`) esses valores saem do log
+    (`formulario: agora`, `formulario: acionado N`): o estado a caminho de B
+    não vai ao log. Os valores digitados antes do handoff, que a suíte do
+    toolkit lê desse log, ficaram nele.
+- **O manifesto** passa de nenhuma permissão a `fabric.send` (a descoberta, no
+  outro Duke e a local do retomado), `fabric.stream`, `fabric.remote`,
+  `random.read` e `system.read` — as da origem da conversa, menos a `fabric.offer`
+  e a `fs.read`, que o formulário não usa. Nenhuma permissão nova no sistema,
+  nenhum papel novo: a permissão efetiva continua sendo a interseção do papel de
+  quem o lançou com o manifesto, e o `operador` as tem; o formulário de um
+  agente sem elas não consegue pedir o estado nem abrir o handoff — e abre vazio.
+  O programa passa a escutar o canal `teste-formulario` pelo laço
+  (`Laco::com_nome`), o que lhe dá os avisos do fluxo.
+
+**Os casos** (`kernel/src/testes/handoff_origem/formulario.rs`, HO37 a HO43), o
+formulário de verdade lançado como a Pessoa, com o par B da suíte — os mesmos
+auxiliares dos casos da conversa, com `Atv` descrevendo o programa:
+- **HO37** o caminho feliz, de **HO20** — com o estado que a árvore editou: o
+  `nome` digitado, o `sobrenome` posto por um agente; a edição congelada (a
+  tecla, o `set_value`, o `cancel`), a caixa de fechar que espera, o soltar só
+  com o `CONTINUADO` e nenhum código nem estado no log depois do começo;
+- **HO38** o `RECUSADO` de **HO22** — da Pessoa e do retomado: A fica, os campos
+  voltam a ser editados e o estado seguinte leva a edição;
+- **HO39** e **HO40** a dúvida de **HO23** e **HO24**: o prazo que vence na tecla
+  congelada, `DESCONHECIDO`, `CONTINUADO` na `CONSULTA` com os campos iguais, e
+  com um campo mudado — pela Pessoa e pelo agente — que não solta;
+- **HO41** o agente na janela, de **HO35**: o texto hostil de cada campo
+  chega a B como a janela o mostra, e o `set_value` e o `cancel` congelados não
+  mudam nenhum dos dois;
+- **HO42** e **HO43** o retomado, de **HO30** e **HO36**: sem acolhedor e com o
+  acolhedor de verdade — `PEDIR` da atividade `formulario` e `NADA` —; e, com o
+  endpoint de `handoff.retomar` trocado pela suíte, o `TOMA` mostra os **dois**
+  campos antes do `ASSUMI`, o que não confere ouve `NAO_ASSUMI`, e um programa
+  que não é o acolhedor não recebe o pedido.
+
+**As mutações** (uma de cada vez, a árvore restaurada e o SHA-256 conferido, em
+`x86_64`), cada uma morta por um caso: o formulário que manda o sobrenome
+velho em vez do da árvore (HO37, HO38, HO40, HO41); a tecla, o `set_value` e o
+`cancel` que não congelam — três mutações — (HO37; HO37 e HO41; HO41); o
+retomado que não restaura o sobrenome (HO43); a caixa de fechar que fecha
+congelada (HO37); a tecla congelada que não acorda os prazos (HO39); o texto
+dos campos que viaja sem neutralizar a direção (HO41); e o log que diz os
+valores durante o handoff (HO37).
+
+Os limites que ficam: os de HO20 a HO36, que são os mesmos. O formulário
+repete, para o texto digitado **antes** do handoff, o que o log dele sempre
+fez; e o campo do nome do outro Duke, onde a Pessoa digita antes de clicar em
+"Continuar em", também está nele nesse trecho — é a instrumentação da suíte do
+toolkit, e só muda se ela mudar.
