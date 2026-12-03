@@ -31,12 +31,14 @@ mod icp;
 mod identidade;
 mod incidente;
 mod kernel_do_slot;
+mod medicao;
 mod pareamento;
 mod partes;
 mod persistencia;
 mod producao;
 mod proveniencia;
 mod rede_principal;
+mod registro_tcg;
 mod sdk;
 mod senha;
 mod servidor_de_hora;
@@ -255,6 +257,9 @@ fn main() -> ExitCode {
             "--copia",
             "--restaurar",
             "--elf",
+            "--cenarios",
+            "--vezes",
+            "--pcr-max",
         ]
         .contains(&a.as_str())
         {
@@ -315,6 +320,7 @@ fn main() -> ExitCode {
         "invariantes" => conferir_invariantes(),
         "compilador" => compilador::relatar(),
         "iniciador" => iniciador(arch, release),
+        "medicao" => medicao::medicao(arch, release, &posicionais, &args),
         "persistencia" => persistencia::persistencia(arch, release),
         "historia" => persistencia::historia::historia(arch, release),
         "atualizacao" => atualizar::atualizacao(arch, release),
@@ -527,6 +533,18 @@ COMANDOS:
                               o toolchain ativo, o rustc -Vv, o cargo -V e os
                               desvios (sai com falha se não for o oficial)
     iniciador                 sobe o iniciador UEFI no OVMF e confere o relatório
+    medicao ler <log> [--eventos] [--pcr-max N]
+                              o relatório TCG2 do iniciador num log serial: os
+                              bancos, o registro de eventos listado e
+                              reproduzido nos PCR, e conferido com os que o TPM
+                              devolveu (só lê; nada é estendido)
+    medicao rodar [--cenarios a,b] [--vezes N]
+                              a máquina pelo firmware (OVMF, AAVMF) em cada
+                              cenário — TIS e CRB, a placa de rede com e sem ROM,
+                              o disco, a memória, outro iniciador —, N boots de
+                              cada, e a medição do firmware: reprova o registro
+                              que não reproduz os PCR e o PCR que muda entre
+                              boots do mesmo cenário
     persistencia              a mesma máquina em vários boots: corte de energia,
                               disco restaurado, relógio para trás
     historia                  as medidas da P-HISTORIA: quanto a base do journal
@@ -24146,6 +24164,13 @@ fn conferir_o_disco_do_boot(argumentos: &[String], boot: DiscoDoBoot) -> Result<
 /// ([`conferir_o_processador_do_x86`]).
 const CPU_DO_X86: &str = "qemu64,+smep,+umip";
 
+/// Os dois argumentos do emulador que escolhem o processador do x86: o único
+/// lugar das fontes do `xtask` onde o `"-cpu"` do x86 é escrito — ver
+/// [`conferir_o_processador_do_x86`].
+fn argumentos_do_cpu_do_x86() -> [&'static str; 2] {
+    ["-cpu", CPU_DO_X86]
+}
+
 #[cfg(test)]
 mod testes_do_processador_do_x86 {
     /// O `-cpu` do x86 é o `qemu64` com o SMEP e o UMIP: tirar um deles não
@@ -24196,7 +24221,7 @@ mod testes_do_processador_do_x86 {
 
 /// O `-cpu` do x86 só sai do [`CPU_DO_X86`], que o teste do hospedeiro
 /// confere: nas fontes do `xtask`, fora de comentário, todo `"-cpu"` é
-/// seguido do `CPU_DO_X86` — uma vez só, em [`comando_qemu`] — ou do
+/// seguido do `CPU_DO_X86` — uma vez só, em [`argumentos_do_cpu_do_x86`] — ou do
 /// `"cortex-a72"` do ARM. Sem isso, um `comando_qemu` que voltasse a
 /// escrever o `-cpu` à mão deixaria o teste conferindo uma constante que
 /// ninguém usa, e os casos do SMEP e do UMIP passariam calados (um
@@ -24221,12 +24246,12 @@ fn conferir_o_processador_do_x86() -> Result<ExitCode, String> {
     let (com_a_constante, mut fora) = os_cpu_do_xtask(&lidas);
     if com_a_constante != 1 {
         fora.push(format!(
-            "o `-cpu` do x86 sai do `CPU_DO_X86` em {com_a_constante} lugar(es), e não em um: ver `comando_qemu`"
+            "o `-cpu` do x86 sai do `CPU_DO_X86` em {com_a_constante} lugar(es), e não em um: ver `argumentos_do_cpu_do_x86`"
         ));
     }
     if fora.is_empty() {
         println!(
-            "[xtask] o -cpu do x86: só o `CPU_DO_X86` ({CPU_DO_X86}), uma vez, em `comando_qemu`; o \
+            "[xtask] o -cpu do x86: só o `CPU_DO_X86` ({CPU_DO_X86}), uma vez, em `argumentos_do_cpu_do_x86`; o \
              do ARM, o cortex-a72"
         );
         Ok(ExitCode::SUCCESS)
@@ -24293,10 +24318,12 @@ fn comando_qemu(
             // o `CR4.UMIP` quando o processador o declara, e o caso das
             // instruções do UMIP — o `str`, o `sldt`, o `smsw`, o `sgdt` e o
             // `sidt` do anel 3 — só afirma alguma coisa com ele. O TCG o
-            // emula. Esta é a única linha que monta o `-cpu` do x86: a
+            // emula. Esta é a única linha que usa o `-cpu` do x86: a
             // suíte, o iniciador, as bancadas e a fumaça passam todos por
-            // aqui, com o [`CPU_DO_X86`], que um teste do hospedeiro confere.
-            qemu.args(["-cpu", CPU_DO_X86]);
+            // aqui — e a medição do firmware (`medicao.rs`), pelo mesmo
+            // [`argumentos_do_cpu_do_x86`] —, com o [`CPU_DO_X86`], que um
+            // teste do hospedeiro confere.
+            qemu.args(argumentos_do_cpu_do_x86());
 
             // O firmware, em duas partes: o código, que é somente leitura, e
             // as variáveis, que ele escreve durante o boot e por isso são uma

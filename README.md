@@ -134,6 +134,8 @@ cargo xtask asm consumir_pilha       # o que o otimizador realmente gerou
 cargo xtask elf                      # confere os ELFs de usuário por fora
 cargo xtask invariantes              # regras de fonte: SAFETY, parâmetros do agente, README
 cargo xtask compilador               # o compilador oficial e o desta execução, com os desvios
+cargo xtask medicao ler <log>        # o relatório TCG2 do iniciador num log serial: o registro de eventos listado, reproduzido nos PCR e conferido com os do TPM
+cargo xtask medicao rodar            # o que o firmware (OVMF, AAVMF) e o swtpm medem, por cenário e boot: o registro que não reproduz os PCR e o PCR que muda reprovam
 cargo xtask persistencia             # vários boots sobre o mesmo disco e o mesmo TPM
 cargo xtask historia                 # as medidas da P-HISTORIA: quanto a base do journal cresce por operação, a capacidade e o desempenho (só mede)
 cargo xtask atualizacao              # a atualização A/B pelo firmware: instalar, tentar, confirmar, voltar, cair
@@ -550,6 +552,7 @@ iniciador/src/       a aplicação UEFI que o firmware carrega da ESP
 ├── salto.rs         a saída dos serviços de boot, e a entrega da máquina
 ├── crc32.rs         o CRC-32 que a UEFI usa nos cabeçalhos das tabelas
 ├── fdt.rs           o mínimo de device tree para conferir um endereço
+├── tcg2.rs          o que o firmware e o TPM entregam, só relatado (R13-BOOT, I0): o protocolo TCG2, os bancos ativos, o registro de eventos e os PCR 0 a 15, na serial, em hexadecimal — nenhum PCR é estendido
 ├── slots.rs         a atualização A/B: o controle de boot, a tentativa contada e gravada antes do boot, o slot conferido pelos resumos e pela forma do ELF, e a volta para o bom
 └── alvo/
     ├── mod.rs       o que muda de uma arquitetura para a outra
@@ -747,7 +750,7 @@ ancora/src/          a âncora da persistência: um contador monotônico num TPM
 ├── cofre.rs         as sementes seladas no TPM: o primário que todo boot recria, o selado preso ao índice de geração pelo TPM2_PolicyNV, e o Unseal com a resposta cifrada; e o selado da identidade, só deste TPM, sem política
 ├── identidade.rs    a área do selo da identidade no disco — duas cópias, um setor cada — e a decisão do boot: abrir, reparar, nascer ou recusar
 ├── cripto.rs        o KDFa, o KDFe, o sal por ECDH em P-256 e a cifra de parâmetro, como a especificação do TPM os compõe
-└── testes.rs        os bytes que a especificação fixa; `tests/swtpm.rs`, a sessão contra o swtpm, com um interposto no barramento; `tests/identidade.rs`, a área e a tabela da decisão
+└── testes.rs        os bytes que a especificação fixa; `tests/swtpm.rs`, a sessão contra o swtpm, com um interposto no barramento; `tests/politicas_medidas.rs`, o que o swtpm aceita de `PolicyPCR`, `PolicyNV` e `PolicyAuthorizeNV` (só a medição, sem mudar a âncora); `tests/identidade.rs`, a área e a tabela da decisão
 
 hora/src/            a hora como conta pura: o Roughtime da RFC 10049, versão 1, conferido, e o relógio civil disciplinado — uma resposta não escolhe a hora
 ├── lib.rs           o que mora aqui, de onde vem o que se sabe do protocolo — reproduzido, da referência, pendente — e o que não se declara
@@ -899,6 +902,8 @@ xtask/src/
 ├── fluxo.rs         a bancada dos fluxos da malha: duas máquinas de pé e uma ponte do meio no hospedeiro — 4 MiB em cada sentido, local e entre os Dukes, com a auditoria dos dois lados e nada do conteúdo nela; a contrapressão do leitor lento, com o pico dos buffers; a adulteração e o homem no meio na ponte; a política, a suspensão, o esquecimento, o corte e a revogação no meio do fluxo; e as vagas da porta do enlace com outro dispositivo que a bancada faz, nos quatro pares
 ├── pareamento.rs    a bancada do pareamento: duas máquinas de pé e a Pessoa no teclado das duas, sem administrador — ela lê o código de cada tela pela árvore semântica e o digita no outro, com a senha dela —, e uma ponte do meio no hospedeiro que passa os bytes, faz o homem no meio com uma chave dela, ou segura o que o destino manda depois do aperto: o código errado, o homem no meio, a mesma relação nos dois e a entrega por ela, o corte, o `device.forget` de um lado, a meia relação e a lápide
 ├── partes.rs        as partes de uma rodada no hospedeiro: o `DUKE_PARTE` das bancadas que se dividem entre máquinas — a de persistência, a de tempo e a da atualização — e da suíte do kernel, que o recebe na compilação (`DUKE_PARTE_DA_SUITE`), e a conferência do anúncio da parte e do placar na saída da suíte — e, desde o lote ICACHE-7, de que nenhum caso disse `FALHOU` com o placar cheio
+├── medicao.rs       a medição do firmware (R13-BOOT, I0): o relatório TCG2 do iniciador lido da serial, o registro reproduzido nos PCR e conferido com os do TPM, e a máquina pelo firmware (OVMF, AAVMF) em cada cenário — TIS e CRB, a ROM da placa, o disco, a memória, um driver antes —, em dois boots ou mais; só lê, nada é estendido
+├── registro_tcg.rs  o leitor do registro de eventos do TCG (o formato crypto-agile do PC Client: o Spec ID e os eventos) e a reprodução dos PCR; recusa, sem pânico, o tamanho que mente, o corte, o algoritmo não declarado e o resumo repetido
 ├── historia.rs      as medidas da P-HISTORIA, filho de `persistencia.rs` (`xtask/src/persistencia/historia.rs`): quanto a base do journal cresce por operação — lida do disco, por tipo de entrada, depois de uma compactação de verdade —, a capacidade com regiões pequenas e o tempo do boot e da compactação por tamanho; só mede
 ├── persistencia.rs  a bancada de persistência: a mesma máquina em vários boots, com corte de energia; e a espera de um boot pelo andamento da máquina, a de todas as bancadas
 ├── sdk.rs           o SDK da malha: o contrato público v2 conferido contra o protocolo, o registro e a política; o aviso só em `kernel::aviso`; `selar` e `sdk-conferir`; e o modelo compilado e selado fora do workspace
