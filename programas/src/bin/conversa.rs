@@ -82,15 +82,16 @@ programas::manifesto!(
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use programas::continuacao::{self, Continuacao, Efeito};
+use programas::continuacao;
 use programas::escreverln;
 use programas::fluxo::{self, EscritaPendente, Fluxo};
 use programas::janela::{Gesto, Janela};
 use programas::laco::{Acontecimento, Laco};
+use programas::passagem::Passagem;
 use programas::quadro::{self, Entrada, Lido};
 use programas::{malha, sistema};
 use protocolo::handoff::{
-    Atividade, Estado, LINHAS as LINHAS_DO_ESTADO, ajustar, para_a_tela, quebrar_em_linhas, zerar,
+    Atividade, Estado, LINHAS as LINHAS_DO_ESTADO, ajustar, para_a_tela, zerar,
 };
 use protocolo::usuario::evento::{BOTAO_ESQUERDO, Evento, acao, tipo};
 use toolkit::{Botao, Campo, Coluna, Interface, Rotulo, Widget};
@@ -169,15 +170,31 @@ struct Conversa {
     /// As últimas linhas, já ajustadas — sem controle, sem direção, no teto:
     /// o que a janela mostra e o que a fotografia leva.
     linhas: Vec<String>,
-    /// O handoff em curso, ou o último, enquanto o texto dele está na janela.
-    continuacao: Option<Continuacao>,
-    /// O texto da situação na janela: o do handoff, ou o aviso que o começo
-    /// dele não deixou passar.
-    situacao: String,
+    /// A origem do handoff na janela: o handoff em curso, ou o último, e o
+    /// texto da situação (`programas::passagem`).
+    passagem: Passagem,
     /// As linhas que chegaram com a edição congelada, esperando.
     em_espera: Vec<String>,
-    /// O código de saída, quando a origem soltou.
-    saindo: Option<i64>,
+}
+
+/// O texto do campo da mensagem, como o estado o leva: ajustado.
+fn rascunho_de(janela: &mut Janela) -> String {
+    let texto = janela
+        .com_widget::<Campo, _>(CAMPO, |c| String::from(c.valor()))
+        .unwrap_or_default();
+    ajustar(&para_a_tela(&texto))
+}
+
+/// Os bytes do estado de agora: as `linhas` e o rascunho do campo. Vazio se
+/// não se montam — e a origem, que confere a fotografia, fica.
+fn estado_bytes(janela: &mut Janela, linhas: &[String]) -> Vec<u8> {
+    let rascunho = rascunho_de(janela);
+    Estado::Conversa {
+        linhas: linhas.to_vec(),
+        rascunho,
+    }
+    .codificar()
+    .unwrap_or_default()
 }
 
 impl Conversa {
@@ -216,64 +233,7 @@ impl Conversa {
 
     /// A edição está congelada: a conversa deu a fotografia e espera.
     fn congelada(&self) -> bool {
-        self.continuacao
-            .as_ref()
-            .is_some_and(Continuacao::congelada)
-    }
-
-    /// O texto do campo da mensagem, como o estado o leva: ajustado.
-    fn rascunho(&mut self) -> String {
-        let texto = self
-            .janela
-            .com_widget::<Campo, _>(CAMPO, |c| String::from(c.valor()))
-            .unwrap_or_default();
-        ajustar(&para_a_tela(&texto))
-    }
-
-    /// Os bytes do estado de agora: as linhas e o rascunho do campo. Vazio se
-    /// não se montam — e a origem, que confere a fotografia, fica.
-    fn estado_bytes(&mut self) -> Vec<u8> {
-        let rascunho = self.rascunho();
-        Estado::Conversa {
-            linhas: self.linhas.clone(),
-            rascunho,
-        }
-        .codificar()
-        .unwrap_or_default()
-    }
-
-    /// Troca o texto da situação na janela. O que estava lá é sobrescrito
-    /// antes — o código a digitar é segredo de um minuto — e o texto novo
-    /// ocupa o lugar dele.
-    fn dizer(&mut self, texto: &str) {
-        // Sempre as mesmas linhas: a situação que muda de altura move o campo
-        // e os botões debaixo dela.
-        let mut texto = String::from(texto);
-        while texto.matches('\n').count() + 1 < continuacao::LINHAS_DA_SITUACAO {
-            texto.push('\n');
-        }
-        let texto = texto.as_str();
-        let antigo = self.situacao.len();
-        let apagar = " ".repeat(antigo);
-        self.janela
-            .com_widget::<Rotulo, _>(SITUACAO, |r| r.definir_texto(&apagar));
-        let mut velho = core::mem::take(&mut self.situacao).into_bytes();
-        zerar(&mut velho);
-        self.situacao = String::from(texto);
-        self.janela
-            .com_widget::<Rotulo, _>(SITUACAO, |r| r.definir_texto(texto));
-        self.janela.redesenhar();
-    }
-
-    /// Põe na janela o texto do handoff em curso.
-    fn atualizar_situacao(&mut self) {
-        let texto = self
-            .continuacao
-            .as_ref()
-            .map_or_else(String::new, Continuacao::situacao);
-        if self.situacao.trim_end_matches('\n') != texto {
-            self.dizer(&texto);
-        }
+        self.passagem.congelada()
     }
 
     /// Mostra as linhas que chegaram com a edição congelada, se ela voltou.
@@ -314,7 +274,7 @@ impl Conversa {
             let mut b = l.into_bytes();
             zerar(&mut b);
         }
-        self.dizer("");
+        self.passagem.dizer(&mut self.janela, "");
     }
 
     // -----------------------------------------------------------------------
@@ -323,106 +283,42 @@ impl Conversa {
 
     /// O botão "Continuar em", ou o Enter no campo do nome.
     fn continuar_em(&mut self) {
-        if self.continuacao.as_ref().is_some_and(|h| !h.acabou()) {
-            // Um handoff de cada vez.
-            return;
-        }
-        let nome = self
-            .janela
-            .com_widget::<Campo, _>(NOME_DO_PAR, |c| String::from(c.valor()))
-            .unwrap_or_default();
-        // O anterior, acabado, sai: o texto dele cede ao do novo.
-        self.continuacao = None;
-        match Continuacao::iniciar(nome.trim(), Atividade::Conversa, &self.laco) {
-            Ok(h) => {
-                self.continuacao = Some(h);
-                self.atualizar_situacao();
-            }
-            Err(motivo) => {
-                let _ = escreverln!("conversa: nao continuei: {}", motivo);
-                let aviso = quebrar_em_linhas(
-                    &para_a_tela(&motivo),
-                    continuacao::LARGURA,
-                    continuacao::LINHAS_DA_SITUACAO,
-                );
-                self.dizer(&aviso);
-            }
-        }
+        self.passagem.continuar_em(&mut self.janela, &self.laco);
     }
 
     /// O botão "Conferir", na dúvida.
     fn conferir(&mut self) {
-        let Some(mut h) = self.continuacao.take() else {
-            return;
-        };
-        let efeitos = h.conferir(&self.laco);
-        self.aplicar(&mut h, efeitos);
-        self.continuacao = Some(h);
-        self.depois_do_handoff();
+        let linhas = &self.linhas;
+        self.passagem
+            .conferir(&mut self.janela, &self.laco, &mut |j| {
+                estado_bytes(j, linhas)
+            });
+        self.descongelar();
     }
 
     /// O botão "Continuar aqui": desiste antes do estado, e esquece o handoff
     /// na dúvida.
     fn continuar_aqui(&mut self) {
-        let Some(mut h) = self.continuacao.take() else {
-            return;
-        };
-        let efeitos = h.ficar_aqui();
-        self.aplicar(&mut h, efeitos);
-        self.continuacao = Some(h);
-        self.depois_do_handoff();
+        let linhas = &self.linhas;
+        self.passagem
+            .continuar_aqui(&mut self.janela, &mut |j| estado_bytes(j, linhas));
+        self.descongelar();
     }
 
     /// O tempo passou: os prazos da origem. Só acorda a origem que ainda
     /// espera alguma coisa.
     fn tempo_do_handoff(&mut self) {
-        if !self.continuacao.as_ref().is_some_and(|h| !h.acabou()) {
-            return;
-        }
-        let Some(mut h) = self.continuacao.take() else {
-            return;
-        };
-        let efeitos = h.tempo();
-        self.aplicar(&mut h, efeitos);
-        self.continuacao = Some(h);
-        self.depois_do_handoff();
+        let linhas = &self.linhas;
+        self.passagem
+            .tempo(&mut self.janela, &mut |j| estado_bytes(j, linhas));
+        self.descongelar();
     }
 
     /// O aviso de um fluxo da origem.
     fn andar_o_handoff(&mut self, numero: u64) {
-        let Some(mut h) = self.continuacao.take() else {
-            return;
-        };
-        let efeitos = h.andar(numero, || self.estado_bytes());
-        self.aplicar(&mut h, efeitos);
-        self.continuacao = Some(h);
-        self.depois_do_handoff();
-    }
-
-    /// Faz o que a origem pediu ao programa: a fotografia, e a saída.
-    fn aplicar(&mut self, h: &mut Continuacao, efeitos: Vec<Efeito>) {
-        let mut fila = efeitos;
-        let mut i = 0;
-        while i < fila.len() {
-            match fila[i] {
-                Efeito::Fotografar => {
-                    // A edição já está congelada — a fase da origem —, e o
-                    // estado de agora é o que B vai ter.
-                    let mut estado = self.estado_bytes();
-                    let mais = h.fotografia(&estado);
-                    zerar(&mut estado);
-                    fila.extend(mais);
-                }
-                Efeito::Soltou => self.saindo = Some(CODIGO_CONTINUADA),
-                Efeito::Ficou | Efeito::Duvida => {}
-            }
-            i += 1;
-        }
-    }
-
-    /// O que muda na janela depois de a origem andar.
-    fn depois_do_handoff(&mut self) {
-        self.atualizar_situacao();
+        let linhas = &self.linhas;
+        self.passagem
+            .andar(&mut self.janela, numero, &mut |j| estado_bytes(j, linhas));
         self.descongelar();
     }
 
@@ -647,13 +543,16 @@ fn principal() -> i64 {
         endpoint,
         ligacao: None,
         linhas,
-        continuacao: None,
-        situacao: String::new(),
+        passagem: Passagem::nova(
+            Atividade::Conversa,
+            SITUACAO,
+            NOME_DO_PAR,
+            CODIGO_CONTINUADA,
+        ),
         em_espera: Vec::new(),
-        saindo: None,
     };
     c.pintar();
-    c.dizer("");
+    c.passagem.dizer(&mut c.janela, "");
     if let Some(r) = rascunho {
         c.janela.com_widget::<Campo, _>(CAMPO, |campo| {
             let _ = campo.definir_valor(&r);
@@ -687,7 +586,7 @@ fn principal() -> i64 {
                 }
                 Acontecimento::Fluxo { numero, .. } => {
                     mexeu = true;
-                    if c.continuacao.as_ref().is_some_and(|h| h.e_do_fluxo(numero)) {
+                    if c.passagem.e_do_fluxo(numero) {
                         c.andar_o_handoff(numero);
                     } else {
                         c.andar(numero);
@@ -773,14 +672,14 @@ fn principal() -> i64 {
                 }
                 _ => {}
             }
-            if c.saindo.is_some() {
+            if c.passagem.saindo().is_some() {
                 break;
             }
         }
-        if mexeu && c.saindo.is_none() {
+        if mexeu && c.passagem.saindo().is_none() {
             c.tempo_do_handoff();
         }
-        if let Some(codigo) = c.saindo {
+        if let Some(codigo) = c.passagem.saindo() {
             // A atividade continuou em outro Duke: o estado sai da memória, e o
             // processo sai com o código de quem soltou.
             c.esquecer_o_estado();

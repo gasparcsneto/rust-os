@@ -198,6 +198,9 @@ pub struct Continuacao {
     ficou: Option<PorQue>,
     /// A última nota de uma conferência que não andou, para a tela da dúvida.
     nota: Option<String>,
+    /// O nome do programa da atividade, com que as linhas do log começam
+    /// (`conversa: handoff …`, `formulario: handoff …`).
+    programa: &'static str,
 }
 
 impl Continuacao {
@@ -242,9 +245,11 @@ impl Continuacao {
             restantes: proto::TENTATIVAS,
             ficou: None,
             nota: None,
+            programa: atividade.programa(),
         };
         let _ = escreverln!(
-            "conversa: handoff {} {} oferecido no fluxo {}",
+            "{}: handoff {} {} oferecido no fluxo {}",
+            c.programa,
             c.maquina.id(),
             atividade.programa(),
             c.principal.as_ref().and_then(Fio::numero).unwrap_or(0)
@@ -455,12 +460,12 @@ impl Continuacao {
                 }
                 self.fechar_tudo();
                 self.ficou = Some(porque);
-                let _ = escreverln!("conversa: handoff {} ficou", self.maquina.id());
+                let _ = escreverln!("{}: handoff {} ficou", self.programa, self.maquina.id());
                 vec_um(Efeito::Ficou)
             }
             Passo::Duvida => {
                 self.fechar(qual);
-                let _ = escreverln!("conversa: handoff {} duvida", self.maquina.id());
+                let _ = escreverln!("{}: handoff {} duvida", self.programa, self.maquina.id());
                 vec_um(Efeito::Duvida)
             }
             Passo::Solta(m) => {
@@ -469,7 +474,7 @@ impl Continuacao {
                     let _ = self.escoar(qual);
                 }
                 self.fechar_tudo();
-                let _ = escreverln!("conversa: continuada em {}", self.nome);
+                let _ = escreverln!("{}: continuada em {}", self.programa, self.nome);
                 vec_um(Efeito::Soltou)
             }
         }
@@ -602,7 +607,8 @@ impl Continuacao {
         match fluxo::abrir_no_par_avisando(&self.dispositivo, &self.endpoint, CONTINUAR, laco) {
             Ok(f) => {
                 let _ = escreverln!(
-                    "conversa: handoff {} consulta no fluxo {}",
+                    "{}: handoff {} consulta no fluxo {}",
+                    self.programa,
                     self.maquina.id(),
                     f.numero().unwrap_or(0)
                 );
@@ -687,7 +693,11 @@ pub fn pedir_o_estado(atividade: Atividade) -> Option<(Vec<u8>, Retomada)> {
     let f = match fluxo::abrir(&endpoint, RETOMAR) {
         Ok(f) => f,
         Err(e) => {
-            let _ = escreverln!("conversa: retomar: nao abri: {}", e.codigo());
+            let _ = escreverln!(
+                "{}: retomar: nao abri: {}",
+                atividade.programa(),
+                e.codigo()
+            );
             return None;
         }
     };
@@ -699,7 +709,7 @@ pub fn pedir_o_estado(atividade: Atividade) -> Option<(Vec<u8>, Retomada)> {
             .ok()
     });
     if escrito.is_none() {
-        let _ = escreverln!("conversa: retomar: o PEDIR nao saiu");
+        let _ = escreverln!("{}: retomar: o PEDIR nao saiu", atividade.programa());
         let _ = f.fechar();
         return None;
     }

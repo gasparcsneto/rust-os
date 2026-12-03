@@ -36,8 +36,9 @@
 //!   dois Dukes, sobre a máquina de [`protocolo::handoff`]. Não concede
 //!   nada: cada passo é do gate; e [`continuacao`], a origem do handoff —
 //!   o programa da atividade em A que oferece, mostra o código, manda o
-//!   estado e solta — e o retomado que pede o estado ao acolhedor. Ver
-//!   `docs/HANDOFF.md`.
+//!   estado e solta — e o retomado que pede o estado ao acolhedor; e
+//!   [`passagem`], o que a `conversa` e o `formulario` têm em comum na janela
+//!   dessa origem. Ver `docs/HANDOFF.md`.
 //!
 //! # Como um programa se escreve
 //!
@@ -80,6 +81,7 @@ pub mod malha;
 pub mod manifesto;
 pub mod monte;
 pub mod nativo;
+pub mod passagem;
 pub mod quadro;
 pub mod saida;
 pub mod sistema;
