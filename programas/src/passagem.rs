@@ -2,7 +2,7 @@
 //! origem: o que a `conversa` e o `formulario` têm em comum no handoff
 //! (`docs/HANDOFF.md`, incrementos 4 e 6).
 //!
-//! O [`Continuacao`](crate::continuacao::Continuacao) é a origem sem janela —
+//! O [`Continuacao`] é a origem sem janela —
 //! a máquina, os fluxos, os prazos —; a [`Passagem`] é o que o programa da
 //! atividade faz com ela na janela dele:
 //!
@@ -18,7 +18,7 @@
 //! enquanto [`Passagem::congelada`] —, dar o estado de agora a cada pedido de
 //! fotografia, e mostrar o que esperou durante o congelamento. Nada daqui
 //! concede autoridade: cada passo é um pedido ao gate, pelo
-//! [`Continuacao`](crate::continuacao::Continuacao), com o manifesto do
+//! [`Continuacao`], com o manifesto do
 //! programa.
 //!
 //! O estado vai e volta em bytes, pelo `atual`: uma função que, com a janela,
