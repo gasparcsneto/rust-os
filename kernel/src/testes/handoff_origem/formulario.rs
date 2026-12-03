@@ -1,5 +1,5 @@
 //! Os casos do `formulario` como a segunda atividade do handoff — o
-//! incremento 6 do R15-HANDOFF (`docs/HANDOFF.md`): HO37 a HO43.
+//! incremento 6 do R15-HANDOFF (`docs/HANDOFF.md`): HO37 a HO44.
 //!
 //! São os casos da `conversa` (HO20 a HO36) com o programa trocado: o
 //! `formulario` de verdade, da imagem, lançado como a Pessoa; a janela lida
@@ -772,5 +772,60 @@ pub(in crate::testes) fn handoff_formulario_o_retomado_com_o_toma() -> Resultado
         })();
         let fim = ac.encerrar();
         r.and(fim)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// HO44 — o retomado com o canal tomado
+// ---------------------------------------------------------------------------
+
+/// O canal do formulário é um nome fixo — o da suíte do toolkit —, e um nome
+/// é do primeiro que o escuta, de qualquer principal, sem decisão
+/// (`usuario::escutar`). Com o nome tomado — outro formulário no ar em B, o da
+/// própria Pessoa ou o de qualquer outro —, o retomado que o acolhedor lança
+/// ainda tem de subir e pedir o estado: senão o handoff do formulário para um
+/// Duke com um formulário aberto acaba, sempre, no `RECUSADO` do prazo do
+/// retomado. Aqui a suíte toma o nome; o formulário da Pessoa sobe com um canal
+/// só dele (o do laço, `laco-<id>`), pede o estado ao acolhedor de verdade —
+/// o `PEDIR` da atividade `formulario`, e o `NADA` — e abre vazio.
+pub(in crate::testes) fn handoff_formulario_o_canal_tomado() -> Resultado {
+    if crate::tela::tela_fisica().is_none() {
+        return Err("esta maquina deveria ter framebuffer e nao tem");
+    }
+    com_o_par(|| {
+        let (autoridade, _, _) = bia_relacionada("dispositivo")?;
+        let eu = crate::fios::id_atual();
+        let tomado = crate::eventos::escutar_sem_teto(CANAL_DO_FORMULARIO.as_bytes(), eu)
+            .map_err(|_| "a suite nao tomou o nome do canal do formulario")?;
+        let r = (|| -> Resultado {
+            let ac = Acolhedor::lancar(autoridade)?;
+            let r = (|| -> Resultado {
+                let desde = crate::log::total_emitidos();
+                let (p, _) = NaMalha::lancar("formulario", autoridade, "formulario: pronto")?;
+                let canal = format!("laco-{}", p.fio);
+                if crate::eventos::estado(&canal).is_none() {
+                    return Err("o formulario nao escuta o canal do laco dele");
+                }
+                let camada = janela_titulada("Formulário", None)?;
+                let r = vazio(camada).and_then(|()| {
+                    let leu = ditas_na_malha(desde, "acolhedor: recebi ")
+                        .iter()
+                        .any(|l| l.contains(" tipo 21 "));
+                    if !leu {
+                        return Err("o acolhedor nao recebeu o PEDIR do formulario");
+                    }
+                    Ok(())
+                });
+                let fim = encerrar_na_malha(&canal, SAIDA_DO_FORMULARIO).and_then(|()| {
+                    esperar_no_par(|| camada_de("Formulário").is_none(), TETO)
+                        .map_err(|_| "o formulario encerrado continuou na tela")
+                });
+                r.and(fim)
+            })();
+            let fim = ac.encerrar();
+            r.and(fim)
+        })();
+        crate::eventos::largar(tomado, eu);
+        r
     })
 }

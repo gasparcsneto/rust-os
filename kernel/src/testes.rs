@@ -46841,6 +46841,10 @@ static CASOS: &[Caso] = &[
         f: handoff_origem::formulario::handoff_formulario_o_retomado_com_o_toma,
     },
     Caso {
+        nome: "handoff formulario: o retomado com o canal tomado",
+        f: handoff_origem::formulario::handoff_formulario_o_canal_tomado,
+    },
+    Caso {
         nome: "sdk: o programa de fora do repositorio com o coletor segurado",
         f: sdk::sdk_o_programa_de_fora_do_repositorio_com_o_coletor_segurado,
     },

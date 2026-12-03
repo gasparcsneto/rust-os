@@ -43,6 +43,9 @@
 //!   [..] [..]`) — é a instrumentação da suíte do toolkit, e vale como sempre
 //!   valeu —, **menos** enquanto um handoff está em curso: o estado a caminho
 //!   de outro Duke não vai ao log.
+//! - **O canal**: o nome fixo da suíte, `teste-formulario`, se está livre;
+//!   tomado — por outro formulário no ar, de qualquer principal —, um canal só
+//!   deste processo, para o retomado subir num Duke com um formulário aberto.
 //!
 //! Nada daqui concede autoridade: cada passo do handoff é um pedido ao gate,
 //! com o manifesto abaixo — a descoberta e o fluxo no outro Duke, o
@@ -196,8 +199,17 @@ fn retomar() -> Option<((String, String), Retomada)> {
 
 #[unsafe(no_mangle)]
 fn principal() -> i64 {
+    // O canal é um nome fixo — o da suíte —, e um nome é do primeiro processo
+    // que o escuta, de qualquer principal. Com ele tomado — outro formulário
+    // no ar, o da Pessoa ou o de qualquer outro —, este escuta um canal só
+    // dele: senão o retomado que o acolhedor lança num Duke com um formulário
+    // aberto não subiria, e o handoff acabaria sempre no prazo do retomado.
     let mut laco = match Laco::com_nome(CANAL) {
         Ok(l) => l,
+        Err(e) if e == erro::OCUPADO => match Laco::novo() {
+            Ok(l) => l,
+            Err(_) => return 1,
+        },
         Err(_) => return 1,
     };
 
