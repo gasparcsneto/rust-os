@@ -1,5 +1,8 @@
 //! Os casos da origem e do retomado do handoff — o incremento 4 do
-//! R15-HANDOFF (`docs/HANDOFF.md`): HO20 a HO36, na `conversa`.
+//! R15-HANDOFF (`docs/HANDOFF.md`): HO20 a HO36, na `conversa`; e o
+//! incremento 6, o `formulario` como a segunda atividade: HO37 a HO41, no
+//! submódulo [`formulario`], que usa os mesmos auxiliares (a origem, o par B
+//! da suíte, a Pessoa) com o programa dele no lugar.
 //!
 //! A origem é o programa de verdade, da imagem, lançado como a Pessoa: a
 //! janela dela é lida pela árvore, e o que a Pessoa faz — clicar, digitar o
@@ -50,6 +53,38 @@ use protocolo::handoff::{
 };
 use protocolo::quadro::{Leitor, quadro};
 
+pub(super) mod formulario;
+
+/// A atividade que a origem dos casos lança: o programa, a janela dele e os
+/// códigos com que ele sai.
+#[derive(Clone, Copy)]
+struct Atv {
+    /// O nome do programa, e o prefixo do log dele.
+    nome: &'static str,
+    /// O título da janela.
+    titulo: &'static str,
+    /// A linha com que ele diz que está pronto.
+    pronta: &'static str,
+    /// O canal de eventos, se é um nome fixo; senão, a linha `pronta` o diz.
+    canal: Option<&'static str>,
+    /// O código de saída no fim pedido, e quando a atividade continuou em
+    /// outro Duke.
+    saida: i64,
+    continuada: i64,
+    atividade: Atividade,
+}
+
+/// A `conversa`.
+const CONVERSA: Atv = Atv {
+    nome: "conversa",
+    titulo: "Conversa",
+    pronta: "conversa: pronta ",
+    canal: None,
+    saida: SAIDA_DA_CONVERSA,
+    continuada: SAIDA_CONTINUADA,
+    atividade: Atividade::Conversa,
+};
+
 /// O código com que a `conversa` sai no fim pedido, e com que sai quando a
 /// atividade continuou em outro Duke.
 const SAIDA_DA_CONVERSA: i64 = 59;
@@ -73,21 +108,29 @@ const RASCUNHO: &str = "rascunhoxyz";
 
 /// A conversa de A lançada como a Pessoa: o endpoint, o canal e a janela.
 struct A {
+    atv: Atv,
     canal: String,
     camada: u32,
     saiu: core::cell::Cell<bool>,
 }
 
 impl A {
-    /// Lança a `conversa` e espera a janela dela na árvore.
-    fn lancar(autoridade: Autoridade) -> Result<A, &'static str> {
-        let (_p, resto) = NaMalha::lancar("conversa", autoridade, "conversa: pronta ")?;
-        let (_, canal) = resto
-            .split_once(' ')
-            .ok_or("a conversa nao disse o canal")?;
-        let camada = janela_da_conversa(None)?;
+    /// Lança a atividade `atv` e espera a janela dela na árvore.
+    fn lancar_de(atv: Atv, autoridade: Autoridade) -> Result<A, &'static str> {
+        let (_p, resto) = NaMalha::lancar(atv.nome, autoridade, atv.pronta)?;
+        let canal = match atv.canal {
+            Some(c) => String::from(c),
+            None => {
+                let (_, c) = resto
+                    .split_once(' ')
+                    .ok_or("a atividade nao disse o canal")?;
+                String::from(c)
+            }
+        };
+        let camada = super::handoff::janela_titulada(atv.titulo, None)?;
         Ok(A {
-            canal: String::from(canal),
+            atv,
+            canal,
             camada,
             saiu: core::cell::Cell::new(false),
         })
@@ -177,9 +220,9 @@ impl A {
         esperar_ms(700)?;
         if linhas_do_programa(
             desde,
-            &format!("processo encerrou com codigo {SAIDA_CONTINUADA}"),
+            &format!("processo encerrou com codigo {}", self.atv.continuada),
         ) != 0
-            || camada_de("Conversa") != Some(self.camada)
+            || camada_de(self.atv.titulo) != Some(self.camada)
         {
             return Err("a origem soltou sem dever");
         }
@@ -191,7 +234,7 @@ impl A {
         if self.saiu.get() {
             return Ok(());
         }
-        encerrar_na_malha(&self.canal, SAIDA_DA_CONVERSA)
+        encerrar_na_malha(&self.canal, self.atv.saida)
     }
 }
 
@@ -224,13 +267,18 @@ fn bia_no_teclado() -> Result<(Autoridade, sigilo::pessoas::IdPessoa), &'static 
 /// Roda `f` com a conversa de A de pé, lançada como a Pessoa, e o par
 /// relacionado; encerra a conversa no fim, também quando `f` falha.
 fn com_a_conversa(f: impl FnOnce(&A, &Ela) -> Resultado) -> Resultado {
+    com_a(CONVERSA, f)
+}
+
+/// [`com_a_conversa`] para a atividade `atv`.
+fn com_a(atv: Atv, f: impl FnOnce(&A, &Ela) -> Resultado) -> Resultado {
     if crate::tela::tela_fisica().is_none() {
         return Err("esta maquina deveria ter framebuffer e nao tem");
     }
     com_o_par(|| {
         let (autoridade, pessoa) = bia_no_teclado()?;
         let ela = Ela { autoridade, pessoa };
-        let a = A::lancar(autoridade)?;
+        let a = A::lancar_de(atv, autoridade)?;
         let r = f(&a, &ela);
         let fim = a.encerrar();
         r.and(fim)
@@ -305,6 +353,8 @@ struct DeB {
     /// Tudo o que A mandou neste fluxo, byte a byte: a prova de que o código
     /// não viajou.
     visto: Vec<u8>,
+    /// A atividade que A oferece: a `OFERTA` e o `ESTADO` são dela.
+    atividade: Atividade,
 }
 
 /// O número do fluxo que A diz ter aberto, depois de `desde`: a linha
@@ -314,10 +364,13 @@ fn fluxo_de_a(desde: u64, o_que: &str) -> Result<u64, &'static str> {
     let mut achado = None;
     esperar_no_par(
         || {
-            achado = ditas_na_malha(desde, "conversa: handoff ")
+            // A origem diz a linha com o nome do programa dela: `conversa:` ou
+            // `formulario:`.
+            achado = ["conversa: handoff ", "formulario: handoff "]
                 .iter()
-                .find_map(|l| l.split_once(&procurado))
-                .and_then(|(_, n)| n.trim().parse::<u64>().ok());
+                .flat_map(|p| ditas_na_malha(desde, p))
+                .find_map(|l| l.split_once(&procurado).map(|(_, n)| String::from(n)))
+                .and_then(|n| n.trim().parse::<u64>().ok());
             achado.is_some()
         },
         TETO,
@@ -350,6 +403,7 @@ impl DeB {
             fechou: None,
             acabou: false,
             visto: Vec::new(),
+            atividade: Atividade::Conversa,
         })
     }
 
@@ -405,7 +459,7 @@ impl DeB {
                 versao,
                 id,
                 atividade,
-            }) if versao == VERSAO && atividade == Atividade::Conversa.numero() => Ok(id),
+            }) if versao == VERSAO && atividade == self.atividade.numero() => Ok(id),
             outra => {
                 crate::log_error!("teste", "{:?}", outra);
                 Err("A nao mandou a OFERTA da conversa")
@@ -423,8 +477,7 @@ impl DeB {
     fn estado(&mut self, id: Id) -> Result<Estado, &'static str> {
         match self.receber()? {
             Some(Continuar::Estado { id: i, estado }) if i == id => {
-                Estado::conferir(Atividade::Conversa, &estado)
-                    .map_err(|_| "o estado de A nao confere")
+                Estado::conferir(self.atividade, &estado).map_err(|_| "o estado de A nao confere")
             }
             outra => {
                 crate::log_error!("teste", "esperava o ESTADO: {:?}", outra);
@@ -470,7 +523,8 @@ impl DeB {
 fn comecar(a: &A, desde: u64) -> Result<(DeB, Id, [u8; DIGITOS]), &'static str> {
     a.continuar_em(NOME_DO_PAR)?;
     servir_a_descoberta(&o_acolhedor_de_la())?;
-    let mut b = DeB::aceitar(desde, "conversa oferecido", ENDPOINT_DE_LA)?;
+    let mut b = DeB::aceitar(desde, &format!("{} oferecido", a.atv.nome), ENDPOINT_DE_LA)?;
+    b.atividade = a.atv.atividade;
     let id = b.oferta()?;
     let codigo = a.codigo()?;
     Ok((b, id, codigo))

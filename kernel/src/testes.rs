@@ -46813,6 +46813,34 @@ static CASOS: &[Caso] = &[
         f: handoff_origem::handoff_origem_o_retomado_com_o_toma,
     },
     Caso {
+        nome: "handoff formulario: o caminho feliz",
+        f: handoff_origem::formulario::handoff_formulario_o_caminho_feliz,
+    },
+    Caso {
+        nome: "handoff formulario: o RECUSADO",
+        f: handoff_origem::formulario::handoff_formulario_o_recusado,
+    },
+    Caso {
+        nome: "handoff formulario: a duvida e a CONSULTA",
+        f: handoff_origem::formulario::handoff_formulario_a_duvida,
+    },
+    Caso {
+        nome: "handoff formulario: a duvida com edicao",
+        f: handoff_origem::formulario::handoff_formulario_a_duvida_com_edicao,
+    },
+    Caso {
+        nome: "handoff formulario: o agente na janela e o estado da arvore",
+        f: handoff_origem::formulario::handoff_formulario_o_agente_na_janela,
+    },
+    Caso {
+        nome: "handoff formulario: o retomado sem estado",
+        f: handoff_origem::formulario::handoff_formulario_o_retomado,
+    },
+    Caso {
+        nome: "handoff formulario: o retomado com o TOMA",
+        f: handoff_origem::formulario::handoff_formulario_o_retomado_com_o_toma,
+    },
+    Caso {
         nome: "sdk: o programa de fora do repositorio com o coletor segurado",
         f: sdk::sdk_o_programa_de_fora_do_repositorio_com_o_coletor_segurado,
     },

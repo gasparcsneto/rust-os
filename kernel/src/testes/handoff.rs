@@ -1021,6 +1021,11 @@ pub(super) fn handoff_o_fluxo_local_nao_pergunta() -> Resultado {
 
 /// A camada da janela da conversa que não é `outra`, esperada.
 pub(super) fn janela_da_conversa(outra: Option<u32>) -> Result<u32, &'static str> {
+    janela_titulada("Conversa", outra).map_err(|_| "a janela da conversa nao apareceu na arvore")
+}
+
+/// A camada da janela de título `titulo` que não é `outra`, esperada.
+pub(super) fn janela_titulada(titulo: &str, outra: Option<u32>) -> Result<u32, &'static str> {
     let mut achada = None;
     let _ = esperar_no_par(
         || {
@@ -1028,8 +1033,7 @@ pub(super) fn janela_da_conversa(outra: Option<u32>) -> Result<u32, &'static str
                 if achada.is_none()
                     && Some(c.id) != outra
                     && c.nome == crate::superficies::NOME_DA_CAMADA
-                    && crate::superficies::com_descricao(c.id, |d| d.titulo == "Conversa")
-                        == Some(true)
+                    && crate::superficies::com_descricao(c.id, |d| d.titulo == titulo) == Some(true)
                 {
                     achada = Some(c.id);
                 }
@@ -1038,7 +1042,7 @@ pub(super) fn janela_da_conversa(outra: Option<u32>) -> Result<u32, &'static str
         },
         TETO,
     );
-    achada.ok_or("a janela da conversa nao apareceu na arvore")
+    achada.ok_or("a janela esperada nao apareceu na arvore")
 }
 
 /// Se a janela `camada` tem o foco do teclado.
