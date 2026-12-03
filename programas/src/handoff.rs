@@ -160,9 +160,9 @@ pub fn atividade_de(origem: &Origem) -> Option<Atividade> {
 }
 
 /// O nome de um dispositivo como a pergunta o mostra: só letras, dígitos e
-/// os sinais ASCII — o resto vira `?` —, até [`MAIOR_NOME`] caracteres. É o
-/// nome que o registro de B dá a A, e não texto de A; mesmo assim, nada que
-/// o registro tenha vai à tela como veio.
+/// os sinais ASCII — o resto vira `?` —, até 44 caracteres (o `MAIOR_NOME`
+/// daqui). É o nome que o registro de B dá a A, e não texto de A; mesmo
+/// assim, nada que o registro tenha vai à tela como veio.
 pub fn nome_para_a_tela(nome: &str) -> String {
     nome.chars()
         .take(MAIOR_NOME)
