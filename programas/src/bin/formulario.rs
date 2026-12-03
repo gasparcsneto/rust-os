@@ -41,8 +41,9 @@
 //!   como sempre.
 //! - **O log**: este programa diz os valores dos campos (`formulario: agora
 //!   [..] [..]`) — é a instrumentação da suíte do toolkit, e vale como sempre
-//!   valeu —, **menos** enquanto um handoff está em curso: o estado a caminho
-//!   de outro Duke não vai ao log.
+//!   valeu —, **menos** enquanto um handoff está em curso — o estado a caminho
+//!   de outro Duke não vai ao log — e no retomado, que nunca os diz: o estado
+//!   que ele recebeu é texto de outro Duke.
 //! - **O canal**: o nome fixo da suíte, `teste-formulario`, se está livre;
 //!   tomado — por outro formulário no ar, de qualquer principal —, um canal só
 //!   deste processo, para o retomado subir num Duke com um formulário aberto.
@@ -220,6 +221,10 @@ fn principal() -> i64 {
         Some((campos, r)) => (Some(campos), Some(r)),
         None => (None, None),
     };
+    // O retomado não diz no log os valores dos campos: o estado que ele
+    // recebeu é o texto de outro Duke, e nem o acolhedor nem o retomado o
+    // escrevem no log.
+    let retomado = retomada.is_some();
 
     let interface = Interface::nova(
         Coluna::nova()
@@ -385,8 +390,9 @@ fn principal() -> i64 {
                 },
             };
             // Enquanto um handoff está em curso o estado a caminho de B não vai
-            // ao log: os valores dos campos ficam de fora.
-            let mascarar = passagem.em_curso();
+            // ao log: os valores dos campos ficam de fora — e, no retomado,
+            // sempre.
+            let mascarar = retomado || passagem.em_curso();
             let (nome, sobrenome) = valores(&janela);
             let _ = match gesto {
                 Gesto::Acionado(CONTINUAR_EM) => {

@@ -85,19 +85,25 @@ fn com_o_formulario(f: impl FnOnce(&A, &Ela) -> Resultado) -> Resultado {
     })
 }
 
-/// O identificador do elemento `rotulo` da janela de A na árvore.
-fn elemento(a: &A, rotulo: &str) -> Result<u32, &'static str> {
-    let indice = crate::superficies::com_descricao(a.camada, |d| {
+/// O identificador do elemento `rotulo` da janela da `camada` na árvore.
+fn elemento_na(camada: u32, rotulo: &str) -> Result<u32, &'static str> {
+    let indice = crate::superficies::com_descricao(camada, |d| {
         d.elementos.iter().position(|e| e.rotulo == rotulo)
     })
     .flatten()
     .ok_or("a janela nao tem o elemento")?;
-    crate::ui::id_do_elemento(a.camada, indice).ok_or("o elemento nao tem id na arvore")
+    crate::ui::id_do_elemento(camada, indice).ok_or("o elemento nao tem id na arvore")
 }
 
 /// O agente pede, pela árvore, a `acao` no campo `rotulo`.
 fn agir(a: &A, rotulo: &str, acao: Acao, valor: Option<&str>) -> Resultado {
-    let id = elemento(a, rotulo)?;
+    agir_na(a.camada, rotulo, acao, valor)
+}
+
+/// O agente pede, pela árvore, a `acao` no campo `rotulo` da janela da
+/// `camada`.
+fn agir_na(camada: u32, rotulo: &str, acao: Acao, valor: Option<&str>) -> Resultado {
+    let id = elemento_na(camada, rotulo)?;
     crate::ui::agir(id, acao, valor, Origem::Agente(0))
         .map(|_| ())
         .map_err(|e| {
@@ -735,9 +741,19 @@ pub(in crate::testes) fn handoff_formulario_o_retomado_com_o_toma() -> Resultado
             let mostrou = valor_de(camada, "nome").as_deref() == Some("a?b")
                 && valor_de(camada, "sobrenome").as_deref() == Some("r?s");
             let r = match resposta {
-                Retomar::Assumi if mostrou => {
-                    dito_na_malha(desde, "formulario: assumi").map(|_| ())
-                }
+                Retomar::Assumi if mostrou => dito_na_malha(desde, "formulario: assumi")
+                    .map(|_| ())
+                    .and_then(|()| {
+                        // O retomado não diz no log o estado que recebeu — nem
+                        // depois do `ASSUMI`, quando um gesto redesenha um
+                        // campo: o `set_value` do agente no nome é o `agora`,
+                        // que o formulário de A diz com os dois valores.
+                        let desde_do_gesto = crate::log::total_emitidos();
+                        agir_na(camada, "nome", Acao::DefinirValor, Some("z"))?;
+                        dito_na_malha(desde_do_gesto, "formulario: agora")?;
+                        sem_no_log(desde, "a?b", "o retomado disse no log o estado que recebeu")?;
+                        sem_no_log(desde, "r?s", "o retomado disse no log o estado que recebeu")
+                    }),
                 Retomar::Assumi => {
                     crate::log_error!(
                         "teste",
