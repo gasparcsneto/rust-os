@@ -31,7 +31,7 @@ use super::fluxo::par::{
     DO_PAR, NOME_DO_PAR, ParQueAceita, RELACAO, TETO, bia_relacionada, com_o_par,
     esperar_a_sessao_acabar, esperar_no_par, fechar_a_linha, lancar_a_sessao_saindo,
 };
-use super::fluxo::{Ponta, escrever, estado, ler, lidos, sobre};
+use super::fluxo::{Ponta, aceitar, escrever, estado, ler, lidos, sobre};
 use super::handoff::{
     Acolhedor, camada_de, clicar_no, com_o_foco, esperar_ms, janela_da_conversa, valor_de,
 };
@@ -1370,5 +1370,252 @@ pub(super) fn handoff_origem_o_agente_na_janela() -> Resultado {
             }
         }
         a.esperar_a_saida(desde, SAIDA_CONTINUADA)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// HO36 — o retomado com o TOMA
+// ---------------------------------------------------------------------------
+
+/// A conversa lançada como a Pessoa, sem esperar a janela: o retomado pede o
+/// estado **antes** de dizer `pronta`, e quem responde no lugar do acolhedor
+/// precisa responder enquanto ela espera.
+fn lancar_sem_esperar(autoridade: Autoridade) -> Result<u64, &'static str> {
+    let caminho = format!("{}/conversa", crate::usuario::DIRETORIO_DOS_COMPILADOS);
+    crate::usuario::lancar_como(Some(&caminho), autoridade)
+}
+
+/// Espera a conversa lançada depois de `desde` dizer `pronta`, e devolve o
+/// canal dela.
+fn canal_da_pronta(desde: u64) -> Result<String, &'static str> {
+    let resto = dito_na_malha(desde, "conversa: pronta ")?;
+    Ok(String::from(resto.split_once(' ').map_or("", |(_, c)| c)))
+}
+
+/// O fluxo que espera no `endpoint` de `quem`, aceito — no máximo um
+/// `stream.accept` a cada 100 ms: o aceite é do plano de controle, e gasta o
+/// balde da sessão da Pessoa, o mesmo de que a conversa precisa para começar.
+fn aceitar_devagar(quem: Chamador, endpoint: &str, ultimo: &mut u64) -> Option<String> {
+    let agora = crate::tempo::uptime_ms();
+    if agora < ultimo.saturating_add(100) {
+        return None;
+    }
+    *ultimo = agora;
+    fs_texto(&aceitar(quem, endpoint), "stream")
+}
+
+/// Encerra a conversa do `canal` e espera a janela dela sair da árvore: a
+/// próxima conversa do caso não pode achar a janela desta.
+fn encerrar_e_esperar(canal: &str) -> Resultado {
+    encerrar_na_malha(canal, SAIDA_DA_CONVERSA)?;
+    esperar_no_par(|| camada_de("Conversa").is_none(), TETO)
+        .map_err(|_| "a janela da conversa encerrada nao saiu da arvore")
+}
+
+/// O retomado com um `TOMA` de verdade — o que o HO30 não alcança: o processo
+/// do **acolhedor de verdade** (a imagem `acolhedor`, sem editor) tem o
+/// endpoint de `handoff.retomar` trocado por um sem aviso — retirado e
+/// oferecido de novo pela suíte, como o processo dele —, e a suíte responde
+/// por esse endpoint no lugar do laço do acolhedor. Nenhum programa novo na
+/// imagem e nenhuma porta no programa: é a conversa de sempre, escolhendo
+/// pelo nome e pela imagem atestados.
+///
+/// - Um programa da Pessoa que **não** é o acolhedor (o `fluxos`) oferece
+///   `handoff.retomar`: a conversa não o escolhe — nenhum fluxo chega a ele —,
+///   e começa vazia.
+/// - O `TOMA` com a marca de direção, a de largura zero e uma linha comum: a
+///   conversa confere, **mostra** — com `?` no lugar dos invisíveis — e só
+///   então diz `ASSUMI`: quando o `ASSUMI` chega, a janela já mostra o estado.
+/// - O `TOMA` que não confere (um caractere de controle): `NAO_ASSUMI`, e a
+///   conversa começa vazia.
+pub(super) fn handoff_origem_o_retomado_com_o_toma() -> Resultado {
+    if crate::tela::tela_fisica().is_none() {
+        return Err("esta maquina deveria ter framebuffer e nao tem");
+    }
+    com_o_par(|| {
+        let (autoridade, _, _) = bia_relacionada("dispositivo")?;
+        // Quem não é o acolhedor oferece `handoff.retomar`: nada chega a ele.
+        let outro = Ponta::lancar(autoridade)?;
+        let r = (|| -> Resultado {
+            let quem = outro.quem();
+            let r = fs_pedir(
+                quem,
+                "fabric.offer",
+                &format!(r#"{{"intent":"{RETOMAR}"}}"#),
+            );
+            let e = fs_texto(&r, "endpoint").ok_or_else(|| {
+                crate::log_error!("teste", "{}", r);
+                "o fluxos nao ofereceu handoff.retomar"
+            })?;
+            let desde = crate::log::total_emitidos();
+            lancar_sem_esperar(autoridade)?;
+            let mut aberto = false;
+            let mut pronta = false;
+            let mut ultimo = 0;
+            let _ = esperar_no_par(
+                || {
+                    if aceitar_devagar(quem, &e, &mut ultimo).is_some() {
+                        aberto = true;
+                    }
+                    pronta = !ditas_na_malha(desde, "conversa: pronta ").is_empty();
+                    aberto || pronta
+                },
+                TETO,
+            );
+            if aberto {
+                return Err("a conversa pediu o estado a quem nao e o acolhedor");
+            }
+            let canal = canal_da_pronta(desde)?;
+            // Depois de pronta, também nada espera no endpoint do `fluxos`.
+            let tarde = fs_texto(&aceitar(quem, &e), "stream").is_some();
+            let r = if tarde {
+                Err("a conversa pediu o estado a quem nao e o acolhedor")
+            } else if !ditas_na_malha(desde, "conversa: assumi ").is_empty() {
+                Err("a conversa assumiu sem acolhedor")
+            } else {
+                Ok(())
+            };
+            encerrar_e_esperar(&canal)?;
+            r
+        })();
+        let fim = outro.encerrar();
+        r?;
+        fim?;
+        // O acolhedor de verdade, com o endpoint do retomado trocado por um
+        // sem aviso: quem aceita por ele é a suíte.
+        let ac = Acolhedor::lancar(autoridade)?;
+        let r = (|| -> Resultado {
+            let quem = ac.p.chamador();
+            let w = fs_pedir(
+                quem,
+                "fabric.withdraw",
+                &format!(r#"{{"endpoint":"{}"}}"#, ac.retomar),
+            );
+            if !fs_ok(&w) {
+                crate::log_error!("teste", "{}", w);
+                return Err("o endpoint do retomado nao saiu");
+            }
+            let r = fs_pedir(
+                quem,
+                "fabric.offer",
+                &format!(r#"{{"intent":"{RETOMAR}"}}"#),
+            );
+            let e2 = fs_texto(&r, "endpoint").ok_or_else(|| {
+                crate::log_error!("teste", "{}", r);
+                "o acolhedor nao ofereceu de novo handoff.retomar"
+            })?;
+            if e2 == ac.retomar {
+                return Err("a oferta nova devolveu o endpoint retirado");
+            }
+            // Responde um `TOMA` com `estado` a uma conversa que acaba de
+            // começar, e devolve a resposta dela e o canal.
+            let tomar = |estado: Vec<u8>| -> Result<(Retomar, String, u64), &'static str> {
+                let desde = crate::log::total_emitidos();
+                lancar_sem_esperar(autoridade)?;
+                let mut id = None;
+                let mut ultimo = 0;
+                esperar_no_par(
+                    || {
+                        id = aceitar_devagar(quem, &e2, &mut ultimo);
+                        id.is_some()
+                    },
+                    TETO,
+                )
+                .map_err(|_| "a conversa nao pediu o estado ao acolhedor")?;
+                let id = id.ok_or("sem o fluxo do retomado")?;
+                let mut leitor = Leitor::novo(MAIOR_CORPO);
+                let mut proxima = || -> Result<Vec<u8>, &'static str> {
+                    let mut achada = None;
+                    esperar_no_par(
+                        || {
+                            if let Some((bytes, _)) = lidos(&ler(quem, &id, 4096)) {
+                                leitor.juntar(&bytes);
+                            }
+                            if let Ok(Some(m)) = leitor.proximo() {
+                                achada = Some(m);
+                            }
+                            achada.is_some()
+                        },
+                        TETO,
+                    )
+                    .map_err(|_| "o retomado nao mandou a mensagem esperada")?;
+                    achada.ok_or("sem mensagem")
+                };
+                match Retomar::decodificar(&proxima()?) {
+                    Ok(Retomar::Pedir {
+                        atividade: Atividade::Conversa,
+                    }) => {}
+                    _ => return Err("o retomado nao mandou o PEDIR da conversa"),
+                }
+                let corpo = Retomar::Toma { estado }
+                    .codificar()
+                    .map_err(|_| "o TOMA nao se codifica")?;
+                let q = quadro(&corpo).map_err(|_| "o TOMA nao se enquadra")?;
+                if !fs_ok(&escrever(quem, &id, &q)) {
+                    return Err("o TOMA nao saiu");
+                }
+                let resposta = Retomar::decodificar(&proxima()?)
+                    .map_err(|_| "o retomado respondeu o que nao se le")?;
+                let _ = sobre(quem, "stream.close", &id);
+                let canal = canal_da_pronta(desde)?;
+                Ok((resposta, canal, desde))
+            };
+            // O estado com a direção e a largura zero.
+            let estado = Estado::Conversa {
+                linhas: alloc::vec![String::from("a\u{202e}b"), String::from("ok")],
+                rascunho: String::from("r\u{200b}s"),
+            }
+            .codificar()
+            .map_err(|_| "o estado do caso nao se codifica")?;
+            let (resposta, canal, desde) = tomar(estado)?;
+            let camada = janela_da_conversa(None)?;
+            // Sem esperar: o `ASSUMI` já chegou, e a janela já o mostrava.
+            let mostrou = valor_de(camada, "linha 0").as_deref() == Some("a?b")
+                && valor_de(camada, "linha 1").as_deref() == Some("ok")
+                && valor_de(camada, "mensagem").as_deref() == Some("r?s");
+            let r = match resposta {
+                Retomar::Assumi if mostrou => {
+                    dito_na_malha(desde, "conversa: assumi 2 linhas").map(|_| ())
+                }
+                Retomar::Assumi => {
+                    crate::log_error!(
+                        "teste",
+                        "linha0={:?} linha1={:?} mensagem={:?}",
+                        valor_de(camada, "linha 0"),
+                        valor_de(camada, "linha 1"),
+                        valor_de(camada, "mensagem")
+                    );
+                    Err("o retomado disse ASSUMI sem mostrar o estado como a janela mostra")
+                }
+                _ => Err("o retomado nao assumiu um estado que confere"),
+            };
+            encerrar_e_esperar(&canal)?;
+            r?;
+            // O estado que não confere: uma linha com um caractere de
+            // controle (o BEL).
+            let ruim = alloc::vec![1, 3, 0, b'a', 0x07, b'b', 0, 0];
+            let (resposta, canal, desde) = tomar(ruim)?;
+            let camada = janela_da_conversa(None)?;
+            let vazia = (0..6).all(|i| {
+                valor_de(camada, &format!("linha {i}"))
+                    .unwrap_or_default()
+                    .is_empty()
+            });
+            let r = match resposta {
+                Retomar::NaoAssumi if vazia => {
+                    if ditas_na_malha(desde, "conversa: assumi ").is_empty() {
+                        Ok(())
+                    } else {
+                        Err("a conversa assumiu um estado que nao confere")
+                    }
+                }
+                Retomar::NaoAssumi => Err("a conversa mostrou um estado que nao confere"),
+                _ => Err("o retomado nao disse NAO_ASSUMI a um estado que nao confere"),
+            };
+            encerrar_e_esperar(&canal)?;
+            r
+        })();
+        let fim = ac.encerrar();
+        r.and(fim)
     })
 }

@@ -1113,6 +1113,14 @@ Onde o caso difere do desenho:
   com a DH-4); o que é puro está no hospedeiro. Pelo mesmo motivo o **HO31** diz
   `NADA` a quem pede sem ter estado; que o acolhedor só entrega ao programa da
   atividade e sem editor é da máquina (`o_toma_de_uma_vez`).
+  O **HO36** cobre o lado da conversa sem porta nenhuma: no processo do
+  acolhedor de verdade, a suíte troca o endpoint de `handoff.retomar` por um
+  sem aviso (retirado e oferecido de novo, como o processo dele) e responde por
+  ele — o `TOMA` com a direção e a largura zero é mostrado com `?` e o `ASSUMI`
+  só chega com a janela já mostrando; o `TOMA` que não confere ouve
+  `NAO_ASSUMI`, e a conversa começa vazia; e um programa da Pessoa que não é
+  o acolhedor (o `fluxos`) oferecendo `handoff.retomar` não recebe pedido
+  nenhum.
 - **HO34** leva 41 s: é o prazo de verdade.
 
 **As mutações** (uma de cada vez, a árvore restaurada e o SHA-256 conferido, em

@@ -74,8 +74,7 @@ fn oferta(i: Id) -> Continuar {
 
 /// O `acolhedor` lançado como a Pessoa: os dois endpoints e o canal dele.
 pub(super) struct Acolhedor {
-    #[allow(dead_code)]
-    p: NaMalha,
+    pub(super) p: NaMalha,
     pub(super) continuar: String,
     pub(super) retomar: String,
     pub(super) canal: String,
