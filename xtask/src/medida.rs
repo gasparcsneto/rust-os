@@ -141,6 +141,12 @@ pub(crate) fn conferir(
         };
     };
 
+    if linhas_de_depois.is_empty() {
+        return Err(vec![
+            "o iniciador não mediu: nenhuma linha `medicao:` depois de conferir o kernel".into(),
+        ]);
+    }
+
     // O relatório de depois, no formato do de antes.
     let marca = "iniciador: medicao: ";
     let de_depois: String = linhas_de_depois
@@ -984,6 +990,23 @@ mod testes {
         );
         let e = conferir(&t, Some(&esperado()), ARQ, &[]).unwrap_err();
         assert!(e.iter().any(|m| m.contains("diz ter medido")), "{e:?}");
+    }
+
+    #[test]
+    fn o_iniciador_que_nao_mede_com_o_tpm_presente_reprova() {
+        let t = boot(
+            &[do_evento_do_duke(Origem::Manifesto, &M)],
+            &o_evento(),
+            None,
+        );
+        // Tudo o que é de depois da medição some: o caminho que não mede.
+        let sem_medir: String = t
+            .lines()
+            .filter(|l| !l.contains("iniciador: medicao: "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let e = conferir(&sem_medir, Some(&esperado()), ARQ, &[]).unwrap_err();
+        assert!(e[0].contains("não mediu"), "{e:?}");
     }
 
     #[test]
