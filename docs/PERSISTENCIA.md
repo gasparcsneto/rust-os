@@ -1795,7 +1795,8 @@ abertura, nele, só o coletor grava. No ARM a bancada boota pelo
 
 Ao lado do cofre, o `ancora` tem os blocos das políticas medidas
 (`ancora/src/medida.rs`): o `TPM2_PCR_Extend` pela sessão salgada, com a
-resposta autenticada; a leitura dos PCR **autenticada** — o
+resposta autenticada e conferido pela leitura do PCR (um banco não alocado
+o TPM pula em silêncio); a leitura dos PCR **autenticada** — o
 `TPM2_PCR_Read` com a sessão salgada como sessão de auditoria, de modo que
 a resposta volta com o HMAC dela; a política calculada em software, como
 função pura da seleção de PCR e dos valores esperados — o `PolicyPCR` e o

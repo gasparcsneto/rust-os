@@ -224,6 +224,11 @@ pub mod codigo {
     pub const INTEGRIDADE: u32 = 0x1DF;
     /// `TPM_RC_VALUE` no primeiro parâmetro do `TPM2_PolicyPCR`: os PCR de
     /// agora não são os da medição esperada — ver [`super::medida`].
+    ///
+    /// É diagnóstico, e não decisão: o `PolicyPCR` vai sem sessão, e um
+    /// interposto forja este código; o TPM o dá também quando o banco
+    /// SHA-256, ou um PCR da seleção, não está alocado; e o mesmo número é o
+    /// `TPM_RC_VALUE` do primeiro parâmetro de qualquer comando.
     pub const MEDICAO_DIFERENTE: u32 = 0x1C4;
 }
 

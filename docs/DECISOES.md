@@ -1376,7 +1376,10 @@ imagem é a pergunta que o comando responde em qualquer máquina nova.
 > parâmetro; a seleção {0, 2, 4, 7} + 8 só aparece nos testes, como dado.
 
 - **Os blocos.** `Ancora::estender_pcr` (o `TPM2_PCR_Extend` pela sessão
-  salgada: o sucesso volta autenticado, e um fecho não se finge);
+  salgada: o sucesso volta autenticado, e um fecho não se finge; e a leitura
+  autenticada do PCR depois confere que o banco SHA-256 dele está alocado —
+  um banco não alocado, e o `TPM_RH_NULL`, o TPM pula em silêncio e responde
+  sucesso);
   `Ancora::ler_pcrs` (a leitura autenticada); `Medicao::politica` (a conta
   em software, pura); `medida::provar` (os mesmos passos, mandados a uma
   sessão de política ou de teste); `Ancora::selar_medido`,
@@ -1416,7 +1419,11 @@ imagem é a pergunta que o comando responde em qualquer máquina nova.
   política e com um selado que mente a política (`TPM_RC_INTEGRITY`), e
   abrir no boot daquela versão; a leitura que recusa o byte trocado, a
   resposta de antes do fecho repetida e a resposta sem sessão; o sucesso do
-  `PCR_Extend` repetido, recusado. A conta em software tem vetores
+  `PCR_Extend` repetido, recusado; o extend num banco desalocado (o
+  `TPM2_PCR_Allocate` com a senha vazia da plataforma do `swtpm`) e no
+  `TPM_RH_NULL`, recusados, e o selo que então não abre — com o mesmo
+  `0x1C4` de uma medição diferente, que é diagnóstico e não decisão (o
+  `PolicyPCR` vai sem sessão); a leitura de mais de oito PCR, recusada. A conta em software tem vetores
   calculados fora do pacote (o `hashlib`).
 - **As mutações** (uma de cada vez, restauradas): ver o relatório da I1. Todas
   morreram.

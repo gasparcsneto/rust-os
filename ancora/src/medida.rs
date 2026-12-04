@@ -68,9 +68,12 @@
 //!
 //! # O barramento
 //!
-//! O `TPM2_PCR_Extend` vai pela sessão salgada, com a senha vazia do PCR: a
-//! resposta autenticada diz que o TPM estendeu de fato, e um interposto não
-//! finge um fecho que não houve. O `PolicyPCR` e o `PolicyCommandCode` vão
+//! O `TPM2_PCR_Extend` vai pela sessão salgada, com a senha vazia do PCR, e
+//! a leitura autenticada do PCR o confere: a resposta autenticada do extend
+//! diz que o TPM aceitou o comando — um interposto não finge um fecho que
+//! não houve —, e a leitura, que o banco SHA-256 daquele PCR está alocado.
+//! Sem ela, um banco não alocado o TPM pula em silêncio e responde sucesso.
+//! O `PolicyPCR` e o `PolicyCommandCode` vão
 //! sem sessão: quem os troca no caminho só faz a sessão de política não
 //! satisfazer a política do objeto, e o `TPM2_Unseal` ser recusado. O
 //! segredo volta do `TPM2_Unseal` cifrado pela sessão de política, salgada,
@@ -340,8 +343,15 @@ impl SeladoMedido {
 
 impl Ancora {
     /// `TPM2_PCR_Extend(pcr, resumo)` no banco SHA-256, pela sessão
-    /// salgada: a resposta autenticada diz que o TPM estendeu. Um PCR que
-    /// não existe, ou que não se estende desta localidade, o TPM recusa.
+    /// salgada, conferido pela leitura autenticada do PCR.
+    ///
+    /// O sucesso autenticado do extend diz só que o TPM aceitou o comando:
+    /// um banco que não está alocado ele pula em silêncio (parte 3, 22.2), e
+    /// o `TPM_RH_NULL` aceita tudo sem guardar nada. A leitura depois, que
+    /// só volta com o banco SHA-256 do PCR alocado, é o que diz que o extend
+    /// valeu — a alocação só muda num reset, que derruba a sessão entre os
+    /// dois. Um PCR fora dos 24 é recusado antes de ir ao TPM; um que não se
+    /// estende desta localidade, o TPM recusa.
     pub fn estender_pcr<T: Tpm>(
         &mut self,
         tpm: &mut T,
@@ -349,6 +359,9 @@ impl Ancora {
         resumo: &[u8; TAM],
         sorteio: &mut dyn Sorteio,
     ) -> Result<(), Erro> {
+        let so_ele = Selecao::nova(&[pcr]).ok_or(Erro::RespostaMalformada(
+            "o PCR nao e um dos 24 do banco SHA-256",
+        ))?;
         // TPML_DIGEST_VALUES com um resumo.
         let mut p = [0u8; 4 + 2 + TAM];
         p[..4].copy_from_slice(&1u32.to_be_bytes());
@@ -378,7 +391,7 @@ impl Ancora {
         if n != 0 {
             return Err(Erro::RespostaMalformada("o comando nao devolve parametros"));
         }
-        Ok(())
+        self.ler_pcrs(tpm, so_ele, sorteio).map(|_| ())
     }
 
     /// `TPM2_PCR_Read` da `selecao` no banco SHA-256, com a sessão salgada
@@ -500,6 +513,13 @@ impl Ancora {
     ///
     /// É o que se faz com um selo para a medição de outro boot, que não abre
     /// no boot de agora. O objeto sai do TPM no fim.
+    ///
+    /// Não diz **de quem** é o segredo: o primário é refeito por qualquer um
+    /// que fale com o TPM (o kernel o cria com a senha do dono vazia), e o
+    /// modelo e a política são públicos — um selado com um segredo escolhido
+    /// por outro, posto no disco no lugar deste, passa aqui e abre na
+    /// medição. O segredo aberto se confere por outro meio antes de cifrar
+    /// algo novo com ele.
     pub fn conferir_selo_medido<T: Tpm>(
         &mut self,
         tpm: &mut T,
