@@ -402,7 +402,7 @@ pub(crate) fn ler(bytes: &[u8]) -> Result<Registro, Erro> {
 }
 
 /// O resumo de `dados` no algoritmo `alg`, para os que o leitor calcula.
-fn resumir(alg: u16, partes: &[&[u8]]) -> Result<Vec<u8>, Erro> {
+pub(crate) fn resumir(alg: u16, partes: &[&[u8]]) -> Result<Vec<u8>, Erro> {
     fn com<D: Digest>(partes: &[&[u8]]) -> Vec<u8> {
         let mut h = D::new();
         for p in partes {

@@ -32,6 +32,7 @@ mod identidade;
 mod incidente;
 mod kernel_do_slot;
 mod medicao;
+mod medida;
 mod pareamento;
 mod partes;
 mod persistencia;
@@ -545,6 +546,13 @@ COMANDOS:
                               cada, e a medição do firmware: reprova o registro
                               que não reproduz os PCR e o PCR que muda entre
                               boots do mesmo cenário
+    medicao medida [--casos a,b]
+                              o iniciador mede o kernel no PCR 8 (R13-BOOT,
+                              I2): um disco por caminho — o slot, a tentativa,
+                              a tentativa recusada que volta no mesmo boot, sem
+                              controle, a ESP, sem TPM —, e o PCR 8 com um
+                              evento só, do que bootou, conferido no registro
+                              e no PCR que o TPM devolve
     persistencia              a mesma máquina em vários boots: corte de energia,
                               disco restaurado, relógio para trás
     historia                  as medidas da P-HISTORIA: quanto a base do journal
@@ -1910,6 +1918,26 @@ fn iniciador(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
         println!("  [conferido] o kernel assumiu a maquina e disse `{marca}`");
     }
 
+    // O iniciador mediu o kernel no PCR 8, uma vez, com o M do slot A (R13-BOOT,
+    // I2) — pelo registro e pelo PCR que o TPM devolve, conta feita aqui.
+    match medida::m_do_slot(&disco, atualizacao::Slot::A)
+        .map_err(|e| vec![e])
+        .and_then(|m| {
+            let esperado = medida::Esperado {
+                origem: atualizacao::medicao::Origem::Manifesto,
+                resumo: m,
+            };
+            medida::conferir(&bruto, Some(&esperado), arch, &[])
+        }) {
+        Ok(notas) => println!("  [conferido] a medicao do kernel: {}", notas.join("; ")),
+        Err(problemas) => {
+            for p in problemas {
+                eprintln!("[xtask] iniciador: a medicao do kernel: {p}");
+            }
+            falhou = true;
+        }
+    }
+
     // A tela em que o kernel desenha é a que o iniciador lhe entregou?
     match conferir_a_tela_do_kernel(&como_str, &bruto) {
         Ok(tela) => println!(
@@ -2089,6 +2117,11 @@ fn rodada_de_recusa(
     }
     if relatorio.iter().any(|l| l.contains("fim do relatorio")) {
         return Err("chegou ao fim do relatório com um kernel estragado".into());
+    }
+    // Um kernel recusado não se mede: o PCR 8 só ganha o evento do que vai
+    // rodar (R13-BOOT, I2).
+    if relatorio.iter().any(|l| l.starts_with("medicao: evento ")) {
+        return Err("mediu no PCR 8 um kernel que recusou".into());
     }
     Ok(())
 }

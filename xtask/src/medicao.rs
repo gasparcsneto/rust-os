@@ -174,7 +174,7 @@ pub(crate) struct Captura {
 }
 
 /// O número de `chave=0x...` ou `chave=...` numa linha.
-fn campo<'a>(linha: &'a str, chave: &str) -> Option<&'a str> {
+pub(crate) fn campo<'a>(linha: &'a str, chave: &str) -> Option<&'a str> {
     let alvo = format!("{chave}=");
     let i = linha.find(&alvo)? + alvo.len();
     let resto = &linha[i..];
@@ -182,7 +182,7 @@ fn campo<'a>(linha: &'a str, chave: &str) -> Option<&'a str> {
     Some(&resto[..fim])
 }
 
-fn numero(texto: &str) -> Option<u64> {
+pub(crate) fn numero(texto: &str) -> Option<u64> {
     match texto.strip_prefix("0x") {
         Some(h) => u64::from_str_radix(h, 16).ok(),
         None => texto.parse().ok(),
@@ -866,8 +866,8 @@ enum Rede {
 
 /// Um cenário: o que muda na máquina entre uma medição e outra.
 #[derive(Debug, Clone)]
-struct Cenario {
-    nome: &'static str,
+pub(crate) struct Cenario {
+    pub(crate) nome: &'static str,
     /// O TPM pela interface CRB, e não pelo TIS (só no x86).
     crb: bool,
     rede: Rede,
@@ -889,7 +889,7 @@ struct Cenario {
 }
 
 impl Cenario {
-    const fn base(nome: &'static str) -> Cenario {
+    pub(crate) const fn base(nome: &'static str) -> Cenario {
         Cenario {
             nome,
             crb: false,
@@ -973,14 +973,14 @@ struct Boot {
 }
 
 /// Um `swtpm` com o estado num diretório novo, e o socket de controle.
-struct Swtpm {
+pub(crate) struct Swtpm {
     filho: Child,
-    socket: PathBuf,
+    pub(crate) socket: PathBuf,
     dir: PathBuf,
 }
 
 impl Swtpm {
-    fn ligar(dir: &Path) -> Result<Swtpm, String> {
+    pub(crate) fn ligar(dir: &Path) -> Result<Swtpm, String> {
         let _ = std::fs::remove_dir_all(dir);
         std::fs::create_dir_all(dir.join("estado"))
             .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -1101,23 +1101,14 @@ fn preparar(arch: Arquitetura, release: bool) -> Result<Insumos, String> {
 
 /// O comando do emulador de um cenário: a máquina que o firmware vê é a da
 /// bancada (`comando_qemu`), sem o que só o kernel enxerga.
-fn comando(
-    ins: &Insumos,
+pub(crate) fn comando(
+    arch: Arquitetura,
+    disco: &Path,
     c: &Cenario,
-    tpm: &Swtpm,
+    tpm: Option<&Swtpm>,
     vars: &Path,
     codigo: &Path,
 ) -> Result<Command, String> {
-    let arch = ins.arch;
-    let disco = if c.outro_disco {
-        &ins.outro_disco
-    } else if c.outro_iniciador {
-        &ins.disco_do_outro_iniciador
-    } else if c.driver {
-        &ins.disco_com_driver
-    } else {
-        &ins.disco
-    };
     let mut q = Command::new(arch.qemu());
     match arch {
         Arquitetura::X86_64 => {
@@ -1176,18 +1167,20 @@ fn comando(
         ]);
     }
     // O TPM.
-    q.args([
-        "-chardev",
-        &format!("socket,id=tpm0chr,path={}", tpm.socket.display()),
-        "-tpmdev",
-        "emulator,id=tpm0,chardev=tpm0chr",
-        "-device",
-        match arch {
-            Arquitetura::X86_64 if c.crb => "tpm-crb,tpmdev=tpm0",
-            Arquitetura::X86_64 => "tpm-tis,tpmdev=tpm0",
-            Arquitetura::Aarch64 => "tpm-tis-device,tpmdev=tpm0",
-        },
-    ]);
+    if let Some(tpm) = tpm {
+        q.args([
+            "-chardev",
+            &format!("socket,id=tpm0chr,path={}", tpm.socket.display()),
+            "-tpmdev",
+            "emulator,id=tpm0,chardev=tpm0chr",
+            "-device",
+            match arch {
+                Arquitetura::X86_64 if c.crb => "tpm-crb,tpmdev=tpm0",
+                Arquitetura::X86_64 => "tpm-tis,tpmdev=tpm0",
+                Arquitetura::Aarch64 => "tpm-tis-device,tpmdev=tpm0",
+            },
+        ]);
+    }
     q.args(["-serial", "stdio", "-display", "none", "-net", "none"]);
     Ok(q)
 }
@@ -1209,7 +1202,16 @@ fn um_boot(ins: &Insumos, c: &Cenario, vez: u32) -> Result<(Boot, String), Strin
         }
     }
     let tpm = Swtpm::ligar(&ins.dir.join(format!("tpm-{}-{vez}", c.nome)))?;
-    let mut q = comando(ins, c, &tpm, &vars, &codigo)?;
+    let disco = if c.outro_disco {
+        &ins.outro_disco
+    } else if c.outro_iniciador {
+        &ins.disco_do_outro_iniciador
+    } else if c.driver {
+        &ins.disco_com_driver
+    } else {
+        &ins.disco
+    };
+    let mut q = comando(ins.arch, disco, c, Some(&tpm), &vars, &codigo)?;
     let log = ins.dir.join(format!("serial-{}-{vez}.log", c.nome));
     let arquivo = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
     q.stdout(arquivo)
@@ -1464,7 +1466,8 @@ pub(crate) fn medicao(
             };
             rodar(arch, release, valor("--cenarios"), vezes)
         }
-        _ => Err("uso: cargo xtask medicao ler <log> [--eventos] [--pcr-max N] | rodar [--arch A] [--release] [--cenarios a,b] [--vezes N]".into()),
+        Some("medida") => super::medida::rodar(arch, release, valor("--casos")),
+        _ => Err("uso: cargo xtask medicao ler <log> [--eventos] [--pcr-max N] | rodar [--arch A] [--release] [--cenarios a,b] [--vezes N] | medida [--arch A] [--release] [--casos a,b]".into()),
     }
 }
 
