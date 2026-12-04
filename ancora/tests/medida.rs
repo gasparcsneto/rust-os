@@ -37,6 +37,9 @@ const MEDICAO_DIFERENTE: u32 = 0x1C4;
 /// `TPM_RC_POLICY_CC` na primeira sessão: a sessão de política foi
 /// restrita a outro comando.
 const OUTRO_COMANDO: u32 = 0x9A4;
+/// `TPM_RC_MODE` na primeira sessão: o `TPM2_PolicySecret` autorizado por
+/// uma sessão de política que não prova a senha da entidade.
+const SEM_SENHA_NA_POLITICA: u32 = 0x989;
 /// `TPM_RC_INTEGRITY` no primeiro parâmetro do `TPM2_Load`.
 const INTEGRIDADE: u32 = 0x1DF;
 
@@ -48,6 +51,7 @@ const CC_CREATE_PRIMARY: u32 = 0x131;
 const CC_LOAD: u32 = 0x157;
 const CC_UNSEAL: u32 = 0x15E;
 const CC_OBJECT_CHANGE_AUTH: u32 = 0x150;
+const CC_POLICY_SECRET: u32 = 0x151;
 const SE_POLICY: u8 = 0x01;
 const SE_TRIAL: u8 = 0x03;
 
@@ -478,9 +482,21 @@ fn fecho_fecha() {
     c.fechar(&mut tpm);
 }
 
-/// O objeto tem `adminWithPolicy`: sem o `PolicyCommandCode(Unseal)`, quem
-/// reproduz a medição também o administraria. Com ele, a sessão que passou
-/// pela política abre — e não troca a senha do objeto.
+/// A sessão que passou pela política medida abre o objeto, e não serve a
+/// mais nada: nem administra (`TPM2_ObjectChangeAuth`, papel ADMIN), nem
+/// empresta a autorização do objeto a outra política (`TPM2_PolicySecret`
+/// com ele, papel USER).
+///
+/// Medido, e escrito porque muda o que o `PolicyCommandCode(Unseal)` vale:
+/// o TPM já recusa as duas coisas por regras próprias. O papel ADMIN, com
+/// `adminWithPolicy`, só se concede a uma sessão com o `PolicyCommandCode`
+/// do próprio comando — sem passo nenhum, `TPM_RC_POLICY_FAIL` (`0x99D`), o
+/// que a mutação sem o passo dá; com o do `Unseal`, `TPM_RC_POLICY_CC`. E o
+/// `TPM2_PolicySecret` só aceita uma sessão de política que prove a senha do
+/// objeto (`PolicyAuthValue` ou `PolicyPassword`): `TPM_RC_MODE`. Para este
+/// modelo — dados, sem chave, `fixedParent` —, o passo é defesa em
+/// profundidade: a política diz "só o `Unseal`" por si, sem depender dessas
+/// regras nem dos atributos do objeto.
 #[test]
 fn politica_sem_unseal_nao_administra() {
     let mut tpm = Swtpm::novo("admin");
@@ -526,6 +542,26 @@ fn politica_sem_unseal_nao_administra() {
     let (rc, r) = mandar(&mut tpm, &a_mao(0x8002, CC_LOAD, &corpo));
     assert_eq!(rc, 0, "Load");
     let objeto = u32::from_be_bytes(r[..4].try_into().unwrap());
+
+    // O papel USER noutro comando: o `TPM2_PolicySecret` com o objeto como
+    // a entidade cuja autorização se prova, numa outra sessão de política.
+    let p = sessao(&mut tpm, SE_POLICY);
+    medida::provar(&mut tpm, p, &m).unwrap();
+    let outra = sessao(&mut tpm, SE_POLICY);
+    let mut corpo = objeto.to_be_bytes().to_vec();
+    corpo.extend_from_slice(&outra.to_be_bytes());
+    corpo.extend_from_slice(&sessao_de_politica(p));
+    tpm2b(&mut corpo, &[]); // nonceTPM
+    tpm2b(&mut corpo, &[]); // cpHashA
+    tpm2b(&mut corpo, &[]); // policyRef
+    corpo.extend_from_slice(&0i32.to_be_bytes()); // expiration
+    let (rc, _) = mandar(&mut tpm, &a_mao(0x8002, CC_POLICY_SECRET, &corpo));
+    assert_eq!(
+        rc, SEM_SENHA_NA_POLITICA,
+        "PolicySecret pela politica medida"
+    );
+    esquecer(&mut tpm, p);
+    esquecer(&mut tpm, outra);
 
     // A administração: trocar a senha do objeto pela sessão que provou a
     // medição.

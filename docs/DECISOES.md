@@ -1385,10 +1385,15 @@ imagem é a pergunta que o comando responde em qualquer máquina nova.
   bloco privado com a parte pública com que ele nasceu).
 - **A política.** `H(H(0…0 ‖ CC_PolicyPCR ‖ seleção ‖ H(valores)) ‖
   CC_PolicyCommandCode ‖ CC_Unseal)`, no banco SHA-256. O
-  `PolicyCommandCode` é necessário: o selado tem `adminWithPolicy`, e sem
-  ele quem reproduz a medição também administraria o objeto
-  (`TPM2_ObjectChangeAuth`), o que o caso `politica_sem_unseal_nao_administra`
-  mostra recusado (`TPM_RC_POLICY_CC`, `0x9A4`). O `PolicyPCR` leva o resumo
+  `PolicyCommandCode` restringe a sessão ao `TPM2_Unseal`. Para o modelo do
+  selado (dados, `fixedParent`, `adminWithPolicy`) é defesa em profundidade,
+  e não a única barreira — medido: o TPM já recusa o papel ADMIN
+  (`TPM2_ObjectChangeAuth`) a uma sessão sem o `PolicyCommandCode` do
+  próprio comando (`TPM_RC_POLICY_FAIL`; com o do `Unseal`,
+  `TPM_RC_POLICY_CC`, `0x9A4`), e o `TPM2_PolicySecret` a uma sessão que não
+  prova a senha do objeto (`TPM_RC_MODE`). O caso
+  `politica_sem_unseal_nao_administra` mostra os dois recusados e o
+  `TPM2_Unseal` aberto. O `PolicyPCR` leva o resumo
   dos valores **esperados**: com os PCR diferentes, o TPM recusa no próprio
   `PolicyPCR` (`TPM_RC_VALUE`, `0x1C4`) — o `POLICY_FAIL` da I0 era o do
   resumo vazio, só no comando autorizado.
@@ -1406,7 +1411,7 @@ imagem é a pergunta que o comando responde em qualquer máquina nova.
   dos três bytes da máscara, e à de uma de política; o selo que abre só na
   medição, com cada PCR da seleção trocado um de cada vez (e um de fora,
   que não conta); o fecho que fecha, e o boot seguinte que abre de novo;
-  a política que não administra; selar depois do fecho para a medição da
+  a política que não administra nem empresta a autorização; selar depois do fecho para a medição da
   versão seguinte, conferir pelo nome, recusar a conferência com outra
   política e com um selado que mente a política (`TPM_RC_INTEGRITY`), e
   abrir no boot daquela versão; a leitura que recusa o byte trocado, a

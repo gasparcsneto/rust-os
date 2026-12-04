@@ -32,10 +32,14 @@
 //!
 //! O primeiro prende o objeto aos valores dos PCR da seleção, no banco
 //! SHA-256, em ordem crescente. O segundo restringe a sessão ao
-//! `TPM2_Unseal`: o objeto é criado com `adminWithPolicy` — ver
-//! [`crate::cofre::objeto::DO_SELADO`] —, e uma política sem o
-//! `PolicyCommandCode` autorizaria também a administração dele (o
-//! `TPM2_ObjectChangeAuth`) a quem reproduzisse a medição.
+//! `TPM2_Unseal`. Para o modelo do selado — dados, sem chave, com
+//! `fixedParent` e `adminWithPolicy`, ver [`crate::cofre::objeto::DO_SELADO`]
+//! — ele é defesa em profundidade, e não a única barreira: medido no
+//! `swtpm`, o TPM já recusa o papel ADMIN (o `TPM2_ObjectChangeAuth`) a uma
+//! sessão sem o `PolicyCommandCode` do próprio comando, e o
+//! `TPM2_PolicySecret` a uma sessão que não prova a senha do objeto. O passo
+//! faz a política dizer "só o `Unseal`" por si, sem depender dessas regras
+//! nem dos atributos do objeto.
 //!
 //! A mesma lista de passos ([`PASSOS`]) faz a conta e manda os comandos:
 //! a conta e o TPM não têm como divergir na ordem. O que pode divergir — a
