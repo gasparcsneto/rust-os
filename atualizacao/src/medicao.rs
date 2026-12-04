@@ -456,10 +456,19 @@ mod testes_do_registro {
     fn a_tabela_dos_finais_hostil_nao_da_tamanho_nem_panico() {
         let a = evento2(&[(0x000B, 32)], b"aaaa");
         // A contagem maior que os eventos que existem: a leitura sai do teto.
-        assert_eq!(tamanho_dos_finais(&finais(&[a.clone()], 2)), None);
+        assert_eq!(
+            tamanho_dos_finais(&finais(core::slice::from_ref(&a), 2)),
+            None
+        );
         // A contagem absurda: acaba na primeira leitura fora, sem varredura.
-        assert_eq!(tamanho_dos_finais(&finais(&[a.clone()], u64::MAX)), None);
-        assert_eq!(tamanho_dos_finais(&finais(&[a.clone()], 1 << 40)), None);
+        assert_eq!(
+            tamanho_dos_finais(&finais(core::slice::from_ref(&a), u64::MAX)),
+            None
+        );
+        assert_eq!(
+            tamanho_dos_finais(&finais(core::slice::from_ref(&a), 1 << 40)),
+            None
+        );
         // Um evento de forma desconhecida no meio.
         let estranho = evento2(&[(0x1234, 32)], b"");
         assert_eq!(tamanho_dos_finais(&finais(&[a.clone(), estranho], 2)), None);
