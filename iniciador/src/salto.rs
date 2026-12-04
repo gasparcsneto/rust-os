@@ -83,6 +83,9 @@ pub struct Destino {
     pub acpi: u64,
     /// O slot de onde o kernel veio, ou zero.
     pub arranque: protocolo::Arranque,
+    /// O registro de eventos do TCG copiado, e o que se mediu — ver
+    /// `crate::medida`.
+    pub registro_tcg: protocolo::RegistroTcg,
 }
 
 /// Tudo que precisa estar pronto antes de o mapa de memória ser pedido.
@@ -133,6 +136,7 @@ pub unsafe fn saltar(
         dispositivos: destino.dispositivos,
         acpi: destino.acpi,
         arranque: destino.arranque,
+        registro_tcg: destino.registro_tcg,
     };
     // SAFETY: a página veio do firmware, está alinhada, e ninguém mais a tem.
     unsafe { reservado.entrega.write(entrega) };

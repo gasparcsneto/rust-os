@@ -60,6 +60,7 @@ mod efi;
 mod elf;
 #[cfg(target_arch = "aarch64")]
 mod fdt;
+mod medida;
 #[cfg(target_arch = "x86_64")]
 mod paginas;
 mod salto;
@@ -179,7 +180,7 @@ fn relatorio(
         em => relatar!("acpi: RSDP em {:#x}, pela tabela de configuracao", em),
     }
 
-    carregar_o_kernel(imagem, boot, dispositivos, acpi, fim_da_ram, video)
+    carregar_o_kernel(imagem, sistema, boot, dispositivos, acpi, fim_da_ram, video)
 }
 
 /// Confere assinatura, tamanho e CRC-32 de um cabeçalho de tabela.
@@ -548,6 +549,7 @@ pub(crate) fn elf_carregavel(bytes: &[u8]) -> Result<(), &'static str> {
 
 fn carregar_o_kernel(
     handle: efi::Handle,
+    sistema: &efi::Sistema,
     boot: &efi::ServicosDeBoot,
     dispositivos: u64,
     acpi: u64,
@@ -555,10 +557,31 @@ fn carregar_o_kernel(
     video: Option<efi::Tela>,
 ) -> Result<core::convert::Infallible, &'static str> {
     // O kernel vem de um slot da atualização A/B, se o disco os tem; senão,
-    // da ESP — ver `slots`.
-    let (bytes, arranque) = match slots::carregar(handle, boot)? {
-        Some(lido) => (lido.kernel, lido.arranque),
-        None => (ler_o_kernel(handle, boot)?, protocolo::Arranque::default()),
+    // da ESP — ver `slots`. E com ele, o que se mede dele no PCR 8 (ver
+    // `medida`): o M do manifesto que o conferiu — o lido do slot, e nunca
+    // o que o controle guarda — ou, sem os slots, o resumo do ELF.
+    let (bytes, arranque, medida) = match slots::carregar(handle, boot)? {
+        Some(lido) => (
+            lido.kernel,
+            lido.arranque,
+            medida::Pedido {
+                sistema,
+                origem: atualizacao::medicao::Origem::Manifesto,
+                resumo: lido.arranque.manifesto,
+            },
+        ),
+        None => {
+            let bytes = ler_o_kernel(handle, boot)?;
+            (
+                bytes,
+                protocolo::Arranque::default(),
+                medida::Pedido {
+                    sistema,
+                    origem: atualizacao::medicao::Origem::Esp,
+                    resumo: atualizacao::resumo(bytes),
+                },
+            )
+        }
     };
     let imagem = elf::Imagem::abrir(bytes)?;
 
@@ -651,6 +674,7 @@ fn carregar_o_kernel(
         fim_da_ram,
         video,
         arranque,
+        medida,
     )
 }
 
@@ -831,6 +855,7 @@ fn carregar_e_saltar(
     fim_da_ram: u64,
     video: Option<efi::Tela>,
     arranque: protocolo::Arranque,
+    medida: medida::Pedido,
 ) -> Result<core::convert::Infallible, &'static str> {
     // O bit que torna o 63 das entradas significativo, antes de qualquer
     // tabela ser escrita com ele.
@@ -851,6 +876,9 @@ fn carregar_e_saltar(
     );
 
     conferir_o_mapa(&carga, &imagem)?;
+    // O kernel está conferido, carregado e mapeado: nada mais pode recusá-lo
+    // e voltar para outro slot. É a hora de medir — ver `medida`.
+    let registro_tcg = medida::medir(boot, &medida);
     relatar!("fim do relatorio");
 
     let destino = salto::Destino {
@@ -869,6 +897,7 @@ fn carregar_e_saltar(
         dispositivos: 0,
         acpi,
         arranque,
+        registro_tcg,
     };
 
     let raiz = carga.tabelas.raiz();
@@ -934,6 +963,7 @@ fn carregar_e_saltar(
     _fim_da_ram: u64,
     video: Option<efi::Tela>,
     arranque: protocolo::Arranque,
+    medida: medida::Pedido,
 ) -> Result<core::convert::Infallible, &'static str> {
     // A tabela de relocações é lida e conferida mesmo sem nada a aplicar: é
     // o último pedaço do arquivo que ainda não tinha sido olhado, e ele é o
@@ -965,6 +995,9 @@ fn carregar_e_saltar(
     }
 
     let base = copiar_o_kernel(boot, &imagem)?;
+    // O kernel está conferido e copiado: nada mais pode recusá-lo e voltar
+    // para outro slot. É a hora de medir — ver `medida`.
+    let registro_tcg = medida::medir(boot, &medida);
     relatar!("fim do relatorio");
 
     let destino = salto::Destino {
@@ -983,6 +1016,7 @@ fn carregar_e_saltar(
         dispositivos,
         acpi,
         arranque,
+        registro_tcg,
     };
 
     // SAFETY: a imagem foi copiada para o endereço em que ela é ligada e

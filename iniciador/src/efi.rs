@@ -595,11 +595,11 @@ pub const GUID_DOS_EVENTOS_FINAIS: Guid = Guid {
     d: [0xbd, 0x89, 0x86, 0x3b, 0xbe, 0xf8, 0x22, 0x47],
 };
 
-/// O protocolo do TPM. Só as quatro funções que o relatório chama têm
-/// assinatura; as outras três (`HashLogExtendEvent` e as de trocar os
+/// O protocolo do TPM. Só as cinco funções que o iniciador chama têm
+/// assinatura — as quatro do relatório e o `HashLogExtendEvent`, com que ele
+/// mede o kernel no PCR 8 (R13-BOOT, I2); as outras duas (as de trocar os
 /// bancos) ficam declaradas como ponteiros opacos — este programa **não**
-/// estende PCR nenhum nem muda os bancos —, para os deslocamentos ficarem
-/// honestos.
+/// muda os bancos —, para os deslocamentos ficarem honestos.
 #[repr(C)]
 pub struct Tcg2 {
     /// `GetCapability`: preenche a estrutura de capacidades, que o chamador
@@ -608,7 +608,10 @@ pub struct Tcg2 {
     /// `GetEventLog`: o formato, o endereço do registro, o do último evento
     /// e se o registro foi truncado (`BOOLEAN`, um byte).
     pub registro: unsafe extern "efiapi" fn(*mut Tcg2, u32, *mut u64, *mut u64, *mut u8) -> Status,
-    _hash_log_extend_event: *const c_void,
+    /// `HashLogExtendEvent`: as opções, o endereço e o tamanho do dado a
+    /// medir, e o evento (`EFI_TCG2_EVENT`) que vai para o registro. Estende
+    /// o PCR do evento em todo banco ativo.
+    pub medir: unsafe extern "efiapi" fn(*mut Tcg2, u64, u64, u64, *const u8) -> Status,
     /// `SubmitCommand`: um comando cru ao TPM e a resposta crua.
     pub submeter: unsafe extern "efiapi" fn(*mut Tcg2, u32, *const u8, u32, *mut u8) -> Status,
     /// `GetActivePcrBanks`: a máscara dos bancos que o firmware estende.

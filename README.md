@@ -136,6 +136,7 @@ cargo xtask invariantes              # regras de fonte: SAFETY, parâmetros do a
 cargo xtask compilador               # o compilador oficial e o desta execução, com os desvios
 cargo xtask medicao ler <log>        # o relatório TCG2 do iniciador num log serial: o registro de eventos listado, reproduzido nos PCR e conferido com os do TPM
 cargo xtask medicao rodar            # o que o firmware (OVMF, AAVMF) e o swtpm medem, por cenário e boot: o registro que não reproduz os PCR e o PCR que muda reprovam
+cargo xtask medicao medida           # o iniciador mede o kernel no PCR 8 (R13-BOOT, I2): um evento só, do que bootou, em cada caminho — o slot, a tentativa, a volta, sem controle, a ESP, sem TPM —, conferido no registro e no PCR que o TPM devolve
 cargo xtask persistencia             # vários boots sobre o mesmo disco e o mesmo TPM
 cargo xtask historia                 # as medidas da P-HISTORIA: quanto a base do journal cresce por operação, a capacidade e o desempenho (só mede)
 cargo xtask atualizacao              # a atualização A/B pelo firmware: instalar, tentar, confirmar, voltar, cair
@@ -552,7 +553,8 @@ iniciador/src/       a aplicação UEFI que o firmware carrega da ESP
 ├── salto.rs         a saída dos serviços de boot, e a entrega da máquina
 ├── crc32.rs         o CRC-32 que a UEFI usa nos cabeçalhos das tabelas
 ├── fdt.rs           o mínimo de device tree para conferir um endereço
-├── tcg2.rs          o que o firmware e o TPM entregam, só relatado (R13-BOOT, I0): o protocolo TCG2, os bancos ativos, o registro de eventos e os PCR 0 a 15, na serial, em hexadecimal — nenhum PCR é estendido
+├── tcg2.rs          o que o firmware e o TPM entregam, só relatado (R13-BOOT, I0): o protocolo TCG2, os bancos ativos, o registro de eventos e os PCR 0 a 15, na serial, em hexadecimal — nenhum PCR é estendido; e os leitores do registro e da tabela dos eventos finais que a medição usa
+├── medida.rs        a medição do kernel no PCR 8 (R13-BOOT, I2): depois de conferir o kernel e antes de sair dos serviços de boot, o `HashLogExtendEvent` com o evento do M do manifesto (ou do ELF da ESP); a cópia do registro de eventos para a entrega; sem TPM, boota e relata
 ├── slots.rs         a atualização A/B: o controle de boot, a tentativa contada e gravada antes do boot, o slot conferido pelos resumos e pela forma do ELF, e a volta para o bom
 └── alvo/
     ├── mod.rs       o que muda de uma arquitetura para a outra
@@ -734,6 +736,7 @@ armazem/src/         o armazém como conta pura: caminhos, diretórios, versões
 atualizacao/src/     a atualização A/B como conta pura: os formatos que o iniciador e o kernel leem, e as regras que o journal guarda
 ├── lib.rs           os slots, as arquiteturas, o resumo BLAKE2s e quem decide: o journal, e não o controle
 ├── manifesto.rs     o manifesto canônico de uma imagem e a assinatura Ed25519 estrita sobre ele
+├── medicao.rs       o evento que o iniciador mede no PCR 8 (R13-BOOT, I2): domínio ‖ arquitetura ‖ resumo, uma função pura, a mesma no iniciador e no kernel
 ├── cabecalho.rs     os primeiros 4 KiB de um slot: o manifesto, a assinatura, a chave; onde o kernel e o pacote moram, e o maior kernel que o iniciador lê
 ├── pacote.rs        os programas e os dados públicos da imagem, num índice só de leitura, sem nada em `etc/`
 ├── controle.rs      o controle de boot em duas cópias, o plano do iniciador, a tentativa contada e o controle sintetizado
@@ -904,6 +907,7 @@ xtask/src/
 ├── pareamento.rs    a bancada do pareamento: duas máquinas de pé e a Pessoa no teclado das duas, sem administrador — ela lê o código de cada tela pela árvore semântica e o digita no outro, com a senha dela —, e uma ponte do meio no hospedeiro que passa os bytes, faz o homem no meio com uma chave dela, ou segura o que o destino manda depois do aperto: o código errado, o homem no meio, a mesma relação nos dois e a entrega por ela, o corte, o `device.forget` de um lado, a meia relação e a lápide
 ├── partes.rs        as partes de uma rodada no hospedeiro: o `DUKE_PARTE` das bancadas que se dividem entre máquinas — a de persistência, a de tempo e a da atualização — e da suíte do kernel, que o recebe na compilação (`DUKE_PARTE_DA_SUITE`), e a conferência do anúncio da parte e do placar na saída da suíte — e, desde o lote ICACHE-7, de que nenhum caso disse `FALHOU` com o placar cheio
 ├── medicao.rs       a medição do firmware (R13-BOOT, I0): o relatório TCG2 do iniciador lido da serial, o registro reproduzido nos PCR e conferido com os do TPM, e a máquina pelo firmware (OVMF, AAVMF) em cada cenário — TIS e CRB, a ROM da placa, o disco, a memória, um driver antes —, em dois boots ou mais; só lê, nada é estendido
+├── medida.rs        a bancada da medição do iniciador (R13-BOOT, I2): um disco por caminho — o slot bom, a tentativa, a tentativa recusada que volta no mesmo boot, sem controle, a ESP, sem TPM —, o PCR 8 com um evento só, do que bootou, conferido no registro e na extensão que o TPM devolve
 ├── registro_tcg.rs  o leitor do registro de eventos do TCG (o formato crypto-agile do PC Client: o Spec ID e os eventos) e a reprodução dos PCR; recusa, sem pânico, o tamanho que mente, o corte, o algoritmo não declarado e o resumo repetido
 ├── historia.rs      as medidas da P-HISTORIA, filho de `persistencia.rs` (`xtask/src/persistencia/historia.rs`): quanto a base do journal cresce por operação — lida do disco, por tipo de entrada, depois de uma compactação de verdade —, a capacidade com regiões pequenas e o tempo do boot e da compactação por tamanho; só mede
 ├── persistencia.rs  a bancada de persistência: a mesma máquina em vários boots, com corte de energia; e a espera de um boot pelo andamento da máquina, a de todas as bancadas

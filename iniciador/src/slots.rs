@@ -32,9 +32,9 @@ use atualizacao::{Arquitetura, Resumidor, Slot, TAM_RESUMO};
 
 /// A arquitetura que este iniciador boota.
 #[cfg(target_arch = "x86_64")]
-const ARQUITETURA: Arquitetura = Arquitetura::X86_64;
+pub(crate) const ARQUITETURA: Arquitetura = Arquitetura::X86_64;
 #[cfg(target_arch = "aarch64")]
-const ARQUITETURA: Arquitetura = Arquitetura::Aarch64;
+pub(crate) const ARQUITETURA: Arquitetura = Arquitetura::Aarch64;
 
 /// O maior bloco de disco que o iniciador sabe usar: as cópias do controle
 /// moram a 4 KiB uma da outra, e o kernel começa a 4 KiB do slot.
@@ -111,7 +111,10 @@ impl Disco {
 }
 
 /// Páginas do firmware, para os buffers de bloco.
-fn paginas(boot: &efi::ServicosDeBoot, bytes: u64) -> Result<&'static mut [u8], &'static str> {
+pub(crate) fn paginas(
+    boot: &efi::ServicosDeBoot,
+    bytes: u64,
+) -> Result<&'static mut [u8], &'static str> {
     let quantas = bytes.div_ceil(efi::PAGINA).max(1);
     let mut base = 0u64;
     // SAFETY: os tipos são os documentados e `base` é uma local.
