@@ -1600,6 +1600,25 @@ do adversário do B4 da auditoria.
   recusado está no registro. A bancada do iniciador (`cargo xtask
   iniciador`) repete a conferência no boot do kernel de verdade, e exige
   que os kernels estragados de propósito **não** sejam medidos.
+- **O que cresceu.** O iniciador de release, no x86 de 91 648 para 96 768
+  bytes (+5 120) e no ARM de 73 728 para 78 848 (+5 120): a medição, a cópia,
+  o relatório de depois e o leitor da tabela dos eventos finais. A entrega
+  de 136 para 176 bytes.
+- **Medido.** Nas duas arquiteturas, os sete casos de `medicao medida`
+  conferem (o `swtpm` 0.7.3, o OVMF e o AAVMF do Ubuntu 24.04), e `cargo
+  xtask iniciador` passa — no ARM, com os 1 190 casos da suíte sobre o mapa
+  da UEFI. Nenhum dos dois firmwares publica a tabela dos eventos finais
+  (`eventos finais: nenhum na tabela de configuracao`): a cópia dela só tem
+  o leitor testado no hospedeiro, com a entrada hostil, e não o caminho com
+  dados de verdade.
+- **As mutações**, uma de cada vez, restauradas, todas reprovadas: medir antes
+  de conferir (`tentativa-recusada-no-resumo`: dois eventos no PCR 8); não
+  medir no caminho sem controle (`sem-controle`); não medir no da ESP
+  (`esp`); medir o resumo do controle no lugar do M (`bom` e
+  `tentativa-boa`); a ESP com o domínio do manifesto (`esp`); a cópia do
+  registro que não vai (`bom`); a arquitetura fora do evento, os dois
+  domínios iguais e o campo novo da entrega sem o tamanho (os testes do
+  hospedeiro).
 - **O que a I2 não faz.** Não lê o registro (o kernel o confere na I3), não
   sela, não decide. Uma falha depois de medir para a máquina — nenhum caminho
   volta para outro slot depois do evento —, e a política da falha depois de

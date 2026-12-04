@@ -465,7 +465,9 @@ hoje vai sem a tabela de símbolos também, com os mesmos segmentos.
 O iniciador foi de 42 496 para 81 920 bytes no x86 e de 34 304 para 67 072
 no ARM: o controle, a GPT, o cabeçalho e o manifesto, o BLAKE2s e a forma
 do ELF — sem o Ed25519, que ele não usa. Os programas não mudaram, e o teto
-de 1 MiB do executável também não.
+de 1 MiB do executável também não. A medição do kernel no PCR 8 (R13-BOOT,
+I2) acrescentou 5 120 bytes a cada iniciador de release: 96 768 no x86 e
+78 848 no ARM.
 
 ## O que fica de fora
 
