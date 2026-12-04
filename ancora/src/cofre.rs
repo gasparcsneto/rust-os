@@ -147,8 +147,8 @@ pub const MAIOR_PRIVADO: usize = 256;
 /// O primário de armazenamento carregado, e a sessão de política com que
 /// os objetos selados se abrem.
 pub struct Cofre {
-    handle: u32,
-    nome: [u8; 2 + TAM],
+    pub(crate) handle: u32,
+    pub(crate) nome: [u8; 2 + TAM],
     /// Aberta na primeira abertura e recomeçada em cada uma; sai do TPM
     /// num erro, ou com [`Cofre::fechar_a_politica`].
     politica: Option<Sessao>,
@@ -255,7 +255,7 @@ impl Selado {
 }
 
 /// Uma semente aberta, apagada da memória quando sai de uso.
-pub struct Semente([u8; TAM]);
+pub struct Semente(pub(crate) [u8; TAM]);
 
 impl Semente {
     pub fn como_bytes(&self) -> &[u8; TAM] {
@@ -325,7 +325,7 @@ pub fn politica_da_geracao(indice: u32, geracao: u64) -> [u8; TAM] {
 
 /// O nome de um objeto (parte 1, 16): o algoritmo e o SHA-256 da parte
 /// pública.
-fn nome_do_publico(publico: &[u8]) -> [u8; 2 + TAM] {
+pub(crate) fn nome_do_publico(publico: &[u8]) -> [u8; 2 + TAM] {
     let mut nome = [0u8; 2 + TAM];
     nome[..2].copy_from_slice(&SHA256.to_be_bytes());
     nome[2..].copy_from_slice(&cripto::resumo(&[publico]));
@@ -354,7 +354,7 @@ fn publico_do_primario(q: &mut Quadro, x: &[u8], y: &[u8]) {
 /// A parte pública de um objeto selado: *keyedhash* sem esquema — dados, e
 /// não chave —, presa à política `politica`, com o `unique` que o TPM deu
 /// (vazio no pedido).
-fn publico_do_selado(q: &mut Quadro, politica: &[u8; TAM], unico: &[u8]) {
+pub(crate) fn publico_do_selado(q: &mut Quadro, politica: &[u8; TAM], unico: &[u8]) {
     q.u16(KEYEDHASH);
     q.u16(SHA256);
     q.u32(objeto::DO_SELADO);
@@ -423,7 +423,11 @@ fn primario_da_resposta(modelo: &Quadro, resposta: &[u8]) -> Result<[u8; 2 + TAM
 
 /// Confere a resposta do `TPM2_Create`: o bloco privado cabe, e a parte
 /// pública é a do modelo com um `unique` de 32 bytes. Devolve o selado.
-fn selado_da_resposta(modelo: &Quadro, geracao: u64, resposta: &[u8]) -> Result<Selado, Erro> {
+pub(crate) fn selado_da_resposta(
+    modelo: &Quadro,
+    geracao: u64,
+    resposta: &[u8],
+) -> Result<Selado, Erro> {
     let mut l = Leitor {
         bytes: resposta,
         pos: 0,
@@ -505,6 +509,7 @@ impl Ancora {
                 cifrar_o_primeiro: false,
                 alca_da_resposta: Some(&mut alca),
                 decifrar_a_resposta: false,
+                auditar: false,
             },
             &mut saida,
         );
@@ -565,6 +570,7 @@ impl Ancora {
                 cifrar_o_primeiro: true,
                 alca_da_resposta: None,
                 decifrar_a_resposta: false,
+                auditar: false,
             },
             &mut saida,
         );
@@ -622,7 +628,7 @@ impl Ancora {
     /// autenticado com a resposta, tem de ser `nome`: o da parte pública
     /// que foi.
     #[allow(clippy::too_many_arguments)]
-    fn carregar<T: Tpm>(
+    pub(crate) fn carregar<T: Tpm>(
         &mut self,
         tpm: &mut T,
         cofre: &Cofre,
@@ -652,6 +658,7 @@ impl Ancora {
                 cifrar_o_primeiro: false,
                 alca_da_resposta: Some(alca),
                 decifrar_a_resposta: false,
+                auditar: false,
             },
             &mut saida,
         )?;
@@ -766,6 +773,7 @@ impl Ancora {
                 cifrar_o_primeiro: false,
                 alca_da_resposta: None,
                 decifrar_a_resposta: true,
+                auditar: false,
             },
             &mut saida,
         )
@@ -941,6 +949,7 @@ impl Ancora {
                 cifrar_o_primeiro: true,
                 alca_da_resposta: None,
                 decifrar_a_resposta: false,
+                auditar: false,
             },
             &mut saida,
         );
@@ -1019,6 +1028,7 @@ impl Ancora {
                     cifrar_o_primeiro: false,
                     alca_da_resposta: None,
                     decifrar_a_resposta: true,
+                    auditar: false,
                 },
                 &mut saida,
             )

@@ -1,0 +1,703 @@
+//! As políticas medidas: os blocos com que um objeto selado se prende ao
+//! que o boot mediu nos PCR do TPM (R13-BOOT, I1).
+//!
+//! # O que há aqui, e o que não há
+//!
+//! Os blocos, e só eles:
+//!
+//! - o `TPM2_PCR_Extend` — [`Ancora::estender_pcr`] — e a leitura
+//!   **autenticada** dos PCR — [`Ancora::ler_pcrs`];
+//! - a política, calculada em software como função pura —
+//!   [`Medicao::politica`] — e provada numa sessão de política — [`provar`];
+//! - selar e abrir um segredo preso a ela — [`Ancora::selar_medido`],
+//!   [`Ancora::abrir_medido`] — e conferir um selo novo pelo nome, sem
+//!   abri-lo — [`Ancora::conferir_selo_medido`].
+//!
+//! Nada aqui decide **quais** PCR se medem, **quando** se sela ou se fecha,
+//! nem o que fazer com um selo que não abre: a seleção é um parâmetro
+//! ([`Selecao`]), e a forma da política dos selos de produção depende de
+//! decisões que não estão tomadas (as C-1 e C-2 da R13-BOOT). Os selos que o
+//! kernel usa — o cofre, preso ao índice de geração, e a identidade, sem
+//! política — não mudam, e o kernel não chama nada deste módulo.
+//!
+//! # A política
+//!
+//! Dois passos, nesta ordem, a partir do resumo zerado (parte 3, 23.7 e
+//! 23.11):
+//!
+//! ```text
+//! d₁ = H(0…0 ‖ TPM_CC_PolicyPCR ‖ seleção ‖ H(PCRᵢ ‖ … ‖ PCRⱼ))
+//! d₂ = H(d₁  ‖ TPM_CC_PolicyCommandCode ‖ TPM_CC_Unseal)
+//! ```
+//!
+//! O primeiro prende o objeto aos valores dos PCR da seleção, no banco
+//! SHA-256, em ordem crescente. O segundo restringe a sessão ao
+//! `TPM2_Unseal`: o objeto é criado com `adminWithPolicy` — ver
+//! [`crate::cofre::objeto::DO_SELADO`] —, e uma política sem o
+//! `PolicyCommandCode` autorizaria também a administração dele (o
+//! `TPM2_ObjectChangeAuth`) a quem reproduzisse a medição.
+//!
+//! A mesma lista de passos ([`PASSOS`]) faz a conta e manda os comandos:
+//! a conta e o TPM não têm como divergir na ordem. O que pode divergir — a
+//! seleção marshalada, o banco, o resumo dos valores — é conferido contra o
+//! `swtpm` numa sessão de teste (`tests/medida.rs`) e contra bytes
+//! calculados fora deste pacote (os casos de unidade).
+//!
+//! # A leitura autenticada
+//!
+//! O `TPM2_PCR_Read` não tem entidade a autorizar, e sem sessão a resposta
+//! vem crua: quem está no barramento a troca. Aqui ele vai com a sessão
+//! salgada da âncora como **sessão de auditoria** (o atributo `audit`): o TPM
+//! devolve a resposta com o HMAC da sessão, e a resposta adulterada, forjada
+//! ou repetida é recusada como toda resposta da âncora.
+//!
+//! A alternativa — um `PolicyPCR` com o resumo vazio numa sessão de teste e
+//! o `PolicyGetDigest` — não foi usada: ela devolve um resumo, e não os
+//! valores; só responde "é esta medição?" para uma medição já conhecida; e a
+//! resposta do `PolicyGetDigest` também precisaria da sessão de auditoria
+//! para ser autenticada. A leitura devolve os valores, que o registro de
+//! eventos e o diagnóstico precisam, pelo mesmo caminho conferido.
+//!
+//! A leitura é de **uma** resposta: o TPM devolve até oito resumos por
+//! `TPM2_PCR_Read`, e uma seleção que ele não leia inteira é recusada, em
+//! vez de lida em partes — entre duas leituras os PCR podem mudar.
+//!
+//! # O barramento
+//!
+//! O `TPM2_PCR_Extend` vai pela sessão salgada, com a senha vazia do PCR: a
+//! resposta autenticada diz que o TPM estendeu de fato, e um interposto não
+//! finge um fecho que não houve. O `PolicyPCR` e o `PolicyCommandCode` vão
+//! sem sessão: quem os troca no caminho só faz a sessão de política não
+//! satisfazer a política do objeto, e o `TPM2_Unseal` ser recusado. O
+//! segredo volta do `TPM2_Unseal` cifrado pela sessão de política, salgada,
+//! e a resposta é autenticada pelo HMAC dela — como no cofre.
+
+use zeroize::Zeroize;
+
+use crate::cofre::{
+    Cofre, MAIOR_PRIVADO, Semente, nome_do_publico, publico_do_selado, selado_da_resposta,
+};
+use crate::cripto::{self, TAM};
+use crate::{
+    Ancora, Entidade, Erro, Leitor, MAIOR_QUADRO, Pedido, Quadro, SEM_SESSOES, SESSAO_POLITICA,
+    SHA256, Sorteio, Tpm, abrir_sessao_do_tipo, codigo, comando, esquecer, pela_sessao, trocar,
+};
+
+/// Quantos PCR um TPM do perfil do PC tem: 24, de 0 a 23.
+pub const PCRS: u32 = 24;
+
+/// O tamanho da máscara de PCR na seleção: três bytes, um bit por PCR.
+const BYTES_DA_MASCARA: u8 = 3;
+
+/// O banco em que se mede e se lê: o SHA-256. Um só, fixo — a política e a
+/// leitura não escolhem banco.
+const BANCO: u16 = SHA256;
+
+/// Um conjunto de PCR do banco SHA-256.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selecao(u32);
+
+impl Selecao {
+    /// A seleção dos PCR `pcrs`, em qualquer ordem. `None` se vazia ou com
+    /// um PCR que não existe.
+    pub fn nova(pcrs: &[u32]) -> Option<Selecao> {
+        let mut bits = 0u32;
+        for &p in pcrs {
+            if p >= PCRS {
+                return None;
+            }
+            bits |= 1 << p;
+        }
+        (bits != 0).then_some(Selecao(bits))
+    }
+
+    /// Se o PCR `pcr` está na seleção.
+    pub fn contem(&self, pcr: u32) -> bool {
+        pcr < PCRS && self.0 & (1 << pcr) != 0
+    }
+
+    /// Quantos PCR há na seleção.
+    pub fn quantos(&self) -> usize {
+        self.0.count_ones() as usize
+    }
+
+    /// Os PCR da seleção, em ordem crescente — a ordem da especificação,
+    /// no resumo dos valores e na resposta do `TPM2_PCR_Read`.
+    pub fn pcrs(&self) -> impl Iterator<Item = u32> + '_ {
+        (0..PCRS).filter(|&p| self.contem(p))
+    }
+
+    /// A seleção como o TPM a lê: um `TPML_PCR_SELECTION` com uma entrada —
+    /// o banco, o tamanho da máscara e a máscara, o PCR `n` no bit `n % 8`
+    /// do byte `n / 8`.
+    pub fn bytes(&self) -> [u8; 4 + 2 + 1 + BYTES_DA_MASCARA as usize] {
+        let m = self.0.to_le_bytes();
+        let mut b = [0u8; 10];
+        b[..4].copy_from_slice(&1u32.to_be_bytes());
+        b[4..6].copy_from_slice(&BANCO.to_be_bytes());
+        b[6] = BYTES_DA_MASCARA;
+        b[7..].copy_from_slice(&m[..3]);
+        b
+    }
+}
+
+/// Os valores esperados — ou lidos — dos PCR de uma seleção.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Medicao {
+    selecao: Selecao,
+    /// Indexados pelo número do PCR; os de fora da seleção ficam zerados e
+    /// não entram em nada.
+    valores: [[u8; TAM]; PCRS as usize],
+}
+
+impl Medicao {
+    /// A medição com os `valores` da `selecao`, em ordem crescente de PCR.
+    /// `None` se o número de valores não é o da seleção.
+    pub fn nova(selecao: Selecao, valores: &[[u8; TAM]]) -> Option<Medicao> {
+        if valores.len() != selecao.quantos() {
+            return None;
+        }
+        let mut m = Medicao {
+            selecao,
+            valores: [[0; TAM]; PCRS as usize],
+        };
+        for (p, v) in selecao.pcrs().zip(valores) {
+            m.valores[p as usize] = *v;
+        }
+        Some(m)
+    }
+
+    /// A seleção.
+    pub fn selecao(&self) -> Selecao {
+        self.selecao
+    }
+
+    /// O valor do PCR `pcr`, se ele está na seleção.
+    pub fn valor(&self, pcr: u32) -> Option<&[u8; TAM]> {
+        self.selecao
+            .contem(pcr)
+            .then(|| &self.valores[pcr as usize])
+    }
+
+    /// Troca o valor esperado do PCR `pcr` — o de uma medição futura, por
+    /// exemplo. `false`, sem mudar nada, se ele não está na seleção.
+    pub fn definir(&mut self, pcr: u32, valor: &[u8; TAM]) -> bool {
+        if !self.selecao.contem(pcr) {
+            return false;
+        }
+        self.valores[pcr as usize] = *valor;
+        true
+    }
+
+    /// O `pcrDigest` do `TPM2_PolicyPCR`: o SHA-256 dos valores da
+    /// seleção, concatenados em ordem crescente de PCR.
+    pub fn resumo(&self) -> [u8; TAM] {
+        let mut concatenados = [0u8; PCRS as usize * TAM];
+        let mut n = 0;
+        for p in self.selecao.pcrs() {
+            concatenados[n..n + TAM].copy_from_slice(&self.valores[p as usize]);
+            n += TAM;
+        }
+        cripto::resumo(&[&concatenados[..n]])
+    }
+
+    /// A política de um objeto preso a esta medição, calculada em software:
+    /// os [`PASSOS`] a partir do resumo zerado. É a `authPolicy` com que
+    /// [`Ancora::selar_medido`] cria o objeto, e o que uma sessão em que
+    /// [`provar`] passou tem de ter.
+    pub fn politica(&self) -> [u8; TAM] {
+        let mut d = [0u8; TAM];
+        for passo in PASSOS {
+            d = match passo {
+                Passo::Pcr => cripto::resumo(&[
+                    &d,
+                    &comando::POLICY_PCR.to_be_bytes(),
+                    &self.selecao.bytes(),
+                    &self.resumo(),
+                ]),
+                Passo::SoUnseal => cripto::resumo(&[
+                    &d,
+                    &comando::POLICY_COMMAND_CODE.to_be_bytes(),
+                    &comando::UNSEAL.to_be_bytes(),
+                ]),
+            };
+        }
+        d
+    }
+}
+
+/// Um passo da política medida.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Passo {
+    /// `TPM2_PolicyPCR` com a seleção e o resumo dos valores esperados.
+    Pcr,
+    /// `TPM2_PolicyCommandCode(TPM_CC_Unseal)`: a sessão só serve para abrir.
+    SoUnseal,
+}
+
+/// Os passos, na ordem em que se calculam e se provam.
+pub const PASSOS: [Passo; 2] = [Passo::Pcr, Passo::SoUnseal];
+
+/// O valor de um PCR depois de `TPM2_PCR_Extend(resumo)` sobre `antes`, no
+/// banco SHA-256: `H(antes ‖ resumo)`. É a conta com que se prevê o valor
+/// esperado de uma medição.
+pub fn estendido(antes: &[u8; TAM], resumo: &[u8; TAM]) -> [u8; TAM] {
+    cripto::resumo(&[antes, resumo])
+}
+
+/// Prova a política de `medicao` na sessão de política (ou de teste)
+/// `sessao`: os [`PASSOS`], em ordem.
+///
+/// O `TPM2_PolicyPCR` leva o resumo dos valores **esperados**: numa sessão de
+/// política, o TPM o compara com os PCR de agora e recusa na hora o que não
+/// bate (`TPM_RC_VALUE`); numa sessão de teste, ele só entra no resumo.
+pub fn provar<T: Tpm>(tpm: &mut T, sessao: u32, medicao: &Medicao) -> Result<(), Erro> {
+    for passo in PASSOS {
+        let mut q = match passo {
+            Passo::Pcr => {
+                let mut q = Quadro::novo(SEM_SESSOES, comando::POLICY_PCR);
+                q.u32(sessao);
+                q.tpm2b(&medicao.resumo());
+                q.bytes(&medicao.selecao.bytes());
+                q
+            }
+            Passo::SoUnseal => {
+                let mut q = Quadro::novo(SEM_SESSOES, comando::POLICY_COMMAND_CODE);
+                q.u32(sessao);
+                q.u32(comando::UNSEAL);
+                q
+            }
+        };
+        let mut r = [0; MAIOR_QUADRO];
+        let (c, leitor) = trocar(tpm, q.fechar(), &mut r)?;
+        if c != codigo::SUCESSO {
+            return Err(Erro::Codigo(c));
+        }
+        leitor.fim()?;
+    }
+    Ok(())
+}
+
+/// Um objeto selado preso a uma medição, como o disco o guardaria: a
+/// política com que foi criado, o `unique` da parte pública — o resto dela
+/// é o modelo — e o bloco privado, cifrado e autenticado pelo TPM.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeladoMedido {
+    politica: [u8; TAM],
+    unico: [u8; TAM],
+    privado: [u8; MAIOR_PRIVADO],
+    tam: usize,
+}
+
+impl SeladoMedido {
+    /// O selado a partir do que o disco guarda. Só os tamanhos se conferem
+    /// aqui: o resto, quem confere é o TPM, no `TPM2_Load`.
+    pub fn de_partes(politica: &[u8], unico: &[u8], privado: &[u8]) -> Result<Self, Erro> {
+        let politica: [u8; TAM] = politica.try_into().map_err(|_| Erro::SeladoEstranho)?;
+        let unico: [u8; TAM] = unico.try_into().map_err(|_| Erro::SeladoEstranho)?;
+        if privado.is_empty() || privado.len() > MAIOR_PRIVADO {
+            return Err(Erro::SeladoEstranho);
+        }
+        let mut p = [0; MAIOR_PRIVADO];
+        p[..privado.len()].copy_from_slice(privado);
+        Ok(SeladoMedido {
+            politica,
+            unico,
+            privado: p,
+            tam: privado.len(),
+        })
+    }
+
+    /// A política com que o objeto foi selado — a que ele **diz** ter. Só a
+    /// conferência pelo nome diz que é a que ele tem.
+    pub fn politica(&self) -> &[u8; TAM] {
+        &self.politica
+    }
+
+    /// O `unique` da parte pública.
+    pub fn unico(&self) -> &[u8; TAM] {
+        &self.unico
+    }
+
+    /// O bloco privado, cifrado pelo TPM.
+    pub fn privado(&self) -> &[u8] {
+        &self.privado[..self.tam]
+    }
+
+    /// A parte pública que o objeto tem de ter para a `politica`, e o nome
+    /// dela.
+    fn publico(&self, politica: &[u8; TAM]) -> (Quadro, [u8; 2 + TAM]) {
+        let mut q = Quadro::vazio();
+        publico_do_selado(&mut q, politica, &self.unico);
+        let nome = nome_do_publico(&q.bytes[..q.tam]);
+        (q, nome)
+    }
+}
+
+impl Ancora {
+    /// `TPM2_PCR_Extend(pcr, resumo)` no banco SHA-256, pela sessão
+    /// salgada: a resposta autenticada diz que o TPM estendeu. Um PCR que
+    /// não existe, ou que não se estende desta localidade, o TPM recusa.
+    pub fn estender_pcr<T: Tpm>(
+        &mut self,
+        tpm: &mut T,
+        pcr: u32,
+        resumo: &[u8; TAM],
+        sorteio: &mut dyn Sorteio,
+    ) -> Result<(), Erro> {
+        // TPML_DIGEST_VALUES com um resumo.
+        let mut p = [0u8; 4 + 2 + TAM];
+        p[..4].copy_from_slice(&1u32.to_be_bytes());
+        p[4..6].copy_from_slice(&BANCO.to_be_bytes());
+        p[6..].copy_from_slice(resumo);
+        let nome = pcr.to_be_bytes();
+        let entidades = [Entidade {
+            handle: pcr,
+            nome: &nome,
+        }];
+        let mut saida = [0; MAIOR_QUADRO];
+        let n = self.pela_sessao(
+            tpm,
+            sorteio,
+            Pedido {
+                codigo: comando::PCR_EXTEND,
+                entidades: &entidades,
+                senha: &[],
+                parametros: &mut p,
+                cifrar_o_primeiro: false,
+                alca_da_resposta: None,
+                decifrar_a_resposta: false,
+                auditar: false,
+            },
+            &mut saida,
+        )?;
+        if n != 0 {
+            return Err(Erro::RespostaMalformada("o comando nao devolve parametros"));
+        }
+        Ok(())
+    }
+
+    /// `TPM2_PCR_Read` da `selecao` no banco SHA-256, com a sessão salgada
+    /// como sessão de auditoria: a resposta volta autenticada pelo HMAC
+    /// dela. Uma resposta que não traz exatamente a seleção pedida — o TPM
+    /// leu menos, ou outra — é recusada.
+    pub fn ler_pcrs<T: Tpm>(
+        &mut self,
+        tpm: &mut T,
+        selecao: Selecao,
+        sorteio: &mut dyn Sorteio,
+    ) -> Result<Medicao, Erro> {
+        let mut p = selecao.bytes();
+        let mut saida = [0; MAIOR_QUADRO];
+        let n = self.pela_sessao(
+            tpm,
+            sorteio,
+            Pedido {
+                codigo: comando::PCR_READ,
+                entidades: &[],
+                senha: &[],
+                parametros: &mut p,
+                cifrar_o_primeiro: false,
+                alca_da_resposta: None,
+                decifrar_a_resposta: false,
+                auditar: true,
+            },
+            &mut saida,
+        )?;
+        let mut l = Leitor {
+            bytes: &saida[..n],
+            pos: 0,
+        };
+        let _contador_de_mudancas = l.u32()?;
+        if l.bytes(selecao.bytes().len())? != selecao.bytes() {
+            return Err(Erro::RespostaMalformada(
+                "o TPM nao leu os PCR que foram pedidos",
+            ));
+        }
+        let quantos = l.u32()? as usize;
+        if quantos != selecao.quantos() {
+            return Err(Erro::RespostaMalformada(
+                "o TPM nao leu os PCR que foram pedidos",
+            ));
+        }
+        let mut m = Medicao {
+            selecao,
+            valores: [[0; TAM]; PCRS as usize],
+        };
+        for pcr in selecao.pcrs() {
+            m.valores[pcr as usize] = l
+                .tpm2b()?
+                .try_into()
+                .map_err(|_| Erro::RespostaMalformada("um PCR do SHA-256 sem 32 bytes"))?;
+        }
+        l.fim()?;
+        Ok(m)
+    }
+
+    /// `TPM2_Create` de um objeto selado com `segredo`, filho do primário do
+    /// `cofre`, preso à política de `medicao`. O segredo vai cifrado pela
+    /// sessão salgada, e a resposta volta autenticada; a parte pública que
+    /// volta é conferida byte a byte com o modelo, a política incluída.
+    ///
+    /// Selar não pede que os PCR estejam na `medicao`: um selo para a
+    /// medição de um boot futuro se faz no boot de agora.
+    pub fn selar_medido<T: Tpm>(
+        &mut self,
+        tpm: &mut T,
+        cofre: &Cofre,
+        medicao: &Medicao,
+        segredo: &[u8; TAM],
+        sorteio: &mut dyn Sorteio,
+    ) -> Result<SeladoMedido, Erro> {
+        let politica = medicao.politica();
+        let mut modelo = Quadro::vazio();
+        publico_do_selado(&mut modelo, &politica, &[]);
+        let mut p = Quadro::vazio();
+        // TPM2B_SENSITIVE_CREATE — o primeiro parâmetro, que vai cifrado:
+        // sem senha, e o segredo como os dados.
+        p.u16(2 + 2 + TAM as u16);
+        p.tpm2b(&[]);
+        p.tpm2b(segredo);
+        p.tpm2b(&modelo.bytes[..modelo.tam]);
+        p.tpm2b(&[]); // outsideInfo
+        p.u32(0); // nenhuma seleção de PCR na criação
+        let entidades = [Entidade {
+            handle: cofre.handle,
+            nome: &cofre.nome,
+        }];
+        let mut saida = [0; MAIOR_QUADRO];
+        let tam = p.tam;
+        let r = self.pela_sessao(
+            tpm,
+            sorteio,
+            Pedido {
+                codigo: comando::CREATE,
+                entidades: &entidades,
+                senha: &[],
+                parametros: &mut p.bytes[..tam],
+                cifrar_o_primeiro: true,
+                alca_da_resposta: None,
+                decifrar_a_resposta: false,
+                auditar: false,
+            },
+            &mut saida,
+        );
+        // O segredo esteve aqui em claro antes de cifrado.
+        p.bytes.zeroize();
+        let s = selado_da_resposta(&modelo, 0, &saida[..r?])?;
+        SeladoMedido::de_partes(&politica, s.unico(), s.privado())
+    }
+
+    /// Confere, **sem abrir**, que o `selado` é deste TPM, deste primário e
+    /// preso à política de `medicao`: a política que ele diz ter é a
+    /// esperada, e o `TPM2_Load` da parte pública refeita com ela devolve —
+    /// autenticado — o nome dela. O bloco privado só carrega com a parte
+    /// pública com que foi criado: um selado de outra política não passa.
+    ///
+    /// É o que se faz com um selo para a medição de outro boot, que não abre
+    /// no boot de agora. O objeto sai do TPM no fim.
+    pub fn conferir_selo_medido<T: Tpm>(
+        &mut self,
+        tpm: &mut T,
+        cofre: &Cofre,
+        medicao: &Medicao,
+        selado: &SeladoMedido,
+        sorteio: &mut dyn Sorteio,
+    ) -> Result<(), Erro> {
+        let alca = self.carregar_medido(tpm, cofre, medicao, selado, sorteio);
+        match alca {
+            Ok(a) => {
+                let _ = esquecer(tpm, a);
+                Ok(())
+            }
+            Err((a, e)) => {
+                if a != 0 {
+                    let _ = esquecer(tpm, a);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Abre o `selado` na medição de agora: o `TPM2_Load`, como em
+    /// [`Ancora::conferir_selo_medido`]; uma sessão de política salgada,
+    /// nova, em que se [`provar`] a política de `medicao`; e o
+    /// `TPM2_Unseal` por ela, com o segredo voltando cifrado e a resposta
+    /// autenticada. A sessão e o objeto saem do TPM no fim, aberto ou não.
+    ///
+    /// Os PCR de agora diferentes da `medicao` são recusados pelo TPM no
+    /// `TPM2_PolicyPCR`; uma `medicao` que não é a do selado, já aqui.
+    pub fn abrir_medido<T: Tpm>(
+        &mut self,
+        tpm: &mut T,
+        cofre: &Cofre,
+        medicao: &Medicao,
+        selado: &SeladoMedido,
+        sorteio: &mut dyn Sorteio,
+    ) -> Result<Semente, Erro> {
+        let (alca, nome) = match self.carregar_medido(tpm, cofre, medicao, selado, sorteio) {
+            Ok(a) => (a, selado.publico(&medicao.politica()).1),
+            Err((a, e)) => {
+                if a != 0 {
+                    let _ = esquecer(tpm, a);
+                }
+                return Err(e);
+            }
+        };
+        let aberto = match abrir_sessao_do_tipo(tpm, &self.chave, SESSAO_POLITICA, sorteio) {
+            Ok(mut sessao) => {
+                let r = provar(tpm, sessao.handle, medicao)
+                    .and_then(|()| abrir_pela_politica(tpm, &mut sessao, alca, &nome, sorteio));
+                let _ = esquecer(tpm, sessao.handle);
+                r
+            }
+            Err(e) => Err(e),
+        };
+        let _ = esquecer(tpm, alca);
+        aberto
+    }
+
+    /// O `TPM2_Load` do `selado` com a parte pública da política de
+    /// `medicao`, conferindo antes que é a política que ele diz ter.
+    /// Devolve a alça; num erro, a alça (zero se nenhuma) para quem chama a
+    /// tirar do TPM.
+    fn carregar_medido<T: Tpm>(
+        &mut self,
+        tpm: &mut T,
+        cofre: &Cofre,
+        medicao: &Medicao,
+        selado: &SeladoMedido,
+        sorteio: &mut dyn Sorteio,
+    ) -> Result<u32, (u32, Erro)> {
+        let esperada = medicao.politica();
+        if selado.politica != esperada {
+            return Err((0, Erro::SeladoEstranho));
+        }
+        let (publico, nome) = selado.publico(&esperada);
+        let mut alca = 0u32;
+        match self.carregar(
+            tpm,
+            cofre,
+            selado.privado(),
+            &publico.bytes[..publico.tam],
+            &nome,
+            &mut alca,
+            sorteio,
+        ) {
+            Ok(()) => Ok(alca),
+            Err(e) => Err((alca, e)),
+        }
+    }
+}
+
+/// O `TPM2_Unseal` do objeto `alca`, de nome `nome`, pela sessão de
+/// política `sessao`, com a resposta cifrada por ela.
+fn abrir_pela_politica<T: Tpm>(
+    tpm: &mut T,
+    sessao: &mut crate::Sessao,
+    alca: u32,
+    nome: &[u8; 2 + TAM],
+    sorteio: &mut dyn Sorteio,
+) -> Result<Semente, Erro> {
+    let entidades = [Entidade { handle: alca, nome }];
+    let mut saida = [0; MAIOR_QUADRO];
+    let r = pela_sessao(
+        tpm,
+        sessao,
+        sorteio,
+        Pedido {
+            codigo: comando::UNSEAL,
+            entidades: &entidades,
+            senha: &[],
+            parametros: &mut [],
+            cifrar_o_primeiro: false,
+            alca_da_resposta: None,
+            decifrar_a_resposta: true,
+            auditar: false,
+        },
+        &mut saida,
+    )
+    .and_then(|n| {
+        let mut l = Leitor {
+            bytes: &saida[..n],
+            pos: 0,
+        };
+        let dados: [u8; TAM] = l.tpm2b()?.try_into().map_err(|_| Erro::SeladoEstranho)?;
+        l.fim()?;
+        Ok(Semente(dados))
+    });
+    // O segredo esteve aqui, decifrado.
+    saida.zeroize();
+    r
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn hex(s: &str) -> [u8; TAM] {
+        let mut b = [0u8; TAM];
+        for (i, par) in s.as_bytes().chunks(2).enumerate() {
+            b[i] = u8::from_str_radix(core::str::from_utf8(par).unwrap(), 16).unwrap();
+        }
+        b
+    }
+
+    #[test]
+    fn a_selecao_e_os_bytes_da_especificacao() {
+        // O PCR 8 no bit 0 do byte 1; o 23 no bit 7 do byte 2.
+        let s = Selecao::nova(&[8, 0, 2, 4, 7, 23]).unwrap();
+        assert_eq!(s.bytes(), [0, 0, 0, 1, 0x00, 0x0B, 3, 0x95, 0x01, 0x80]);
+        assert_eq!(s.quantos(), 6);
+        assert!(s.pcrs().eq([0, 2, 4, 7, 8, 23]));
+        assert!(Selecao::nova(&[]).is_none());
+        assert!(Selecao::nova(&[24]).is_none());
+    }
+
+    #[test]
+    fn a_medicao_confere_o_numero_de_valores() {
+        let s = Selecao::nova(&[0, 8]).unwrap();
+        assert!(Medicao::nova(s, &[[1; TAM]]).is_none());
+        assert!(Medicao::nova(s, &[[1; TAM]; 3]).is_none());
+        let mut m = Medicao::nova(s, &[[1; TAM], [2; TAM]]).unwrap();
+        assert_eq!(m.valor(8), Some(&[2; TAM]));
+        assert_eq!(m.valor(1), None);
+        assert!(!m.definir(1, &[3; TAM]));
+        assert!(m.definir(8, &[3; TAM]));
+        assert_eq!(m.valor(8), Some(&[3; TAM]));
+    }
+
+    /// Os vetores abaixo foram calculados fora deste pacote, com o
+    /// `hashlib` do Python, a partir da especificação (parte 3, 23.7 e
+    /// 23.11, e parte 1, 17.6): uma conta que não compartilha código com a
+    /// deste módulo. Uma mudança no formato da política — a ordem dos
+    /// passos, o banco, a seleção, um passo a menos — muda o resultado, e
+    /// mudaria a `authPolicy` de todo objeto já selado.
+    #[test]
+    fn a_politica_e_a_da_especificacao() {
+        let s = Selecao::nova(&[0, 2, 4, 7, 8]).unwrap();
+        let valores = [
+            [0x11; TAM],
+            [0x22; TAM],
+            [0x44; TAM],
+            [0x77; TAM],
+            [0x88; TAM],
+        ];
+        let m = Medicao::nova(s, &valores).unwrap();
+        assert_eq!(m.resumo(), hex(RESUMO_02478));
+        assert_eq!(m.politica(), hex(POLITICA_02478));
+        let s = Selecao::nova(&[16]).unwrap();
+        let m = Medicao::nova(s, &[[0; TAM]]).unwrap();
+        assert_eq!(m.politica(), hex(POLITICA_16));
+    }
+
+    #[test]
+    fn o_estendido_e_o_da_especificacao() {
+        assert_eq!(estendido(&[0; TAM], &[0xAB; TAM]), hex(ESTENDIDO));
+    }
+
+    const RESUMO_02478: &str = "1dd7f26aa2818969c6f07eb6326c2a846eb7137ec5a9ad475c830408a0ec0a74";
+    const POLITICA_02478: &str = "a9245eb7aed83902f0c4b2d84f350967f5c8985658ea3d760363c49bf7b62316";
+    const POLITICA_16: &str = "798300a99901cc945c890790b7547ef209a8139647a0b34cd9bc25c5ca347a13";
+    const ESTENDIDO: &str = "debb3e7acfff6dd18d501042273629f0b79cb206bb8c24f59f62ddb80849403b";
+}

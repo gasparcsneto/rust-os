@@ -95,6 +95,12 @@
 //! geração —, que mata de uma vez todo objeto selado antes dele. Ver
 //! [`cofre`].
 
+//! # A medição
+//!
+//! Os blocos das políticas medidas — estender e ler os PCR, a política
+//! calculada em software, o selado preso a ela — moram em [`medida`]. São
+//! blocos: o kernel não os usa, e nenhum selo de hoje muda por eles.
+
 //! # A identidade
 //!
 //! E guarda a chave da identidade do Duke, nascida no primeiro boot: selada
@@ -110,6 +116,7 @@ use zeroize::Zeroize;
 pub mod cofre;
 mod cripto;
 pub mod identidade;
+pub mod medida;
 
 use cripto::{ChaveDeHmac, TAM};
 
@@ -172,6 +179,7 @@ impl Erro {
                 "o objeto selado e de outra geracao que a do indice do TPM"
             }
             Erro::Codigo(codigo::INTEGRIDADE) => "o objeto selado nao e deste TPM, ou foi mexido",
+            Erro::Codigo(codigo::MEDICAO_DIFERENTE) => "os PCR nao sao os da medicao do selo",
             Erro::Codigo(_) => "o TPM recusou o comando",
             Erro::IndiceEstranho => "o indice da ancora nao e o contador que o Duke cria",
             Erro::RespostaNaoAutenticada => "a resposta do TPM nao confere com a sessao",
@@ -214,6 +222,9 @@ pub mod codigo {
     /// privado não confere com o primário e com o nome — um objeto selado
     /// de outro TPM, de outro primário, ou mexido.
     pub const INTEGRIDADE: u32 = 0x1DF;
+    /// `TPM_RC_VALUE` no primeiro parâmetro do `TPM2_PolicyPCR`: os PCR de
+    /// agora não são os da medição esperada — ver [`super::medida`].
+    pub const MEDICAO_DIFERENTE: u32 = 0x1C4;
 }
 
 /// Os comandos, pelo código que a especificação lhes dá.
@@ -233,6 +244,10 @@ mod comando {
     pub const UNSEAL: u32 = 0x0000_015E;
     pub const POLICY_NV: u32 = 0x0000_0149;
     pub const POLICY_RESTART: u32 = 0x0000_0180;
+    pub const POLICY_PCR: u32 = 0x0000_017F;
+    pub const POLICY_COMMAND_CODE: u32 = 0x0000_016C;
+    pub const PCR_EXTEND: u32 = 0x0000_0182;
+    pub const PCR_READ: u32 = 0x0000_017E;
 }
 
 /// Um comando sem área de autorização.
@@ -270,6 +285,11 @@ const P256: u16 = 0x0003;
 const DECIFRAR: u8 = 0x20;
 /// O atributo de sessão que pede o primeiro parâmetro da resposta cifrado.
 const CIFRAR: u8 = 0x40;
+/// `audit`: a sessão não autoriza nada no comando — ele não tem entidade
+/// que peça autorização —, mas entra nele para o TPM autenticar a
+/// resposta com o HMAC dela. É o que faz da leitura dos PCR uma leitura
+/// autenticada — ver [`medida`].
+const AUDITAR: u8 = 0x80;
 
 /// A EK de ECC P-256 pelo modelo L-1 do *TCG EK Credential Profile 2.0*: a
 /// mesma chave em todo boot, e a que o certificado do fabricante descreve.
@@ -810,6 +830,10 @@ struct Pedido<'a> {
     /// Se o primeiro parâmetro da resposta volta cifrado, para ser
     /// decifrado aqui depois de o HMAC dela conferir.
     decifrar_a_resposta: bool,
+    /// Se a sessão vai como sessão de auditoria ([`AUDITAR`]): num comando
+    /// sem entidade a autorizar, é o que a deixa entrar, e com ela o HMAC
+    /// da resposta.
+    auditar: bool,
 }
 
 /// Um comando pela sessão: autoriza `entidades[0]` com `senha`, manda,
@@ -854,6 +878,7 @@ fn pela_sessao<T: Tpm>(
         cifrar_o_primeiro,
         alca_da_resposta,
         decifrar_a_resposta,
+        auditar,
     } = pedido;
     let mut nonce_caller = [0u8; TAM];
     sorteio.sortear(&mut nonce_caller)?;
@@ -861,6 +886,9 @@ fn pela_sessao<T: Tpm>(
     let mut atributos = CONTINUAR_SESSAO;
     if decifrar_a_resposta {
         atributos |= CIFRAR;
+    }
+    if auditar {
+        atributos |= AUDITAR;
     }
     // A cifra vem antes do cpHash, e não depois: o HMAC abaixo cobre o
     // texto cifrado inteiro e o atributo que o anuncia. O CFB não anda sem
@@ -1336,6 +1364,7 @@ impl Ancora {
                 cifrar_o_primeiro: true,
                 alca_da_resposta: None,
                 decifrar_a_resposta: false,
+                auditar: false,
             },
             &mut saida,
         );
@@ -1371,6 +1400,7 @@ impl Ancora {
                 cifrar_o_primeiro: false,
                 alca_da_resposta: None,
                 decifrar_a_resposta: false,
+                auditar: false,
             },
             saida,
         )
