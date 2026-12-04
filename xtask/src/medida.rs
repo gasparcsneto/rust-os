@@ -312,6 +312,13 @@ pub(crate) fn conferir(
         }
     }
 
+    conferir_os_finais(
+        c1.eventos_finais.as_deref(),
+        c2.eventos_finais.as_deref(),
+        &linhas_de_depois,
+        &mut falhas,
+    );
+
     // O que um kernel recusado deixaria.
     if let Some(r) = &c2.registro {
         for p in proibidos {
@@ -339,6 +346,62 @@ pub(crate) fn conferir(
         Ok(notas)
     } else {
         Err(falhas)
+    }
+}
+
+/// A tabela dos eventos finais (`EFI_TCG2_FINAL_EVENTS_TABLE`): um firmware
+/// com o TCG2 a publica na tabela de configuração — o EDK II sempre, o OVMF e o
+/// AAVMF desta bancada inclusive —, e é dela que o kernel vai tirar os eventos
+/// do `ExitBootServices`, que a cópia do registro não tem. O `GetEventLog` do
+/// relatório de antes a liga: o evento do Duke entra nela, e a contagem cresce.
+///
+/// Sem esta conferência, um GUID errado no iniciador fazia a tabela parecer
+/// ausente nos dois firmwares, e a entrega ia sem ela (`finais=0 vivos=0x0`),
+/// em silêncio (adversário da I2).
+fn conferir_os_finais(
+    antes: Option<&[u8]>,
+    depois: Option<&[u8]>,
+    linhas_de_depois: &[&str],
+    falhas: &mut Vec<String>,
+) {
+    let contagem =
+        |h: &[u8]| -> Option<u64> { Some(u64::from_le_bytes(h.get(8..16)?.try_into().ok()?)) };
+    let (Some(antes), Some(depois)) = (antes, depois) else {
+        falhas.push(
+            "o firmware tem o TCG2 e o iniciador não achou a tabela dos eventos finais na tabela \
+             de configuração"
+                .into(),
+        );
+        return;
+    };
+    match (contagem(antes), contagem(depois)) {
+        (Some(a), Some(d)) if d > a => {}
+        (a, d) => falhas.push(format!(
+            "a tabela dos eventos finais não ganhou o evento do Duke: {a:?} eventos antes, {d:?} \
+             depois"
+        )),
+    }
+    let viva = linhas_de_depois.iter().find_map(|l| {
+        let r = &l[l.find("medicao: eventos finais em ")? + "medicao: eventos finais em ".len()..];
+        super::medicao::numero(r.split_whitespace().next()?)
+    });
+    let Some(copia) = linhas_de_depois
+        .iter()
+        .find(|l| l.contains("medicao: copia "))
+    else {
+        return;
+    };
+    let finais = campo(copia, "finais").and_then(super::medicao::numero);
+    let vivos = campo(copia, "vivos").and_then(super::medicao::numero);
+    if vivos.is_none() || vivos != viva {
+        falhas.push(format!(
+            "a entrega aponta a tabela viva em {vivos:?}, e o firmware a publicou em {viva:?}"
+        ));
+    }
+    if !finais.is_some_and(|n| n > 16) {
+        falhas.push(format!(
+            "a cópia da tabela dos eventos finais tem {finais:?} bytes: nem o evento do Duke"
+        ));
     }
 }
 
@@ -824,7 +887,7 @@ mod testes {
 
     /// O bloco do relatório de um registro, com o rótulo dado. `pcr8` troca o
     /// PCR 8 que o TPM devolve (para a mentira).
-    fn bloco(rotulo: &str, registro: &[u8], pcr8: Option<Vec<u8>>) -> String {
+    fn bloco(rotulo: &str, registro: &[u8], pcr8: Option<Vec<u8>>, finais: Option<u64>) -> String {
         let mut pcrs = pcrs_de(registro);
         if let Some(v) = pcr8 {
             pcrs[8] = v;
@@ -858,6 +921,14 @@ mod testes {
                 reg::hex(&resposta(&pcrs, g))
             ));
         }
+        if let Some(n) = finais {
+            let mut cab = 1u64.to_le_bytes().to_vec();
+            cab.extend_from_slice(&n.to_le_bytes());
+            t.push_str(&format!(
+                "iniciador: {rotulo}: eventos finais em 0x7000 cabecalho={}\n",
+                reg::hex(&cab)
+            ));
+        }
         t.push_str(&format!("iniciador: {rotulo}: fim do tcg2\n"));
         t
     }
@@ -872,6 +943,24 @@ mod testes {
     /// Um boot inteiro: o relatório de antes, a linha do evento, a cópia, o
     /// relatório de depois e o salto.
     fn boot(depois: &[Vec<u8>], dado_dito: &[u8], pcr8: Option<Vec<u8>>) -> String {
+        boot_com_finais(
+            depois,
+            dado_dito,
+            pcr8,
+            Some((0, 1)),
+            "finais=88 vivos=0x7000",
+        )
+    }
+
+    /// `finais`: a contagem da tabela dos eventos finais antes e depois, ou
+    /// nenhuma tabela; `copia`: o fim da linha da cópia.
+    fn boot_com_finais(
+        depois: &[Vec<u8>],
+        dado_dito: &[u8],
+        pcr8: Option<Vec<u8>>,
+        finais: Option<(u64, u64)>,
+        copia: &str,
+    ) -> String {
         let a = antes();
         let mut d = a.clone();
         for e in depois {
@@ -887,16 +976,16 @@ mod testes {
             "iniciador: tcg2: capacidade status=0x0 bytes={}\n",
             reg::hex(&cap)
         ));
-        t.push_str(&bloco("tcg2", &a, None));
+        t.push_str(&bloco("tcg2", &a, None, finais.map(|f| f.0)));
         t.push_str(&format!(
             "iniciador: medicao: evento origem=manifesto pcr=8 status=0x0 bytes={}\n",
             reg::hex(dado_dito)
         ));
         t.push_str(&format!(
-            "iniciador: medicao: copia em=0x9000 eventos={} finais=0 vivos=0x0\n",
+            "iniciador: medicao: copia em=0x9000 eventos={} {copia}\n",
             d.len()
         ));
-        t.push_str(&bloco("medicao", &d, pcr8));
+        t.push_str(&bloco("medicao", &d, pcr8, finais.map(|f| f.1)));
         t.push_str("iniciador: a maquina e do Duke; saltando para 0x1\n");
         t
     }
@@ -1007,6 +1096,51 @@ mod testes {
             .collect();
         let e = conferir(&sem_medir, Some(&esperado()), ARQ, &[]).unwrap_err();
         assert!(e[0].contains("não mediu"), "{e:?}");
+    }
+
+    /// O GUID errado da tabela dos eventos finais: o firmware a publica e o
+    /// iniciador não a acha (adversário da I2).
+    #[test]
+    fn sem_a_tabela_dos_eventos_finais_reprova() {
+        let duke = [do_evento_do_duke(Origem::Manifesto, &M)];
+        let t = boot_com_finais(&duke, &o_evento(), None, None, "finais=0 vivos=0x0");
+        let e = conferir(&t, Some(&esperado()), ARQ, &[]).unwrap_err();
+        assert!(e.iter().any(|m| m.contains("não achou a tabela")), "{e:?}");
+    }
+
+    #[test]
+    fn a_tabela_dos_finais_sem_o_evento_do_duke_reprova() {
+        let duke = [do_evento_do_duke(Origem::Manifesto, &M)];
+        let t = boot_com_finais(
+            &duke,
+            &o_evento(),
+            None,
+            Some((2, 2)),
+            "finais=88 vivos=0x7000",
+        );
+        let e = conferir(&t, Some(&esperado()), ARQ, &[]).unwrap_err();
+        assert!(e.iter().any(|m| m.contains("não ganhou")), "{e:?}");
+    }
+
+    #[test]
+    fn a_entrega_sem_a_tabela_viva_ou_sem_a_copia_dela_reprova() {
+        let duke = [do_evento_do_duke(Origem::Manifesto, &M)];
+        let t = boot_com_finais(&duke, &o_evento(), None, Some((0, 1)), "finais=0 vivos=0x0");
+        let e = conferir(&t, Some(&esperado()), ARQ, &[]).unwrap_err();
+        assert!(e.iter().any(|m| m.contains("tabela viva")), "{e:?}");
+        assert!(
+            e.iter().any(|m| m.contains("nem o evento do Duke")),
+            "{e:?}"
+        );
+        let t = boot_com_finais(
+            &duke,
+            &o_evento(),
+            None,
+            Some((0, 1)),
+            "finais=88 vivos=0x8000",
+        );
+        let e = conferir(&t, Some(&esperado()), ARQ, &[]).unwrap_err();
+        assert!(e.iter().any(|m| m.contains("tabela viva")), "{e:?}");
     }
 
     #[test]
