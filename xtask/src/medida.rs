@@ -1155,10 +1155,12 @@ mod testes {
         assert!(conferir(&sem_salto, None, ARQ, &[]).is_err());
     }
 
-    /// O relatório do AAVMF 2025.11 do Ubuntu 26.04 (o da CI 610), que não
-    /// publica o TCG2 com o `tpm-tis-device`: o `ausente` sem o código do
-    /// firmware, a tabela dos finais vazia e o fim. A bancada do iniciador o
-    /// confere pelo caminho sem a medição.
+    /// O relatório do AAVMF 2025.11 `no-secboot` do Ubuntu 26.04 (o da CI
+    /// 610), que não publica o TCG2 com o `tpm-tis-device`: o `ausente` sem o
+    /// código do firmware, a tabela dos finais vazia e o fim. É o caminho sem
+    /// a medição — o do caso `sem-tpm` —, e pelo caminho com a medição
+    /// reprova. A bancada do iniciador não o aceita: ela escolhe a variante
+    /// que mede (ver `FIRMWARES_ARM`) e exige o TCG2.
     #[test]
     fn o_aavmf_sem_tcg2_da_ci_e_o_caminho_sem_a_medicao() {
         let t = "iniciador: tcg2: ausente\n\

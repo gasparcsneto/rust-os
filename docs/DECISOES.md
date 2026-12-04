@@ -1276,12 +1276,18 @@ inspecionável: nada de reinício automático quando a medição recusa.
   limitação escrita. A aarch64 da suíte sobe pelo `-kernel`, sem firmware:
   o modo de teste é [B] e vem antes da I4.
 - **Um dado novo (CI 610, 04/12).** O AAVMF 2025.11 do Ubuntu 26.04 — o da
-  CI — **não publica o TCG2** com o mesmo `tpm-tis-device` que o 2024.02 do
-  Ubuntu 24.04 mede: o iniciador relata `tcg2: ausente` e boota sem a
-  medição. Um firmware de ARM mais novo, da mesma distribuição, não mede
-  nada; a promessa no ARM depende do firmware, e não só da classe do TPM.
-  A bancada do iniciador confere, nesse caso, o caminho sem a medição, e diz
-  que a medição não foi exercitada; no x86 o TCG2 continua exigido.
+  CI — **não publica o TCG2 na variante `no-secboot`**, a que o
+  `AAVMF_CODE.fd` aponta: com o TPM ligado, o iniciador relata `tcg2:
+  ausente` e boota sem medir. A variante `secboot` do mesmo pacote, com as
+  variáveis sem chaves (o Secure Boot no modo de configuração, sem conferir
+  assinatura), **publica**, e mede mais que a `no-secboot`: a imagem do
+  iniciador no PCR 4, a ROM da placa no PCR 2 e a GPT no PCR 5 (abaixo, na
+  I0). No ARM a promessa depende do firmware e da variante instalada, não só
+  da classe do TPM. As bancadas que bootam pelo firmware preferem a
+  `secboot` no ARM, e a bancada do iniciador **exige** o TCG2 nas duas
+  arquiteturas: um firmware sem ele reprova, com o nome do arquivo. O
+  caminho sem o TCG2 tem o caso próprio, `sem-tpm`, em `cargo xtask medicao
+  medida`.
 
 ##### O plano, corrigido
 - **Começam já, sem [C]:** I0 (medir o que OVMF, AAVMF e swtpm entregam —
@@ -1325,6 +1331,16 @@ cenários, com o `swtpm` e o NVRAM novos a cada boot.
 | o PCR 5 | a GPT: muda com o disco montado de novo (os GUIDs das partições), não com o `romfile`, a memória ou o TPM | **não** há evento da GPT: o PCR 5 é só o separador |
 | o PCR 0 | o mesmo em todo cenário (o mesmo firmware) | o mesmo em todo cenário |
 | a estabilidade entre boots | `medicao_estavel_por_cenario`: os PCR 0 a 15 iguais nos dois boots de cada cenário, e com o NVRAM persistido entre três boots | igual |
+
+**O AAVMF `secboot` (medido em 04/12).** A coluna do aarch64 acima é a da
+variante `no-secboot` do AAVMF 2024.02. A variante `secboot` dos dois pacotes
+(2024.02 e 2025.11), com as variáveis sem chaves, mede o que a `no-secboot`
+não mede: o `EV_EFI_BOOT_SERVICES_APPLICATION` do iniciador no PCR 4 (depois
+da ação e do separador, como o OVMF); a ROM da placa no PCR 2 (`74dc0a23…`
+com a e1000e, o mesmo valor do x86); e a GPT no PCR 5. Com ela, a cadeia do
+ARM fica igual à do x86 — o firmware mede o iniciador, e o iniciador mede o
+kernel. A 2025.11 `no-secboot` não publica o TCG2 (a CI 610). As bancadas usam
+a `secboot` no ARM (`FIRMWARES_ARM`, `xtask/src/main.rs`).
 
 **O que isto diz, sem decidir nada:**
 - O banco SHA-256 não é "alocado e não estendido": o caso do adversário

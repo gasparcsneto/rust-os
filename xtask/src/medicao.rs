@@ -1328,6 +1328,15 @@ pub(crate) fn rodar(
                     c.nome,
                     b.captura.ausente.as_deref().unwrap_or("")
                 );
+                // Todo cenário daqui tem o TPM: sem o TCG2, a medição não foi
+                // exercitada, e "confere" seria um ok vazio — ver
+                // [`super::FIRMWARES_ARM`] para o AAVMF que não o publica.
+                falhas.push(format!(
+                    "`{}` boot {}: o firmware não oferece o TCG2 com o TPM ligado — a medição \
+                     não foi exercitada",
+                    c.nome,
+                    vez + 1
+                ));
             }
             if let Some(a) = &b.analise {
                 for p in a.problemas() {

@@ -1475,7 +1475,20 @@ const FIRMWARES_X86: &[(&str, &str)] = &[
 /// chamam de AAVMF. É a **mesma** base de código do OVMF, compilada para
 /// outro processador — o que é justamente o ponto do iniciador ser o mesmo
 /// programa.
-const FIRMWARES_ARM: &[(&str, &str)] = &[
+///
+/// A variante `secboot` vem primeiro, com as variáveis **sem chaves**
+/// (`AAVMF_VARS.fd`, e não o `.ms` nem o `.snakeoil`): o Secure Boot fica no
+/// modo de configuração e não confere assinatura nenhuma — o iniciador não é
+/// assinado —, e é a variante que mede. O AAVMF 2025.11 do Ubuntu 26.04 (o
+/// da CI) só traz o TCG2 nela: o `AAVMF_CODE.fd`, que aponta para o
+/// `no-secboot`, sobe com o TPM ligado e não publica o protocolo (a CI 610).
+/// O 2024.02 do Ubuntu 24.04 o traz nas duas. Sem a `secboot`, o
+/// `AAVMF_CODE.fd` de sempre.
+pub(crate) const FIRMWARES_ARM: &[(&str, &str)] = &[
+    (
+        "/usr/share/AAVMF/AAVMF_CODE.secboot.fd",
+        "/usr/share/AAVMF/AAVMF_VARS.fd",
+    ),
     (
         "/usr/share/AAVMF/AAVMF_CODE.fd",
         "/usr/share/AAVMF/AAVMF_VARS.fd",
@@ -1921,47 +1934,39 @@ fn iniciador(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
     // O iniciador mediu o kernel no PCR 8, uma vez, com o M do slot A (R13-BOOT,
     // I2) — pelo registro e pelo PCR que o TPM devolve, conta feita aqui.
     //
-    // Menos quando o firmware do ARM não oferece o TCG2: o AAVMF 2025.11 do
-    // Ubuntu 26.04 (o da CI) não o publica, com o mesmo `tpm-tis-device` que o
-    // 2024.02 mede. Aí não há o que medir, e a bancada confere o caminho sem a
-    // medição — o iniciador disse que não mediu, não relatou medição nenhuma, e
-    // bootou —, e diz que a medição não foi exercitada. No x86 o TCG2 continua
-    // exigido: os dois OVMF o oferecem, e uma regressão do iniciador que não o
-    // achasse apareceria aqui.
-    let sem_tcg2_no_firmware = arch == Arquitetura::Aarch64
-        && como_str
-            .iter()
-            .any(|l| l.contains("iniciador: tcg2: ausente"));
-    if sem_tcg2_no_firmware {
-        match medida::conferir(&bruto, None, arch, &[]) {
-            Ok(_) => println!(
-                "  [conferido] o firmware não oferece o TCG2: a medição não foi exercitada; o \
-                 iniciador disse que não mediu, e bootou o kernel"
-            ),
-            Err(problemas) => {
-                for p in problemas {
-                    eprintln!("[xtask] iniciador: sem o TCG2 no firmware: {p}");
-                }
-                falhou = true;
+    // Exigida nas duas arquiteturas: todo firmware que a bancada escolhe
+    // oferece o TCG2 com o TPM ligado — no ARM, a variante `secboot` do AAVMF
+    // (ver [`FIRMWARES_ARM`]). Um firmware sem ele reprova aqui, com o nome
+    // do arquivo, em vez de passar pelo caminho sem a medição: esse caminho
+    // tem o caso próprio, `sem-tpm`, em `cargo xtask medicao medida`.
+    if como_str
+        .iter()
+        .any(|l| l.contains("iniciador: tcg2: ausente"))
+    {
+        eprintln!(
+            "[xtask] iniciador: o firmware {} não ofereceu o TCG2 com o TPM ligado: a medição do \
+             kernel não foi exercitada",
+            codigo_do_firmware(arch)
+                .map(|c| c.display().to_string())
+                .unwrap_or_else(|| "(não achado)".into())
+        );
+        falhou = true;
+    }
+    match medida::m_do_slot(&disco, atualizacao::Slot::A)
+        .map_err(|e| vec![e])
+        .and_then(|m| {
+            let esperado = medida::Esperado {
+                origem: atualizacao::medicao::Origem::Manifesto,
+                resumo: m,
+            };
+            medida::conferir(&bruto, Some(&esperado), arch, &[])
+        }) {
+        Ok(notas) => println!("  [conferido] a medicao do kernel: {}", notas.join("; ")),
+        Err(problemas) => {
+            for p in problemas {
+                eprintln!("[xtask] iniciador: a medicao do kernel: {p}");
             }
-        }
-    } else {
-        match medida::m_do_slot(&disco, atualizacao::Slot::A)
-            .map_err(|e| vec![e])
-            .and_then(|m| {
-                let esperado = medida::Esperado {
-                    origem: atualizacao::medicao::Origem::Manifesto,
-                    resumo: m,
-                };
-                medida::conferir(&bruto, Some(&esperado), arch, &[])
-            }) {
-            Ok(notas) => println!("  [conferido] a medicao do kernel: {}", notas.join("; ")),
-            Err(problemas) => {
-                for p in problemas {
-                    eprintln!("[xtask] iniciador: a medicao do kernel: {p}");
-                }
-                falhou = true;
-            }
+            falhou = true;
         }
     }
 
