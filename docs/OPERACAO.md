@@ -26,7 +26,7 @@ KVM ou no QEMU, ou uma nuvem que entregue os mesmos dispositivos.
 | Máquina | `pc` (q35 também serve) | `virt` (GICv2) |
 | Firmware | UEFI (OVMF); o iniciador do Duke em `\EFI\BOOT\BOOTX64.EFI` | UEFI (AAVMF, a variante `secboot` com as variáveis sem chaves: é a que mede — a `no-secboot` do Ubuntu 26.04 não publica o TCG2), com o device tree publicado (`acpi=off`), ou o kernel direto (`-kernel`) |
 | Núcleos | 1 a 64 | 1 a 8 |
-| Memória | 128 MiB ou mais; o heap do kernel é 1/16 da utilizável, entre 8 e 256 MiB | igual |
+| Memória | 128 MiB ou mais; o heap do kernel é 1/16 da utilizável, entre 8 e 256 MiB | 512 MiB ou mais quando sobe pelo firmware: o kernel é ligado em `0x40080000`, no começo da RAM, e com 128 MiB o AAVMF que mede põe regiões dele ali (a tabela dos eventos finais do TCG2, em `0x400e0000`); pelo `-kernel`, como no x86 |
 | Disco | **NVMe** (namespace 1, bloco de 512) **ou** virtio-blk; o firmware boota dele | NVMe ou virtio-blk, no PCIe (ECAM) |
 | TPM 2.0 | TIS (`tpm-tis`) ou CRB (`tpm-crb`) — um TPM físico ou o `swtpm` | TIS por MMIO (`tpm-tis-device`) |
 | Rede | virtio-net; DHCP ou o `/etc/duke/rede` | igual |

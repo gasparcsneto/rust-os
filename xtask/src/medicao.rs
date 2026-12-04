@@ -889,6 +889,12 @@ pub(crate) struct Cenario {
 }
 
 impl Cenario {
+    /// O mesmo cenário, com `mib` MiB de memória.
+    pub(crate) fn com_memoria(mut self, mib: u32) -> Cenario {
+        self.memoria_mib = mib;
+        self
+    }
+
     pub(crate) const fn base(nome: &'static str) -> Cenario {
         Cenario {
             nome,

@@ -687,7 +687,15 @@ fn subir(b: &Base, nome: &str, p: &Preparado) -> Result<String, String> {
     } else {
         Some(Swtpm::ligar(&b.dir.join(nome).join("tpm"))?)
     };
-    let c = Cenario::base("medida");
+    // O mesmo piso de memória do ARM pelo firmware que a bancada inteira usa
+    // (ver `super::MEMORIA_DO_ARM_PELO_FIRMWARE_MIB`): com 128 MiB o AAVMF que
+    // mede ocupa o endereço fixo do kernel.
+    let c = match b.arch {
+        Arquitetura::Aarch64 => {
+            Cenario::base("medida").com_memoria(super::MEMORIA_DO_ARM_PELO_FIRMWARE_MIB)
+        }
+        Arquitetura::X86_64 => Cenario::base("medida"),
+    };
     let mut q = comando(b.arch, &p.disco, &c, tpm.as_ref(), &vars, &codigo)?;
     let log = b.dir.join(nome).join("serial.log");
     let arquivo = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;

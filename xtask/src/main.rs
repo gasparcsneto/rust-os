@@ -24063,6 +24063,10 @@ impl Ambiente {
 /// outra.
 const MEMORIA_DA_BANCADA_MIB: u32 = 128;
 
+/// O piso de memória do ARM que sobe pelo firmware: ver o `-m` em
+/// [`comando_qemu`].
+pub(crate) const MEMORIA_DO_ARM_PELO_FIRMWARE_MIB: u32 = 512;
+
 impl Drop for Ambiente {
     /// O `swtpm` sai sozinho quando o QEMU sai com ordem; isto cobre o QEMU
     /// morto sem aviso, e o que nem chegou a conectar.
@@ -24764,7 +24768,20 @@ fn comando_qemu(
         qemu.args(["-rtc", &format!("base={data},clock=vm")]);
     }
 
-    qemu.args(["-m", &format!("{}M", ambiente.memoria_mib)]);
+    // O ARM que sobe pelo firmware tem um piso de memória: o kernel é ligado
+    // num endereço fixo, `0x40080000`, no começo da RAM da `virt`, e o AAVMF
+    // que mede (a variante `secboot`, ver [`FIRMWARES_ARM`]) põe as regiões
+    // dele — a tabela dos eventos finais do TCG2, em `0x400e0000` com 128 MiB —
+    // perto do começo quando a RAM é pouca, e o iniciador recusa, com razão, o
+    // endereço que não está livre. Com 512 MiB a mesma tabela foi para
+    // `0x5c0e0000`. O `-kernel` não passa pelo firmware e fica como pedido.
+    let memoria_mib = match (arch, artefato) {
+        (Arquitetura::Aarch64, Artefato::Disco(_)) => {
+            ambiente.memoria_mib.max(MEMORIA_DO_ARM_PELO_FIRMWARE_MIB)
+        }
+        _ => ambiente.memoria_mib,
+    };
+    qemu.args(["-m", &format!("{memoria_mib}M")]);
 
     // O monitor acompanha o canal do agente: os dois existem quando alguém vai
     // conversar com a máquina, e não quando ela sobe para rodar a suíte e
