@@ -1809,6 +1809,15 @@ const fn esperado_do_iniciador(arch: Arquitetura) -> &'static [&'static str] {
 }
 
 /// Sobe o iniciador no firmware de verdade e confere o que ele relatou.
+/// Se o iniciador disse que o firmware não ofereceu o TCG2. O `relatorio` é
+/// o que a bancada guarda do iniciador: as linhas **depois** do prefixo
+/// `iniciador: ` (ver [`linhas_do_iniciador`]), e por isso a busca é por
+/// `tcg2: ausente` no começo da linha — a de `eca3f46` procurava o prefixo
+/// junto e nunca casou (a CI 611).
+fn o_firmware_nao_ofereceu_o_tcg2(relatorio: &[&str]) -> bool {
+    relatorio.iter().any(|l| l.starts_with("tcg2: ausente"))
+}
+
 fn iniciador(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
     // A parte da suíte, no ARM, que a roda pelo firmware — `DUKE_PARTE`, ver
     // [`partes`] —, lida antes de compilar. No x86 a sonda sobe o kernel de
@@ -1939,10 +1948,7 @@ fn iniciador(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
     // (ver [`FIRMWARES_ARM`]). Um firmware sem ele reprova aqui, com o nome
     // do arquivo, em vez de passar pelo caminho sem a medição: esse caminho
     // tem o caso próprio, `sem-tpm`, em `cargo xtask medicao medida`.
-    if como_str
-        .iter()
-        .any(|l| l.contains("iniciador: tcg2: ausente"))
-    {
+    if o_firmware_nao_ofereceu_o_tcg2(&como_str) {
         eprintln!(
             "[xtask] iniciador: o firmware {} não ofereceu o TCG2 com o TPM ligado: a medição do \
              kernel não foi exercitada",
@@ -2172,6 +2178,43 @@ enum Desenlace {
     Marca(&'static str),
 }
 
+/// As linhas que o iniciador disse, sem o prefixo `iniciador: `: o relatório
+/// que a bancada confere.
+fn linhas_do_iniciador(texto: &str) -> Vec<String> {
+    texto
+        .lines()
+        .filter_map(|l| l.split("iniciador: ").nth(1).map(String::from))
+        .collect()
+}
+
+#[cfg(test)]
+mod testes_do_relatorio_do_iniciador {
+    use super::{linhas_do_iniciador, o_firmware_nao_ofereceu_o_tcg2};
+
+    /// O começo do relatório do AAVMF 2025.11 `no-secboot` da CI 611, como a
+    /// serial o traz: o firmware sem o TCG2 com o TPM ligado é reconhecido.
+    #[test]
+    fn o_tcg2_ausente_da_ci_611_e_reconhecido() {
+        let serial = "iniciador: tabela do sistema confere: uefi 2.70, 120 bytes\n\
+                      iniciador: tcg2: ausente\n\
+                      iniciador: tcg2: eventos finais: nenhum na tabela de configuracao\n\
+                      iniciador: tcg2: fim do tcg2\n";
+        let linhas = linhas_do_iniciador(serial);
+        let como_str: Vec<&str> = linhas.iter().map(String::as_str).collect();
+        assert!(o_firmware_nao_ofereceu_o_tcg2(&como_str));
+    }
+
+    /// Com o TCG2, e com o `ausente` só dentro de outra frase, não.
+    #[test]
+    fn o_tcg2_presente_nao_e_reconhecido() {
+        let serial = "iniciador: tcg2: protocolo presente\n\
+                      iniciador: medicao: sem tcg2: tcg2: ausente no texto\n";
+        let linhas = linhas_do_iniciador(serial);
+        let como_str: Vec<&str> = linhas.iter().map(String::as_str).collect();
+        assert!(!o_firmware_nao_ofereceu_o_tcg2(&como_str));
+    }
+}
+
 /// Sobe o QEMU com o firmware e devolve o desfecho e as linhas do iniciador.
 fn subir_no_firmware(
     arch: Arquitetura,
@@ -2247,10 +2290,7 @@ fn subir_no_firmware(
     let bruto = std::fs::read(&registro)
         .map_err(|e| format!("não foi possível ler {}: {e}", registro.display()))?;
     let texto = String::from_utf8_lossy(&bruto);
-    let relatorio = texto
-        .lines()
-        .filter_map(|l| l.split("iniciador: ").nth(1).map(String::from))
-        .collect();
+    let relatorio = linhas_do_iniciador(&texto);
     // O texto cru vai junto porque o relatório é só o que o **iniciador**
     // disse. O que o kernel diz depois do salto não tem esse prefixo, e é
     // justamente o que prova que ele assumiu a máquina.
