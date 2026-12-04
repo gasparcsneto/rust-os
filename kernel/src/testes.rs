@@ -4447,7 +4447,16 @@ fn usuario_programas_compilados_rodam() -> Resultado {
             achou
         };
         crate::usuario::lancar_como_sistema(Some(&caminho))?;
-        let _ = esperar_ate(|| visto(&saida) || visto("processo morto por"), 600);
+        // O `memoria` esgota a memória da máquina de propósito: o teto cresce
+        // com ela (600 ticks a cada 128 MiB rastreados). É só um teto — a
+        // espera acaba quando o programa sai.
+        let teto = if nome == "memoria" {
+            let mib = crate::frames::estatisticas().1 * 4096 / (1024 * 1024);
+            600 * (mib as u64).div_ceil(128).max(1)
+        } else {
+            600
+        };
+        let _ = esperar_ate(|| visto(&saida) || visto("processo morto por"), teto);
         if visto("processo morto por") {
             crate::log_error!("teste", "{} morreu por uma falha", nome);
             return Err("um programa compilado morreu por uma falha");
@@ -14696,8 +14705,16 @@ fn heap_o_programa_que_nao_cabe_e_recusado() -> Resultado {
         .tamanho as usize;
     let pedaco = Layout::from_size_align(tamanho / 2, 16).map_err(|_| "layout invalido")?;
 
-    // Num arranjo fixo: um `Vec` cresceria no heap que o caso esvazia.
-    let mut tomados = [core::ptr::null_mut::<u8>(); 32];
+    // Num arranjo fixo: um `Vec` cresceria no heap que o caso esvazia. O
+    // tamanho cobre o heap desta máquina — ele é 1/16 da memória, e a
+    // bancada do ARM pelo firmware sobe com 256 MiB (16 MiB de heap, mais
+    // que os 32 pedaços de antes cobriam) —, e um heap maior que o arranjo
+    // reprova com o motivo, não como um heap que não se estilhaça.
+    const CAPACIDADE: usize = 256;
+    if crate::heap::tamanho() / pedaco.size().max(1) + 2 > CAPACIDADE {
+        return Err("o arranjo do caso nao cobre o heap desta maquina");
+    }
+    let mut tomados = [core::ptr::null_mut::<u8>(); CAPACIDADE];
     let mut quantos = 0;
     let mut veredito = Ok(());
     while crate::heap::estatisticas().maior_bloco >= tamanho {

@@ -2628,11 +2628,17 @@ fn conferir_numeros_do_iniciador(arch: Arquitetura, relatorio: &[&str]) -> Resul
 
     let livres: u64 = extrair_numero_antes(memoria, "MiB livres")
         .ok_or_else(|| format!("não consegui ler os MiB livres de `{memoria}`"))?;
-    // O emulador recebe `-m 128M`. O firmware fica com uma parte, então o
-    // piso é folgado; o teto não, porque não há de onde sair mais memória.
-    if !(64..=128).contains(&livres) {
+    // O emulador recebe `-m` com a memória da bancada — no ARM pelo
+    // firmware, ao menos o piso (ver `comando_qemu`). O firmware fica com uma
+    // parte, então o piso é folgado; o teto não, porque não há de onde sair
+    // mais memória.
+    let total = match arch {
+        Arquitetura::Aarch64 => MEMORIA_DA_BANCADA_MIB.max(MEMORIA_DO_ARM_PELO_FIRMWARE_MIB),
+        Arquitetura::X86_64 => MEMORIA_DA_BANCADA_MIB,
+    } as u64;
+    if !(total / 2..=total).contains(&livres) {
         return Err(format!(
-            "o mapa de memória diz {livres} MiB livres numa máquina de 128 MiB"
+            "o mapa de memória diz {livres} MiB livres numa máquina de {total} MiB"
         ));
     }
 
@@ -24065,7 +24071,7 @@ const MEMORIA_DA_BANCADA_MIB: u32 = 128;
 
 /// O piso de memória do ARM que sobe pelo firmware: ver o `-m` em
 /// [`comando_qemu`].
-pub(crate) const MEMORIA_DO_ARM_PELO_FIRMWARE_MIB: u32 = 512;
+pub(crate) const MEMORIA_DO_ARM_PELO_FIRMWARE_MIB: u32 = 256;
 
 impl Drop for Ambiente {
     /// O `swtpm` sai sozinho quando o QEMU sai com ordem; isto cobre o QEMU
@@ -24773,8 +24779,9 @@ fn comando_qemu(
     // que mede (a variante `secboot`, ver [`FIRMWARES_ARM`]) põe as regiões
     // dele — a tabela dos eventos finais do TCG2, em `0x400e0000` com 128 MiB —
     // perto do começo quando a RAM é pouca, e o iniciador recusa, com razão, o
-    // endereço que não está livre. Com 512 MiB a mesma tabela foi para
-    // `0x5c0e0000`. O `-kernel` não passa pelo firmware e fica como pedido.
+    // endereço que não está livre. Com 256 MiB a mesma tabela foi para
+    // `0x4c0e0000`, e com 512 MiB para `0x5c0e0000`. O `-kernel` não passa
+    // pelo firmware e fica como pedido.
     let memoria_mib = match (arch, artefato) {
         (Arquitetura::Aarch64, Artefato::Disco(_)) => {
             ambiente.memoria_mib.max(MEMORIA_DO_ARM_PELO_FIRMWARE_MIB)
