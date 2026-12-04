@@ -45,6 +45,7 @@ const INTEGRIDADE: u32 = 0x1DF;
 
 const CC_PCR_READ: u32 = 0x17E;
 const CC_PCR_EXTEND: u32 = 0x182;
+const CC_PCR_ALLOCATE: u32 = 0x12B;
 const CC_START_AUTH_SESSION: u32 = 0x176;
 const CC_POLICY_GET_DIGEST: u32 = 0x189;
 const CC_CREATE_PRIMARY: u32 = 0x131;
@@ -733,4 +734,81 @@ fn o_fecho_nao_se_finge() {
         a.estender_pcr(&mut t, FECHO, &sha(&[b"fecho"]), &mut DoSistema),
         Err(Erro::RespostaNaoAutenticada)
     );
+}
+
+/// O sucesso autenticado do `TPM2_PCR_Extend` diz que o TPM aceitou o
+/// comando, e não que estendeu: um banco que não está alocado o TPM pula em
+/// silêncio, e o `TPM_RH_NULL` é um PCR que aceita tudo e não guarda nada.
+/// A âncora confere o extend pela leitura autenticada do PCR, que só volta
+/// com o banco alocado — e recusa os dois.
+///
+/// O banco se desaloca pelo `TPM2_PCR_Allocate` com a senha da plataforma,
+/// vazia no `swtpm` (numa máquina, o firmware a tranca antes do sistema), e
+/// vale no boot seguinte.
+#[test]
+fn o_fecho_num_banco_nao_alocado_nao_passa() {
+    let mut tpm = Swtpm::novo("banco");
+    {
+        let (mut a, c) = conectado(&mut tpm, None);
+        // O `TPM_RH_NULL` não é PCR nenhum.
+        assert!(
+            a.estender_pcr(&mut tpm, 0x4000_0007, &sha(&[b"nada"]), &mut DoSistema)
+                .is_err()
+        );
+        c.fechar(&mut tpm);
+    }
+    // Só o SHA-384, inteiro; o SHA-1 e o SHA-256, vazios.
+    let mut corpo = 0x4000_000Cu32.to_be_bytes().to_vec();
+    corpo.extend_from_slice(&sessao_de_senha(&[]));
+    corpo.extend_from_slice(&3u32.to_be_bytes());
+    corpo.extend_from_slice(&[0x00, 0x04, 3, 0, 0, 0]);
+    corpo.extend_from_slice(&[0x00, 0x0B, 3, 0, 0, 0]);
+    corpo.extend_from_slice(&[0x00, 0x0C, 3, 0xFF, 0xFF, 0xFF]);
+    let (rc, r) = mandar(&mut tpm, &a_mao(0x8002, CC_PCR_ALLOCATE, &corpo));
+    assert_eq!(rc, 0, "PCR_Allocate");
+    assert_eq!(r[4], 1, "allocationSuccess");
+    tpm.reiniciar();
+
+    let (mut a, c) = conectado(&mut tpm, None);
+    let s = a
+        .selar_medido(&mut tpm, &c, &prevista("v1"), &segredo(9), &mut DoSistema)
+        .unwrap();
+    assert!(matches!(
+        a.estender_pcr(&mut tpm, FECHO, &sha(&[b"fecho"]), &mut DoSistema),
+        Err(Erro::RespostaMalformada(_))
+    ));
+    assert!(matches!(
+        a.ler_pcrs(&mut tpm, Selecao::nova(&[FECHO]).unwrap(), &mut DoSistema),
+        Err(Erro::RespostaMalformada(_))
+    ));
+    // Nenhum selo do SHA-256 abre: o `PolicyPCR` filtra a seleção pelo que
+    // está alocado e recusa — com o mesmo `TPM_RC_VALUE` de uma medição
+    // diferente. O código é diagnóstico, e não diz qual dos dois.
+    assert_eq!(
+        a.abrir_medido(&mut tpm, &c, &prevista("v1"), &s, &mut DoSistema)
+            .err(),
+        Some(Erro::Codigo(MEDICAO_DIFERENTE))
+    );
+    c.fechar(&mut tpm);
+}
+
+/// O TPM devolve até oito resumos por `TPM2_PCR_Read`: uma seleção maior a
+/// âncora recusa, em vez de a ler em partes.
+#[test]
+fn leitura_de_mais_de_oito_pcrs_recusada() {
+    let mut tpm = Swtpm::novo("oito");
+    let (mut a, c) = conectado(&mut tpm, None);
+    let oito = Selecao::nova(&[0, 1, 2, 3, 4, 5, 6, 7]).unwrap();
+    assert_eq!(
+        a.ler_pcrs(&mut tpm, oito, &mut DoSistema)
+            .unwrap()
+            .selecao(),
+        oito
+    );
+    let nove = Selecao::nova(&[0, 1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+    assert!(matches!(
+        a.ler_pcrs(&mut tpm, nove, &mut DoSistema),
+        Err(Erro::RespostaMalformada(_))
+    ));
+    c.fechar(&mut tpm);
 }
