@@ -586,13 +586,19 @@ pub const GUID_DO_TCG2: Guid = Guid {
     d: [0x93, 0x0b, 0xe4, 0xd7, 0x6d, 0xb2, 0x72, 0x0f],
 };
 
-/// `EFI_TCG2_FINAL_EVENTS_TABLE_GUID`: a tabela de configuração dos eventos
-/// que o firmware registrou depois de entregar o registro a quem o pediu.
+/// `EFI_TCG2_FINAL_EVENTS_TABLE_GUID` (`1e2ed096-30e2-4254-bd89-863bbef82325`,
+/// a especificação do protocolo TCG2 e o `Tcg2Protocol.h` do EDK II): a tabela
+/// de configuração dos eventos que o firmware registrou depois de entregar o
+/// registro a quem o pediu.
+///
+/// Os dois últimos bytes já foram `0x22, 0x47`: com eles o iniciador nunca
+/// achava a tabela, que o OVMF e o AAVMF publicam, e a entrega ia sem ela
+/// (adversário da I2). A bancada da medição exige a tabela desde então.
 pub const GUID_DOS_EVENTOS_FINAIS: Guid = Guid {
     a: 0x1e2e_d096,
     b: 0x30e2,
     c: 0x4254,
-    d: [0xbd, 0x89, 0x86, 0x3b, 0xbe, 0xf8, 0x22, 0x47],
+    d: [0xbd, 0x89, 0x86, 0x3b, 0xbe, 0xf8, 0x23, 0x25],
 };
 
 /// O protocolo do TPM. Só as cinco funções que o iniciador chama têm

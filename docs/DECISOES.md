@@ -1607,10 +1607,16 @@ do adversário do B4 da auditoria.
 - **Medido.** Nas duas arquiteturas, os sete casos de `medicao medida`
   conferem (o `swtpm` 0.7.3, o OVMF e o AAVMF do Ubuntu 24.04), e `cargo
   xtask iniciador` passa — no ARM, com os 1 190 casos da suíte sobre o mapa
-  da UEFI. Nenhum dos dois firmwares publica a tabela dos eventos finais
-  (`eventos finais: nenhum na tabela de configuracao`): a cópia dela só tem
-  o leitor testado no hospedeiro, com a entrada hostil, e não o caminho com
-  dados de verdade.
+  da UEFI. A tabela dos eventos finais **é** publicada pelos dois firmwares
+  (`1e2ed096-30e2-4254-bd89-863bbef82325`, a entrada 6 da tabela de
+  configuração do OVMF): a ausência que a I0 e a primeira rodada da I2
+  relataram era o GUID errado do iniciador (os dois últimos bytes `22 47`
+  em vez de `23 25`), e a entrega ia com `finais=0 vivos=0x0`. Corrigido pelo
+  adversário da I2; a bancada (`conferir_os_finais`) agora exige, com o TCG2
+  presente, que o iniciador ache a tabela nos dois relatórios, que a
+  contagem dela cresça com o evento do Duke (no x86: de 0 para 1, a cópia com
+  254 bytes) e que a entrega aponte a tabela viva no endereço que o firmware
+  publicou.
 - **As mutações**, uma de cada vez, restauradas, todas reprovadas: medir antes
   de conferir (`tentativa-recusada-no-resumo`: dois eventos no PCR 8); não
   medir no caminho sem controle (`sem-controle`); não medir no da ESP
