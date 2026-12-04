@@ -241,6 +241,12 @@ pub struct RegistroTcg {
     /// o mesmo cuidado que ao resto.
     pub finais_vivos: u64,
     /// O que o iniciador fez com o TPM: ver [`estado_tcg`].
+    ///
+    /// É a **palavra** do iniciador, e não prova nada: um iniciador de antes
+    /// deste campo, ou outro carregador qualquer, escreve aqui o que quiser.
+    /// Se a máquina tem boot medido quem diz é o TPM — os PCR, conferidos
+    /// contra o registro —, e nunca este byte: um `SEM_TCG2` numa máquina com
+    /// TPM não pode levar o kernel ao caminho de quem não tem medição.
     pub estado: u8,
     pub reservado: [u8; 7],
 }
