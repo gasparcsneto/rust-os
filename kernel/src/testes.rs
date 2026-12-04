@@ -4433,10 +4433,13 @@ fn usuario_programas_compilados_rodam() -> Resultado {
     // a morte num estouro de tempo sem motivo — medido, com a pilha de volta
     // a uma página, o caso dizia "a condicao nao se cumpriu" em vez de dizer
     // que o programa morreu.
-    let rodar = |nome: &str, codigo: i64| -> Resultado {
+    let rodar = |nome: &str, codigos: &[i64]| -> Resultado {
         let caminho = format!("{DIRETORIO_DOS_COMPILADOS}/{nome}");
         let desde = crate::log::total_emitidos();
-        let saida = format!("processo encerrou com codigo {codigo}");
+        let saidas: alloc::vec::Vec<String> = codigos
+            .iter()
+            .map(|c| format!("processo encerrou com codigo {c}"))
+            .collect();
         let visto = |procurada: &str| {
             let mut achou = false;
             crate::log::ultimos(24, crate::log::Level::Trace, |r| {
@@ -4456,13 +4459,14 @@ fn usuario_programas_compilados_rodam() -> Resultado {
         } else {
             600
         };
-        let _ = esperar_ate(|| visto(&saida) || visto("processo morto por"), teto);
+        let saiu = |visto: &dyn Fn(&str) -> bool| saidas.iter().any(|s| visto(s));
+        let _ = esperar_ate(|| saiu(&visto) || visto("processo morto por"), teto);
         if visto("processo morto por") {
             crate::log_error!("teste", "{} morreu por uma falha", nome);
             return Err("um programa compilado morreu por uma falha");
         }
-        if !visto(&saida) {
-            crate::log_error!("teste", "{} nao saiu com {}", nome, codigo);
+        if !saiu(&visto) {
+            crate::log_error!("teste", "{} nao saiu com {:?}", nome, codigos);
             return Err("um programa compilado nao saiu com o codigo dele");
         }
         Ok(())
@@ -4474,17 +4478,58 @@ fn usuario_programas_compilados_rodam() -> Resultado {
 
     // O quarto campo diz se o programa usa o monte — e, portanto, se tem de
     // ter pedido memória ao kernel.
-    for (nome, codigo, marca, usa_o_monte) in [
-        ("ola", 61, "ola do Rust, no anel sem privilegio", true),
-        ("memoria", 62, "memoria conferida:", true),
-        ("ponteiros", 64, "ponteiros conferidos:", false),
+    //
+    // O `memoria` pede blocos de 16 MiB numa janela de endereços de uns 168
+    // MiB (`MAPEAVEL`, a partir de 8 MiB dentro dela) até a memória acabar.
+    // Com menos memória livre que a janela, ela acaba — sai com 62, e o
+    // esgotamento está conferido. Com mais (a bancada do ARM pelo firmware,
+    // com 256 MiB), a janela acaba antes, e ele sai com 11 dizendo que a
+    // memória não acabou: o esgotamento não é exercitado nesta máquina, e o
+    // log o diz. Entre as duas, qualquer das duas. O esgotamento continua
+    // exercitado nas suítes pelo `-kernel` e na bancada do x86, com 128 MiB.
+    const JANELA_DO_MEMORIA_MIB: usize = 168;
+    let livres_mib = livres_antes * 4096 / (1024 * 1024);
+    let (codigos_do_memoria, marcas_do_memoria): (&[i64], &[&str]) =
+        if livres_mib > JANELA_DO_MEMORIA_MIB + 16 {
+            (&[11], &["a memoria nao acabou em"])
+        } else if livres_mib + 16 < JANELA_DO_MEMORIA_MIB {
+            (&[62], &["memoria conferida:"])
+        } else {
+            (
+                &[62, 11],
+                &["memoria conferida:", "a memoria nao acabou em"],
+            )
+        };
+    for (nome, codigos, marcas, usa_o_monte) in [
+        (
+            "ola",
+            &[61][..],
+            &["ola do Rust, no anel sem privilegio"][..],
+            true,
+        ),
+        ("memoria", codigos_do_memoria, marcas_do_memoria, true),
+        (
+            "ponteiros",
+            &[64][..],
+            &["ponteiros conferidos:"][..],
+            false,
+        ),
     ] {
         let mapeamentos = crate::usuario::estatisticas_de_memoria().0;
-        rodar(nome, codigo)?;
+        rodar(nome, codigos)?;
         let mut disse = false;
         crate::log::ultimos(32, crate::log::Level::Trace, |r| {
-            disse |= r.subsistema == "usuario" && r.mensagem().starts_with(marca);
+            disse |=
+                r.subsistema == "usuario" && marcas.iter().any(|m| r.mensagem().starts_with(m));
         });
+        if nome == "memoria" && codigos == [11] {
+            crate::log_info!(
+                "teste",
+                "o memoria nao esgotou a memoria: {} MiB livres, mais que a janela de {} MiB",
+                livres_mib,
+                JANELA_DO_MEMORIA_MIB
+            );
+        }
         if !disse {
             return Err("um programa compilado nao disse o que devia");
         }
@@ -4526,7 +4571,7 @@ fn usuario_programas_compilados_rodam() -> Resultado {
     esperar_o_coletor();
     let antes = crate::heap::estatisticas().alocado;
     for _ in 0..5 {
-        rodar("ola", 61)?;
+        rodar("ola", &[61])?;
     }
     esperar_o_coletor();
     let depois = crate::heap::estatisticas().alocado;
