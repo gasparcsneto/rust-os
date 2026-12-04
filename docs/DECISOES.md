@@ -1541,6 +1541,70 @@ do adversário do B4 da auditoria.
   implementação da alternativa que a proposta nova recomendar é [C], com a
   aprovação do dono. Nada disso bloqueia as outras frentes.
 
+##### I2 — o iniciador mede o kernel e entrega o registro (feito)
+
+> **Implementação [B] da direção fechada, sem decisão nova.** Nenhuma raiz de
+> confiança nova, nenhum selo mudado, nenhuma política: o iniciador mede um
+> dado, e o kernel de hoje só aceita o campo novo da entrega.
+
+- **O evento.** `atualizacao::medicao` (uma função pura, a mesma no iniciador
+  e, na I3, no kernel): `domínio ‖ arquitetura (1 byte: 1 x86_64, 2 aarch64)
+  ‖ resumo (32 bytes)`. No slot, o domínio é `Duke manifesto v1` e o resumo é
+  o **M** — o BLAKE2s-256 do manifesto **lido do cabeçalho do slot**, e nunca
+  o que o controle guarda —, 50 bytes. Num disco sem os slots, o domínio é
+  `Duke kernel da ESP v1` e o resumo é o BLAKE2s-256 do ELF lido da ESP, 54
+  bytes. Nenhum domínio é prefixo do outro, e os tamanhos diferem. O tipo
+  no registro é `EV_IPL` (`0x0D`), o PCR é o 8, e o dado medido é o próprio
+  evento: o resumo no registro é o hash dos bytes dele.
+- **Quando.** `iniciador/src/medida.rs`: **depois** do resumo do kernel
+  contra o manifesto, de `elf_carregavel`, da carga e do mapa — nos dois
+  caminhos (x86 e ARM), o último passo antes de `fim do relatorio` e do
+  `ExitBootServices` —, e **uma vez só** por boot, em todo caminho que carrega
+  um kernel: a tentativa, o bom, o sem controle e a ESP. A tentativa recusada
+  volta para o bom dentro de `slots::carregar`, antes de medir; por isso a
+  volta no mesmo boot deixa um evento só no PCR 8.
+- **Sem TPM, boota e relata.** Sem o `EFI_TCG2_PROTOCOL`, ou com o
+  `HashLogExtendEvent` falhando, o iniciador diz na serial
+  (`medicao: sem tcg2` / `o HashLogExtendEvent falhou`) e no campo `estado` da
+  entrega (`protocolo::estado_tcg`: `SEM_TCG2`, `MEDIDO`, `FALHOU`), e boota:
+  recusar seria decidir a C-4(f), que é do dono. O caminho do
+  `HashLogExtendEvent` que falha com o TPM presente não tem caso de bancada
+  (o `swtpm` não o faz falhar); o caminho sem TPM tem.
+- **A entrega.** `protocolo::Entrega` ganha `registro_tcg` (40 bytes; a
+  entrega vai de 136 a 176) — um campo próprio, e não dentro do `Arranque`,
+  para que um kernel novo, lendo a entrega de um iniciador de 136 bytes, não
+  tome o arranque por ausente e perca o slot: `Entrega::completar` decide
+  pelo tamanho, nunca pelo conteúdo, e é testada no hospedeiro. O campo traz o
+  endereço físico e os tamanhos de um bloco com a cópia do registro de
+  eventos (formato crypto-agile) e da tabela dos eventos finais **daquele
+  instante**, o endereço da tabela viva (que ainda receberá os eventos do
+  próprio `ExitBootServices`, no PCR 5) e o `estado`. O kernel de hoje só o
+  aceita; usá-lo é a I3. Os bytes do registro são do firmware e do disco, sem
+  autoridade nenhuma.
+- **O relatório.** O iniciador repete o relatório do TCG2 depois de medir, com
+  o rótulo `medicao:` (o mesmo formato do `tcg2:`), mais as linhas
+  `medicao: evento origem=… status=… bytes=…` e `medicao: copia em=…
+  eventos=… finais=… vivos=…`. O `cargo xtask medicao ler` lê o primeiro
+  bloco; a bancada lê os dois.
+- **A bancada.** `cargo xtask medicao medida` (`xtask/src/medida.rs`): um disco
+  por caminho — `bom`, `tentativa-boa`, `tentativa-recusada-no-resumo`,
+  `tentativa-recusada-no-elf` (a volta no mesmo boot, a parte da I2 do
+  `a_volta_abre_a_ativa`), `sem-controle`, `esp` e `sem-tpm` —, nas duas
+  arquiteturas, com o `swtpm`. Confere pelo registro e pelo PCR que o TPM
+  devolve, com a conta feita no hospedeiro: o PCR 8 tinha zero antes; tem
+  **um** evento, do tipo e dos bytes que o disco manda (o M do slot que
+  bootou, ou o resumo do ELF da ESP, no domínio dela); o resumo dele, em cada
+  banco, é o hash dos bytes; o PCR 8 do TPM é a extensão desse resumo sobre
+  zero; o registro reproduz os 16 PCR de todo banco; a cópia que vai ao
+  kernel tem o tamanho do registro despejado; e nenhum byte do M de um kernel
+  recusado está no registro. A bancada do iniciador (`cargo xtask
+  iniciador`) repete a conferência no boot do kernel de verdade, e exige
+  que os kernels estragados de propósito **não** sejam medidos.
+- **O que a I2 não faz.** Não lê o registro (o kernel o confere na I3), não
+  sela, não decide. Uma falha depois de medir para a máquina — nenhum caminho
+  volta para outro slot depois do evento —, e a política da falha depois de
+  medir (reiniciar) é da I3/I4.
+
 #### A proposta nova (1/12/2026)
 
 As medidas saem do `cargo xtask historia` (`xtask/src/persistencia/historia.rs`). Ele roda no x86_64, no QEMU, com o

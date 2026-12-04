@@ -137,7 +137,12 @@ da máquina não vêm numa atualização.
 - **O iniciador** não lê a raiz nem confere assinatura: confere resumos — o
   do manifesto do slot contra o que o controle guarda para ele, e o do
   kernel contra o do manifesto — e a forma do ELF. O resumo no controle é a
-  marca da conferência que o kernel fez ao armar o slot.
+  marca da conferência que o kernel fez ao armar o slot. Conferido o kernel
+  que vai rodar — e só então, depois de qualquer volta para o outro slot —,
+  ele o **mede** no PCR 8 do TPM: um evento com o M do manifesto (ou, num
+  disco sem os slots, com o resumo do ELF da ESP, noutro domínio), e copia o
+  registro de eventos para a entrega. Sem TPM, boota e relata. É só um dado:
+  nenhum selo o usa ainda — ver [R13-BOOT, I2](DECISOES.md#i2--o-iniciador-mede-o-kernel-e-entrega-o-registro-feito).
 - **O controle de boot** não decide nada: é o aviso de que o iniciador
   precisa para bootar sem ler o journal. O kernel o confere contra o journal
   a cada boot e o regrava quando discordam. Quem tem o disco na mão forja um
