@@ -1154,4 +1154,20 @@ mod testes {
         let sem_salto = t.replace("a maquina e do Duke", "parou");
         assert!(conferir(&sem_salto, None, ARQ, &[]).is_err());
     }
+
+    /// O relatório do AAVMF 2025.11 do Ubuntu 26.04 (o da CI 610), que não
+    /// publica o TCG2 com o `tpm-tis-device`: o `ausente` sem o código do
+    /// firmware, a tabela dos finais vazia e o fim. A bancada do iniciador o
+    /// confere pelo caminho sem a medição.
+    #[test]
+    fn o_aavmf_sem_tcg2_da_ci_e_o_caminho_sem_a_medicao() {
+        let t = "iniciador: tcg2: ausente\n\
+                 iniciador: tcg2: eventos finais: nenhum na tabela de configuracao\n\
+                 iniciador: tcg2: fim do tcg2\n\
+                 iniciador: medicao: sem tcg2: o kernel de manifesto boota sem a medicao\n\
+                 iniciador: a maquina e do Duke; saltando para 0x40080000\n";
+        assert!(conferir(t, None, Arquitetura::Aarch64, &[]).is_ok());
+        // Pelo caminho com a medição, é a reprovação da CI 610.
+        assert!(conferir(t, Some(&esperado()), Arquitetura::Aarch64, &[]).is_err());
+    }
 }

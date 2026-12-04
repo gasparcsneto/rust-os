@@ -1275,6 +1275,13 @@ inspecionável: nada de reinício automático quando a medição recusa.
   corrigido na máquina de referência; a IOMMU entra no roteiro como
   limitação escrita. A aarch64 da suíte sobe pelo `-kernel`, sem firmware:
   o modo de teste é [B] e vem antes da I4.
+- **Um dado novo (CI 610, 04/12).** O AAVMF 2025.11 do Ubuntu 26.04 — o da
+  CI — **não publica o TCG2** com o mesmo `tpm-tis-device` que o 2024.02 do
+  Ubuntu 24.04 mede: o iniciador relata `tcg2: ausente` e boota sem a
+  medição. Um firmware de ARM mais novo, da mesma distribuição, não mede
+  nada; a promessa no ARM depende do firmware, e não só da classe do TPM.
+  A bancada do iniciador confere, nesse caso, o caminho sem a medição, e diz
+  que a medição não foi exercitada; no x86 o TCG2 continua exigido.
 
 ##### O plano, corrigido
 - **Começam já, sem [C]:** I0 (medir o que OVMF, AAVMF e swtpm entregam —

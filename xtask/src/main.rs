@@ -1920,21 +1920,48 @@ fn iniciador(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
 
     // O iniciador mediu o kernel no PCR 8, uma vez, com o M do slot A (R13-BOOT,
     // I2) — pelo registro e pelo PCR que o TPM devolve, conta feita aqui.
-    match medida::m_do_slot(&disco, atualizacao::Slot::A)
-        .map_err(|e| vec![e])
-        .and_then(|m| {
-            let esperado = medida::Esperado {
-                origem: atualizacao::medicao::Origem::Manifesto,
-                resumo: m,
-            };
-            medida::conferir(&bruto, Some(&esperado), arch, &[])
-        }) {
-        Ok(notas) => println!("  [conferido] a medicao do kernel: {}", notas.join("; ")),
-        Err(problemas) => {
-            for p in problemas {
-                eprintln!("[xtask] iniciador: a medicao do kernel: {p}");
+    //
+    // Menos quando o firmware do ARM não oferece o TCG2: o AAVMF 2025.11 do
+    // Ubuntu 26.04 (o da CI) não o publica, com o mesmo `tpm-tis-device` que o
+    // 2024.02 mede. Aí não há o que medir, e a bancada confere o caminho sem a
+    // medição — o iniciador disse que não mediu, não relatou medição nenhuma, e
+    // bootou —, e diz que a medição não foi exercitada. No x86 o TCG2 continua
+    // exigido: os dois OVMF o oferecem, e uma regressão do iniciador que não o
+    // achasse apareceria aqui.
+    let sem_tcg2_no_firmware = arch == Arquitetura::Aarch64
+        && como_str
+            .iter()
+            .any(|l| l.contains("iniciador: tcg2: ausente"));
+    if sem_tcg2_no_firmware {
+        match medida::conferir(&bruto, None, arch, &[]) {
+            Ok(_) => println!(
+                "  [conferido] o firmware não oferece o TCG2: a medição não foi exercitada; o \
+                 iniciador disse que não mediu, e bootou o kernel"
+            ),
+            Err(problemas) => {
+                for p in problemas {
+                    eprintln!("[xtask] iniciador: sem o TCG2 no firmware: {p}");
+                }
+                falhou = true;
             }
-            falhou = true;
+        }
+    } else {
+        match medida::m_do_slot(&disco, atualizacao::Slot::A)
+            .map_err(|e| vec![e])
+            .and_then(|m| {
+                let esperado = medida::Esperado {
+                    origem: atualizacao::medicao::Origem::Manifesto,
+                    resumo: m,
+                };
+                medida::conferir(&bruto, Some(&esperado), arch, &[])
+            }) {
+            Ok(notas) => println!("  [conferido] a medicao do kernel: {}", notas.join("; ")),
+            Err(problemas) => {
+                for p in problemas {
+                    eprintln!("[xtask] iniciador: a medicao do kernel: {p}");
+                }
+                falhou = true;
+            }
         }
     }
 
