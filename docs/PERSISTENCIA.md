@@ -1791,6 +1791,24 @@ registro só de auditoria sobe um boot comum antes do que cai: depois da
 abertura, nele, só o coletor grava. No ARM a bancada boota pelo
 `-kernel`, de fora de um slot, e não há linha de base.
 
+### Os blocos medidos (R13-BOOT, I1)
+
+Ao lado do cofre, o `ancora` tem os blocos das políticas medidas
+(`ancora/src/medida.rs`): o `TPM2_PCR_Extend` pela sessão salgada, com a
+resposta autenticada; a leitura dos PCR **autenticada** — o
+`TPM2_PCR_Read` com a sessão salgada como sessão de auditoria, de modo que
+a resposta volta com o HMAC dela; a política calculada em software, como
+função pura da seleção de PCR e dos valores esperados — o `PolicyPCR` e o
+`PolicyCommandCode(Unseal)`, nesta ordem —; e selar, abrir e conferir pelo
+nome, sem abrir, um objeto preso a ela, sob o mesmo primário do cofre.
+
+São só blocos. A seleção é um parâmetro, e a forma da política dos selos
+de produção depende das C-1 e C-2 da R13-BOOT, não decididas: o kernel não
+chama nada disso, e nenhum selo daqui muda — o das sementes continua preso
+ao índice de geração, e o da identidade, sem política. Os casos contra o
+`swtpm` estão em `ancora/tests/medida.rs`; o registro, em
+[DECISOES](DECISOES.md#i1--as-políticas-medidas-no-ancora).
+
 ## A identidade do Duke (B2)
 
 Tudo o que a persistência guarda é cifrado ou autorizado por derivações da

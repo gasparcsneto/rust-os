@@ -750,7 +750,8 @@ ancora/src/          a âncora da persistência: um contador monotônico num TPM
 ├── cofre.rs         as sementes seladas no TPM: o primário que todo boot recria, o selado preso ao índice de geração pelo TPM2_PolicyNV, e o Unseal com a resposta cifrada; e o selado da identidade, só deste TPM, sem política
 ├── identidade.rs    a área do selo da identidade no disco — duas cópias, um setor cada — e a decisão do boot: abrir, reparar, nascer ou recusar
 ├── cripto.rs        o KDFa, o KDFe, o sal por ECDH em P-256 e a cifra de parâmetro, como a especificação do TPM os compõe
-└── testes.rs        os bytes que a especificação fixa; `tests/swtpm.rs`, a sessão contra o swtpm, com um interposto no barramento; `tests/politicas_medidas.rs`, o que o swtpm aceita de `PolicyPCR`, `PolicyNV` e `PolicyAuthorizeNV` (só a medição, sem mudar a âncora); `tests/identidade.rs`, a área e a tabela da decisão
+├── medida.rs        os blocos das políticas medidas (R13-BOOT, I1): o PCR_Extend e a leitura autenticada dos PCR, a política PolicyPCR + PolicyCommandCode(Unseal) calculada em software, e o selado preso a ela, conferido pelo nome sem abrir — sem uso no kernel
+└── testes.rs        os bytes que a especificação fixa; `tests/swtpm.rs`, a sessão contra o swtpm, com um interposto no barramento; `tests/politicas_medidas.rs`, o que o swtpm aceita de `PolicyPCR`, `PolicyNV` e `PolicyAuthorizeNV` (só a medição, sem mudar a âncora); `tests/medida.rs`, os blocos medidos contra o swtpm; `tests/identidade.rs`, a área e a tabela da decisão
 
 hora/src/            a hora como conta pura: o Roughtime da RFC 10049, versão 1, conferido, e o relógio civil disciplinado — uma resposta não escolhe a hora
 ├── lib.rs           o que mora aqui, de onde vem o que se sabe do protocolo — reproduzido, da referência, pendente — e o que não se declara

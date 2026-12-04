@@ -1368,6 +1368,58 @@ Boot ligado (`OVMF_CODE_4M.secboot.fd`, que pede a máquina `q35` com SMM); um
 TPM físico. Para o ARM, qual dos dois (o AAVMF da CI, ou o do metal) mede a
 imagem é a pergunta que o comando responde em qualquer máquina nova.
 
+##### I1 — as políticas medidas no `ancora`
+
+> **Blocos, não decisão.** `ancora/src/medida.rs` tem o que a I4 vai usar, e
+> nada o usa ainda: o kernel não chama o módulo, e nenhum selo de produção
+> (o cofre do ICP-5, a identidade do B2) muda. A seleção de PCR é um
+> parâmetro; a seleção {0, 2, 4, 7} + 8 só aparece nos testes, como dado.
+
+- **Os blocos.** `Ancora::estender_pcr` (o `TPM2_PCR_Extend` pela sessão
+  salgada: o sucesso volta autenticado, e um fecho não se finge);
+  `Ancora::ler_pcrs` (a leitura autenticada); `Medicao::politica` (a conta
+  em software, pura); `medida::provar` (os mesmos passos, mandados a uma
+  sessão de política ou de teste); `Ancora::selar_medido`,
+  `Ancora::abrir_medido` e `Ancora::conferir_selo_medido` (o `TPM2_Load`
+  com a parte pública refeita da política esperada: o TPM só carrega o
+  bloco privado com a parte pública com que ele nasceu).
+- **A política.** `H(H(0…0 ‖ CC_PolicyPCR ‖ seleção ‖ H(valores)) ‖
+  CC_PolicyCommandCode ‖ CC_Unseal)`, no banco SHA-256. O
+  `PolicyCommandCode` é necessário: o selado tem `adminWithPolicy`, e sem
+  ele quem reproduz a medição também administraria o objeto
+  (`TPM2_ObjectChangeAuth`), o que o caso `politica_sem_unseal_nao_administra`
+  mostra recusado (`TPM_RC_POLICY_CC`, `0x9A4`). O `PolicyPCR` leva o resumo
+  dos valores **esperados**: com os PCR diferentes, o TPM recusa no próprio
+  `PolicyPCR` (`TPM_RC_VALUE`, `0x1C4`) — o `POLICY_FAIL` da I0 era o do
+  resumo vazio, só no comando autorizado.
+- **A leitura autenticada [B].** O `TPM2_PCR_Read` com a sessão salgada da
+  âncora como sessão de **auditoria**: o comando não tem entidade a
+  autorizar, e o atributo `audit` é o que deixa a sessão entrar e o TPM
+  devolver a resposta com o HMAC dela. A alternativa (`PolicyPCR` vazio numa
+  sessão de teste e `PolicyGetDigest`) dá só um resumo — "é esta medição?" —
+  e a resposta dela também precisaria da auditoria; a leitura dá os
+  valores, que o registro de eventos (I3) e o diagnóstico precisam. Uma
+  seleção que o TPM não lê inteira numa resposta (mais de oito PCR) é
+  recusada, e não lida em partes: entre duas leituras os PCR mudariam.
+- **Os casos** (`ancora/tests/medida.rs`, contra o `swtpm`, e a unidade em
+  `medida.rs`): a política igual à de uma sessão de teste em cinco seleções,
+  dos três bytes da máscara, e à de uma de política; o selo que abre só na
+  medição, com cada PCR da seleção trocado um de cada vez (e um de fora,
+  que não conta); o fecho que fecha, e o boot seguinte que abre de novo;
+  a política que não administra; selar depois do fecho para a medição da
+  versão seguinte, conferir pelo nome, recusar a conferência com outra
+  política e com um selado que mente a política (`TPM_RC_INTEGRITY`), e
+  abrir no boot daquela versão; a leitura que recusa o byte trocado, a
+  resposta de antes do fecho repetida e a resposta sem sessão; o sucesso do
+  `PCR_Extend` repetido, recusado. A conta em software tem vetores
+  calculados fora do pacote (o `hashlib`).
+- **As mutações** (uma de cada vez, restauradas): ver o relatório da I1. Todas
+  morreram.
+- **O que fica para a I3 e a I4.** O fecho no pânico e na falha fatal, e
+  quando estender (I3); a forma da política dos selos — com ou sem o
+  `PolicyNV` da identidade (C-2), com ou sem a configuração (C-1) —, a
+  seleção final, e onde o selo medido mora no disco (I4).
+
 ## As outras
 
 Na ordem recomendada. Cada uma: o problema, as alternativas, a
