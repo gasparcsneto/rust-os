@@ -139,10 +139,54 @@ pub struct Entrega {
     /// não veio de slot nenhum. Todo campo acrescentado depois deste também
     /// terá de poder faltar, pela mesma razão.
     pub arranque: Arranque,
+    /// O registro de eventos do TCG que o iniciador copiou, e o que ele
+    /// mediu — ver [`RegistroTcg`].
+    ///
+    /// # Por que não está dentro de [`Arranque`]
+    ///
+    /// Porque o [`Arranque`] diz de que **slot** o kernel veio, e este campo
+    /// vale também para o kernel lido da ESP; e porque acrescentar ao fim do
+    /// [`Arranque`] faria um kernel novo, lendo a entrega de um iniciador de
+    /// antes (de 136 bytes, com o arranque inteiro), tomar o arranque por
+    /// ausente e perder o slot. Como campo próprio ao fim, as três formas da
+    /// entrega — sem o arranque, com ele, e com este — se distinguem pelo
+    /// tamanho, e cada kernel lê o que existe.
+    ///
+    /// O kernel de hoje só aceita o campo: não o usa.
+    pub registro_tcg: RegistroTcg,
 }
 
 /// O tamanho da entrega dos iniciadores de antes de [`Entrega::arranque`].
 pub const TAMANHO_SEM_ARRANQUE: usize = core::mem::offset_of!(Entrega, arranque);
+
+/// O tamanho da entrega dos iniciadores de antes de [`Entrega::registro_tcg`]:
+/// com o arranque, sem o registro.
+pub const TAMANHO_SEM_REGISTRO: usize = core::mem::offset_of!(Entrega, registro_tcg);
+
+impl Entrega {
+    /// Completa uma entrega que veio de um iniciador mais antigo: os campos
+    /// que o tamanho dela não cobre voltam ao valor de "não veio" — o
+    /// arranque de nenhum slot, o registro ausente.
+    ///
+    /// Devolve `false`, sem tocar em nada, se a entrega é menor que o mínimo
+    /// que o kernel lê ([`TAMANHO_SEM_ARRANQUE`]): essa o kernel recusa.
+    ///
+    /// O que o tamanho cobre é decidido só por ele, e nunca pelo conteúdo: um
+    /// byte do disco ou do firmware não amplia o que o kernel lê.
+    pub fn completar(&mut self) -> bool {
+        let tamanho = self.tamanho as usize;
+        if tamanho < TAMANHO_SEM_ARRANQUE {
+            return false;
+        }
+        if tamanho < TAMANHO_SEM_REGISTRO {
+            self.arranque = Arranque::default();
+        }
+        if tamanho < size_of::<Entrega>() {
+            self.registro_tcg = RegistroTcg::default();
+        }
+        true
+    }
+}
 
 /// De onde o kernel veio, quando veio de um slot da atualização A/B. Os
 /// formatos e as regras são do crate `atualizacao`.
@@ -158,6 +202,61 @@ pub struct Arranque {
     /// O BLAKE2s-256 do manifesto que o iniciador leu do cabeçalho do slot,
     /// e com que conferiu o kernel.
     pub manifesto: [u8; 32],
+}
+
+/// O registro de eventos do TCG que o iniciador copiou antes de sair dos
+/// serviços de boot, e o que ele mediu — R13-BOOT, I2.
+///
+/// # O que é, e o que não é
+///
+/// São **bytes do firmware e do disco, sem autoridade nenhuma**: o kernel
+/// que os ler os confere contra os PCR do TPM — pelo caminho que ele mesmo
+/// autentica — e não decide nada pelo que dizem. Um registro que não fecha
+/// com os PCR é um registro que mente, e nada mais.
+///
+/// # O formato
+///
+/// Um bloco só, no endereço **físico** `em` — memória do iniciador, que o
+/// mapa da entrega marca como dele e que o kernel não entrega ao alocador —,
+/// com o registro de eventos no formato crypto-agile do TCG (o `GetEventLog`
+/// do `EFI_TCG2_PROTOCOL`, o último evento incluído), seguido, no próximo
+/// múltiplo de 8, da tabela dos eventos finais (`EFI_TCG2_FINAL_EVENTS_TABLE`)
+/// que o firmware tinha **naquele instante**. Os eventos do próprio
+/// `ExitBootServices` ainda não existem nela: quem os quer lê a tabela viva,
+/// em `finais_vivos`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RegistroTcg {
+    /// Onde o bloco copiado está, em endereço físico. Zero quando não há
+    /// cópia ([`estado_tcg::SEM_TCG2`], ou o firmware sem registro).
+    pub em: u64,
+    /// Quantos bytes tem o registro de eventos, no começo do bloco.
+    pub eventos: u64,
+    /// Quantos bytes tem a tabela dos eventos finais copiada, depois do
+    /// registro e alinhada a 8. Zero quando o firmware não a publicou.
+    pub finais: u64,
+    /// Onde está, em endereço físico, a tabela **viva** dos eventos finais
+    /// do firmware — a que ainda recebe os eventos do `ExitBootServices` —,
+    /// ou zero. Só um endereço: a memória é do firmware, e o kernel a lê com
+    /// o mesmo cuidado que ao resto.
+    pub finais_vivos: u64,
+    /// O que o iniciador fez com o TPM: ver [`estado_tcg`].
+    pub estado: u8,
+    pub reservado: [u8; 7],
+}
+
+/// O que o iniciador fez com o TPM, no [`RegistroTcg::estado`].
+pub mod estado_tcg {
+    /// O iniciador não mediu: ou é de antes deste campo, ou o firmware não
+    /// tem o `EFI_TCG2_PROTOCOL`. O kernel boota assim: recusar seria uma
+    /// decisão do dono, e não do iniciador.
+    pub const SEM_TCG2: u8 = 0;
+    /// O iniciador estendeu o PCR 8 com o evento do kernel que conferiu: o
+    /// `HashLogExtendEvent` devolveu sucesso.
+    pub const MEDIDO: u8 = 1;
+    /// O firmware tem o protocolo, e o `HashLogExtendEvent` falhou: o PCR 8
+    /// pode não ter o evento. O iniciador relatou e bootou.
+    pub const FALHOU: u8 = 2;
 }
 
 /// Quantas regiões de memória uma entrega pode carregar, no máximo.
@@ -242,9 +341,112 @@ pub mod tipo {
 // impede a mudança — ela obriga quem a fizer a passar por aqui e subir a
 // versão se o significado mudou.
 const _: () = {
-    assert!(size_of::<Entrega>() == 136);
+    assert!(size_of::<Entrega>() == 176);
     assert!(TAMANHO_SEM_ARRANQUE == 96);
+    assert!(TAMANHO_SEM_REGISTRO == 136);
     assert!(size_of::<Arranque>() == 40);
+    assert!(size_of::<RegistroTcg>() == 40);
     assert!(size_of::<Video>() == 40);
     assert!(size_of::<Regiao>() == 24);
 };
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn entrega_de(tamanho: usize) -> Entrega {
+        Entrega {
+            magica: MAGICA,
+            versao: VERSAO,
+            tamanho: tamanho as u32,
+            deslocamento_fisico: 0,
+            regioes: 0,
+            quantas_regioes: 0,
+            video: Video {
+                presente: 0,
+                formato: 0,
+                em: 0,
+                bytes: 0,
+                largura: 0,
+                altura: 0,
+                pixels_por_linha: 0,
+                bytes_por_pixel: 0,
+            },
+            dispositivos: 0,
+            acpi: 0,
+            arranque: Arranque {
+                slot: 2,
+                modo: 1,
+                reservado: [0; 6],
+                manifesto: [7; 32],
+            },
+            registro_tcg: RegistroTcg {
+                em: 0x1000,
+                eventos: 10,
+                finais: 20,
+                finais_vivos: 0x2000,
+                estado: estado_tcg::MEDIDO,
+                reservado: [0; 7],
+            },
+        }
+    }
+
+    #[test]
+    fn a_entrega_inteira_fica_como_veio() {
+        let mut e = entrega_de(size_of::<Entrega>());
+        let antes = e;
+        assert!(e.completar());
+        assert_eq!(e.arranque, antes.arranque);
+        assert_eq!(e.registro_tcg, antes.registro_tcg);
+    }
+
+    /// O iniciador do arranque, de 136 bytes: o slot continua valendo, e o
+    /// registro — que ele não escreveu — volta a ausente, mesmo que a
+    /// memória depois dos 136 bytes tenha lixo.
+    #[test]
+    fn a_entrega_sem_o_registro_guarda_o_arranque() {
+        let mut e = entrega_de(TAMANHO_SEM_REGISTRO);
+        let antes = e;
+        assert!(e.completar());
+        assert_eq!(e.arranque, antes.arranque);
+        assert_eq!(e.registro_tcg, RegistroTcg::default());
+        assert_eq!(e.registro_tcg.estado, estado_tcg::SEM_TCG2);
+    }
+
+    #[test]
+    fn a_entrega_sem_o_arranque_perde_os_dois() {
+        let mut e = entrega_de(TAMANHO_SEM_ARRANQUE);
+        assert!(e.completar());
+        assert_eq!(e.arranque, Arranque::default());
+        assert_eq!(e.registro_tcg, RegistroTcg::default());
+    }
+
+    #[test]
+    fn um_tamanho_entre_as_formas_nao_amplia_o_que_o_kernel_le() {
+        // Entre o fim do arranque e o registro: o registro não vale.
+        let mut e = entrega_de(TAMANHO_SEM_REGISTRO + 8);
+        assert!(e.completar());
+        assert_eq!(e.registro_tcg, RegistroTcg::default());
+        // Entre o começo do arranque e o registro: o arranque não vale.
+        let mut e = entrega_de(TAMANHO_SEM_REGISTRO - 8);
+        assert!(e.completar());
+        assert_eq!(e.arranque, Arranque::default());
+    }
+
+    #[test]
+    fn a_entrega_menor_que_o_minimo_e_recusada_sem_mexer() {
+        let mut e = entrega_de(TAMANHO_SEM_ARRANQUE - 1);
+        let antes = e;
+        assert!(!e.completar());
+        assert_eq!(e.arranque, antes.arranque);
+        assert_eq!(e.registro_tcg, antes.registro_tcg);
+    }
+
+    #[test]
+    fn um_tamanho_maior_que_o_do_kernel_nao_muda_nada() {
+        let mut e = entrega_de(size_of::<Entrega>() + 64);
+        let antes = e;
+        assert!(e.completar());
+        assert_eq!(e.registro_tcg, antes.registro_tcg);
+    }
+}

@@ -17,6 +17,8 @@
 //!   resumo do kernel e do pacote — e a assinatura Ed25519 sobre ele;
 //! - [`cabecalho`]: os primeiros 4 KiB de um slot, com o manifesto, a
 //!   assinatura e a chave que assinou;
+//! - [`medicao`]: o evento que o iniciador mede no PCR 8, depois de conferir o
+//!   kernel — a codificação, a mesma no iniciador e no kernel;
 //! - [`pacote`]: os arquivos do slot — os programas e os dados públicos —,
 //!   num índice simples que o kernel monta por cima da raiz;
 //! - [`controle`]: o controle de boot, que o iniciador lê antes do kernel
@@ -65,6 +67,7 @@ pub mod controle;
 pub mod disco;
 pub mod estado;
 pub mod manifesto;
+pub mod medicao;
 pub mod pacote;
 
 use blake2::{Blake2s256, Digest};

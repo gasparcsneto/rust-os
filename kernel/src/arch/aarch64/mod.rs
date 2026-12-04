@@ -372,9 +372,9 @@ unsafe fn entrega_em(x0: u64) -> Option<protocolo::Entrega> {
         );
         return None;
     }
-    // O arranque é o único campo que pode faltar — ver
-    // `protocolo::Entrega::arranque`.
-    if (entrega.tamanho as usize) < protocolo::TAMANHO_SEM_ARRANQUE {
+    // O arranque e o registro do TCG são os campos que podem faltar — ver
+    // `protocolo::Entrega::completar`.
+    if !entrega.completar() {
         crate::log_error!(
             "boot",
             "a entrega tem {} bytes e este kernel espera {}",
@@ -382,9 +382,6 @@ unsafe fn entrega_em(x0: u64) -> Option<protocolo::Entrega> {
             size_of::<protocolo::Entrega>()
         );
         return None;
-    }
-    if (entrega.tamanho as usize) < size_of::<protocolo::Entrega>() {
-        entrega.arranque = protocolo::Arranque::default();
     }
     Some(entrega)
 }

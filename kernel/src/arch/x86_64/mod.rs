@@ -209,10 +209,11 @@ unsafe fn conferir_a_entrega(entrega: *const protocolo::Entrega) -> protocolo::E
     // Menor que o esperado significa campos que este kernel leria e que não
     // foram escritos. Maior é um iniciador mais novo, e os campos que este
     // kernel conhece continuam onde estavam — por isso só o menor é recusado.
-    // A exceção é o arranque, o único campo que pode faltar: um iniciador
-    // de antes dele é um kernel que não veio de slot nenhum — ver
-    // `protocolo::Entrega::arranque`.
-    if (entrega.tamanho as usize) < protocolo::TAMANHO_SEM_ARRANQUE {
+    // A exceção são o arranque e o registro do TCG, os campos que podem
+    // faltar: um iniciador de antes do arranque é um kernel que não veio de
+    // slot nenhum, e um de antes do registro não mediu — ver
+    // `protocolo::Entrega::completar`.
+    if !entrega.completar() {
         crate::log_error!(
             "boot",
             "a entrega tem {} bytes, e este kernel le {}",
@@ -220,9 +221,6 @@ unsafe fn conferir_a_entrega(entrega: *const protocolo::Entrega) -> protocolo::E
             size_of::<protocolo::Entrega>()
         );
         parar("a entrega e menor do que este kernel le");
-    }
-    if (entrega.tamanho as usize) < size_of::<protocolo::Entrega>() {
-        entrega.arranque = protocolo::Arranque::default();
     }
     if entrega.regioes == 0 || entrega.quantas_regioes == 0 {
         parar("a entrega nao traz mapa de memoria");
