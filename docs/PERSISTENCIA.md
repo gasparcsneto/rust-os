@@ -1828,10 +1828,14 @@ do TPM, nenhuma política que espere o PCR 8 deste boot se satisfaz.
   pedido não estende de novo.
 - **Pela âncora, e por nenhum outro caminho.** A da persistência aberta, com
   a EK conferida contra a fixada no journal; sem ela, uma conectada só para
-  o fecho (`persistencia::com_uma_ancora`), que sai do TPM no fim. No fim
-  (pânico, falha fatal), se a da persistência falhar — a falha pode ter
-  vindo no meio de um comando dela —, uma nova: dois fechos só afastam mais
-  o PCR.
+  o fecho (`persistencia::com_uma_ancora`), que sai do TPM no fim. No boot e
+  no fim (pânico, falha fatal), se a primeira falhar — a sessão dela fora de
+  passo com o TPM, ou a falha no meio de um comando dela —, uma nova, com a
+  EK conferida contra a da persistência aberta, quando ela está aberta
+  (`fecho::estender_com_recuo`): dois fechos só afastam mais o PCR, e um
+  barramento que mente não troca a falha por um fecho forjado. Só o banco
+  SHA-256 do PCR 8 se fecha, o das políticas da âncora; os outros bancos
+  alocados ficam como estavam.
 - **Sem TPM**, não se faz — não há o que fechar —, e o kernel diz isso no
   log e no `system.info` (`measured_boot.closure`: `no_tpm`).
 - **Nada muda nos selos.** O cofre (ICP-5) continua preso ao índice de

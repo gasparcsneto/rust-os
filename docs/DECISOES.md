@@ -1688,9 +1688,16 @@ do adversário do B4 da auditoria.
   fixada no journal), ou, sem ela, por uma conectada só para o fecho, que sai
   do TPM no fim (`persistencia::com_uma_ancora`). O PCR 8 é lido antes e
   depois pela leitura autenticada, e o depois tem de ser o antes estendido
-  pelo fecho; um PCR que andou de outro jeito é um fecho que falhou. No fim,
-  se a âncora da persistência falha — a falha pode ter vindo no meio de um
-  comando dela —, uma nova: dois fechos só afastam mais o PCR. Sem TPM, o
+  pelo fecho; um PCR que andou de outro jeito é um fecho que falhou. No boot
+  e no fim, se a primeira âncora falha — a sessão dela pode ter ficado fora
+  de passo com o TPM, ou a falha veio no meio de um comando dela —, uma nova
+  (`fecho::estender_com_recuo`), com a EK conferida contra a da persistência
+  aberta, quando ela está aberta: um barramento que mente não troca a falha
+  da primeira por um "fechado" forjado. Dois fechos só afastam mais o PCR.
+  Só o banco SHA-256 do PCR 8 se fecha — o das políticas da âncora; os
+  outros bancos alocados (o `swtpm` aloca o SHA-1, o 384 e o 512) ficam com
+  o valor de antes do fecho, e uma política medida da I4 não os seleciona.
+  Sem TPM, o
   fecho não se faz e o kernel diz isso (`sem TPM: o fecho do PCR 8 nao se
   faz`).
 - **O que roda antes do fecho** — a TCB do boot até ele, além do firmware,
