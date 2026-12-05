@@ -45263,6 +45263,10 @@ static CASOS: &[Caso] = &[
         f: chaves_a_enxurrada_de_um_processo_na_morte_de_uma_das_sessenta_e_quatro,
     },
     Caso {
+        nome: "chaves: a enxurrada na anulacao administrativa nao leva o desfecho",
+        f: chaves_a_enxurrada_na_anulacao_administrativa_nao_leva_o_desfecho,
+    },
+    Caso {
         nome: "chaves: o cofre com assinaturas, mortes e compactacoes ao mesmo tempo",
         f: chaves_o_cofre_com_tudo_ao_mesmo_tempo,
     },
@@ -54771,29 +54775,7 @@ fn chaves_sessenta_e_quatro_vivas_e_a_morte_de_uma() -> Resultado {
 /// `key.destroy` sobre ela — com a `execucao` na auditoria **dele**: a
 /// região inteira, um registro de cada vez.
 fn a_morte_esta_no_journal(chave: &str, execucao: u64) -> Result<bool, &'static str> {
-    use diario::estado::tipo;
-    let marcador =
-        crate::persistencia::entrada_de_teste(tipo::OPERACAO, &[b"key.destroy", chave.as_bytes()]);
-    let mut erro = None;
-    let achou = crate::persistencia::algum_registro_de_teste(|r| {
-        if r.tipo != tipo::OPERACAO {
-            return false;
-        }
-        match (
-            crate::persistencia::entradas_de_teste(r),
-            auditoria_do_registro(r),
-        ) {
-            (Ok(entradas), Ok(levados)) => {
-                entradas.contains(&marcador.as_slice())
-                    && levados.iter().any(|(s, _)| *s == execucao)
-            }
-            _ => {
-                erro = Some("um registro do journal nao se le");
-                false
-            }
-        }
-    })?;
-    erro.map_or(Ok(achou), Err)
+    a_operacao_esta_no_journal("key.destroy", chave, |s, _| s == execucao)
 }
 
 /// A cabeça da cadeia da auditoria: o número do último registro.
@@ -54913,6 +54895,137 @@ fn chaves_a_enxurrada_no_fim_da_selagem_nao_leva_a_execucao() -> Resultado {
             }
             a_morte_ficou(&r, &dono, "chave:bancada", anterior)?;
             assina_com_a_publica(&dono, "bancada-2", [0x35; 32], &publica)?;
+            Ok(())
+        })();
+        crate::persistencia::no_fim_da_selagem_de_teste(None);
+        crate::persistencia::coleta_de_teste::anexar_depois_da_proxima_copia(0);
+        persistencia_de_volta(anterior);
+        r
+    })
+}
+
+/// Se o journal tem o registro da operação `operacao` sobre `recurso` — o
+/// marcador dela — com um registro da auditoria **nele** que `levado`
+/// aceita: a região inteira, um registro de cada vez.
+fn a_operacao_esta_no_journal(
+    operacao: &str,
+    recurso: &str,
+    levado: impl Fn(u64, &politica::auditoria::Evento) -> bool,
+) -> Result<bool, &'static str> {
+    use diario::estado::tipo;
+    let marcador = crate::persistencia::entrada_de_teste(
+        tipo::OPERACAO,
+        &[operacao.as_bytes(), recurso.as_bytes()],
+    );
+    let mut erro = None;
+    let achou = crate::persistencia::algum_registro_de_teste(|r| {
+        if r.tipo != tipo::OPERACAO {
+            return false;
+        }
+        match (
+            crate::persistencia::entradas_de_teste(r),
+            auditoria_do_registro(r),
+        ) {
+            (Ok(entradas), Ok(levados)) => {
+                entradas.contains(&marcador.as_slice())
+                    && levados.iter().any(|(s, e)| levado(*s, e))
+            }
+            _ => {
+                erro = Some("um registro do journal nao se le");
+                false
+            }
+        }
+    })?;
+    erro.map_or(Ok(achou), Err)
+}
+
+/// A I2 do adversário da AUD-JUNTO pela operação administrativa que mata
+/// uma chave — o `key.revoke` —, e não só pelo `key.destroy`: o desfecho
+/// executado, que é a execução dela, é registrado pela gravação, depois da
+/// selagem das vivas. Com a enxurrada no fim da selagem e logo depois da
+/// primeira cópia, a anulação fica gravada, com a lápide e o desfecho
+/// executado no mesmo registro, a persistência de pé, e o journal reposto
+/// não traz a chave de volta. Com o desfecho registrado antes da gravação
+/// — antes da selagem —, a primeira enxurrada o leva, a gravação o recusa,
+/// e a anulada voltaria no boot (o adversário das I1 e I2).
+fn chaves_a_enxurrada_na_anulacao_administrativa_nao_leva_o_desfecho() -> Resultado {
+    use crate::autorizacao::Chamador;
+    use crate::pessoas::Console;
+    const MAIS_QUE_O_ANEL: usize = crate::autorizacao::CAPACIDADE_DA_AUDITORIA + 16;
+    fn enxurrada() {
+        for i in 0..MAIS_QUE_O_ANEL {
+            crate::autorizacao::auditar_do_kernel(
+                "teste.enxurrada",
+                &alloc::format!("{i}"),
+                politica::Codigo::DenyPermission,
+                "a enxurrada no fim da selagem de uma anulacao",
+            );
+        }
+        crate::persistencia::coleta_de_teste::anexar_depois_da_proxima_copia(
+            MAIS_QUE_O_ANEL as u64,
+        );
+    }
+    let anterior = crate::persistencia::estado();
+    com_chaves(|| {
+        crate::identidade::registrar_administrador_de_teste(
+            sigilo::publica_de(&ADMIN_DE_TESTE),
+            "administrador",
+        );
+        let sessao = crate::pessoas::sessao_de_teste(
+            Console::Terminal(194),
+            "anulada-enxurrada",
+            "operador",
+        );
+        let dono = crate::pessoas::dona_da_sessao(sessao)
+            .ok_or("a sessao de teste nao tem dona")?
+            .texto();
+        let quem = Chamador::Pessoa(sessao);
+        let r = (|| -> Resultado {
+            for nome in ["chave:bancada", "chave:bancada-2"] {
+                if !fs_verdade(&criar_chave(quem, nome), "created") {
+                    return Err("uma chave do caso nao nasceu");
+                }
+            }
+            let publica = crate::chaves::ler(&dono, "bancada-2")
+                .map_err(|_| "a viva do caso nao se le")?
+                .publica;
+            let params = alloc::format!(r#"{{"owner":"{dono}","key":"chave:bancada"}}"#);
+            let antes = cabeca_da_auditoria();
+            crate::persistencia::no_fim_da_selagem_de_teste(Some(enxurrada));
+            let r = executar_admin_com(0, &ADMIN_DE_TESTE, "key.revoke", &params, &params);
+            crate::persistencia::no_fim_da_selagem_de_teste(None);
+            let r = r?;
+            if cabeca_da_auditoria() - antes
+                <= 2 * crate::autorizacao::CAPACIDADE_DA_AUDITORIA as u64
+            {
+                return Err("as duas enxurradas do caso nao passaram do anel");
+            }
+            if !r.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{}", sem_segredo(&r, &[]));
+                return Err("a anulacao com a enxurrada na auditoria nao ficou gravada");
+            }
+            if crate::persistencia::estado() != anterior {
+                return Err("a anulacao com a enxurrada deixou a persistencia indisponivel");
+            }
+            let recurso = alloc::format!("{dono} chave:bancada");
+            let com_o_desfecho = a_operacao_esta_no_journal("key.revoke", &recurso, |s, e| {
+                s > antes
+                    && e.metodo == "key.revoke"
+                    && e.recurso == recurso
+                    && matches!(e.codigo, politica::Codigo::Allow)
+                    && e.detalhe.contains("executada")
+            })?;
+            if !com_o_desfecho {
+                return Err("o journal nao tem a lapide com o desfecho executado no registro dela");
+            }
+            estado_do_journal()?;
+            if crate::chaves::para_assinar(&dono, "bancada", DOMINIO_DE_TESTE).is_ok()
+                || crate::chaves::ler(&dono, "bancada").map(|v| v.estado).ok()
+                    != Some(crate::chaves::Estado::Anulada)
+            {
+                return Err("a chave anulada voltou do journal");
+            }
+            assina_com_a_publica(&dono, "bancada-2", [0x36; 32], &publica)?;
             Ok(())
         })();
         crate::persistencia::no_fim_da_selagem_de_teste(None);
