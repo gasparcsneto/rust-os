@@ -1627,6 +1627,90 @@ fn entrada_do_registro(
     entrada(tipo::AUDITORIA_EVENTO, &[lugar.as_slice()])
 }
 
+/// Uma fotografia do anel, de uma tomada só da trava da auditoria: a lacuna
+/// depois da gravada, se o anel perdeu registros, e os ponteiros de todos os
+/// registros seguintes até um, inclusive — ver [`fotografar_ate`].
+struct Fotografia {
+    lacuna: Option<politica::auditoria::Lacuna>,
+    registros: Vec<DoAnel>,
+}
+
+/// A fotografia de tudo o que falta gravar até o registro `ate`, inclusive
+/// — a execução de uma mudança —, numa tomada só: o lugar — o que falta
+/// gravar até ela, no máximo o anel inteiro — é reservado antes de a trava
+/// ser tomada, e com ela só se copiam ponteiros, como em
+/// [`auditoria_que_cabe`]. [`gravar_sozinho`] a tira antes de toda cópia,
+/// logo depois de a execução ser registrada.
+///
+/// É o que fecha a janela entre o registro da execução e a gravação dela
+/// (a I2 do adversário da AUD-JUNTO): quando o que estava pendente antes
+/// dela não cabe com ela num registro, os mais antigos vão antes, em
+/// registros só de auditoria — um disco escrito e descarregado por
+/// registro —, e cada cópia nova era uma fotografia nova, tirada do anel
+/// como ele estivesse então. Uma enxurrada de registros nesse meio levava a
+/// execução para fora do anel, e a gravação a recusava. Com a fotografia,
+/// os registros desses registros e a execução saem todos da mesma tomada:
+/// o que o anel descartar depois dela continua inteiro para quem segura o
+/// ponteiro, e vai assim mesmo — a regra de toda cópia (ver "A cópia", em
+/// [`auditoria_que_cabe`]), estendida às cópias de uma gravação só. A
+/// auditoria gravada é a mesma que uma cópia só, naquele instante, daria.
+fn fotografar_ate(ate: u64) -> Fotografia {
+    #[cfg(feature = "modo-teste")]
+    assert!(
+        ordem_na_mao_sem_trava(),
+        "a auditoria fotografada para o journal sem a ordem das gravacoes"
+    );
+    let gravada = auditoria_gravada();
+    let mut registros: Vec<DoAnel> = Vec::with_capacity(
+        usize::try_from(ate.saturating_sub(gravada))
+            .unwrap_or(usize::MAX)
+            .min(crate::autorizacao::CAPACIDADE_DA_AUDITORIA),
+    );
+    let lacuna = crate::autorizacao::com_auditoria(|c| {
+        for r in c.compartilhados_depois_de(gravada) {
+            // O lugar não cresce com a trava na mão.
+            if r.seq > ate || registros.len() == registros.capacity() {
+                break;
+            }
+            registros.push(Arc::clone(r));
+        }
+        c.lacuna_depois_de(gravada)
+    })
+    .flatten();
+    Fotografia { lacuna, registros }
+}
+
+/// O que [`auditoria_que_cabe`] copia: a lacuna, e os ponteiros dos
+/// registros de `registros` que cabem no `orcamento` — os de sequência
+/// menor que `antes_de` —, com a conta das entradas que vão ser montadas.
+fn escolher<'a>(
+    lacuna: Option<politica::auditoria::Lacuna>,
+    registros: impl Iterator<Item = &'a DoAnel>,
+    orcamento: usize,
+    antes_de: u64,
+    copiados: &mut Vec<DoAnel>,
+) -> (Option<politica::auditoria::Lacuna>, usize) {
+    let mut usado = 0;
+    if lacuna.is_some() {
+        if !cabe(usado, ENTRADA_DA_LACUNA, orcamento) {
+            return (lacuna, usado);
+        }
+        usado += 2 + ENTRADA_DA_LACUNA;
+    }
+    for r in registros {
+        let ocupa = ENVELOPE_DO_EVENTO + politica::auditoria::tamanho_codificado(&r.evento);
+        if r.seq >= antes_de
+            || !cabe(usado, ocupa, orcamento)
+            || copiados.len() == copiados.capacity()
+        {
+            break;
+        }
+        usado += 2 + ocupa;
+        copiados.push(Arc::clone(r));
+    }
+    (lacuna, usado)
+}
+
 /// A auditoria que falta gravar — da seguinte à gravada em diante —, como
 /// campos de conteúdo de registro que cabem em `orcamento` bytes. Só os
 /// registros de sequência menor que `antes_de` entram — a lacuna, se
@@ -1674,7 +1758,15 @@ fn entrada_do_registro(
 /// cópia e a gravação dela, e a gravada não anda no meio. O formato não
 /// muda: a codificação é a de [`politica::auditoria::codificar`], e as
 /// entradas são as de [`entrada`].
-fn auditoria_que_cabe(orcamento: usize, antes_de: u64) -> Result<DaAuditoria, &'static str> {
+///
+/// Com uma `fotografia` ([`fotografar_ate`]), a cópia sai dela, e não do
+/// anel: o que dela falta gravar — a lacuna, se a gravada ainda não passou
+/// dela, e os registros depois da gravada —, sem a trava.
+fn auditoria_que_cabe(
+    orcamento: usize,
+    antes_de: u64,
+    fotografia: Option<&Fotografia>,
+) -> Result<DaAuditoria, &'static str> {
     // A ordem das gravações é o que faz um escritor só, e o que segura a
     // gravada entre a cópia e a gravação.
     #[cfg(feature = "modo-teste")]
@@ -1691,27 +1783,27 @@ fn auditoria_que_cabe(orcamento: usize, antes_de: u64) -> Result<DaAuditoria, &'
         orcamento / (2 + ENVELOPE_DO_EVENTO + politica::auditoria::MENOR_CODIFICADO) + 1,
     );
     // Com a trava: a lacuna, e os ponteiros dos registros que cabem — a
-    // conta das entradas que vão ser montadas, e nada mais.
-    let (lacuna, usado) = crate::autorizacao::com_auditoria(|c| {
-        let lacuna = c.lacuna_depois_de(gravada);
-        let mut usado = 0;
-        if lacuna.is_some() {
-            if !cabe(usado, ENTRADA_DA_LACUNA, orcamento) {
-                return (lacuna, usado);
-            }
-            usado += 2 + ENTRADA_DA_LACUNA;
-        }
-        for r in c.compartilhados_depois_de(gravada) {
-            let ocupa = ENVELOPE_DO_EVENTO + politica::auditoria::tamanho_codificado(&r.evento);
-            if r.seq >= antes_de || !cabe(usado, ocupa, orcamento) {
-                break;
-            }
-            usado += 2 + ocupa;
-            copiados.push(Arc::clone(r));
-        }
-        (lacuna, usado)
-    })
-    .unwrap_or((None, 0));
+    // conta das entradas que vão ser montadas, e nada mais. Da fotografia,
+    // sem trava: ela já é uma cópia.
+    let (lacuna, usado) = match fotografia {
+        Some(f) => escolher(
+            f.lacuna.filter(|l| l.ultima > gravada),
+            f.registros.iter().filter(|r| r.seq > gravada),
+            orcamento,
+            antes_de,
+            &mut copiados,
+        ),
+        None => crate::autorizacao::com_auditoria(|c| {
+            escolher(
+                c.lacuna_depois_de(gravada),
+                c.compartilhados_depois_de(gravada),
+                orcamento,
+                antes_de,
+                &mut copiados,
+            )
+        })
+        .unwrap_or((None, 0)),
+    };
     // Sem a trava: quem audita daqui em diante entra no anel, e fica para a
     // gravação seguinte.
     #[cfg(feature = "modo-teste")]
@@ -2031,11 +2123,21 @@ fn gravar_sozinho(tipo_do_registro: u16, dados: &[u8], execucao: u64) -> Result<
         a.perdidas
             .is_some_and(|(primeira, ultima)| (primeira..=ultima).contains(&execucao))
     };
+    // Com a execução: a fotografia de tudo o que falta gravar até ela,
+    // tirada antes de tudo, de onde saem todas as cópias desta gravação —
+    // ver [`fotografar_ate`]. O que outros registraram depois dela fica para
+    // o registro seguinte.
+    let fotografia = (execucao != 0).then(|| fotografar_ate(execucao));
+    #[cfg(feature = "modo-teste")]
+    if execucao != 0 {
+        let cabeca = crate::autorizacao::com_auditoria(|c| c.ultima_seq()).unwrap_or(0);
+        MEDIDA_DA_MORTE[2].store(cabeca.saturating_sub(execucao), Ordering::Release);
+    }
     loop {
         let junto = diario::MAIOR_CONTEUDO
             .saturating_sub(dados.len())
             .min(MAIOR_AUDITORIA_POR_REGISTRO);
-        let a = auditoria_que_cabe(junto, u64::MAX)?;
+        let a = auditoria_que_cabe(junto, u64::MAX, fotografia.as_ref())?;
         if perdida(&a) {
             return Err("a execucao da mudanca saiu da auditoria antes de chegar ao journal");
         }
@@ -2056,9 +2158,11 @@ fn gravar_sozinho(tipo_do_registro: u16, dados: &[u8], execucao: u64) -> Result<
             return Ok(());
         }
         // Não cabe junto: os mais antigos vão antes, num registro só deles,
-        // com o teto inteiro — e sem a execução, que é deste registro.
+        // com o teto inteiro — e sem a execução, que é deste registro. Com
+        // ela, da fotografia: a enxurrada que vier enquanto eles vão ao disco
+        // não a tira do que esta gravação leva.
         let limite = if execucao == 0 { u64::MAX } else { execucao };
-        let antes = auditoria_que_cabe(MAIOR_AUDITORIA_POR_REGISTRO, limite)?;
+        let antes = auditoria_que_cabe(MAIOR_AUDITORIA_POR_REGISTRO, limite, fotografia.as_ref())?;
         if perdida(&antes) {
             return Err("a execucao da mudanca saiu da auditoria antes de chegar ao journal");
         }
@@ -3427,6 +3531,8 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Option<Proxima>, 
     if crate::quedas::chaves_antigas() {
         return Ok(None);
     }
+    #[cfg(feature = "modo-teste")]
+    let inicio = crate::tempo::uptime_ms();
     let valor = geracao_da_selagem()?
         .checked_add(1)
         .ok_or("a geracao da selagem esgotou")?;
@@ -3441,6 +3547,14 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Option<Proxima>, 
         selados.push((g.dono, g.nome, s));
     }
     entradas.push(entrada(tipo::SELAGEM_PENDENTE, &[&valor.to_le_bytes()])?);
+    #[cfg(feature = "modo-teste")]
+    {
+        MEDIDA_DA_MORTE[0].store(crate::tempo::uptime_ms() - inicio, Ordering::Release);
+        MEDIDA_DA_MORTE[1].store(selados.len() as u64, Ordering::Release);
+        if let Some(f) = crate::arch::sem_interrupcoes(|| *NO_FIM_DA_SELAGEM.lock()) {
+            f();
+        }
+    }
     Ok(Some(Proxima { valor, selados }))
 }
 
@@ -4074,20 +4188,25 @@ impl Foto {
 /// uma revogação que não ficou gravada continua valendo até o boot, e a
 /// persistência indisponível impede que qualquer outra coisa mude até lá.
 ///
-/// `execucao` é o registro da auditoria da execução — o que foi feito da
+/// `execucao` registra a execução na auditoria — o que foi feito da
 /// decisão, citando-a ([`crate::autorizacao::auditar_execucao`]), ou o
-/// desfecho de quem decide com a ordem na mão —, feito **com a ordem das
-/// gravações na mão**, antes desta chamada, e vai no mesmo registro do
-/// journal que a mudança ([`gravar_sozinho`]): uma mudança de autoridade
-/// nunca fica no disco sem a execução que cita a decisão. A decisão do gate
-/// vai junto ou antes, nunca depois. Zero, ou uma execução que já foi ao
-/// journal, é recusado: a gravação falha, e a mudança não vai calada.
+/// desfecho de quem decide com a ordem na mão — e devolve o número dela. É
+/// chamada aqui, **com a ordem das gravações na mão**, depois de as
+/// entradas estarem prontas e de a selagem das vivas, se a operação mata
+/// uma chave, ter acabado — logo antes da gravação ([`gravar_com_as_mortes`]);
+/// e a execução vai no mesmo registro do journal que a mudança
+/// ([`gravar_sozinho`]): uma mudança de autoridade nunca fica no disco sem
+/// a execução que cita a decisão. A decisão do gate vai junto ou antes,
+/// nunca depois. Zero, ou uma execução que já foi ao journal, é recusado: a
+/// gravação falha, e a mudança não vai calada. Quem já tem o número —
+/// registrado antes, com a ordem — o devolve (`|| execucao`): vale para
+/// quem não mata chave nenhuma; quem pode matar registra aqui dentro.
 pub fn concluir(
     foto: &Foto,
     nome: &str,
     recurso: &str,
     desfazer: bool,
-    execucao: u64,
+    execucao: impl FnOnce() -> u64,
 ) -> Result<(), &'static str> {
     em_ordem(|| {
         let mut entradas = diferenca(foto, nome, recurso)?;
@@ -4110,7 +4229,20 @@ pub fn concluir(
 /// Uma selagem que falha antes do registro é uma gravação que falhou: a
 /// persistência fica indisponível, e a morte fica até o boot, como toda
 /// revogação que não ficou gravada.
-fn gravar_com_as_mortes(entradas: &mut Vec<Vec<u8>>, execucao: u64) -> Result<(), &'static str> {
+///
+/// A execução é registrada (`execucao`) **depois** da selagem, e logo
+/// antes da gravação: a selagem sela no TPM cada viva — 63, com a tabela
+/// cheia, centenas de milissegundos na bancada e mais num TPM de verdade —,
+/// e, com a execução registrada antes dela, os registros que a auditoria
+/// recebesse nesse meio — as recusas de um processo pelo caminho das
+/// chamadas de sistema, que não passa pela taxa do papel — a tiravam do
+/// anel antes da gravação, que a recusava: a lápide não ia ao disco, e a
+/// chave destruída voltava no boot (a I2 do adversário da AUD-JUNTO). Uma
+/// selagem que falha não registra a execução: nada foi gravado.
+fn gravar_com_as_mortes(
+    entradas: &mut Vec<Vec<u8>>,
+    execucao: impl FnOnce() -> u64,
+) -> Result<(), &'static str> {
     let proxima = match selar_para_a_proxima(entradas) {
         Ok(p) => p,
         Err(m) => {
@@ -4129,7 +4261,7 @@ fn gravar_com_as_mortes(entradas: &mut Vec<Vec<u8>>, execucao: u64) -> Result<()
     };
     let conteudo = estado::campos(&entradas.iter().map(Vec::as_slice).collect::<Vec<_>>());
     let resultado = conteudo.and_then(|mut c| {
-        let r = gravar_com_a_execucao(tipo::OPERACAO, &c, execucao);
+        let r = gravar_com_a_execucao(tipo::OPERACAO, &c, execucao());
         politica::sigiloso::zerar_bloco(&mut c);
         r
     });
@@ -4161,15 +4293,16 @@ pub fn entrada_da_chave_morta(g: &crate::chaves::Gravavel) -> Result<Vec<u8>, &'
 
 /// Grava uma operação que não passa pela foto — a de uma chave, pelo dono
 /// dela —: o marcador `[operação, recurso]`, as `entradas`, e a execução
-/// `execucao` no mesmo registro, com as mesmas regras de [`concluir`] —
-/// feita com a ordem na mão, citando a decisão; zero, ou já no journal, é
+/// que `execucao` registra no mesmo registro, com as mesmas regras de
+/// [`concluir`] — registrada aqui, com a ordem na mão, depois da selagem e
+/// logo antes da gravação, citando a decisão; zero, ou já no journal, é
 /// recusado — e com os três passos da geração, se uma delas é uma lápide.
 /// As entradas são tiradas de quem chama, e zeradas depois.
 pub fn gravar_operacao(
     nome: &str,
     recurso: &str,
     entradas: &mut [Vec<u8>],
-    execucao: u64,
+    execucao: impl FnOnce() -> u64,
 ) -> Result<(), &'static str> {
     em_ordem(|| {
         let marcador = entrada(tipo::OPERACAO, &[nome.as_bytes(), recurso.as_bytes()])?;
@@ -5181,6 +5314,39 @@ pub fn adianta_de_teste(usados: u64, base: Option<u64>, total: u64) -> bool {
 #[cfg(feature = "modo-teste")]
 pub fn esquecer_o_que_nao_coube_de_teste() {
     NAO_COUBE_EM.store(u64::MAX, Ordering::Release);
+}
+
+/// Só na suíte: a medida da última morte de chave — os milissegundos da
+/// selagem das vivas para a geração seguinte ([`selar_para_a_proxima`]),
+/// quantas vivas ela selou, e a distância, em registros da auditoria, da
+/// execução à cabeça da cadeia quando a gravação copiou o anel
+/// ([`gravar_sozinho`]): com o anel de
+/// [`crate::autorizacao::CAPACIDADE_DA_AUDITORIA`], a execução se perde
+/// quando ela chega a ele.
+#[cfg(feature = "modo-teste")]
+static MEDIDA_DA_MORTE: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// Só na suíte: o que roda no fim da selagem das vivas de uma morte de
+/// chave — o fim da janela em que o TPM sela, e o coletor não grava. É onde
+/// um caso põe a enxurrada de registros da auditoria "no meio" da morte.
+#[cfg(feature = "modo-teste")]
+static NO_FIM_DA_SELAGEM: Mutex<Option<fn()>> = Mutex::new(None);
+
+/// Só para a suíte: ver [`MEDIDA_DA_MORTE`] — `[selagem em ms, vivas
+/// seladas, distância da execução no anel]`. A distância é a da última
+/// gravação com uma execução.
+#[cfg(feature = "modo-teste")]
+pub fn medida_da_morte_de_teste() -> [u64; 3] {
+    MEDIDA_DA_MORTE
+        .each_ref()
+        .map(|a| a.load(Ordering::Acquire))
+}
+
+/// Só para a suíte: põe (ou tira) o que roda no fim da selagem — ver
+/// [`NO_FIM_DA_SELAGEM`].
+#[cfg(feature = "modo-teste")]
+pub fn no_fim_da_selagem_de_teste(f: Option<fn()>) {
+    crate::arch::sem_interrupcoes(|| *NO_FIM_DA_SELAGEM.lock() = f);
 }
 
 /// Só para a suíte: grava um registro de `tipo` com `dados`, exigindo a

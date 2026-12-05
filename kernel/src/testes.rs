@@ -25403,7 +25403,7 @@ fn auditoria_a_mudanca_sem_a_execucao_e_recusada() -> Resultado {
         recusada(
             &|| {
                 let foto = crate::persistencia::Foto::tirar();
-                crate::persistencia::concluir(&foto, "teste.junto", "recusada", false, 0)
+                crate::persistencia::concluir(&foto, "teste.junto", "recusada", false, || 0)
             },
             "concluir gravou uma operacao sem a execucao",
         )?;
@@ -25421,7 +25421,7 @@ fn auditoria_a_mudanca_sem_a_execucao_e_recusada() -> Resultado {
         recusada(
             &|| {
                 let foto = crate::persistencia::Foto::tirar();
-                crate::persistencia::concluir(&foto, "teste.junto", "levada", false, levada)
+                crate::persistencia::concluir(&foto, "teste.junto", "levada", false, || levada)
             },
             "concluir gravou uma operacao com a execucao ja no journal",
         )?;
@@ -25506,7 +25506,7 @@ fn auditoria_a_execucao_de_fora_da_ordem_e_recusada() -> Resultado {
         let foto = crate::persistencia::Foto::tirar();
         recusada(
             "concluir",
-            crate::persistencia::concluir(&foto, "teste.junto", "de-fora", false, de_fora),
+            crate::persistencia::concluir(&foto, "teste.junto", "de-fora", false, || de_fora),
         )?;
         recusada(
             "gravar",
@@ -25625,7 +25625,7 @@ fn auditoria_a_execucao_com_varios_nucleos() -> Resultado {
                     politica::Codigo::Allow,
                     &alloc::format!("execucao do caso; decisao {decisao}"),
                 );
-                crate::persistencia::concluir(&foto, "teste.junto", &recurso, false, execucao)
+                crate::persistencia::concluir(&foto, "teste.junto", &recurso, false, || execucao)
             });
             if r.is_err() {
                 RECUSADAS.fetch_add(1, SeqCst);
@@ -25916,7 +25916,7 @@ fn auditoria_a_lacuna() -> Resultado {
         // A decisão de uma operação que saiu do anel: a operação não grava.
         let foto = crate::persistencia::Foto::tirar();
         let registros = todos_do_journal()?.len();
-        if crate::persistencia::concluir(&foto, "teste.lacuna", "", false, primeira).is_ok()
+        if crate::persistencia::concluir(&foto, "teste.lacuna", "", false, || primeira).is_ok()
             || todos_do_journal()?.len() != registros
         {
             return Err("uma operacao foi ao journal sem a decisao que a autorizou");
@@ -45255,6 +45255,14 @@ static CASOS: &[Caso] = &[
         f: chaves_sessenta_e_quatro_vivas_e_a_morte_de_uma,
     },
     Caso {
+        nome: "chaves: a enxurrada no fim da selagem nao leva a execucao da morte",
+        f: chaves_a_enxurrada_no_fim_da_selagem_nao_leva_a_execucao,
+    },
+    Caso {
+        nome: "chaves: a enxurrada de um processo na morte de uma das sessenta e quatro",
+        f: chaves_a_enxurrada_de_um_processo_na_morte_de_uma_das_sessenta_e_quatro,
+    },
+    Caso {
         nome: "chaves: o cofre com assinaturas, mortes e compactacoes ao mesmo tempo",
         f: chaves_o_cofre_com_tudo_ao_mesmo_tempo,
     },
@@ -54690,8 +54698,9 @@ fn chaves_sessenta_e_quatro_vivas_e_a_morte_de_uma() -> Resultado {
             crate::persistencia::em_ordem(|| {
                 let foto = crate::persistencia::Foto::tirar();
                 crate::chaves::identidade_revogada(&quem[1].1);
-                let execucao = execucao_do_caso("person.revoke", &quem[1].1);
-                crate::persistencia::concluir(&foto, "person.revoke", &quem[1].1, false, execucao)
+                crate::persistencia::concluir(&foto, "person.revoke", &quem[1].1, false, || {
+                    execucao_do_caso("person.revoke", &quem[1].1)
+                })
             })?;
             let revogar_ms = crate::tempo::uptime_ms() - inicio;
             if crate::persistencia::geracao_da_selagem_de_teste()? != g + 2
@@ -54754,6 +54763,292 @@ fn chaves_sessenta_e_quatro_vivas_e_a_morte_de_uma() -> Resultado {
                 abrir
             );
             Ok(())
+        })
+    })
+}
+
+/// Se o journal tem o registro da morte de `chave` — a operação
+/// `key.destroy` sobre ela — com a `execucao` na auditoria **dele**: a
+/// região inteira, um registro de cada vez.
+fn a_morte_esta_no_journal(chave: &str, execucao: u64) -> Result<bool, &'static str> {
+    use diario::estado::tipo;
+    let marcador =
+        crate::persistencia::entrada_de_teste(tipo::OPERACAO, &[b"key.destroy", chave.as_bytes()]);
+    let mut erro = None;
+    let achou = crate::persistencia::algum_registro_de_teste(|r| {
+        if r.tipo != tipo::OPERACAO {
+            return false;
+        }
+        match (
+            crate::persistencia::entradas_de_teste(r),
+            auditoria_do_registro(r),
+        ) {
+            (Ok(entradas), Ok(levados)) => {
+                entradas.contains(&marcador.as_slice())
+                    && levados.iter().any(|(s, _)| *s == execucao)
+            }
+            _ => {
+                erro = Some("um registro do journal nao se le");
+                false
+            }
+        }
+    })?;
+    erro.map_or(Ok(achou), Err)
+}
+
+/// A cabeça da cadeia da auditoria: o número do último registro.
+fn cabeca_da_auditoria() -> u64 {
+    crate::autorizacao::com_auditoria(|c| c.ultima_seq()).unwrap_or(0)
+}
+
+/// O fim de um caso de uma morte de chave que pode ter falhado na gravação:
+/// a persistência volta a `anterior`, para a limpeza das chaves — que
+/// compacta o journal — e o caso seguinte acharem o journal de pé.
+fn persistencia_de_volta(anterior: crate::persistencia::Estado) {
+    if crate::persistencia::estado() != anterior {
+        crate::persistencia::forcar_estado_de_teste(anterior);
+    }
+}
+
+/// O que a morte de `chave` de `dono` deixou, depois de uma enxurrada na
+/// auditoria: a resposta `r` diz destruída, com a execução; a persistência
+/// continua `anterior`; o registro da operação no journal leva a lápide e a
+/// execução; e o journal reposto — o boot — não traz a chave de volta.
+fn a_morte_ficou(
+    r: &str,
+    dono: &str,
+    chave: &str,
+    anterior: crate::persistencia::Estado,
+) -> Resultado {
+    if !fs_verdade(r, "destroyed") {
+        crate::log_error!("teste", "{}", r);
+        return Err("a morte com a enxurrada na auditoria nao ficou gravada");
+    }
+    if crate::persistencia::estado() != anterior {
+        return Err("a morte com a enxurrada deixou a persistencia indisponivel");
+    }
+    let execucao = fs_numero(r, "record").ok_or("a morte nao disse a execucao")?;
+    if !a_morte_esta_no_journal(chave, execucao)? {
+        return Err("o journal nao tem a lapide com a execucao no registro dela");
+    }
+    estado_do_journal()?;
+    let nome = &chave["chave:".len()..];
+    if crate::chaves::para_assinar(dono, nome, DOMINIO_DE_TESTE).is_ok()
+        || crate::chaves::ler(dono, nome).map(|v| v.estado).ok()
+            != Some(crate::chaves::Estado::Destruida)
+    {
+        return Err("a chave destruida voltou do journal");
+    }
+    Ok(())
+}
+
+/// A I2 do adversário da AUD-JUNTO, pela janela inteira: a enxurrada de
+/// registros da auditoria — mais que o anel inteiro — no fim da selagem das
+/// vivas de uma morte de chave, quando o TPM já selou e a gravação ainda não
+/// copiou o anel; e outra logo depois da primeira cópia da gravação, quando
+/// o que estava pendente antes da execução — a primeira enxurrada — não
+/// cabe com ela, e vai antes, em registros só de auditoria. A execução da
+/// morte não sai do que a gravação leva: a
+/// morte fica gravada, com a lápide e a execução num registro só, a
+/// persistência de pé, e o journal reposto não traz a chave de volta; a
+/// outra, viva, assina com a mesma pública. Com a execução registrada antes
+/// da selagem — o código de antes —, a primeira enxurrada a leva para a
+/// lacuna; com cada cópia tirada do anel, e não da fotografia da gravação,
+/// a segunda: a gravação a recusa, e a destruída voltaria no boot.
+fn chaves_a_enxurrada_no_fim_da_selagem_nao_leva_a_execucao() -> Resultado {
+    use crate::autorizacao::Chamador;
+    use crate::pessoas::Console;
+    const MAIS_QUE_O_ANEL: usize = crate::autorizacao::CAPACIDADE_DA_AUDITORIA + 16;
+    fn enxurrada() {
+        for i in 0..MAIS_QUE_O_ANEL {
+            crate::autorizacao::auditar_do_kernel(
+                "teste.enxurrada",
+                &alloc::format!("{i}"),
+                politica::Codigo::DenyPermission,
+                "a enxurrada no fim da selagem",
+            );
+        }
+        // E outra, logo depois da primeira cópia da gravação: o pendente
+        // antes da execução não cabe com ela, e os mais antigos vão antes,
+        // em registros só de auditoria, enquanto esta passa do anel.
+        crate::persistencia::coleta_de_teste::anexar_depois_da_proxima_copia(
+            MAIS_QUE_O_ANEL as u64,
+        );
+    }
+    let anterior = crate::persistencia::estado();
+    com_chaves(|| {
+        let sessao =
+            crate::pessoas::sessao_de_teste(Console::Terminal(192), "chave-enxurrada", "operador");
+        let dono = crate::pessoas::dona_da_sessao(sessao)
+            .ok_or("a sessao de teste nao tem dona")?
+            .texto();
+        let quem = Chamador::Pessoa(sessao);
+        let r = (|| -> Resultado {
+            for nome in ["chave:bancada", "chave:bancada-2"] {
+                if !fs_verdade(&criar_chave(quem, nome), "created") {
+                    return Err("uma chave do caso nao nasceu");
+                }
+            }
+            let publica = crate::chaves::ler(&dono, "bancada-2")
+                .map_err(|_| "a viva do caso nao se le")?
+                .publica;
+            let antes = cabeca_da_auditoria();
+            crate::persistencia::no_fim_da_selagem_de_teste(Some(enxurrada));
+            let r = chave_so(quem, "key.destroy", "chave:bancada");
+            crate::persistencia::no_fim_da_selagem_de_teste(None);
+            let [selagem_ms, vivas, distancia] = crate::persistencia::medida_da_morte_de_teste();
+            crate::log_info!(
+                "teste",
+                "enxurrada no fim da selagem: {} registros na morte; a selagem de {} vivas em {} ms; a execucao a {} registros da cabeca na copia do anel, de {}",
+                cabeca_da_auditoria() - antes,
+                vivas,
+                selagem_ms,
+                distancia,
+                crate::autorizacao::CAPACIDADE_DA_AUDITORIA
+            );
+            if cabeca_da_auditoria() - antes
+                <= 2 * crate::autorizacao::CAPACIDADE_DA_AUDITORIA as u64
+            {
+                return Err("as duas enxurradas do caso nao passaram do anel");
+            }
+            a_morte_ficou(&r, &dono, "chave:bancada", anterior)?;
+            assina_com_a_publica(&dono, "bancada-2", [0x35; 32], &publica)?;
+            Ok(())
+        })();
+        crate::persistencia::no_fim_da_selagem_de_teste(None);
+        crate::persistencia::coleta_de_teste::anexar_depois_da_proxima_copia(0);
+        persistencia_de_volta(anterior);
+        r
+    })
+}
+
+/// A I2 do adversário da AUD-JUNTO, medida: a morte de uma das 64 vivas — a
+/// selagem mais longa que a tabela permite, 63 — com um processo de uma
+/// pessoa operadora pedindo, em todos os outros núcleos, o mais depressa que
+/// pode, pelo caminho das chamadas de sistema — `fs.open` de um arquivo que
+/// a política nega: cada uma é decidida pelo gate no núcleo do processo, sem
+/// o executor, e gravada na auditoria, sem a taxa do papel. Os fios são do
+/// kernel, com a autoridade do processo, chamando o mesmo
+/// `autorizar_processo` da chamada de sistema — sem o custo da armadilha.
+///
+/// Mede, e diz no log: o ritmo da auditoria com a enxurrada, o tempo da
+/// selagem, a distância da execução à cabeça da cadeia quando a gravação
+/// copiou o anel — a execução se perderia com ela no tamanho do anel — e os
+/// registros feitos durante a morte inteira. E confere o que tem de valer:
+/// a morte gravada, com a lápide e a execução no registro dela, e a chave
+/// que não volta do journal.
+fn chaves_a_enxurrada_de_um_processo_na_morte_de_uma_das_sessenta_e_quatro() -> Resultado {
+    use crate::autorizacao::{Autoridade, Chamador};
+    use crate::pessoas::Console;
+    use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    const NOMES: [&str; 8] = [
+        "chave:v0", "chave:v1", "chave:v2", "chave:v3", "chave:v4", "chave:v5", "chave:v6",
+        "chave:v7",
+    ];
+    static PARAR: AtomicU64 = AtomicU64::new(0);
+    static PEDIDOS: AtomicU64 = AtomicU64::new(0);
+    static PRONTOS: AtomicU64 = AtomicU64::new(0);
+    extern "C" fn enxurrada(_: u64) -> ! {
+        let mut n = 0u64;
+        while PARAR.load(SeqCst) == 0 {
+            let _ = crate::autorizacao::autorizar_processo(
+                politica::Permissao::FsRead,
+                "/armazem/enxurrada/negado",
+                "fs.open",
+            );
+            n += 1;
+            if n % 64 == 0 {
+                crate::fios::ceder();
+            }
+        }
+        PEDIDOS.fetch_add(n, SeqCst);
+        PRONTOS.fetch_add(1, SeqCst);
+        crate::fios::terminar()
+    }
+    let anterior = crate::persistencia::estado();
+    com_chaves(|| {
+        com_mais_nomes_de_chave(&NOMES, || {
+            let mut quem = alloc::vec::Vec::new();
+            for i in 0..8u16 {
+                let s = crate::pessoas::sessao_de_teste(
+                    Console::Terminal(230 + i),
+                    &alloc::format!("vivas-{i}"),
+                    "operador",
+                );
+                let dono = crate::pessoas::dona_da_sessao(s)
+                    .ok_or("a sessao de teste nao tem dona")?
+                    .texto();
+                quem.push((Chamador::Pessoa(s), dono));
+            }
+            for (q, _) in &quem {
+                for nome in NOMES {
+                    if !fs_verdade(&criar_chave(*q, nome), "created") {
+                        return Err("uma das 64 chaves nao nasceu");
+                    }
+                }
+            }
+            if crate::chaves::contagem_de_teste().0 != 64 {
+                return Err("a tabela nao tem as 64 vivas");
+            }
+            let atacante =
+                crate::pessoas::sessao_de_teste(Console::Terminal(240), "enxurrada", "operador");
+            let aqui = crate::nucleos::atual();
+            let mut nucleos: alloc::vec::Vec<usize> = (0..crate::nucleos::ligados())
+                .filter(|&c| c != aqui)
+                .collect();
+            if nucleos.is_empty() {
+                nucleos.push(aqui);
+            }
+            PARAR.store(0, SeqCst);
+            PEDIDOS.store(0, SeqCst);
+            PRONTOS.store(0, SeqCst);
+            let mut lancados = 0u64;
+            let medida = (|| -> Result<_, &'static str> {
+                for &c in &nucleos {
+                    crate::fios::criar_no_nucleo_como_de_teste(
+                        "teste-enxurrada",
+                        enxurrada,
+                        0,
+                        c,
+                        Autoridade::Pessoa { sessao: atacante },
+                    )?;
+                    lancados += 1;
+                }
+                // O ritmo da auditoria com a enxurrada, antes da morte.
+                let (s0, t0) = (cabeca_da_auditoria(), crate::tempo::uptime_ms());
+                while crate::tempo::uptime_ms() < t0 + 300 {
+                    crate::fios::ceder();
+                }
+                let (s1, t1) = (cabeca_da_auditoria(), crate::tempo::uptime_ms());
+                let antes = cabeca_da_auditoria();
+                let inicio = crate::tempo::uptime_ms();
+                let r = chave_so(quem[0].0, "key.destroy", "chave:v0");
+                let morte_ms = crate::tempo::uptime_ms() - inicio;
+                let na_morte = cabeca_da_auditoria() - antes;
+                Ok((r, (s1 - s0) * 1000 / (t1 - t0).max(1), morte_ms, na_morte))
+            })();
+            PARAR.store(1, SeqCst);
+            let pararam = esperar_ate(|| PRONTOS.load(SeqCst) == lancados, 6_000);
+            let (r, ritmo, morte_ms, na_morte) = medida?;
+            pararam.map_err(|_| "a enxurrada nao parou")?;
+            let [selagem_ms, vivas, distancia] = crate::persistencia::medida_da_morte_de_teste();
+            crate::log_info!(
+                "teste",
+                "enxurrada de um processo: {} fios em {} nucleos, {} pedidos, {} registros/s na auditoria; a morte levou {} ms, a selagem de {} vivas {} ms; {} registros durante a morte; a execucao a {} registros da cabeca na copia do anel, de {}",
+                lancados,
+                crate::nucleos::ligados(),
+                PEDIDOS.load(SeqCst),
+                ritmo,
+                morte_ms,
+                vivas,
+                selagem_ms,
+                na_morte,
+                distancia,
+                crate::autorizacao::CAPACIDADE_DA_AUDITORIA
+            );
+            let r = a_morte_ficou(&r, &quem[0].1, "chave:v0", anterior);
+            persistencia_de_volta(anterior);
+            r
         })
     })
 }
@@ -54958,8 +55253,9 @@ fn chaves_a_revogacao_enquanto_o_boot_abre() -> Resultado {
         let gravada = crate::persistencia::em_ordem(|| {
             let foto = crate::persistencia::Foto::tirar();
             crate::chaves::identidade_revogada(&dono);
-            let execucao = execucao_do_caso("person.revoke", &dono);
-            crate::persistencia::concluir(&foto, "person.revoke", &dono, false, execucao)
+            crate::persistencia::concluir(&foto, "person.revoke", &dono, false, || {
+                execucao_do_caso("person.revoke", &dono)
+            })
         });
         GRAVADA.store(u64::from(gravada.is_ok()), SeqCst);
         PRONTOS.fetch_add(1, SeqCst);

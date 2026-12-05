@@ -795,16 +795,17 @@ fn conferir_e_executar(sessao: u8, pedido: Pedido, w: &mut JsonWriter) -> Result
         }
         let feito = (operacao.executar)(&pedinte, Json(parametros.as_bytes()), w);
         let gravado = match (&feito, &foto) {
-            (Ok(recurso), Some(foto)) => {
-                let decisao = gravar(Codigo::Allow, recurso, &detalhe("executada"));
-                crate::persistencia::concluir(
-                    foto,
-                    operacao.nome,
-                    recurso,
-                    operacao.efeito == Efeito::Concede,
-                    decisao,
-                )
-            }
+            // O desfecho executado, registrado pela gravação com a ordem na
+            // mão — depois da selagem das chaves vivas, se a operação mata
+            // alguma (uma revogação anula as chaves do revogado) —, e no
+            // registro da mudança.
+            (Ok(recurso), Some(foto)) => crate::persistencia::concluir(
+                foto,
+                operacao.nome,
+                recurso,
+                operacao.efeito == Efeito::Concede,
+                || gravar(Codigo::Allow, recurso, &detalhe("executada")),
+            ),
             (Ok(recurso), None) => {
                 gravar(Codigo::Allow, recurso, &detalhe("executada"));
                 Ok(())
@@ -1192,8 +1193,11 @@ fn conferir_quorum_e_executar(sessao: u8, pedido: Pedido, w: &mut JsonWriter) ->
                     f.descartados,
                     f.detalhe
                 );
-                let decisao = gravar(&nomes, papel, Codigo::Allow, &f.recurso, &detalhe);
-                crate::persistencia::concluir(&foto, operacao.nome, &f.recurso, false, decisao)
+                // Registrado pela gravação, depois da selagem das vivas: a
+                // revogação de um administrador anula as chaves dele.
+                crate::persistencia::concluir(&foto, operacao.nome, &f.recurso, false, || {
+                    gravar(&nomes, papel, Codigo::Allow, &f.recurso, &detalhe)
+                })
             }
             Err(_) => Ok(()),
         };

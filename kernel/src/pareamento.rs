@@ -1224,7 +1224,7 @@ fn gravar(numero: u64) -> String {
             crate::autorizacao::PAREAMENTO,
             &recurso,
             true,
-            decisao,
+            || decisao,
         )
         .map_err(|m| {
             (
@@ -1339,7 +1339,7 @@ fn desfazer(numero: u64) -> String {
             crate::autorizacao::ESQUECIMENTO,
             &recurso,
             false,
-            decisao,
+            || decisao,
         )
         .map(|()| ultima)
         .map_err(|_| "a desfeita nao ficou gravada: vale ate o boot")
@@ -2206,7 +2206,7 @@ pub fn esquecer_pelo_comando(alvo: &str) -> Result<Esquecida, (Codigo, &'static 
             crate::autorizacao::ESQUECIMENTO,
             alvo,
             false,
-            execucao,
+            || execucao,
         )
         .is_ok();
         Ok::<_, (Codigo, &'static str)>((chave, rel.id, saiu, gravada))

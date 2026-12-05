@@ -1036,7 +1036,7 @@ pub fn trocar_a_propria_senha(
             crate::autorizacao::TROCA_DA_PROPRIA_SENHA,
             &recurso,
             true,
-            decisao,
+            || decisao,
         );
         (Ok(()), gravado)
     });

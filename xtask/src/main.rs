@@ -5066,6 +5066,7 @@ const DONOS_DA_AUDITORIA: &[(&str, &str, &[&str])] = &[
         "com_auditoria",
         &[
             "fn auditoria_que_cabe(",
+            "fn fotografar_ate(",
             "fn gravar_sozinho(",
             "pub fn gravar_auditoria(",
             "pub fn gravar_auditoria_se_preciso(",

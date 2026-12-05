@@ -2909,12 +2909,14 @@ fn key_create(params: Json, w: &mut JsonWriter) -> fmt::Result {
             .ok_or("a chave criada nao esta na tabela")
             .and_then(|g| crate::persistencia::entrada_da_criacao(&g))
             .and_then(|e| {
-                registro = crate::autorizacao::auditar_execucao(
-                    &alloc::format!("{recurso} {dominio}"),
-                    Codigo::Allow,
-                    &alloc::format!("criada {} {}", chaves::ALGORITMO, v.impressao()),
-                );
-                crate::persistencia::gravar_operacao("key.create", recurso, &mut [e], registro)
+                crate::persistencia::gravar_operacao("key.create", recurso, &mut [e], || {
+                    registro = crate::autorizacao::auditar_execucao(
+                        &alloc::format!("{recurso} {dominio}"),
+                        Codigo::Allow,
+                        &alloc::format!("criada {} {}", chaves::ALGORITMO, v.impressao()),
+                    );
+                    registro
+                })
             });
         if let Err(m) = gravada {
             crate::log_error!(
@@ -3070,21 +3072,26 @@ fn key_destroy(params: Json, w: &mut JsonWriter) -> fmt::Result {
         crate::autorizacao::reconfirmar()?;
         let v = crate::chaves::destruir(&dono, nome).map_err(como_recusa)?;
         // A lápide no journal, com a execução — feita com a ordem na mão,
-        // citando a decisão, logo antes da gravação. Sem a gravação, a
-        // destruição fica — a privada já foi apagada — até o boot, como toda
-        // revogação que não ficou gravada; e a persistência, indisponível,
-        // não deixa nada assinar até lá.
+        // citando a decisão, logo antes da gravação: depois da selagem das
+        // vivas para a geração seguinte, que a gravação faz antes de a
+        // registrar — a execução registrada antes dela saía do anel com uma
+        // enxurrada na auditoria (a I2 do adversário da AUD-JUNTO). Sem a
+        // gravação, a destruição fica — a privada já foi apagada — até o
+        // boot, como toda revogação que não ficou gravada; e a persistência,
+        // indisponível, não deixa nada assinar até lá.
         let mut registro = 0;
         let gravada = crate::chaves::gravavel(&dono, nome)
             .ok_or("a chave destruida nao esta na tabela")
             .and_then(|g| crate::persistencia::entrada_da_chave_morta(&g))
             .and_then(|e| {
-                registro = crate::autorizacao::auditar_execucao(
-                    recurso,
-                    Codigo::Allow,
-                    &alloc::format!("destruida {} {}", crate::chaves::ALGORITMO, v.impressao()),
-                );
-                crate::persistencia::gravar_operacao("key.destroy", recurso, &mut [e], registro)
+                crate::persistencia::gravar_operacao("key.destroy", recurso, &mut [e], || {
+                    registro = crate::autorizacao::auditar_execucao(
+                        recurso,
+                        Codigo::Allow,
+                        &alloc::format!("destruida {} {}", crate::chaves::ALGORITMO, v.impressao()),
+                    );
+                    registro
+                })
             });
         if gravada.is_err() {
             return Err((
