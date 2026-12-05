@@ -353,10 +353,12 @@ impl RegistroTcg {
             if teto < 16 {
                 return Err("o cabecalho da tabela viva passa do fim da regiao");
             }
-            if regioes
-                .iter()
-                .any(|o| o.tipo != tipo::RESERVADA && o.inicio < r.fim && v < o.fim)
-            {
+            // As outras regiões: nenhuma de outro tipo dá os mesmos bytes —
+            // a da tabela já foi conferida acima, e fica de fora desta conta,
+            // para que cada conferência valha por si.
+            if regioes.iter().any(|o| {
+                !core::ptr::eq(o, r) && o.tipo != tipo::RESERVADA && o.inicio < r.fim && v < o.fim
+            }) {
                 return Err("a tabela viva cruza memoria que nao e reservada");
             }
             f.vivos = Some((v, teto.min(MAIOR_PARTE_DO_REGISTRO)));
