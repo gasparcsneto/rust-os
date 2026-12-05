@@ -1804,11 +1804,46 @@ função pura da seleção de PCR e dos valores esperados — o `PolicyPCR` e o
 nome, sem abrir, um objeto preso a ela, sob o mesmo primário do cofre.
 
 São só blocos. A seleção é um parâmetro, e a forma da política dos selos
-de produção depende das C-1 e C-2 da R13-BOOT, não decididas: o kernel não
-chama nada disso, e nenhum selo daqui muda — o das sementes continua preso
-ao índice de geração, e o da identidade, sem política. Os casos contra o
-`swtpm` estão em `ancora/tests/medida.rs`; o registro, em
+de produção depende das C-1 e C-2 da R13-BOOT, não decididas: do kernel, só
+o fecho e a conferência do registro de eventos (a I3, abaixo) usam o extend
+e a leitura autenticada, e nenhum selo daqui muda — o das sementes continua
+preso ao índice de geração, e o da identidade, sem política. Os casos contra
+o `swtpm` estão em `ancora/tests/medida.rs`; o registro, em
 [DECISOES](DECISOES.md#i1--as-políticas-medidas-no-ancora).
+
+### O fecho do PCR 8 (R13-BOOT, I3)
+
+Depois da última abertura do boot — as sementes, em `persistencia::abrir` —,
+o kernel estende o PCR 8 com o evento fixo `Duke fecho v1`
+(`atualizacao::medicao::FECHO`), pelo extend da âncora e conferido pela
+leitura autenticada: o PCR 8 lido antes e depois, e o depois tem de ser o
+antes estendido pelo fecho (`kernel/src/fecho.rs`). Daí até o próximo reset
+do TPM, nenhuma política que espere o PCR 8 deste boot se satisfaz.
+
+- **Em todo caminho.** Com qualquer desfecho da abertura — aberta, recusada,
+  indisponível, sem identidade —, logo depois dela e antes da reconciliação
+  da atualização, dos serviços, dos programas, das portas e dos canais; e no
+  pânico e na falha fatal, antes de parar, reiniciar ou servir o
+  post-mortem, se o boot ainda não o fez. Uma vez só por boot: o segundo
+  pedido não estende de novo.
+- **Pela âncora, e por nenhum outro caminho.** A da persistência aberta, com
+  a EK conferida contra a fixada no journal; sem ela, uma conectada só para
+  o fecho (`persistencia::com_uma_ancora`), que sai do TPM no fim. No fim
+  (pânico, falha fatal), se a da persistência falhar — a falha pode ter
+  vindo no meio de um comando dela —, uma nova: dois fechos só afastam mais
+  o PCR.
+- **Sem TPM**, não se faz — não há o que fechar —, e o kernel diz isso no
+  log e no `system.info` (`measured_boot.closure`: `no_tpm`).
+- **Nada muda nos selos.** O cofre (ICP-5) continua preso ao índice de
+  geração, e a identidade (B2), sem política: nenhum depende do PCR 8, e o
+  fecho só o afasta. Os selos medidos são a I4, que espera a C-1 e a C-2.
+
+Depois do fecho — e só depois: o leitor do registro não é TCB enquanto um
+selo medido ainda abre —, o kernel confere o registro de eventos da entrega
+contra os PCR 0–15 lidos pela leitura autenticada, e o PCR 8 contra o M deste
+boot (`kernel/src/registro_tcg.rs`). É informação, como um aviso: vai ao log
+e ao `system.info` (`measured_boot`), e nada recusa nem rebaixa por ela. O
+registro, em [DECISOES](DECISOES.md#i3--o-kernel-fecha-o-pcr-8-e-confere-o-registro-de-eventos-feito).
 
 ## A identidade do Duke (B2)
 

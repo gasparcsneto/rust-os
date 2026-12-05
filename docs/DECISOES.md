@@ -1653,6 +1653,191 @@ do adversário do B4 da auditoria.
   volta para outro slot depois do evento —, e a política da falha depois de
   medir (reiniciar) é da I3/I4.
 
+##### I3 — o kernel fecha o PCR 8 e confere o registro de eventos (feito)
+
+> **Implementação [B] da direção fechada, sem decisão nova.** Nenhuma raiz de
+> confiança nova, nenhum selo mudado (o cofre do ICP-5 continua preso ao
+> índice de geração, a identidade do B2 sem política), nenhum caminho novo até
+> o TPM — o extend e a leitura autenticada da âncora da I1 —, um Gate, uma
+> Policy. O resultado do registro é informação, como o DS-1: nada recusa nem
+> rebaixa por ele (decidir é a C-4(f), do dono).
+
+- **O evento do fecho.** `atualizacao::medicao::FECHO`, os 13 bytes fixos
+  `Duke fecho v1`: um domínio próprio — nenhum dos três é prefixo de outro —,
+  de tamanho diferente dos eventos de kernel (50 e 54 bytes). O kernel
+  estende o PCR 8 com o SHA-256 dele, sem registro de eventos (depois do
+  `ExitBootServices` não há a quem pedir um). Os vetores, calculados fora (o
+  `hashlib`): `H(FECHO)` = `96eecd5f…`, e o PCR 8 de um boot que mediu o M
+  `00..1f` no x86 e fechou, `54b25464…`; sem evento antes — o ARM pelo
+  `-kernel` —, `E(0, H(FECHO))` = `8448a6bc…`.
+- **Onde, e uma vez só** (`kernel/src/fecho.rs`):
+  - no boot, logo depois de `persistencia::abrir` — a última abertura, as
+    sementes —, **com qualquer desfecho dela** (aberta, recusada,
+    indisponível, sem identidade), e antes da reconciliação da atualização,
+    dos serviços, dos núcleos secundários, dos programas, das portas e dos
+    canais;
+  - no pânico (`kernel/src/main.rs`, depois do relato e antes de encerrar o
+    emulador, reiniciar a tentativa ou parar) e na falha fatal
+    (`traps::fatal`, antes de reiniciar a tentativa ou servir o
+    post-mortem), se o boot ainda não o fez (`fecho::no_fim`), com as travas
+    do TPM, da persistência e do gerador soltas e sem o log;
+  - idempotente: o fecho do boot toma a vez por uma troca atômica, e o
+    segundo pedido só diz que já foi; o do fim tenta uma vez — uma falha de
+    dentro dele não volta a tentar — e não tenta um fecho já feito.
+- **Como.** Pela âncora da persistência aberta (a EK conferida contra a
+  fixada no journal), ou, sem ela, por uma conectada só para o fecho, que sai
+  do TPM no fim (`persistencia::com_uma_ancora`). O PCR 8 é lido antes e
+  depois pela leitura autenticada, e o depois tem de ser o antes estendido
+  pelo fecho; um PCR que andou de outro jeito é um fecho que falhou. No fim,
+  se a âncora da persistência falha — a falha pode ter vindo no meio de um
+  comando dela —, uma nova: dois fechos só afastam mais o PCR. Sem TPM, o
+  fecho não se faz e o kernel diz isso (`sem TPM: o fecho do PCR 8 nao se
+  faz`).
+- **O que roda antes do fecho** — a TCB do boot até ele, além do firmware,
+  das option ROMs e do iniciador (a lista da R13-BOOT), na ordem de
+  `kernel/src/main.rs`:
+  - as exceções, as interrupções, os frames, a paginação, o heap, o relógio
+    e os fios — o escalonador já troca de fio daqui em diante;
+  - o PCI e os dispositivos: a tela (bochs, virtio-gpu), o virtio-blk, o
+    NVMe, o TPM, o RTC, as placas de rede (virtio-net, e1000), o teclado e o
+    console virtio, a entropia e o gerador, o mouse e o xHCI com o USB —
+    cada um lê o que o hardware descreve;
+  - **a pilha de rede**: o fio dela pede o endereço ao DHCP e processa os
+    pacotes que chegam enquanto o boot segue — bytes de fora da máquina,
+    antes do fecho. Nenhuma porta de agente nem canal está aberto ainda (o
+    canal TCP e o da serial sobem depois);
+  - os sistemas de arquivos: os programas embutidos em `/bin`, o volume do
+    armazém, a GPT, a janela de escrita, a conferência do slot (o cabeçalho,
+    o manifesto e a assinatura) e a raiz em Btrfs, com o pacote por cima;
+  - o que se lê do disco que acabou de montar: a rede de `/etc/duke/rede`,
+    os registros de identidade, a imagem, as chaves de assinatura, as fontes
+    de hora, a política e as pessoas;
+  - o selo da identidade (`selo::estabelecer`): a área, a decisão, a
+    abertura ou o nascimento;
+  - a abertura da persistência: o journal lido e conferido contra a âncora,
+    o cofre e as sementes, e o coletor, que já roda.
+
+  Cada um, com uma falha explorável e dados de fora (do disco, da rede, de
+  um dispositivo), roda com os PCR ainda bons. Mexer na ordem — a rede
+  depois do fecho, por exemplo — é uma escolha à parte, que esta I3 não
+  faz: ela inventaria, e o fecho vem no primeiro ponto em que a última
+  abertura já passou.
+- **O registro conferido, depois do fecho** (`kernel/src/registro_tcg.rs`;
+  o adversário da R13-BOOT, 1(a): o leitor não é TCB antes do fecho):
+  - **na adoção da entrega**, só os números (`protocolo::RegistroTcg::faixas`,
+    contra o mapa da mesma entrega, sem ler byte nenhum): os tamanhos com o
+    teto de 64 KiB e as somas sem estouro; o bloco inteiro em regiões
+    `DO_INICIADOR`, sem tocar nenhuma de outro tipo (memória que o kernel não
+    dá ao alocador); a tabela viva começando numa região `RESERVADA` (no EDK
+    II, `EfiACPIMemoryNVS`), com o cabeçalho dentro dela e o teto no fim
+    dela; nenhum endereço sem tamanho, nem tamanho sem endereço;
+  - **depois do fecho**, e só com ele feito (sem TPM, nada se lê: não há
+    contra que conferir; com o fecho falho, também não): os bytes copiados
+    para o heap antes de qualquer leitura — cada página conferida mapeada
+    para ela mesma; a viva copiada até o teto e medida pela contagem dela;
+  - **o leitor** (`atualizacao::registro_tcg`, `no_std`, sem alocação): o
+    Spec ID, os eventos `TCG_PCR_EVENT2` e a tabela dos finais, com toda
+    conta conferida — o tamanho que mente, o corte, o algoritmo desconhecido
+    ou não declarado, o resumo repetido, a conta de resumos que estoura, o PCR
+    fora da faixa e o evento medido sem o SHA-256 são recusas, sem pânico;
+  - **a junção sem dobrar** (o adversário da I2): o evento do Duke está na
+    cópia do registro e na cópia da tabela dos finais; o registro inteiro é o
+    registro copiado mais os eventos da viva **a partir da contagem da
+    cópia** — os do `ExitBootServices`, no PCR 5 (o adversário, 1(b)) —, e a
+    viva tem de começar, byte a byte, pelos eventos da cópia;
+  - **a conferência**: os PCR 0–15 reproduzidos contra os lidos pela leitura
+    autenticada, em duas leituras de oito; o 8 com o fecho por cima;
+  - **o PCR 8 esperado, do M e não do registro**: `E(E(0, H(ev(M))),
+    H(fecho))`, com o M que o kernel conferiu no slot, comparado com o lido.
+    O byte `estado` da entrega é a palavra do iniciador e não entra na conta:
+    com o TPM presente e o PCR 8 sem o evento do M, o resultado é
+    `unexpected` ("o TPM esta presente e o PCR 8 nao tem o evento do M deste
+    boot"), e nunca "sem boot medido".
+- **O resultado.** Uma linha no log — `boot medido: fecho=… registro=…
+  pcr8=… pcr8_lido=… eventos=… finais_somados=… eventos_do_pcr8=…`, um
+  aviso quando o registro não fecha ou o PCR 8 não é o esperado — e o objeto
+  `measured_boot` do `system.info`: `loader_said` (a palavra do iniciador:
+  `measured`, `no_tcg2`, `failed`, ou `no_handoff`), `closure` (`done`,
+  `no_tpm`, `failed`, `pending`), `closure_via` (`boot`, `panic`, `fatal`),
+  `closure_after_opening`, `closure_error`, `event_log` (`verified`,
+  `mismatch`, `refused`, `absent`, `no_handoff`, `no_tpm`, `not_read`),
+  `event_log_reason`, `event_log_mismatch_pcr`, `event_log_events`,
+  `final_events_added`, `pcr8_events`, `pcr8_event_is_m`, `pcr8`
+  (`expected`, `unexpected`, `no_expectation`, `unknown`), `pcr8_reason`,
+  `pcr8_value`, `pcr8_before_closure` e `pcr8_after_closure`.
+- **Os casos.**
+  - Suíte (`kernel/src/testes/fecho.rs`), lendo sempre o PCR **8** escrito
+    no caso, e não a constante do módulo: `o fecho do boot` (feito uma vez,
+    pelo boot, depois da abertura, e o PCR 8 de agora é o de antes estendido
+    pelo fecho e o que a conferência leu); `registro_confere_com_os_pcrs`
+    (com o iniciador dizendo que mediu, tem de conferir, e com o M de um
+    slot, um evento só no PCR 8, o do M; sem entrega ou sem registro, a
+    informação diz por quê); `o_fecho_fecha_um_selo_descartavel` (um segredo
+    sorteado selado para o PCR 8 de agora abre; depois do fecho de um boot de
+    teste, pela mesma função do boot, o TPM recusa no `PolicyPCR`; o selado
+    para o PCR 8 fechado abre — a recusa vem do fecho, e não da conta); e o
+    fecho idempotente, pelo boot e pelo fim. Funciona no ARM pelo `-kernel`,
+    sem firmware: o selo descartável é do PCR 8 deste boot, qualquer que ele
+    seja.
+  - Hospedeiro: o leitor com entradas hostis — o corte em todo ponto, o
+    tamanho do dado e o do Spec ID que mentem, o algoritmo desconhecido, a
+    conta que estoura (0, 3, 9, `u32::MAX`), o resumo repetido, o PCR 24, o
+    evento sem o SHA-256, o primeiro evento errado, a viva que não continua a
+    cópia, que tem menos eventos, de outra versão, com bytes a mais, ou com a
+    contagem `u64::MAX`, e vinte mil registros e tabelas estragados e
+    cortados ao acaso —, sem pânico; as faixas da entrega (o bloco na RAM, no
+    buraco do mapa, cruzando a reservada, num mapa que dá dois tipos aos
+    mesmos bytes; a viva fora da reservada ou sem lugar para o cabeçalho); os
+    vetores do fecho; a linha do boot medido conferida pelo `xtask`.
+  - Bancadas: `cargo xtask iniciador`, nas duas arquiteturas, confere pela
+    linha do kernel que ele fez o fecho, conferiu o registro, e que o PCR 8
+    lido é `E(E(0, ev(M)), ev(fecho))` com o M do slot A, a conta feita no
+    hospedeiro — no x86, a sonda agora espera essa linha, e não a da tela;
+    `cargo xtask persistencia`, o cenário `a falha logo antes do fecho`: um
+    plano de queda novo cai logo antes do fecho, pela falha fatal (o
+    `system.info` do post-mortem diz `closure: done`, `closure_via: fatal`)
+    e, no x86, pelo pânico (a serial diz o fecho depois do relato); `cargo
+    xtask identidade`: no boot recusado (o disco clonado, a cópia estragada,
+    sem o selo) o fecho foi feito pelo boot, e sem o TPM, `no_tpm`.
+- **Medido.** No x86, pela suíte (o OVMF, o iniciador e o `swtpm`): o
+  registro conferido — 29 eventos copiados, 2 somados da tabela viva (os do
+  `ExitBootServices`, no PCR 5), 1 evento no PCR 8, o do M —, e o PCR 8 o
+  esperado. No ARM pelo AAVMF (`cargo xtask iniciador`, a suíte inteira, 1194
+  casos, sobre o mapa da UEFI): 24 eventos, 2 somados, o PCR 8 esperado. No
+  x86, o kernel de produção da mesma sonda: o PCR 8 lido igual à conta do
+  hospedeiro. No ARM pelo `-kernel`, sem entrega: `event_log: no_handoff`,
+  `pcr8: no_expectation`, e o PCR 8 `8448a6bc…`, o vetor de `E(0,
+  H(FECHO))`. `cargo xtask medicao medida` continua passando nas duas
+  arquiteturas (os 7 casos), e o cenário novo da persistência nas duas
+  (no ARM, só a falha fatal: a serial do pânico é a do canal).
+- **As mutações**, uma de cada vez, restauradas, todas reprovadas:
+  - o fecho pulado: `o fecho do boot` (o boot não fechou), o registro (o PCR 8
+    não é o esperado) e o idempotente;
+  - o fecho no PCR 9: `o fecho do boot` (o PCR 8 do TPM não é o que o fecho
+    deixou) e o registro;
+  - o fecho antes do selo e da abertura: `o fecho do boot` (antes de a
+    abertura terminar);
+  - o fecho só com a persistência disponível: `cargo xtask identidade`, o
+    disco clonado (o fecho `pending` no boot recusado) — a suíte, com a
+    persistência aberta, não o vê;
+  - o pânico sem o fecho e a falha fatal sem o fecho, cada um: o cenário da
+    persistência (a serial do pânico sem o fecho; o post-mortem com o fecho
+    `pending`);
+  - o leitor que dobra os eventos finais (a viva lida do começo): o caso da
+    junção no hospedeiro, e `registro_confere_com_os_pcrs` no x86;
+  - a validação da entrega desligada, em quatro: o bloco sem a cobertura pelo
+    iniciador, o bloco sem a conferência das outras regiões, a viva fora da
+    reservada e a viva sem a conferência das outras regiões — os casos das
+    faixas no hospedeiro. A primeira rodada da terceira **sobreviveu**: a
+    conferência das outras regiões cobria também a da própria tabela, e a da
+    região era redundante; agora a das outras exclui a da tabela, e cada uma
+    vale por si.
+- **O que a I3 não faz.** Não sela nada com política medida, não muda a
+  conferência dos selos, não decide nada pelo registro nem pelo PCR 8 (a
+  C-4(f)), não reordena o boot (a rede antes do fecho fica inventariada), e
+  não trata a falha depois de medir no iniciador (o adversário, 1(c)): fica
+  para a I4.
+
 #### A proposta nova (1/12/2026)
 
 As medidas saem do `cargo xtask historia` (`xtask/src/persistencia/historia.rs`). Ele roda no x86_64, no QEMU, com o
