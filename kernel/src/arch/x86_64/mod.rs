@@ -128,6 +128,19 @@ pub unsafe extern "sysv64" fn _start(entrega: *const protocolo::Entrega) -> ! {
     acpi::registrar_rsdp(entrega.acpi);
     crate::slots::registrar(entrega.arranque);
 
+    // O registro do TCG: os números contra o mapa da mesma entrega, sem ler
+    // nada — os bytes, só depois do fecho.
+    //
+    // SAFETY: o ponteiro e a contagem vêm da entrega conferida, e as regiões
+    // estão mapeadas no espaço que já está ativo — como no laço abaixo.
+    let regioes = unsafe {
+        core::slice::from_raw_parts(
+            entrega.regioes as *const protocolo::Regiao,
+            (entrega.quantas_regioes as usize).min(protocolo::MAX_REGIOES),
+        )
+    };
+    crate::registro_tcg::registrar(&entrega.registro_tcg, regioes);
+
     for i in 0..entrega.quantas_regioes {
         // SAFETY: o ponteiro e a contagem vêm da entrega conferida, e as
         // regiões estão mapeadas no espaço que já está ativo.

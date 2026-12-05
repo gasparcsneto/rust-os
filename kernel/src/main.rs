@@ -80,6 +80,7 @@ mod e1000;
 mod energia;
 mod enlace;
 mod eventos;
+mod fecho;
 mod fios;
 mod fluxo;
 mod frames;
@@ -115,6 +116,7 @@ mod qemu;
 mod quedas;
 mod rastro;
 mod rede;
+mod registro_tcg;
 mod relogio;
 mod seguranca;
 mod selo;
@@ -539,6 +541,19 @@ pub fn inicio_comum(canal_agente: bool) -> ! {
     // âncora do TPM. Antes das portas e do primeiro desafio: não há janela
     // em que uma credencial revogada da imagem esteja ativa.
     persistencia::abrir();
+    // O fecho do PCR 8 (R13-BOOT, I3): a última abertura do boot — as
+    // sementes — ficou para trás, aberta ou não, e nenhuma política medida
+    // se satisfaz mais até o próximo reset do TPM. Com qualquer desfecho da
+    // abertura, a recusa inclusive, e antes da reconciliação, dos serviços,
+    // dos programas, das portas e dos canais. O que roda antes dele está em
+    // `docs/DECISOES.md` (R13-BOOT, I3). Na bancada, a falha logo antes
+    // dele, para ver o pânico e a falha fatal fecharem — ver `quedas`.
+    #[cfg(feature = "quedas")]
+    quedas::antes_do_fecho();
+    fecho::fechar();
+    // E só depois dele, o registro de eventos do firmware conferido contra
+    // os PCR — informação, que não decide nada. Ver [`registro_tcg`].
+    registro_tcg::conferir();
     // A atualização A/B, com o journal aberto: a imagem que bootou contra o
     // estado dele — o piso, a ativa, a candidata — e o controle de boot.
     // Antes de qualquer serviço: um boot recusado não decide nada, e um que
@@ -783,6 +798,26 @@ fn panic(info: &PanicInfo) -> ! {
     serial_println!();
     serial_println!("!!! PANICO NO KERNEL !!!");
     serial_println!("{}", info);
+
+    // O fecho do PCR 8, se o boot ainda não o fez — antes de parar, de
+    // reiniciar ou de encerrar o emulador: um pânico antes do fecho não
+    // deixa o TPM abrível até alguém reiniciar a máquina. Depois do relato,
+    // que é a evidência; com as travas do caminho do TPM soltas, como na
+    // falha fatal, e sem o log. Ver `fecho::no_fim`.
+    //
+    // SAFETY: como acima: o kernel já está em falha irrecuperável e os
+    // outros núcleos foram parados.
+    unsafe {
+        tpm::destravar();
+        persistencia::destravar();
+        aleatorio::destravar();
+        fecho::destravar();
+    }
+    match fecho::no_fim(fecho::Via::Panico) {
+        Some(Ok(texto)) => serial_println!("fecho: {}", texto),
+        Some(Err(motivo)) => serial_println!("fecho: o fecho falhou: {}", motivo),
+        None => {}
+    }
 
     // Na suíte de testes, parar a CPU seria o pior desfecho possível: o
     // emulador ficaria rodando para sempre e o CI penduraria até estourar o

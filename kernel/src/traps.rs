@@ -539,6 +539,8 @@ pub fn fatal(nome: &'static str, pc: u64, endereco: Option<u64>, codigo: u64) ->
         crate::nvme::destravar();
         crate::tpm::destravar();
         crate::persistencia::destravar();
+        crate::fecho::destravar();
+        crate::registro_tcg::destravar();
         crate::virtio::net::destravar();
         crate::e1000::destravar();
         crate::imagem::destravar();
@@ -629,6 +631,15 @@ pub fn fatal(nome: &'static str, pc: u64, endereco: Option<u64>, codigo: u64) ->
         "traps",
         "entrando em modo post-mortem; o canal do agente segue respondendo"
     );
+
+    // O fecho do PCR 8, se o boot ainda não o fez — antes de reiniciar ou
+    // de servir o post-mortem: a falha antes do fecho não deixa o TPM
+    // abrível enquanto a máquina responde pela serial. Ver `fecho::no_fim`.
+    match crate::fecho::no_fim(crate::fecho::Via::Fatal) {
+        Some(Ok(texto)) => crate::log_warn!("fecho", "{}", texto),
+        Some(Err(motivo)) => crate::log_error!("fecho", "o fecho falhou: {}", motivo),
+        None => {}
+    }
 
     // Numa tentativa da atualização A/B, a falha reinicia em vez de ficar
     // em post-mortem: o iniciador já contou esta tentativa, e o boot

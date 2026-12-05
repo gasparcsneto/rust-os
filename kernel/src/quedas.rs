@@ -157,6 +157,13 @@ pub enum Ponto {
     /// A restauração: confirmada pela âncora e em vigor em memória, e a
     /// resposta ainda não dada.
     RestauracaoGravada = 38,
+    /// No boot: a persistência aberta — com qualquer desfecho —, e o fecho
+    /// do PCR 8 ainda não feito. Em vez de congelar, o pânico: o fecho tem
+    /// de vir pelo pânico (R13-BOOT, I3).
+    PanicoAntesDoFecho = 39,
+    /// O mesmo ponto, com a falha fatal no lugar do pânico: o fecho vem pela
+    /// falha fatal, antes do post-mortem.
+    FatalAntesDoFecho = 40,
 }
 
 static PONTO: AtomicU8 = AtomicU8::new(0);
@@ -338,6 +345,23 @@ pub fn antes_da_confirmacao() {
         panic!("queda: a versao nova cai antes de se confirmar");
     }
     cair(Ponto::AntesDaConfirmacao)
+}
+
+/// O boot vai fechar o PCR 8: os pontos [`Ponto::PanicoAntesDoFecho`] e
+/// [`Ponto::FatalAntesDoFecho`]. Em vez de congelar, a máquina cai de
+/// verdade — pelo pânico, ou por uma falha fatal —, para a bancada ver o
+/// fecho vir pelo caminho do fim: a serial do pânico, e o `system.info` do
+/// post-mortem.
+pub fn antes_do_fecho() {
+    let ponto = PONTO.load(Ordering::Relaxed);
+    if ponto == Ponto::PanicoAntesDoFecho as u8 {
+        crate::log_warn!("quedas", "o panico antes do fecho, como o plano manda");
+        panic!("queda: o panico antes do fecho");
+    }
+    if ponto == Ponto::FatalAntesDoFecho as u8 {
+        crate::log_warn!("quedas", "a falha fatal antes do fecho, como o plano manda");
+        crate::arch::disparar_falha_fatal();
+    }
 }
 
 /// O núcleo em que o segurador da bandeira 6 roda: o primeiro secundário.

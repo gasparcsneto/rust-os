@@ -256,6 +256,18 @@ extern "C" fn inicio_aarch64(x0: u64) -> ! {
             // é de identidade no ARM, então o endereço serve direto.
             unsafe { adotar_as_regioes(&entrega) };
             crate::slots::registrar(entrega.arranque);
+            // O registro do TCG: os números contra o mapa da mesma entrega,
+            // sem ler nada — os bytes, só depois do fecho.
+            //
+            // SAFETY: como em `adotar_as_regioes`: o ponteiro e a contagem
+            // vieram da entrega conferida, e o mapa é de identidade.
+            let regioes = unsafe {
+                core::slice::from_raw_parts(
+                    entrega.regioes as *const protocolo::Regiao,
+                    (entrega.quantas_regioes as usize).min(protocolo::MAX_REGIOES),
+                )
+            };
+            crate::registro_tcg::registrar(&entrega.registro_tcg, regioes);
             crate::log_info!(
                 "boot",
                 "entrega do iniciador: {} regioes, device tree em {:#x}",

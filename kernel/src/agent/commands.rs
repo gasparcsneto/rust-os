@@ -3876,6 +3876,12 @@ fn system_info(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     }
     w.end_object()?;
 
+    // O boot medido (R13-BOOT, I3): o fecho do PCR 8, o registro de eventos
+    // conferido contra os PCR, e o PCR 8 contra o M deste boot. Informação,
+    // como um aviso: nada recusa, nem rebaixa, por ela. Ver
+    // `crate::registro_tcg`.
+    crate::registro_tcg::relatar(w)?;
+
     let cpu = crate::arch::identificar_cpu();
     w.field_str("cpu_vendor", cpu.como_str())?;
 

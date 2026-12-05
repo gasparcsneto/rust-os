@@ -77,9 +77,9 @@ pub const FORMATO_DO_ESTADO: u32 = 1;
 pub const CAMINHO_DAS_CHAVES: &str = "/etc/duke/atualizacao";
 
 #[cfg(target_arch = "x86_64")]
-const ARQUITETURA: Arquitetura = Arquitetura::X86_64;
+pub(crate) const ARQUITETURA: Arquitetura = Arquitetura::X86_64;
 #[cfg(target_arch = "aarch64")]
-const ARQUITETURA: Arquitetura = Arquitetura::Aarch64;
+pub(crate) const ARQUITETURA: Arquitetura = Arquitetura::Aarch64;
 
 /// Os setores de uma partição, em setores de [`TAMANHO_DO_SETOR`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

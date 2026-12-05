@@ -1003,6 +1003,19 @@ fn nonce() -> Result<[u8; diario::TAM_NONCE], &'static str> {
 /// base sem elas.
 pub fn abrir() {
     em_ordem(abrir_em_ordem);
+    ABERTURA_TERMINOU.store(true, core::sync::atomic::Ordering::Release);
+}
+
+/// Se a primeira abertura do boot já terminou, aberta ou não: as sementes —
+/// a última abertura do boot — ficam para trás dela. O fecho confere isto
+/// (ver [`crate::fecho`]).
+static ABERTURA_TERMINOU: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Se a abertura da persistência já terminou neste boot, com qualquer
+/// desfecho.
+pub fn abertura_terminou() -> bool {
+    ABERTURA_TERMINOU.load(core::sync::atomic::Ordering::Acquire)
 }
 
 fn abrir_em_ordem() {
@@ -3805,6 +3818,55 @@ fn conectar_a_identidade(
     let a = conectada.0.as_mut().expect("posta acima");
     let cofre = CofreAberto(Some(no_tpm(|t| a.abrir_cofre(t, &[], &mut Sorteio))?));
     Ok((conectada, cofre))
+}
+
+/// Um passo com uma âncora: a da persistência aberta, se houver — a EK dela
+/// conferida com a fixada no journal, e a sessão salgada de pé —, ou uma
+/// conectada só para ele, sem EK fixada, que sai do TPM no fim. É por aqui
+/// que o fecho estende o PCR 8 e que a conferência do registro de eventos
+/// lê os PCR: o extend e a leitura autenticada da âncora, e nenhum outro
+/// caminho até o TPM.
+///
+/// No pânico e na falha fatal, quem chama já destravou a persistência e o
+/// TPM.
+pub(crate) fn com_uma_ancora<R>(
+    f: impl FnOnce(&mut ancora::Ancora, &mut crate::tpm::Interface) -> Result<R, ancora::Erro>,
+) -> Result<R, ancora::Erro> {
+    if com(|p| p.aberta.is_some()) {
+        return com_a_ancora(f);
+    }
+    com_uma_ancora_nova(f)
+}
+
+/// [`com_uma_ancora`] sempre com uma âncora conectada só para o passo, sem
+/// EK fixada: o fim, quando a da persistência falhou no meio de um comando.
+pub(crate) fn com_uma_ancora_nova<R>(
+    f: impl FnOnce(&mut ancora::Ancora, &mut crate::tpm::Interface) -> Result<R, ancora::Erro>,
+) -> Result<R, ancora::Erro> {
+    let mut conectada = Conectada(Some(no_tpm(|t| {
+        ancora::Ancora::conectar(t, INDICE_DA_ANCORA, [0; 32], None)
+    })?));
+    let a = conectada.0.as_mut().expect("posta acima");
+    no_tpm(|t| f(a, t))
+}
+
+/// Só para a suíte: [`com_uma_ancora`] com o primário do cofre recriado,
+/// que sai do TPM no fim — para selar e abrir um segredo descartável pela
+/// política medida.
+#[cfg(feature = "modo-teste")]
+pub(crate) fn com_a_ancora_e_o_cofre_de_teste<R>(
+    f: impl FnOnce(
+        &mut ancora::Ancora,
+        &ancora::cofre::Cofre,
+        &mut crate::tpm::Interface,
+    ) -> Result<R, ancora::Erro>,
+) -> Result<R, ancora::Erro> {
+    com_uma_ancora(|a, t| {
+        let cofre = a.abrir_cofre(t, &[], &mut Sorteio)?;
+        let r = f(a, &cofre, t);
+        cofre.fechar(t);
+        r
+    })
 }
 
 /// Se o TPM tem algum índice do Duke — a âncora, o nascimento, a geração:
