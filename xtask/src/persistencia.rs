@@ -1251,6 +1251,10 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
         rodar: a_queda_depois_da_chave,
     },
     Cenario {
+        nome: "a falha logo antes do fecho do PCR 8 fecha: a fatal antes do post-mortem, e o panico antes de parar",
+        rodar: a_falha_antes_do_fecho_fecha,
+    },
+    Cenario {
         nome: "o contador que anda de fora e recusado, e o estado do disco nao volta como atual",
         rodar: o_contador_de_fora_e_recusado,
     },
@@ -4581,6 +4585,31 @@ pub(crate) fn identidade_vista(m: &mut Ligada) -> Result<IdentidadeVista, String
     })
 }
 
+/// O fecho do PCR 8 como o `system.info` de `m` o mostra (R13-BOOT, I3):
+/// `closure` e `closure_via` do objeto `measured_boot`.
+pub(crate) fn fecho_visto(m: &mut Ligada) -> Result<(String, String), String> {
+    let r = m.pedir("system.info", "{}")?;
+    fecho_do_system_info(&r)
+}
+
+/// [`fecho_visto`], do texto de uma resposta do `system.info`.
+pub(crate) fn fecho_do_system_info(r: &str) -> Result<(String, String), String> {
+    let objeto = r
+        .split(r#""measured_boot":{"#)
+        .nth(1)
+        .and_then(|resto| resto.split('}').next())
+        .ok_or_else(|| format!("o system.info nao diz o boot medido\n  {r}"))?;
+    let texto = |campo: &str| {
+        objeto
+            .split(&format!(r#""{campo}":""#))
+            .nth(1)
+            .and_then(|resto| resto.split('"').next())
+            .map(String::from)
+            .ok_or_else(|| format!("o boot medido do system.info nao diz `{campo}`\n  {r}"))
+    };
+    Ok((texto("closure")?, texto("closure_via")?))
+}
+
 /// A pública da identidade de `m`, se ela é a `origem` — `born`, `sealed`
 /// ou `image` —, ou o erro que diz o que a máquina mostrou.
 pub(crate) fn identidade_com_origem(m: &mut Ligada, origem: &str) -> Result<[u8; 32], String> {
@@ -5051,6 +5080,8 @@ pub(crate) mod ponto {
     pub const RESTAURACAO_NA_PRIMEIRA_PARTE: u8 = 36;
     pub const RESTAURACAO_NA_BASE: u8 = 37;
     pub const RESTAURACAO_GRAVADA: u8 = 38;
+    pub const PANICO_ANTES_DO_FECHO: u8 = 39;
+    pub const FATAL_ANTES_DO_FECHO: u8 = 40;
 }
 
 /// Quanto esperar o aviso da queda depois do pedido que a provoca.
@@ -8230,6 +8261,89 @@ fn a_queda_depois_da_chave(arch: Arquitetura, artefato: &Artefato) -> Result<Str
         ));
     }
     Ok(format!("geracao {} e a EK {} de pe", p.geracao, p.ek))
+}
+
+/// A falha logo antes do fecho do PCR 8, com a persistência já aberta
+/// (R13-BOOT, I3): pelo plano, o boot cai ali — pela falha fatal, ou pelo
+/// pânico — em vez de fechar. A falha fatal fecha antes de servir o
+/// post-mortem: o `system.info` dele diz o fecho feito pela falha. O pânico
+/// fecha antes de parar: a serial do x86 diz, depois do relato. No ARM a
+/// serial do pânico é a do canal, e o caminho dele fica com o x86.
+fn a_falha_antes_do_fecho_fecha(arch: Arquitetura, artefato: &Artefato) -> Result<String, String> {
+    let disco = disco_de_testes()?;
+    plano_de_queda(&disco, ponto::FATAL_ANTES_DO_FECHO, 0, 0)?;
+    let r = (|| -> Result<(), String> {
+        let mut m = Ligada::subir(arch, artefato, None)?;
+        let visto = fecho_visto(&mut m);
+        m.cortar_a_energia()?;
+        match visto? {
+            (f, v) if f == "done" && v == "fatal" => Ok(()),
+            (f, v) => Err(format!(
+                "a falha fatal antes do fecho: o post-mortem diz o fecho {f} ({v}), e nao done (fatal)"
+            )),
+        }
+    })();
+    if let Err(e) = r {
+        let _ = sem_plano(&disco);
+        return Err(e);
+    }
+    if arch == Arquitetura::Aarch64 {
+        sem_plano(&disco)?;
+        return Ok(
+            "a falha fatal fechou o PCR 8 antes do post-mortem; o panico, com a serial do canal, fica com o x86"
+                .into(),
+        );
+    }
+    plano_de_queda(&disco, ponto::PANICO_ANTES_DO_FECHO, 0, 0)?;
+    let r = o_panico_antes_do_fecho(arch, artefato);
+    sem_plano(&disco)?;
+    r?;
+    Ok("a falha fatal fechou o PCR 8 antes do post-mortem, e o panico antes de parar".into())
+}
+
+/// O boot que entra em pânico antes do fecho: a serial do cenário, a partir
+/// de agora, tem o relato do pânico e, depois dele, o fecho feito.
+fn o_panico_antes_do_fecho(arch: Arquitetura, artefato: &Artefato) -> Result<(), String> {
+    const FECHOU: &str = "fecho: o PCR 8 estendido com o fecho antes de parar";
+    let serial = serial_do_cenario().ok_or("o cenario nao tem a serial")?;
+    let desde = std::fs::metadata(&serial).map(|m| m.len()).unwrap_or(0) as usize;
+    let mut ambiente = Ambiente::ligar(arch, None)?;
+    let (mut filho, _socket, _olhos) = lancar(arch, artefato, &ambiente)?;
+    let inicio = Instant::now();
+    let novo = || {
+        std::fs::read(&serial)
+            .ok()
+            .map(|b| sem_controles(b.get(desde..).unwrap_or(&[])))
+            .unwrap_or_default()
+    };
+    let visto = loop {
+        let texto = novo();
+        let panico = texto.find("!!! PANICO NO KERNEL !!!");
+        if let Some(i) = panico
+            && texto[i..].contains("fecho: ")
+        {
+            break Ok(texto);
+        }
+        if matches!(filho.try_wait(), Ok(Some(_))) || inicio.elapsed() > TETO_DO_BOOT {
+            break Err(format!(
+                "o panico antes do fecho nao relatou o fecho na serial (panico visto: {})",
+                panico.is_some()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let _ = filho.kill();
+    let _ = filho.wait();
+    if let Some((tpm, _)) = ambiente.tpm.as_mut() {
+        let _ = tpm.kill();
+        let _ = tpm.wait();
+    }
+    let texto = visto?;
+    if !texto.contains("queda: o panico antes do fecho") || !texto.contains(FECHOU) {
+        let fim: String = texto.lines().rev().take(6).collect::<Vec<_>>().join(" | ");
+        return Err(format!("o panico antes do fecho nao fechou: {fim}"));
+    }
+    Ok(())
 }
 
 /// O contador anda "de fora" entre dois boots — o que só quem tem a senha

@@ -531,6 +531,65 @@ struct Preparado {
 
 type Montar = fn(&Base) -> Result<Preparado, String>;
 
+/// A linha com que o kernel diz, depois do fecho, o que conferiu do boot
+/// medido (R13-BOOT, I3) — ver `kernel/src/registro_tcg.rs`.
+pub(crate) const MARCA_DO_BOOT_MEDIDO: &str = "boot medido: ";
+
+/// O PCR 8 de um boot que mediu o kernel do M `m` e fechou:
+/// `E(E(0, H(ev(M))), H(fecho))`, a conta feita aqui, do M, e não do que o
+/// kernel ou o registro dizem.
+pub(crate) fn pcr8_fechado(arch: Arquitetura, m: &[u8; 32]) -> Vec<u8> {
+    let ev = medicao::evento(Origem::Manifesto, arq_do_slot(arch), m);
+    let sha = |partes: &[&[u8]]| reg::resumir(ALG_SHA256, partes).expect("o SHA-256 se calcula");
+    let medido = sha(&[&[0u8; 32], &sha(&[ev.bytes()])]);
+    sha(&[&medido, &sha(&[medicao::FECHO])])
+}
+
+/// Confere, pela linha do kernel na serial, que ele fez o fecho, conferiu o
+/// registro de eventos contra os PCR e leu o PCR 8 fechado do M `m` — o
+/// valor conferido com a conta feita aqui.
+pub(crate) fn conferir_o_boot_medido(
+    texto: &str,
+    arch: Arquitetura,
+    m: &[u8; 32],
+) -> Result<String, String> {
+    let linha = texto
+        .lines()
+        .find(|l| l.contains(MARCA_DO_BOOT_MEDIDO))
+        .ok_or("o kernel não disse o que conferiu do boot medido (`boot medido: `)")?;
+    let resto =
+        &linha[linha.find(MARCA_DO_BOOT_MEDIDO).expect("achada") + MARCA_DO_BOOT_MEDIDO.len()..];
+    let valor = |chave: &str| -> Option<&str> {
+        resto
+            .split_whitespace()
+            .find_map(|p| p.strip_prefix(chave)?.strip_prefix('='))
+    };
+    let mut falhas = Vec::new();
+    for (chave, esperado) in [
+        ("fecho", "done"),
+        ("registro", "verified"),
+        ("pcr8", "expected"),
+    ] {
+        if valor(chave) != Some(esperado) {
+            falhas.push(format!("{chave}={:?}, e não {esperado}", valor(chave)));
+        }
+    }
+    let conta = reg::hex(&pcr8_fechado(arch, m));
+    if valor("pcr8_lido") != Some(conta.as_str()) {
+        falhas.push(format!(
+            "o PCR 8 lido pelo kernel é {:?}, e E(E(0, ev(M)), fecho) dá {conta}",
+            valor("pcr8_lido")
+        ));
+    }
+    if !falhas.is_empty() {
+        return Err(format!("{} — `{}`", falhas.join("; "), linha.trim()));
+    }
+    Ok(format!(
+        "o kernel fez o fecho, conferiu o registro contra os PCR, e o PCR 8 lido é E(E(0, ev(M)), fecho) = {}…",
+        &conta[..16]
+    ))
+}
+
 fn do_manifesto(m: [u8; 32]) -> Option<Esperado> {
     Some(Esperado {
         origem: Origem::Manifesto,
@@ -816,6 +875,57 @@ mod testes {
 
     fn sha(partes: &[&[u8]]) -> Vec<u8> {
         reg::resumir(ALG_SHA256, partes).unwrap()
+    }
+
+    /// O vetor do PCR 8 fechado, calculado fora (o `hashlib` do Python): o M
+    /// `00..1f` no x86_64 — o mesmo de `atualizacao::medicao`.
+    #[test]
+    fn o_pcr_8_fechado_tem_o_vetor_de_fora() {
+        let m: [u8; 32] = core::array::from_fn(|i| i as u8);
+        assert_eq!(
+            reg::hex(&pcr8_fechado(Arquitetura::X86_64, &m)),
+            "54b25464bdb85f846085a567b96edf00d71258190b025eb262ac641534c101ba"
+        );
+    }
+
+    #[test]
+    fn a_linha_do_boot_medido_e_conferida() {
+        let bom = reg::hex(&pcr8_fechado(ARQ, &M));
+        let linha = |fecho: &str, registro: &str, pcr8: &str, lido: &str| {
+            format!(
+                "[ 1.0] INFO  medicao: boot medido: fecho={fecho} registro={registro} pcr8={pcr8} \
+                 pcr8_lido={lido} eventos=30 finais_somados=2 eventos_do_pcr8=1 — registro: conferido\n"
+            )
+        };
+        assert!(
+            conferir_o_boot_medido(&linha("done", "verified", "expected", &bom), ARQ, &M).is_ok()
+        );
+        for (f, r, p, l) in [
+            ("failed", "verified", "expected", bom.as_str()),
+            ("done", "mismatch", "expected", bom.as_str()),
+            ("done", "verified", "unexpected", bom.as_str()),
+            ("done", "verified", "expected", &"0".repeat(64)),
+        ] {
+            assert!(conferir_o_boot_medido(&linha(f, r, p, l), ARQ, &M).is_err());
+        }
+        // O M de outro kernel, ou de outra arquitetura, não confere.
+        assert!(
+            conferir_o_boot_medido(
+                &linha("done", "verified", "expected", &bom),
+                ARQ,
+                &[0x12; 32]
+            )
+            .is_err()
+        );
+        assert!(
+            conferir_o_boot_medido(
+                &linha("done", "verified", "expected", &bom),
+                Arquitetura::Aarch64,
+                &M
+            )
+            .is_err()
+        );
+        assert!(conferir_o_boot_medido("nada", ARQ, &M).is_err());
     }
 
     fn spec_id() -> Vec<u8> {

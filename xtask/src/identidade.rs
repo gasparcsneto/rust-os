@@ -299,6 +299,20 @@ fn sem_identidade(
     if b.agente(publica, 2).is_ok() {
         return Err("o agente entrou numa maquina sem identidade".into());
     }
+    // O fecho do PCR 8 vem também no boot recusado (R13-BOOT, I3): a
+    // abertura falhou, e nenhuma política medida se satisfaz mais. Sem o
+    // TPM, não há o que fechar, e o boot diz isso.
+    let esperado = if motivo == Recusa::SemTpm.motivo() {
+        "no_tpm"
+    } else {
+        "done"
+    };
+    let (fecho, via) = p::fecho_visto(m)?;
+    if (fecho.as_str(), via.as_str()) != (esperado, "boot") {
+        return Err(format!(
+            "no boot recusado, o fecho do PCR 8 e {fecho} ({via}), e nao {esperado} pelo boot"
+        ));
+    }
     Ok(())
 }
 

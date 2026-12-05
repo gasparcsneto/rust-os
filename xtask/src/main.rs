@@ -1890,8 +1890,12 @@ fn iniciador(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
     // primeira vez aqui. Passar no `-kernel` não diz nada sobre passar por
     // este caminho.
     let marca = marca_do_kernel(arch);
+    //
+    // No x86 a marca é a linha do boot medido, que o kernel escreve depois
+    // do fecho do PCR 8 e da conferência do registro (R13-BOOT, I3): a da
+    // tela vem antes dela, e as duas ficam na serial.
     let espera = match arch {
-        Arquitetura::X86_64 => Desenlace::Marca(MARCA_DA_TELA),
+        Arquitetura::X86_64 => Desenlace::Marca(medida::MARCA_DO_BOOT_MEDIDO),
         Arquitetura::Aarch64 => Desenlace::Desligamento,
     };
     let (desfecho, relatorio, bruto) = subir_no_firmware(arch, &disco, &espera)?;
@@ -1972,6 +1976,19 @@ fn iniciador(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
             for p in problemas {
                 eprintln!("[xtask] iniciador: a medicao do kernel: {p}");
             }
+            falhou = true;
+        }
+    }
+    // E o kernel, depois de abrir (R13-BOOT, I3): fechou o PCR 8, conferiu o
+    // registro de eventos da entrega contra os PCR lidos pela leitura
+    // autenticada, e leu o PCR 8 fechado do M do slot A — a conta feita
+    // aqui.
+    match medida::m_do_slot(&disco, atualizacao::Slot::A)
+        .and_then(|m| medida::conferir_o_boot_medido(&bruto, arch, &m))
+    {
+        Ok(nota) => println!("  [conferido] o boot medido: {nota}"),
+        Err(motivo) => {
+            eprintln!("[xtask] iniciador: o boot medido: {motivo}");
             falhou = true;
         }
     }

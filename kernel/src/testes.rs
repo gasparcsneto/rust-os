@@ -36,6 +36,7 @@ mod contador;
 mod cota;
 mod enlace;
 mod excecoes;
+mod fecho;
 mod fluxo;
 mod handoff;
 mod handoff_origem;
@@ -43481,6 +43482,25 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "identidade: o selo no TPM abre a chave, que nao passa pelo barramento; a EK de outro TPM e o selado mexido recusam",
         f: identidade_o_selo_no_tpm,
+    },
+    // O fecho do PCR 8 e o registro de eventos (R13-BOOT, I3), nesta ordem:
+    // o par do selo descartável faz o fecho de um boot de teste, e vem
+    // depois dos que leem o PCR 8 que o boot deixou.
+    Caso {
+        nome: "fecho: o fecho do boot foi feito uma vez, depois da abertura, e o PCR 8 lido e o de antes estendido pelo fecho",
+        f: fecho::o_fecho_do_boot,
+    },
+    Caso {
+        nome: "fecho: registro_confere_com_os_pcrs: o registro da entrega reproduz os PCR lidos, ou a informacao diz por que nao",
+        f: fecho::registro_confere_com_os_pcrs,
+    },
+    Caso {
+        nome: "fecho: o_fecho_fecha_um_selo_descartavel: preso ao PCR 8 abre antes do fecho e nao depois, e o do PCR 8 fechado abre",
+        f: fecho::o_fecho_fecha_um_selo_descartavel,
+    },
+    Caso {
+        nome: "fecho: o fecho e idempotente: o segundo pedido, pelo boot ou pelo fim, nao estende o PCR 8",
+        f: fecho::o_fecho_e_idempotente,
     },
     Caso {
         nome: "identidade: a area do selo, as copias, o reparo e a decisao, sem nascer por cima do journal",
