@@ -3551,9 +3551,7 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Option<Proxima>, 
     {
         MEDIDA_DA_MORTE[0].store(crate::tempo::uptime_ms() - inicio, Ordering::Release);
         MEDIDA_DA_MORTE[1].store(selados.len() as u64, Ordering::Release);
-        if let Some(f) = crate::arch::sem_interrupcoes(|| *NO_FIM_DA_SELAGEM.lock()) {
-            f();
-        }
+        rodar_o_gancho_do_fim_da_selagem();
     }
     Ok(Some(Proxima { valor, selados }))
 }
@@ -4187,6 +4185,12 @@ impl Foto {
 /// agente registrado sai, a política volta — e o que ela **tirou** fica:
 /// uma revogação que não ficou gravada continua valendo até o boot, e a
 /// persistência indisponível impede que qualquer outra coisa mude até lá.
+/// Vale para toda falha antes de o registro ir ao disco, e não só para a do
+/// disco: a das entradas que não se montam ([`diferenca`]), a da selagem das
+/// vivas e a do conteúdo do registro caem no mesmo caminho
+/// ([`falhou_antes_da_gravacao`]) — a persistência fica indisponível, os
+/// pendentes das mensagens são zerados, a execução vai para a auditoria, e
+/// o que a operação concedeu volta, em qualquer um deles.
 ///
 /// `execucao` registra a execução na auditoria — o que foi feito da
 /// decisão, citando-a ([`crate::autorizacao::auditar_execucao`]), ou o
@@ -4200,7 +4204,9 @@ impl Foto {
 /// nunca depois. Zero, ou uma execução que já foi ao journal, é recusado: a
 /// gravação falha, e a mudança não vai calada. Quem já tem o número —
 /// registrado antes, com a ordem — o devolve (`|| execucao`): vale para
-/// quem não mata chave nenhuma; quem pode matar registra aqui dentro.
+/// quem não mata chave nenhuma; quem pode matar registra aqui dentro. A
+/// execução é chamada no máximo uma vez, em todo caminho — com a gravação
+/// feita, ou com ela falhando em qualquer ponto.
 pub fn concluir(
     foto: &Foto,
     nome: &str,
@@ -4209,7 +4215,21 @@ pub fn concluir(
     execucao: impl FnOnce() -> u64,
 ) -> Result<(), &'static str> {
     em_ordem(|| {
-        let mut entradas = diferenca(foto, nome, recurso)?;
+        let mut entradas = match diferenca(foto, nome, recurso) {
+            Ok(e) => e,
+            Err(m) => {
+                falhou_antes_da_gravacao(
+                    "as entradas do registro da operacao nao se montaram",
+                    m,
+                    &mut [],
+                    execucao,
+                );
+                if desfazer {
+                    foto.restaurar_concessoes();
+                }
+                return Err(m);
+            }
+        };
         // O que a operação fez às mensagens — a revogação de um titular
         // anula as dele — vai no mesmo registro: uma operação, um registro.
         entradas.extend(tirar_pendentes());
@@ -4226,9 +4246,11 @@ pub fn concluir(
 /// para a geração seguinte no mesmo registro, o avanço do índice, e a
 /// confirmação. As entradas são zeradas depois.
 ///
-/// Uma selagem que falha antes do registro é uma gravação que falhou: a
-/// persistência fica indisponível, e a morte fica até o boot, como toda
-/// revogação que não ficou gravada.
+/// Toda falha antes de o registro ir ao disco é uma gravação que falhou: a
+/// selagem que falha, uma entrada que não se monta, o conteúdo do registro
+/// que não se monta. A persistência fica indisponível, e a morte fica até o
+/// boot, como toda revogação que não ficou gravada — ver
+/// [`falhou_antes_da_gravacao`].
 ///
 /// A execução é registrada (`execucao`) **depois** da selagem, e logo
 /// antes da gravação: a selagem sela no TPM cada viva — 63, com a tabela
@@ -4239,10 +4261,12 @@ pub fn concluir(
 /// anel antes da gravação, que a recusava: a lápide não ia ao disco, e a
 /// chave destruída voltava no boot (a I2 do adversário da AUD-JUNTO).
 ///
-/// Uma selagem que falha também registra a execução: a morte vale até o
-/// boot — nenhuma é desfeita —, e a auditoria diz o que foi feito, como
-/// quando é o disco que recusa a gravação; com a persistência
-/// indisponível, a execução não chega ao journal sem a mudança.
+/// Uma falha antes do registro também registra a execução, uma vez: a morte
+/// vale até o boot — nenhuma é desfeita —, e a auditoria diz o que foi
+/// feito, como quando é o disco que recusa a gravação; com a persistência
+/// indisponível, a execução não chega ao journal sem a mudança. A geração
+/// seguinte já selada, se houve morte e o conteúdo não se montou, é
+/// descartada: nada dela foi para o journal.
 fn gravar_com_as_mortes(
     entradas: &mut Vec<Vec<u8>>,
     execucao: impl FnOnce() -> u64,
@@ -4250,28 +4274,40 @@ fn gravar_com_as_mortes(
     let proxima = match selar_para_a_proxima(entradas) {
         Ok(p) => p,
         Err(m) => {
-            com(|p| {
-                p.estado = Estado::Indisponivel(
-                    "a selagem das chaves vivas para a geracao seguinte falhou",
-                )
-            });
-            crate::log_error!(
-                "persistencia",
-                "a selagem para a geracao seguinte falhou: {}",
-                m
+            falhou_antes_da_gravacao(
+                "a selagem das chaves vivas para a geracao seguinte falhou",
+                m,
+                entradas,
+                execucao,
             );
-            // A morte vale até o boot: a execução dela vai para a auditoria,
-            // e não para o journal, que está indisponível.
-            execucao();
             return Err(m);
         }
     };
-    let conteudo = estado::campos(&entradas.iter().map(Vec::as_slice).collect::<Vec<_>>());
-    let resultado = conteudo.and_then(|mut c| {
-        let r = gravar_com_a_execucao(tipo::OPERACAO, &c, execucao());
-        politica::sigiloso::zerar_bloco(&mut c);
-        r
-    });
+    #[cfg(feature = "modo-teste")]
+    if proxima.is_none() {
+        // Sem morte, a selagem não rodou o gancho de teste do fim dela: a
+        // mesma janela — a preparação acabou, e a execução ainda não foi
+        // registrada — existe para toda operação.
+        rodar_o_gancho_do_fim_da_selagem();
+    }
+    let conteudo = falha_de_montagem_de_teste(PONTO_DO_CONTEUDO)
+        .and_then(|()| estado::campos(&entradas.iter().map(Vec::as_slice).collect::<Vec<_>>()));
+    let mut conteudo = match conteudo {
+        Ok(c) => c,
+        Err(m) => {
+            // A geração seguinte já selada, se houve morte, é descartada
+            // com `proxima`: nada dela foi para o journal nem para a tabela.
+            falhou_antes_da_gravacao(
+                "o conteudo do registro da operacao nao se montou",
+                m,
+                entradas,
+                execucao,
+            );
+            return Err(m);
+        }
+    };
+    let resultado = gravar_com_a_execucao(tipo::OPERACAO, &conteudo, execucao());
+    politica::sigiloso::zerar_bloco(&mut conteudo);
     for e in entradas.iter_mut() {
         politica::sigiloso::zerar_bloco(e);
     }
@@ -4280,6 +4316,46 @@ fn gravar_com_as_mortes(
         concluir_a_proxima(p);
     }
     Ok(())
+}
+
+/// Uma operação que não chegou a ser gravada — a selagem das vivas falhou,
+/// ou uma entrada, ou o conteúdo do registro não se montou — antes de o
+/// registro ir ao disco: o mesmo desfecho de uma gravação que o disco
+/// recusa. A persistência fica indisponível com `indisponivel`; a mudança já
+/// feita em memória — uma morte de chave, uma revogação — vale até o boot,
+/// e nenhuma é desfeita aqui; e a execução vai para a auditoria
+/// (`execucao`, no máximo uma vez), que diz o que foi feito da decisão:
+/// com a persistência indisponível, ela não chega ao journal sem a mudança.
+///
+/// As `entradas` já montadas e os pendentes da fila das mensagens — o que
+/// uma operação de mensagem anotou e a que falhou não levou — são tirados e
+/// zerados. Com a persistência indisponível, [`gravar_mensagens`] e
+/// [`confirmar_armazem`] já recusam, e nada leva uma entrada anotada ao
+/// disco: o zeramento é a segunda rede — uma entrada de atualização A/B que
+/// ficasse na fila iria, num registro sem execução, quando a persistência
+/// voltasse.
+fn falhou_antes_da_gravacao(
+    indisponivel: &'static str,
+    causa: &'static str,
+    entradas: &mut [Vec<u8>],
+    execucao: impl FnOnce() -> u64,
+) {
+    com(|p| p.estado = Estado::Indisponivel(indisponivel));
+    crate::log_error!(
+        "persistencia",
+        "a operacao nao chegou ao journal ({}): {}",
+        indisponivel,
+        causa
+    );
+    for e in entradas.iter_mut() {
+        politica::sigiloso::zerar_bloco(e);
+    }
+    for mut e in tirar_pendentes() {
+        politica::sigiloso::zerar_bloco(&mut e);
+    }
+    // A morte vale até o boot: a execução dela vai para a auditoria, e não
+    // para o journal, que está indisponível.
+    execucao();
 }
 
 /// A lápide de uma chave: `[dono, nome, estado, domínio, criada em ms,
@@ -4304,7 +4380,10 @@ pub fn entrada_da_chave_morta(g: &crate::chaves::Gravavel) -> Result<Vec<u8>, &'
 /// [`concluir`] — registrada aqui, com a ordem na mão, depois da selagem e
 /// logo antes da gravação, citando a decisão; zero, ou já no journal, é
 /// recusado — e com os três passos da geração, se uma delas é uma lápide.
-/// As entradas são tiradas de quem chama, e zeradas depois.
+/// As entradas são tiradas de quem chama, e zeradas depois — também quando a
+/// operação não chega ao disco: uma falha antes do registro, a do marcador
+/// que não se monta inclusive, deixa a persistência indisponível e registra
+/// a execução, como em [`concluir`].
 pub fn gravar_operacao(
     nome: &str,
     recurso: &str,
@@ -4312,7 +4391,23 @@ pub fn gravar_operacao(
     execucao: impl FnOnce() -> u64,
 ) -> Result<(), &'static str> {
     em_ordem(|| {
-        let marcador = entrada(tipo::OPERACAO, &[nome.as_bytes(), recurso.as_bytes()])?;
+        let marcador = falha_de_montagem_de_teste(PONTO_DAS_ENTRADAS)
+            .and_then(|()| entrada(tipo::OPERACAO, &[nome.as_bytes(), recurso.as_bytes()]));
+        let marcador = match marcador {
+            Ok(m) => m,
+            Err(m) => {
+                for e in entradas.iter_mut() {
+                    politica::sigiloso::zerar_bloco(e);
+                }
+                falhou_antes_da_gravacao(
+                    "as entradas do registro da operacao nao se montaram",
+                    m,
+                    &mut [],
+                    execucao,
+                );
+                return Err(m);
+            }
+        };
         let mut todas = Vec::with_capacity(entradas.len() + 1);
         todas.push(marcador);
         todas.extend(entradas.iter_mut().map(core::mem::take));
@@ -4361,9 +4456,28 @@ fn entrada(t: u16, campos: &[&[u8]]) -> Result<Vec<u8>, &'static str> {
     estado::campos(&todos)
 }
 
-/// O que mudou entre a foto e agora, como entradas do registro.
+/// O que mudou entre a foto e agora, como entradas do registro. Uma entrada
+/// que não se monta zera as que já estavam prontas: nada fica pela metade.
 fn diferenca(foto: &Foto, nome: &str, recurso: &str) -> Result<Vec<Vec<u8>>, &'static str> {
     let mut v = Vec::new();
+    match montar_a_diferenca(foto, nome, recurso, &mut v) {
+        Ok(()) => Ok(v),
+        Err(m) => {
+            for e in v.iter_mut() {
+                politica::sigiloso::zerar_bloco(e);
+            }
+            Err(m)
+        }
+    }
+}
+
+fn montar_a_diferenca(
+    foto: &Foto,
+    nome: &str,
+    recurso: &str,
+    v: &mut Vec<Vec<u8>>,
+) -> Result<(), &'static str> {
+    falha_de_montagem_de_teste(PONTO_DAS_ENTRADAS)?;
     v.push(entrada(
         tipo::OPERACAO,
         &[nome.as_bytes(), recurso.as_bytes()],
@@ -4463,7 +4577,7 @@ fn diferenca(foto: &Foto, nome: &str, recurso: &str) -> Result<Vec<Vec<u8>>, &'s
             v.push(entrada(tipo::RELACAO_DESFEITA, &[chave, &rel.id])?);
         }
     }
-    Ok(v)
+    Ok(())
 }
 
 /// Reaplica um registro lido do journal, no boot.
@@ -5354,6 +5468,72 @@ pub fn medida_da_morte_de_teste() -> [u64; 3] {
 #[cfg(feature = "modo-teste")]
 pub fn no_fim_da_selagem_de_teste(f: Option<fn()>) {
     crate::arch::sem_interrupcoes(|| *NO_FIM_DA_SELAGEM.lock() = f);
+}
+
+/// Roda o que a suíte pôs no fim da selagem — ver [`NO_FIM_DA_SELAGEM`].
+#[cfg(feature = "modo-teste")]
+fn rodar_o_gancho_do_fim_da_selagem() {
+    if let Some(f) = crate::arch::sem_interrupcoes(|| *NO_FIM_DA_SELAGEM.lock()) {
+        f();
+    }
+}
+
+/// Os pontos em que a suíte faz a montagem de uma operação falhar: o
+/// marcador e as entradas dela, e o conteúdo do registro.
+pub const PONTO_DAS_ENTRADAS: u64 = 1;
+pub const PONTO_DO_CONTEUDO: u64 = 2;
+
+/// Só na suíte: o ponto da montagem que falha na próxima vez, ou zero. Uma
+/// entrada de mais de 64 KiB é o que faria a montagem falhar de verdade, e
+/// nenhum caminho de hoje a produz: sem o gancho, o caminho de
+/// [`falhou_antes_da_gravacao`] por uma falha da montagem não se alcança.
+#[cfg(feature = "modo-teste")]
+static FALHA_NA_MONTAGEM: AtomicU64 = AtomicU64::new(0);
+
+/// Só para a suíte: a próxima montagem no `ponto` — [`PONTO_DAS_ENTRADAS`],
+/// o marcador de uma operação, ou [`PONTO_DO_CONTEUDO`], o conteúdo do
+/// registro, já com a selagem feita — falha, uma vez.
+#[cfg(feature = "modo-teste")]
+pub fn falhar_a_proxima_montagem_de_teste(ponto: u64) {
+    FALHA_NA_MONTAGEM.store(ponto, Ordering::Release);
+}
+
+/// Só para a suíte: desarma [`falhar_a_proxima_montagem_de_teste`]; devolve
+/// se ainda estava armado — a montagem não chegou ao ponto.
+#[cfg(feature = "modo-teste")]
+pub fn desarmar_a_falha_na_montagem_de_teste() -> bool {
+    FALHA_NA_MONTAGEM.swap(0, Ordering::AcqRel) != 0
+}
+
+/// Só para a suíte: quantas entradas esperam na fila dos pendentes — o que
+/// o próximo registro das mensagens, ou de uma operação, levaria.
+#[cfg(feature = "modo-teste")]
+pub fn pendentes_de_teste() -> usize {
+    crate::arch::sem_interrupcoes(|| PENDENTES.lock().len())
+}
+
+/// Só para a suíte: esvazia a fila dos pendentes — o fim de um caso que a
+/// anotou de propósito.
+#[cfg(feature = "modo-teste")]
+pub fn esvaziar_pendentes_de_teste() {
+    for mut e in tirar_pendentes() {
+        politica::sigiloso::zerar_bloco(&mut e);
+    }
+}
+
+/// Só na suíte: a montagem no `ponto` falha, se ele é o armado — uma vez.
+#[cfg(feature = "modo-teste")]
+fn falha_de_montagem_de_teste(ponto: u64) -> Result<(), &'static str> {
+    FALHA_NA_MONTAGEM
+        .compare_exchange(ponto, 0, Ordering::AcqRel, Ordering::Acquire)
+        .map_or(Ok(()), |_| Err("falha de montagem armada pela suite"))
+}
+
+/// Fora da suíte, a montagem não falha por gancho.
+#[cfg(not(feature = "modo-teste"))]
+#[inline(always)]
+fn falha_de_montagem_de_teste(_ponto: u64) -> Result<(), &'static str> {
+    Ok(())
 }
 
 /// Só para a suíte: grava um registro de `tipo` com `dados`, exigindo a
