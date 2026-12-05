@@ -511,8 +511,14 @@ veio do disco.
   viva (63 com a tabela cheia), e o coletor não grava nesse meio: os
   registros que a auditoria recebesse na janela a tiravam do anel antes do
   disco, a gravação a recusava, a lápide não ia ao journal, a persistência
-  caía, e a chave destruída voltava no boot. Uma selagem que falha não
-  registra a execução: nada foi gravado. Quem não mata chave nenhuma e já
+  caía, e a chave destruída voltava no boot. Uma selagem que falha
+  registra a execução também: nada foi gravado, mas a morte vale até o
+  boot — nenhuma é desfeita —, e a auditoria diz o que foi feito, como
+  quando é o disco que recusa a gravação; com a persistência indisponível,
+  a execução não chega ao journal sem a mudança (o caso `chaves: a selagem
+  que falha deixa a execucao da morte na auditoria`; sem isso, a auditoria
+  dizia "autorizada, não executada" de uma chave destruída, e a anulação
+  administrativa ficava sem desfecho nenhum). Quem não mata chave nenhuma e já
   registrou a execução com a ordem — o pareamento, a troca da própria
   senha — a passa pronta.
 - **A fotografia de uma gravação.** Quando o que estava pendente antes da
@@ -554,7 +560,16 @@ veio do disco.
   reposto não traz a chave de volta. As mutações — a lista dos que exigem
   no lugar da dos que não exigem, a execução registrada antes da selagem
   (na gravação, e no `key.destroy`) e a gravação sem a fotografia — são
-  reprovadas, uma de cada vez, pelos dois casos.
+  reprovadas, uma de cada vez, pelos dois casos. A anulação administrativa
+  (`key.revoke`) tem o caso dela, `chaves: a enxurrada na anulacao
+  administrativa nao leva o desfecho`, com as duas enxurradas: o desfecho
+  executado registrado antes da gravação — a mutação do adversário — é
+  reprovado por ele, e os casos do `key.destroy` não o reprovavam.
+- **O que fica** (o adversário das I1 e I2). Entre o registro da execução e
+  a fotografia não há E/S, mas o fio pode ser preemptado: perder a execução
+  nesse meio pede um anel inteiro de registros enquanto ele espera a vez.
+  Nesse caso a gravação recusa, como antes — a persistência cai, e a morte
+  vale só até o boot —, e nunca grava calada.
 - **A autorização e a execução persistida, distintas.** A decisão diz que
   o gate permitiu; a execução diz que a mudança entrou no disco, citando a
   decisão. Depois de uma queda entre as duas, o disco tem a decisão sem

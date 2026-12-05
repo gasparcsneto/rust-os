@@ -5656,9 +5656,12 @@ em 30/11/2026.
     quem a registra), e, quando o pendente antes dela não cabe com ela, as
     cópias da gravação saem de uma fotografia só do anel, até a execução.
     Nos caminhos que registram pela gravação — as chaves e as operações
-    administrativas e de quórum —, uma falha ao montar as entradas ou na
-    selagem não deixa execução registrada: o terceiro risco residual acima
-    fica só no pareamento e na troca da própria senha, que a passam pronta.
+    administrativas e de quórum —, uma falha ao montar as entradas não
+    deixa execução registrada: o terceiro risco residual acima fica só no
+    pareamento e na troca da própria senha, que a passam pronta. Uma
+    selagem que falha registra a execução (o adversário das I1 e I2): a
+    morte vale até o boot, e a persistência, indisponível, não a leva ao
+    journal sem a mudança.
     Os números e os casos estão em [PERSISTENCIA, A auditoria no
     journal](PERSISTENCIA.md#a-auditoria-no-journal).
 

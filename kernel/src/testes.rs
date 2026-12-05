@@ -45267,6 +45267,10 @@ static CASOS: &[Caso] = &[
         f: chaves_a_enxurrada_na_anulacao_administrativa_nao_leva_o_desfecho,
     },
     Caso {
+        nome: "chaves: a selagem que falha deixa a execucao da morte na auditoria",
+        f: chaves_a_selagem_que_falha_deixa_a_execucao_da_morte_na_auditoria,
+    },
+    Caso {
         nome: "chaves: o cofre com assinaturas, mortes e compactacoes ao mesmo tempo",
         f: chaves_o_cofre_com_tudo_ao_mesmo_tempo,
     },
@@ -55030,6 +55034,72 @@ fn chaves_a_enxurrada_na_anulacao_administrativa_nao_leva_o_desfecho() -> Result
         })();
         crate::persistencia::no_fim_da_selagem_de_teste(None);
         crate::persistencia::coleta_de_teste::anexar_depois_da_proxima_copia(0);
+        persistencia_de_volta(anterior);
+        r
+    })
+}
+
+/// A morte de uma chave cuja selagem das vivas para a geração seguinte
+/// falha — o primário que não é o do boot — não fica gravada: a
+/// persistência cai, e a destruição vale até o boot, como numa gravação que
+/// o disco recusa. Vale, e por isso a execução dela — o que foi feito da
+/// decisão, citando-a — vai para a auditoria, como vai quando é o disco que
+/// falha: a auditoria não diz "autorizada, não executada" de uma chave que
+/// está destruída. Com a persistência indisponível, a execução não chega ao
+/// journal sem a mudança. Com a execução registrada só no caminho da
+/// gravação, a selagem que falha a perdia (o adversário das I1 e I2).
+fn chaves_a_selagem_que_falha_deixa_a_execucao_da_morte_na_auditoria() -> Resultado {
+    use crate::autorizacao::Chamador;
+    use crate::pessoas::Console;
+    let anterior = crate::persistencia::estado();
+    com_chaves(|| {
+        let sessao = crate::pessoas::sessao_de_teste(
+            Console::Terminal(195),
+            "morte-sem-selagem",
+            "operador",
+        );
+        let dono = crate::pessoas::dona_da_sessao(sessao)
+            .ok_or("a sessao de teste nao tem dona")?
+            .texto();
+        let quem = Chamador::Pessoa(sessao);
+        let r = (|| -> Resultado {
+            for nome in ["chave:bancada", "chave:bancada-2"] {
+                if !fs_verdade(&criar_chave(quem, nome), "created") {
+                    return Err("uma chave do caso nao nasceu");
+                }
+            }
+            let antes = cabeca_da_auditoria();
+            let do_boot = crate::persistencia::trocar_o_primario_de_teste([0x5A; 34])?;
+            let r = chave_so(quem, "key.destroy", "chave:bancada");
+            crate::persistencia::trocar_o_primario_de_teste(do_boot)?;
+            if !chave_recusada(
+                &r,
+                "destroyed",
+                "ERROR",
+                "a destruicao nao ficou gravada no journal: a chave fica destruida ate o boot",
+            ) || crate::persistencia::estado() == anterior
+            {
+                crate::log_error!("teste", "{}", r);
+                return Err(
+                    "a morte com a selagem que falhou nao se disse, ou a persistencia ficou",
+                );
+            }
+            if crate::chaves::ler(&dono, "bancada").map(|v| v.estado).ok()
+                != Some(crate::chaves::Estado::Destruida)
+            {
+                return Err("a destruicao que nao ficou gravada nao ficou na memoria");
+            }
+            let execucoes = registros_depois(antes, |e| {
+                e.metodo == "key.destroy"
+                    && matches!(e.codigo, politica::Codigo::Allow)
+                    && e.detalhe.contains("destruida")
+            });
+            if execucoes.len() != 1 {
+                crate::log_error!("teste", "{} execucoes", execucoes.len());
+                return Err("a morte que vale ate o boot nao tem a execucao na auditoria");
+            }
+            Ok(())
+        })();
         persistencia_de_volta(anterior);
         r
     })

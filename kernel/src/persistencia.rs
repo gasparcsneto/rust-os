@@ -4237,8 +4237,12 @@ pub fn concluir(
 /// recebesse nesse meio — as recusas de um processo pelo caminho das
 /// chamadas de sistema, que não passa pela taxa do papel — a tiravam do
 /// anel antes da gravação, que a recusava: a lápide não ia ao disco, e a
-/// chave destruída voltava no boot (a I2 do adversário da AUD-JUNTO). Uma
-/// selagem que falha não registra a execução: nada foi gravado.
+/// chave destruída voltava no boot (a I2 do adversário da AUD-JUNTO).
+///
+/// Uma selagem que falha também registra a execução: a morte vale até o
+/// boot — nenhuma é desfeita —, e a auditoria diz o que foi feito, como
+/// quando é o disco que recusa a gravação; com a persistência
+/// indisponível, a execução não chega ao journal sem a mudança.
 fn gravar_com_as_mortes(
     entradas: &mut Vec<Vec<u8>>,
     execucao: impl FnOnce() -> u64,
@@ -4256,6 +4260,9 @@ fn gravar_com_as_mortes(
                 "a selagem para a geracao seguinte falhou: {}",
                 m
             );
+            // A morte vale até o boot: a execução dela vai para a auditoria,
+            // e não para o journal, que está indisponível.
+            execucao();
             return Err(m);
         }
     };
