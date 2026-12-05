@@ -45271,6 +45271,14 @@ static CASOS: &[Caso] = &[
         f: chaves_a_selagem_que_falha_deixa_a_execucao_da_morte_na_auditoria,
     },
     Caso {
+        nome: "chaves: a montagem que falha deixa a execucao da morte na auditoria",
+        f: chaves_a_montagem_que_falha_deixa_a_execucao_da_morte_na_auditoria,
+    },
+    Caso {
+        nome: "admin.revoke: a enxurrada na preparacao do quorum nao leva o desfecho",
+        f: admin_revoke_a_enxurrada_na_preparacao_nao_leva_o_desfecho,
+    },
+    Caso {
         nome: "chaves: o cofre com assinaturas, mortes e compactacoes ao mesmo tempo",
         f: chaves_o_cofre_com_tudo_ao_mesmo_tempo,
     },
@@ -54908,6 +54916,88 @@ fn chaves_a_enxurrada_no_fim_da_selagem_nao_leva_a_execucao() -> Resultado {
     })
 }
 
+/// A I2 do adversário da AUD-JUNTO pela revogação de um administrador por
+/// quórum — o `admin.revoke`, que passa por `conferir_quorum_e_executar`, e
+/// não por `conferir_e_executar`: o desfecho do quórum é registrado pela
+/// gravação, logo antes de copiar o anel, e não antes dela. A revogação de
+/// um administrador não anula chaves — só a de uma Pessoa e a de um agente
+/// anulam —, e por isso não há selagem das vivas: o gancho da suíte que
+/// roda no fim da selagem roda também no fim da preparação de uma operação
+/// que não mata chave, a mesma janela — as entradas prontas, a execução
+/// ainda não registrada. Com 1 040 registros ali e outros 1 040 depois da
+/// primeira cópia, a revogação fica gravada, com a lápide e o desfecho do
+/// quórum no mesmo registro, a persistência de pé, e o journal reposto traz
+/// a credencial revogada. Com o desfecho registrado antes da gravação, a
+/// primeira enxurrada o leva para fora do anel, a gravação o recusa, e a
+/// revogação ficaria só em memória.
+fn admin_revoke_a_enxurrada_na_preparacao_nao_leva_o_desfecho() -> Resultado {
+    const MAIS_QUE_O_ANEL: usize = crate::autorizacao::CAPACIDADE_DA_AUDITORIA + 16;
+    fn enxurrada() {
+        for i in 0..MAIS_QUE_O_ANEL {
+            crate::autorizacao::auditar_do_kernel(
+                "teste.enxurrada",
+                &alloc::format!("{i}"),
+                politica::Codigo::DenyPermission,
+                "a enxurrada na preparacao do quorum",
+            );
+        }
+        crate::persistencia::coleta_de_teste::anexar_depois_da_proxima_copia(
+            MAIS_QUE_O_ANEL as u64,
+        );
+    }
+    let anterior = crate::persistencia::estado();
+    com_grupo(["administrador"; 3], || {
+        let r = (|| -> Resultado {
+            let d = desafio_de_quorum(0)?;
+            let params = params_de_revogacao(2, "enxurrada");
+            let assinaturas = assinaturas_de(&d, &[0, 1], &params)?;
+            let antes = cabeca_da_auditoria();
+            crate::persistencia::no_fim_da_selagem_de_teste(Some(enxurrada));
+            let r = revogar_com(&d, &assinaturas, &params);
+            crate::persistencia::no_fim_da_selagem_de_teste(None);
+            let r = r?;
+            if cabeca_da_auditoria() - antes
+                <= 2 * crate::autorizacao::CAPACIDADE_DA_AUDITORIA as u64
+            {
+                return Err("as duas enxurradas do caso nao passaram do anel");
+            }
+            if !r.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{}", r);
+                return Err("a revogacao por quorum com a enxurrada nao ficou gravada");
+            }
+            if crate::persistencia::estado() != anterior {
+                return Err(
+                    "a revogacao por quorum com a enxurrada deixou a persistencia indisponivel",
+                );
+            }
+            let recurso = alloc::format!(
+                "admin:{} ({})",
+                GRUPO_DE_TESTE[2].2,
+                crate::identidade::impressao(&publica_do_grupo(2))
+            );
+            let com_o_desfecho = a_operacao_esta_no_journal("admin.revoke", &recurso, |s, e| {
+                s > antes
+                    && e.metodo == "admin.revoke"
+                    && e.recurso == recurso
+                    && matches!(e.codigo, politica::Codigo::Allow)
+                    && e.detalhe.contains("quorum 2 de 3")
+            })?;
+            if !com_o_desfecho {
+                return Err("o journal nao tem a lapide com o desfecho do quorum no registro dela");
+            }
+            let reposto = estado_do_journal()?;
+            if !reposto.revogados.contains(&publica_do_grupo(2)) {
+                return Err("a credencial revogada voltou do journal");
+            }
+            Ok(())
+        })();
+        crate::persistencia::no_fim_da_selagem_de_teste(None);
+        crate::persistencia::coleta_de_teste::anexar_depois_da_proxima_copia(0);
+        persistencia_de_volta(anterior);
+        r
+    })
+}
+
 /// Se o journal tem o registro da operação `operacao` sobre `recurso` — o
 /// marcador dela — com um registro da auditoria **nele** que `levado`
 /// aceita: a região inteira, um registro de cada vez.
@@ -55103,6 +55193,175 @@ fn chaves_a_selagem_que_falha_deixa_a_execucao_da_morte_na_auditoria() -> Result
         persistencia_de_volta(anterior);
         r
     })
+}
+
+/// A I3 do adversário da AUD-JUNTO: toda falha antes de o registro ir ao
+/// disco — uma entrada que não se monta, o conteúdo do registro que não se
+/// monta, depois da selagem — cai no mesmo caminho da selagem que falha e
+/// do disco que recusa. A persistência fica indisponível; a morte vale até
+/// o boot; a execução vai para a auditoria, uma vez só; nenhuma entrada
+/// anotada para o próximo registro fica na fila — com a persistência
+/// indisponível, o `gravar_mensagens` recusa; e o que uma operação
+/// concedeu volta. O caminho é inalcançável hoje (exige um campo de mais de
+/// 64 KiB): um gancho da suíte faz a próxima montagem falhar, uma vez.
+/// Antes, a falha voltava calada: a execução da morte não ia para a
+/// auditoria, os pendentes ficavam na fila para o próximo registro de
+/// mensagens, e a concessão que falhou na montagem não era desfeita.
+fn chaves_a_montagem_que_falha_deixa_a_execucao_da_morte_na_auditoria() -> Resultado {
+    use crate::persistencia::{PONTO_DAS_ENTRADAS, PONTO_DO_CONTEUDO};
+    let anterior = crate::persistencia::estado();
+
+    /// Um cenário: a morte de `chave:bancada` — pelo dono (`key.destroy`) ou
+    /// pela administração (`key.revoke`) —, com uma entrada anotada na fila
+    /// e a montagem do `ponto` falhando.
+    fn cenario(
+        anterior: crate::persistencia::Estado,
+        console: u16,
+        ponto: u64,
+        pela_administracao: bool,
+    ) -> Resultado {
+        use crate::autorizacao::Chamador;
+        use crate::pessoas::Console;
+        com_chaves(|| {
+            crate::identidade::registrar_administrador_de_teste(
+                sigilo::publica_de(&ADMIN_DE_TESTE),
+                "administrador",
+            );
+            let sessao = crate::pessoas::sessao_de_teste(
+                Console::Terminal(console),
+                "montagem-falha",
+                "operador",
+            );
+            let dono = crate::pessoas::dona_da_sessao(sessao)
+                .ok_or("a sessao de teste nao tem dona")?
+                .texto();
+            let quem = Chamador::Pessoa(sessao);
+            let r = (|| -> Resultado {
+                for nome in ["chave:bancada", "chave:bancada-2"] {
+                    if !fs_verdade(&criar_chave(quem, nome), "created") {
+                        return Err("uma chave do caso nao nasceu");
+                    }
+                }
+                // Uma entrada anotada para o próximo registro, como a de
+                // uma atualização A/B: sem execução, não pode ir ao disco.
+                crate::persistencia::anotar(crate::persistencia::entrada_da_atualizacao(
+                    b"a", b"b", "montagem",
+                ));
+                if crate::persistencia::pendentes_de_teste() != 1 {
+                    return Err("a entrada do caso nao ficou na fila");
+                }
+                let antes = cabeca_da_auditoria();
+                crate::persistencia::falhar_a_proxima_montagem_de_teste(ponto);
+                let r = if pela_administracao {
+                    let params = alloc::format!(r#"{{"owner":"{dono}","key":"chave:bancada"}}"#);
+                    executar_admin_com(0, &ADMIN_DE_TESTE, "key.revoke", &params, &params)?
+                } else {
+                    chave_so(quem, "key.destroy", "chave:bancada")
+                };
+                if crate::persistencia::desarmar_a_falha_na_montagem_de_teste() {
+                    return Err("a operacao nao chegou ao ponto da montagem que falha");
+                }
+                let disse = if pela_administracao {
+                    r.contains(r#""executed":false"#)
+                        && r.contains("a operacao nao ficou gravada no journal")
+                } else {
+                    chave_recusada(
+                        &r,
+                        "destroyed",
+                        "ERROR",
+                        "a destruicao nao ficou gravada no journal: a chave fica destruida ate o boot",
+                    )
+                };
+                if !disse {
+                    crate::log_error!("teste", "{}", sem_segredo(&r, &[]));
+                    return Err("a montagem que falhou nao se disse");
+                }
+                if crate::persistencia::estado() == anterior {
+                    return Err("a montagem que falhou deixou a persistencia de pe");
+                }
+                let estado = crate::chaves::ler(&dono, "bancada").map(|v| v.estado).ok();
+                let morta = if pela_administracao {
+                    crate::chaves::Estado::Anulada
+                } else {
+                    crate::chaves::Estado::Destruida
+                };
+                if estado != Some(morta) {
+                    return Err("a morte que nao ficou gravada nao vale ate o boot");
+                }
+                let execucoes = registros_depois(antes, |e| {
+                    matches!(e.codigo, politica::Codigo::Allow)
+                        && if pela_administracao {
+                            e.metodo == "key.revoke" && e.detalhe.contains("executada")
+                        } else {
+                            e.metodo == "key.destroy" && e.detalhe.contains("destruida")
+                        }
+                });
+                if execucoes.len() != 1 {
+                    crate::log_error!("teste", "{} execucoes", execucoes.len());
+                    return Err("a morte que vale ate o boot nao tem a execucao na auditoria");
+                }
+                if crate::persistencia::pendentes_de_teste() != 0 {
+                    return Err("uma entrada anotada ficou na fila da persistencia");
+                }
+                if crate::persistencia::gravar_mensagens().is_ok() {
+                    return Err("a persistencia indisponivel gravou um registro de mensagens");
+                }
+                Ok(())
+            })();
+            crate::persistencia::desarmar_a_falha_na_montagem_de_teste();
+            crate::persistencia::esvaziar_pendentes_de_teste();
+            persistencia_de_volta(anterior);
+            r
+        })
+    }
+
+    cenario(anterior, 196, PONTO_DAS_ENTRADAS, false)?;
+    cenario(anterior, 197, PONTO_DO_CONTEUDO, false)?;
+    cenario(anterior, 198, PONTO_DAS_ENTRADAS, true)?;
+    cenario(anterior, 199, PONTO_DO_CONTEUDO, true)?;
+
+    // A operação que concede — o `concluir` com `desfazer` — também volta
+    // do erro da montagem: o agente que ela registrou sai, e a execução é
+    // chamada uma vez.
+    let chave = sigilo::publica_de(&[0x5E; 32]);
+    let r = (|| -> Resultado {
+        let foto = crate::persistencia::Foto::tirar();
+        crate::identidade::registrar_agente_de_teste(chave, "agente-montagem", "operador");
+        let antes = cabeca_da_auditoria();
+        crate::persistencia::falhar_a_proxima_montagem_de_teste(PONTO_DAS_ENTRADAS);
+        let mut chamadas = 0;
+        let r =
+            crate::persistencia::concluir(&foto, "teste.montagem", "agente-montagem", true, || {
+                chamadas += 1;
+                execucao_do_caso("teste.montagem", "agente-montagem")
+            });
+        if crate::persistencia::desarmar_a_falha_na_montagem_de_teste() {
+            return Err("o concluir nao chegou ao ponto da montagem que falha");
+        }
+        if r.is_ok() || chamadas != 1 {
+            return Err(
+                "a montagem que falhou no concluir nao voltou o erro, ou a execucao nao foi uma",
+            );
+        }
+        if crate::identidade::agentes()
+            .iter()
+            .any(|a| a.chave == chave)
+        {
+            return Err("o agente que a operacao registrou nao saiu com a montagem que falhou");
+        }
+        if crate::persistencia::estado() == anterior {
+            return Err("o concluir que falhou deixou a persistencia de pe");
+        }
+        let execucoes = registros_depois(antes, |e| e.metodo == "teste.montagem");
+        if execucoes.len() != 1 {
+            return Err("a operacao que concedia nao tem a execucao na auditoria");
+        }
+        Ok(())
+    })();
+    crate::persistencia::desarmar_a_falha_na_montagem_de_teste();
+    crate::identidade::esquecer_registrados();
+    persistencia_de_volta(anterior);
+    r
 }
 
 /// A I2 do adversário da AUD-JUNTO, medida: a morte de uma das 64 vivas — a
