@@ -1521,14 +1521,44 @@ fn gravar(tipo_do_registro: u16, dados: &[u8]) -> Result<(), &'static str> {
     gravar_com_a_execucao(tipo_do_registro, dados, 0)
 }
 
-/// Os tipos de registro de uma mudança decidida pelo gate — a operação de
-/// autoridade e o desfecho da atualização A/B —, que não vão ao journal sem
-/// a execução: [`gravar_sozinho`] recusa zero neles. O registro do armazém
-/// fica de fora: a criação do volume e a compactação dele são do kernel, e
-/// o lote e a restauração, que são de um comando, recusam zero antes
-/// (`armazem::mudar_em_ordem`, [`crate::volume::substituir`]).
+/// Os tipos de registro que vão ao journal sem a execução de uma decisão do
+/// gate — a lista **fechada** do que não é mudança decidida por ele:
+///
+/// - `AUDITORIA`: só a auditoria pendente — o coletor, e a que a assinatura
+///   e o reinício pedem no disco ([`gravar_auditoria_ate`], que cita o
+///   registro dela quando o tem);
+/// - `MENSAGENS`: o que uma operação de mensagem mudou — cada transição é
+///   registrada com a ordem, e uma mensagem não é autoridade;
+/// - `ABERTURA` e `BOOT`: o nascimento do journal e cada boot, do kernel;
+/// - `SELAGEM`: a custódia das chaves fora de uma operação — a geração
+///   confirmada, a migração, a limpeza —, do kernel;
+/// - `ARMAZEM`: a criação do volume e a compactação dele são do kernel; o
+///   lote e a restauração, que são de um comando, recusam zero antes
+///   (`armazem::mudar_em_ordem`, [`crate::volume::substituir`]).
+///
+/// A base e o fecho de uma compactação (`BASE`, `BASE_FIM`) não passam por
+/// [`gravar_sozinho`] — o escritor os grava de uma vez — e por isso não
+/// estão aqui. Todo outro tipo — a operação de autoridade (`OPERACAO`), o
+/// desfecho da atualização A/B (`ATUALIZACAO`), e qualquer um que entrar
+/// depois — exige a execução: um tipo novo esquecido aqui é recusado, e
+/// não aceito calado (a I1 do adversário da AUD-JUNTO).
+fn pode_ir_sem_a_execucao(tipo_do_registro: u16) -> bool {
+    matches!(
+        tipo_do_registro,
+        tipo::AUDITORIA
+            | tipo::MENSAGENS
+            | tipo::ABERTURA
+            | tipo::BOOT
+            | tipo::SELAGEM
+            | tipo::ARMAZEM
+    )
+}
+
+/// Os tipos de registro de uma mudança decidida pelo gate, que não vão ao
+/// journal sem a execução: [`gravar_sozinho`] recusa zero neles. Todos os
+/// que não estão na lista fechada de [`pode_ir_sem_a_execucao`].
 fn exige_a_execucao(tipo_do_registro: u16) -> bool {
-    matches!(tipo_do_registro, tipo::OPERACAO | tipo::ATUALIZACAO)
+    !pode_ir_sem_a_execucao(tipo_do_registro)
 }
 
 /// [`gravar`], exigindo que o registro `execucao` da auditoria vá **neste**

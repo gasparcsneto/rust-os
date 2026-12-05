@@ -25342,6 +25342,10 @@ fn decisao_levada_antes(x: &diario::Registro, d: u64) -> Resultado {
     Ok(())
 }
 
+/// Um tipo de registro que nenhum código do journal usa — o tipo novo que
+/// alguém acrescentasse sem pô-lo em lista nenhuma.
+const TIPO_DE_REGISTRO_NOVO: u16 = 0x7fff;
+
 /// AUD-JUNTO (b3): a gravação exige a execução, e não a decisão. Uma
 /// operação sem execução, uma atualização sem execução, e uma operação cuja
 /// execução já foi ao journal antes dela — o que a decisão do gate levada
@@ -25350,6 +25354,7 @@ fn decisao_levada_antes(x: &diario::Registro, d: u64) -> Resultado {
 /// O caminho feito — a execução com a ordem na mão — grava a mudança e a
 /// execução num registro só. E o disco de antes — a operação sem execução
 /// nenhuma, ou com a decisão dentro, sem quem a cite — se repõe sem erro.
+/// Um tipo de registro que o journal não conhece também exige a execução.
 fn auditoria_a_mudanca_sem_a_execucao_e_recusada() -> Resultado {
     use crate::persistencia::Estado;
     use diario::estado::tipo;
@@ -25387,6 +25392,13 @@ fn auditoria_a_mudanca_sem_a_execucao_e_recusada() -> Resultado {
         recusada(
             &|| crate::persistencia::gravar_de_teste(tipo::ATUALIZACAO, &dados, 0),
             "uma atualizacao sem a execucao foi gravada",
+        )?;
+        // Um tipo de registro que nenhuma lista conhece — o que entrasse
+        // depois, sem alguém lembrar de pô-lo numa: exige a execução, porque
+        // a lista é a dos que podem ir sem ela (a I1 do adversário).
+        recusada(
+            &|| crate::persistencia::gravar_de_teste(TIPO_DE_REGISTRO_NOVO, &dados, 0),
+            "um tipo de registro fora da lista dos sem execucao foi gravado sem ela",
         )?;
         recusada(
             &|| {
