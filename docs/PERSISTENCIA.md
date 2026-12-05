@@ -491,6 +491,70 @@ veio do disco.
   executado, que traz a autorização, e é ele que vai junto; a atualização
   A/B grava o desfecho do kernel com a ordem também. O que estava pendente
   antes e não cabe junto vai antes, em registros só de auditoria.
+- **Os tipos sem execução são uma lista fechada** (a I1 do adversário da
+  AUD-JUNTO). A gravação exige a execução de todo tipo de registro que não
+  esteja na lista dos que podem ir sem ela — `AUDITORIA`, `MENSAGENS`,
+  `ABERTURA`, `BOOT`, `SELAGEM` e `ARMAZEM` (a criação e a compactação do
+  volume, do kernel; o lote e a restauração recusam zero antes). A base e o
+  fecho de uma compactação não passam pela gravação de um registro. Antes,
+  a lista era a dos que exigem (`OPERACAO`, `ATUALIZACAO`), e um tipo de
+  autoridade novo, esquecido nela, iria ao journal sem execução, calado.
+  O caso `auditoria: a mudanca sem a execucao no registro dela e recusada`
+  grava um tipo que nenhum código usa, sem execução, e confere a recusa.
+- **A execução é registrada pela gravação, depois da selagem** (a I2 do
+  adversário da AUD-JUNTO). `concluir` e `gravar_operacao` recebem quem
+  registra a execução, e a gravação o chama com a ordem na mão, depois de
+  as entradas estarem prontas e, numa operação que mata uma chave
+  (`key.destroy`, as revogações de um titular, `key.annul`), depois da
+  selagem das vivas para a geração seguinte — logo antes de copiar o anel.
+  Antes, a execução era registrada antes da selagem, que sela no TPM cada
+  viva (63 com a tabela cheia), e o coletor não grava nesse meio: os
+  registros que a auditoria recebesse na janela a tiravam do anel antes do
+  disco, a gravação a recusava, a lápide não ia ao journal, a persistência
+  caía, e a chave destruída voltava no boot. Uma selagem que falha não
+  registra a execução: nada foi gravado. Quem não mata chave nenhuma e já
+  registrou a execução com a ordem — o pareamento, a troca da própria
+  senha — a passa pronta.
+- **A fotografia de uma gravação.** Quando o que estava pendente antes da
+  execução não cabe com ela num registro, os mais antigos vão antes, em
+  registros só de auditoria — cada um um disco escrito e descarregado. As
+  cópias deles e a da execução saem de uma fotografia só do anel, tirada
+  uma vez, até a execução inclusive, e não de uma tomada nova a cada
+  registro: o que o anel descartar enquanto eles vão ao disco vai assim
+  mesmo — a regra de toda cópia, estendida às de uma gravação —, e a
+  enxurrada que vier nesse meio não tira a execução do que a gravação
+  leva. A auditoria gravada é a que uma cópia só, naquele instante, daria;
+  o formato não muda. Sem execução — o coletor —, cada cópia continua
+  tirada do anel.
+- **A janela, medida** (a I2). A fonte da enxurrada é o caminho das
+  chamadas de sistema (`fs.open`, `process.exec`, `terminal.attach`, a
+  bifurcação): a decisão é tomada no núcleo do processo, sem o executor —
+  que fica preso no `key.destroy` enquanto ele sela — e sem a taxa do
+  papel, e cada uma é gravada na auditoria. O caso `chaves: a enxurrada de
+  um processo na morte de uma das sessenta e quatro` põe fios do kernel
+  com a autoridade de um processo de uma pessoa operadora, em todos os
+  outros núcleos, chamando o `autorizar_processo` dessas chamadas sem
+  parar (um `fs.open` negado), e mata uma das 64 vivas. Com o código de
+  antes, na bancada de quatro núcleos: cerca de 1 430 registros por
+  segundo, nas duas arquiteturas; a selagem das 63 em 320 ms; a morte
+  inteira em 750 (x86) e 820 ms (ARM); e a execução a 328 (x86) e 356
+  (ARM) registros da cabeça quando a gravação copiou o anel de 1 024 —
+  três vezes de margem, no emulador. Num computador de verdade a decisão é
+  muito mais rápida, e um TPM discreto sela mais devagar que o `swtpm`: a
+  janela era alcançável. Com a correção, a execução fica a 0 (x86) e 2
+  (ARM) registros da cabeça quando a gravação a fotografa — no ARM, com
+  1 611 registros feitos durante a morte inteira, mais que o anel. O caso
+  `chaves: a enxurrada no fim da selagem nao leva a execucao da morte` põe
+  1 040 registros — mais que o anel — no fim da selagem, por um gancho da
+  suíte, e outros 1 040 logo depois da primeira cópia da gravação, quando
+  o pendente antes da execução não cabe com ela: com o código de antes, a
+  execução ficava a 1 040 registros da cabeça, saía do anel, e a morte não
+  era gravada, nas duas arquiteturas; com a correção, ela fica a 0, e a
+  morte é gravada, com a lápide e a execução num registro, e o journal
+  reposto não traz a chave de volta. As mutações — a lista dos que exigem
+  no lugar da dos que não exigem, a execução registrada antes da selagem
+  (na gravação, e no `key.destroy`) e a gravação sem a fotografia — são
+  reprovadas, uma de cada vez, pelos dois casos.
 - **A autorização e a execução persistida, distintas.** A decisão diz que
   o gate permitiu; a execução diz que a mudança entrou no disco, citando a
   decisão. Depois de uma queda entre as duas, o disco tem a decisão sem

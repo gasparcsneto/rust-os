@@ -5639,6 +5639,28 @@ em 30/11/2026.
   - As mensagens não entram na regra: não são mudança de autoridade, cada
     transição é registrada com a ordem, e o registro delas leva toda a
     auditoria pendente — junto ou antes, como antes.
+- **Depois do adversário (I1 e I2, 5/12/2026)** — implementação, sem
+  mudança na decisão nem na semântica da persistência ou da auditoria:
+  - **I1.** A lista dos tipos de registro que vão sem execução é fechada
+    (`AUDITORIA`, `MENSAGENS`, `ABERTURA`, `BOOT`, `SELAGEM`, `ARMAZEM`),
+    e todo outro tipo a exige — antes, a lista era a dos que exigem, e um
+    tipo novo esquecido nela iria sem execução, calado.
+  - **I2.** Numa morte de chave, a execução era registrada antes da
+    selagem das vivas no TPM (63, centenas de milissegundos), e uma
+    enxurrada de registros na auditoria nessa janela a tirava do anel: a
+    gravação a recusava, a lápide não ia ao disco e a chave destruída
+    voltava no boot. Era alcançável: as recusas pelo caminho das chamadas
+    de sistema são decididas no núcleo do processo, sem o executor e sem a
+    taxa do papel. Agora a gravação registra a execução depois da selagem,
+    logo antes de copiar o anel (`concluir` e `gravar_operacao` recebem
+    quem a registra), e, quando o pendente antes dela não cabe com ela, as
+    cópias da gravação saem de uma fotografia só do anel, até a execução.
+    Nos caminhos que registram pela gravação — as chaves e as operações
+    administrativas e de quórum —, uma falha ao montar as entradas ou na
+    selagem não deixa execução registrada: o terceiro risco residual acima
+    fica só no pareamento e na troca da própria senha, que a passam pronta.
+    Os números e os casos estão em [PERSISTENCIA, A auditoria no
+    journal](PERSISTENCIA.md#a-auditoria-no-journal).
 
 #### AUD-FALHA (fechada)
 **A morte de um processo por uma falha, na auditoria.** Decidida em
