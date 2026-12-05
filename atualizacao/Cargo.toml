@@ -16,3 +16,8 @@ assinar = ["conferir", "alloc"]
 [dependencies]
 blake2 = { version = "0.11.0", default-features = false }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"], optional = true }
+
+[dev-dependencies]
+# Os vetores do fecho (`medicao`) e a reprodução dos PCR (`registro_tcg`),
+# nos testes do hospedeiro: o crate só tem o BLAKE2s.
+sha2 = { version = "0.11.0", default-features = false }

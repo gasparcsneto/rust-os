@@ -69,6 +69,7 @@ pub mod estado;
 pub mod manifesto;
 pub mod medicao;
 pub mod pacote;
+pub mod registro_tcg;
 
 use blake2::{Blake2s256, Digest};
 

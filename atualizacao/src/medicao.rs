@@ -113,6 +113,26 @@ pub fn evento(origem: Origem, arq: Arquitetura, resumo: &[u8; TAM_RESUMO]) -> Ev
 }
 
 // ---------------------------------------------------------------------
+// O fecho (R13-BOOT, I3).
+// ---------------------------------------------------------------------
+
+/// O evento do **fecho**: o kernel estende o PCR 8 com ele depois da última
+/// abertura — as sementes —, em todo caminho do boot, a recusa, o pânico e
+/// a falha fatal inclusive, e uma vez só por boot.
+///
+/// É fixo, e não depende de nada do boot: o fecho só afasta o PCR 8 de todo
+/// valor que uma política medida espere, até o próximo reset do TPM. O
+/// domínio é próprio — nenhum dos outros dois é prefixo dele, nem ele de um
+/// deles —, e o tamanho difere dos dois eventos de kernel, que levam a
+/// arquitetura e um resumo.
+///
+/// O kernel o estende pelo `TPM2_PCR_Extend` com o SHA-256 destes bytes, sem
+/// registro de eventos: depois do `ExitBootServices` não há a quem pedir
+/// um. Quem confere o PCR 8 calcula, a partir do M, `E(E(0, H(ev(M))),
+/// H(FECHO))`, com `E(a, b) = H(a ‖ b)` no banco SHA-256.
+pub const FECHO: &[u8] = b"Duke fecho v1";
+
+// ---------------------------------------------------------------------
 // O registro de eventos: quanto mede um evento, e a tabela dos finais.
 // ---------------------------------------------------------------------
 
@@ -300,11 +320,82 @@ mod testes {
     }
 
     /// Nenhum domínio é prefixo do outro: um evento não pode ser lido como
-    /// o do outro domínio, nem por truncamento.
+    /// o do outro domínio, nem por truncamento. O do fecho entra na conta.
     #[test]
     fn nenhum_dominio_e_prefixo_do_outro() {
-        assert!(!DOMINIO_DA_ESP.starts_with(DOMINIO_DO_MANIFESTO));
-        assert!(!DOMINIO_DO_MANIFESTO.starts_with(DOMINIO_DA_ESP));
+        let todos = [DOMINIO_DO_MANIFESTO, DOMINIO_DA_ESP, FECHO];
+        for (i, a) in todos.iter().enumerate() {
+            for (j, b) in todos.iter().enumerate() {
+                if i != j {
+                    assert!(!a.starts_with(b), "{i} comeca com {j}");
+                }
+            }
+        }
+    }
+
+    /// O fecho é fixo, byte a byte, e não tem o tamanho de nenhum evento de
+    /// kernel: nenhum par (origem, resumo) dá os bytes dele.
+    #[test]
+    fn o_fecho_e_fixo_e_de_outro_tamanho() {
+        assert_eq!(FECHO, b"Duke fecho v1");
+        assert_eq!(
+            FECHO,
+            &[
+                0x44, 0x75, 0x6b, 0x65, 0x20, 0x66, 0x65, 0x63, 0x68, 0x6f, 0x20, 0x76, 0x31
+            ]
+        );
+        for origem in [Origem::Manifesto, Origem::Esp] {
+            for arq in [Arquitetura::X86_64, Arquitetura::Aarch64] {
+                assert_ne!(evento(origem, arq, &M).bytes().len(), FECHO.len());
+            }
+        }
+    }
+
+    /// Os vetores do SHA-256, calculados fora deste pacote (o `hashlib` do
+    /// Python): o resumo do fecho; o PCR 8 de um boot que mediu o M
+    /// `00..1f` no x86_64, antes e depois do fecho; e o PCR 8 de um boot sem
+    /// nenhum evento antes do fecho — o ARM pelo `-kernel`, sem firmware.
+    #[test]
+    fn os_vetores_do_fecho_no_pcr_8() {
+        use sha2::{Digest, Sha256};
+        fn h(partes: &[&[u8]]) -> [u8; 32] {
+            let mut s = Sha256::new();
+            for p in partes {
+                s.update(p);
+            }
+            s.finalize().into()
+        }
+        fn hex(b: &[u8]) -> [u8; 64] {
+            let mut s = [0u8; 64];
+            for (i, x) in b.iter().enumerate() {
+                s[2 * i] = b"0123456789abcdef"[(x >> 4) as usize];
+                s[2 * i + 1] = b"0123456789abcdef"[(x & 15) as usize];
+            }
+            s
+        }
+        let fecho = h(&[FECHO]);
+        assert_eq!(
+            &hex(&fecho),
+            b"96eecd5fb61699168355922e5685e43708b652b4a3fb6d50ca2485f26eea30b7"
+        );
+        let mut m = [0u8; TAM_RESUMO];
+        for (i, b) in m.iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        let ev = evento(Origem::Manifesto, Arquitetura::X86_64, &m);
+        let medido = h(&[&[0u8; 32], &h(&[ev.bytes()])]);
+        assert_eq!(
+            &hex(&medido),
+            b"1cc2a121e6405a0b0850f1f8c677b090f1f66e00cc2afe7a1c4ddac3c493771c"
+        );
+        assert_eq!(
+            &hex(&h(&[&medido, &fecho])),
+            b"54b25464bdb85f846085a567b96edf00d71258190b025eb262ac641534c101ba"
+        );
+        assert_eq!(
+            &hex(&h(&[&[0u8; 32], &fecho])),
+            b"8448a6bc374ac6b44b612f082a281e4ceb01e6fcb45dc35b53d8521e14b9170b"
+        );
     }
 
     #[test]

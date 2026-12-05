@@ -18,7 +18,9 @@
 //! ([`Selecao`]), e a forma da política dos selos de produção depende de
 //! decisões que não estão tomadas (as C-1 e C-2 da R13-BOOT). Os selos que o
 //! kernel usa — o cofre, preso ao índice de geração, e a identidade, sem
-//! política — não mudam, e o kernel não chama nada deste módulo.
+//! política — não mudam. Do kernel, só o fecho e a conferência do registro
+//! de eventos (a I3) chamam este módulo: o extend e a leitura autenticada;
+//! selar e abrir pela política, só a suíte, com um segredo descartável.
 //!
 //! # A política
 //!
@@ -244,6 +246,13 @@ pub enum Passo {
 
 /// Os passos, na ordem em que se calculam e se provam.
 pub const PASSOS: [Passo; 2] = [Passo::Pcr, Passo::SoUnseal];
+
+/// O SHA-256 de `dado`: o resumo com que um evento entra no PCR, no banco
+/// que a política e a leitura usam — o que o kernel estende no fecho, e o
+/// que confere no registro de eventos.
+pub fn resumo_do_evento(dado: &[u8]) -> [u8; TAM] {
+    cripto::resumo(&[dado])
+}
 
 /// O valor de um PCR depois de `TPM2_PCR_Extend(resumo)` sobre `antes`, no
 /// banco SHA-256: `H(antes ‖ resumo)`. É a conta com que se prevê o valor

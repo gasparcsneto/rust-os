@@ -152,7 +152,9 @@ pub struct Entrega {
     /// entrega — sem o arranque, com ele, e com este — se distinguem pelo
     /// tamanho, e cada kernel lê o que existe.
     ///
-    /// O kernel de hoje só aceita o campo: não o usa.
+    /// O kernel confere os números contra o mapa desta entrega
+    /// ([`RegistroTcg::faixas`]) e só lê os bytes depois do fecho do PCR 8
+    /// (R13-BOOT, I3).
     pub registro_tcg: RegistroTcg,
 }
 
@@ -249,6 +251,118 @@ pub struct RegistroTcg {
     /// TPM não pode levar o kernel ao caminho de quem não tem medição.
     pub estado: u8,
     pub reservado: [u8; 7],
+}
+
+/// O maior registro de eventos, e a maior tabela de eventos finais, que o
+/// kernel aceita numa entrega: 64 KiB cada, o que o OVMF reserva — o mesmo
+/// teto de `atualizacao::medicao::MAIOR_REGISTRO`, que o kernel confere.
+pub const MAIOR_PARTE_DO_REGISTRO: u64 = 64 * 1024;
+
+/// Onde está o que o [`RegistroTcg`] aponta, conferido contra o mapa de
+/// memória da mesma entrega — ver [`RegistroTcg::faixas`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FaixasDoRegistro {
+    /// O bloco copiado, se veio um: o endereço físico, o tamanho do registro
+    /// e o da cópia da tabela dos finais — que começa no primeiro múltiplo
+    /// de 8 depois do registro.
+    pub bloco: Option<(u64, u64, u64)>,
+    /// A tabela viva, se veio: o endereço físico e o **teto** — quantos
+    /// bytes há dela até o fim da região reservada em que começa. Ninguém lê
+    /// além do teto.
+    pub vivos: Option<(u64, u64)>,
+}
+
+impl FaixasDoRegistro {
+    /// Onde começa a cópia da tabela dos finais, a partir do começo do
+    /// bloco.
+    pub fn desvio_dos_finais(eventos: u64) -> Option<u64> {
+        eventos.checked_next_multiple_of(8)
+    }
+}
+
+impl RegistroTcg {
+    /// Confere os números do registro contra o mapa de memória `regioes` da
+    /// mesma entrega, **sem ler byte nenhum** do que eles apontam:
+    ///
+    /// - os tamanhos com teto ([`MAIOR_PARTE_DO_REGISTRO`]) e as somas sem
+    ///   estouro;
+    /// - o bloco inteiro em regiões [`tipo::DO_INICIADOR`], sem tocar
+    ///   nenhuma de outro tipo — memória que o kernel não entrega ao
+    ///   alocador, e de onde ele copia antes de ler;
+    /// - a tabela viva começando numa região [`tipo::RESERVADA`] (no EDK II
+    ///   ela é `EfiACPIMemoryNVS`), com o cabeçalho de dezesseis bytes dentro
+    ///   dela, e o teto no fim dela;
+    /// - nada solto: um endereço sem tamanho, ou um tamanho sem endereço.
+    ///
+    /// O iniciador escreve os dois — o registro e o mapa —, e a conferência
+    /// não o torna confiável: ela impede que um número errado faça o kernel
+    /// ler memória que é do alocador, ou além de uma região. O que os bytes
+    /// dizem, o kernel confere depois contra os PCR.
+    pub fn faixas(&self, regioes: &[Regiao]) -> Result<FaixasDoRegistro, &'static str> {
+        let mut f = FaixasDoRegistro::default();
+        if self.em == 0 {
+            if self.eventos != 0 || self.finais != 0 {
+                return Err("o registro tem tamanho e nao tem endereco");
+            }
+        } else {
+            if self.eventos == 0 && self.finais == 0 {
+                return Err("o registro tem endereco e nenhum byte");
+            }
+            if self.eventos > MAIOR_PARTE_DO_REGISTRO || self.finais > MAIOR_PARTE_DO_REGISTRO {
+                return Err("o registro passa do teto de 64 KiB");
+            }
+            let fim = FaixasDoRegistro::desvio_dos_finais(self.eventos)
+                .and_then(|d| d.checked_add(self.finais))
+                .and_then(|n| self.em.checked_add(n))
+                .ok_or("o bloco do registro passa do fim do espaco fisico")?;
+            if regioes
+                .iter()
+                .any(|r| r.tipo != tipo::DO_INICIADOR && r.inicio < fim && self.em < r.fim)
+            {
+                return Err("o bloco do registro toca memoria que nao e do iniciador");
+            }
+            // Coberto, de ponta a ponta, por regiões do iniciador — que podem
+            // ser mais de uma, uma colada na outra.
+            let mut ate = self.em;
+            let mut voltas = 0;
+            while ate < fim {
+                let Some(r) = regioes
+                    .iter()
+                    .find(|r| r.tipo == tipo::DO_INICIADOR && r.inicio <= ate && ate < r.fim)
+                else {
+                    return Err("o bloco do registro nao esta inteiro na memoria do iniciador");
+                };
+                ate = r.fim;
+                voltas += 1;
+                if voltas > regioes.len() {
+                    return Err("o mapa de memoria se repete");
+                }
+            }
+            f.bloco = Some((self.em, self.eventos, self.finais));
+        }
+        if self.finais_vivos != 0 {
+            let v = self.finais_vivos;
+            let r = regioes
+                .iter()
+                .find(|r| r.inicio <= v && v < r.fim)
+                .ok_or("a tabela viva esta fora do mapa de memoria")?;
+            if r.tipo != tipo::RESERVADA {
+                return Err("a tabela viva nao esta numa regiao reservada");
+            }
+            let teto = r.fim - v;
+            if teto < 16 {
+                return Err("o cabecalho da tabela viva passa do fim da regiao");
+            }
+            if regioes
+                .iter()
+                .any(|o| o.tipo != tipo::RESERVADA && o.inicio < r.fim && v < o.fim)
+            {
+                return Err("a tabela viva cruza memoria que nao e reservada");
+            }
+            f.vivos = Some((v, teto.min(MAIOR_PARTE_DO_REGISTRO)));
+        }
+        Ok(f)
+    }
 }
 
 /// O que o iniciador fez com o TPM, no [`RegistroTcg::estado`].
@@ -446,6 +560,122 @@ mod testes {
         assert!(!e.completar());
         assert_eq!(e.arranque, antes.arranque);
         assert_eq!(e.registro_tcg, antes.registro_tcg);
+    }
+
+    /// Um mapa como o da UEFI: RAM, o iniciador em dois pedaços colados, a
+    /// ACPI NVS reservada e mais RAM.
+    fn mapa() -> [Regiao; 5] {
+        [
+            Regiao::nova(0x0, 0x10_0000, tipo::UTILIZAVEL),
+            Regiao::nova(0x10_0000, 0x20_0000, tipo::DO_INICIADOR),
+            Regiao::nova(0x20_0000, 0x30_0000, tipo::DO_INICIADOR),
+            Regiao::nova(0x30_0000, 0x30_4000, tipo::RESERVADA),
+            Regiao::nova(0x30_4000, 0x100_0000, tipo::UTILIZAVEL),
+        ]
+    }
+
+    fn registro(em: u64, eventos: u64, finais: u64, vivos: u64) -> RegistroTcg {
+        RegistroTcg {
+            em,
+            eventos,
+            finais,
+            finais_vivos: vivos,
+            estado: estado_tcg::MEDIDO,
+            reservado: [0; 7],
+        }
+    }
+
+    #[test]
+    fn as_faixas_de_um_registro_bom() {
+        let r = registro(0x1F_F000, 0x1001, 0x100, 0x30_1000);
+        let f = r.faixas(&mapa()).unwrap();
+        // O bloco atravessa os dois pedaços do iniciador.
+        assert_eq!(f.bloco, Some((0x1F_F000, 0x1001, 0x100)));
+        assert_eq!(FaixasDoRegistro::desvio_dos_finais(0x1001), Some(0x1008));
+        // O teto da viva é o fim da região reservada.
+        assert_eq!(f.vivos, Some((0x30_1000, 0x3000)));
+    }
+
+    #[test]
+    fn sem_registro_nao_ha_faixa() {
+        let f = RegistroTcg::default().faixas(&mapa()).unwrap();
+        assert_eq!(f, FaixasDoRegistro::default());
+        // Só a viva, sem cópia: o iniciador não copiou nada.
+        let f = registro(0, 0, 0, 0x30_0000).faixas(&mapa()).unwrap();
+        assert_eq!(f.bloco, None);
+        assert_eq!(f.vivos, Some((0x30_0000, 0x4000)));
+    }
+
+    #[test]
+    fn os_numeros_soltos_e_os_tetos_sao_recusados() {
+        let m = mapa();
+        assert!(registro(0, 1, 0, 0).faixas(&m).is_err());
+        assert!(registro(0, 0, 1, 0).faixas(&m).is_err());
+        assert!(registro(0x10_0000, 0, 0, 0).faixas(&m).is_err());
+        assert!(
+            registro(0x10_0000, MAIOR_PARTE_DO_REGISTRO + 1, 0, 0)
+                .faixas(&m)
+                .is_err()
+        );
+        assert!(
+            registro(0x10_0000, 8, MAIOR_PARTE_DO_REGISTRO + 1, 0)
+                .faixas(&m)
+                .is_err()
+        );
+        // As somas que estouram.
+        assert!(registro(u64::MAX - 4, 8, 8, 0).faixas(&m).is_err());
+        assert!(registro(0x10_0000, u64::MAX, 0, 0).faixas(&m).is_err());
+    }
+
+    #[test]
+    fn o_bloco_fora_da_memoria_do_iniciador_e_recusado() {
+        let m = mapa();
+        // Na RAM do alocador.
+        assert!(registro(0x1000, 0x100, 0, 0).faixas(&m).is_err());
+        // Começa no iniciador e entra na região reservada.
+        assert!(registro(0x2F_FF00, 0x200, 0, 0).faixas(&m).is_err());
+        // Começa antes do iniciador.
+        assert!(registro(0xF_FF00, 0x200, 0, 0).faixas(&m).is_err());
+        // Num buraco do mapa.
+        let buraco = [
+            Regiao::nova(0x10_0000, 0x10_1000, tipo::DO_INICIADOR),
+            Regiao::nova(0x10_2000, 0x10_3000, tipo::DO_INICIADOR),
+        ];
+        assert!(registro(0x10_0800, 0x1000, 0, 0).faixas(&buraco).is_err());
+        // O mesmo bloco num mapa que diz que aquela memória é do alocador
+        // também — dois tipos para os mesmos bytes.
+        let dobrado = [
+            Regiao::nova(0x10_0000, 0x20_0000, tipo::DO_INICIADOR),
+            Regiao::nova(0x10_0000, 0x20_0000, tipo::UTILIZAVEL),
+        ];
+        assert!(registro(0x10_0000, 0x100, 0, 0).faixas(&dobrado).is_err());
+        // Com os finais: o fim do bloco conta com eles, alinhados a 8.
+        assert!(registro(0x2F_FF00, 0xF9, 0, 0).faixas(&m).is_ok());
+        assert!(registro(0x2F_FF00, 0xF9, 0x1, 0).faixas(&m).is_err());
+    }
+
+    #[test]
+    fn a_tabela_viva_so_numa_regiao_reservada() {
+        let m = mapa();
+        // Na RAM, no iniciador, fora do mapa.
+        assert!(registro(0, 0, 0, 0x1000).faixas(&m).is_err());
+        assert!(registro(0, 0, 0, 0x10_0000).faixas(&m).is_err());
+        assert!(registro(0, 0, 0, 0x2000_0000).faixas(&m).is_err());
+        // Tão perto do fim da região que o cabeçalho não cabe.
+        assert!(registro(0, 0, 0, 0x30_3FF8).faixas(&m).is_err());
+        assert!(registro(0, 0, 0, 0x30_3FF0).faixas(&m).is_ok());
+        // Uma região reservada que outra, do alocador, também diz ter.
+        let dobrado = [
+            Regiao::nova(0x30_0000, 0x30_4000, tipo::RESERVADA),
+            Regiao::nova(0x30_2000, 0x30_3000, tipo::UTILIZAVEL),
+        ];
+        assert!(registro(0, 0, 0, 0x30_1000).faixas(&dobrado).is_err());
+        // O teto nunca passa de 64 KiB.
+        let grande = [Regiao::nova(0x30_0000, 0x40_0000, tipo::RESERVADA)];
+        assert_eq!(
+            registro(0, 0, 0, 0x30_0000).faixas(&grande).unwrap().vivos,
+            Some((0x30_0000, MAIOR_PARTE_DO_REGISTRO))
+        );
     }
 
     #[test]
