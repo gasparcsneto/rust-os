@@ -518,7 +518,37 @@ veio do disco.
   a execução não chega ao journal sem a mudança (o caso `chaves: a selagem
   que falha deixa a execucao da morte na auditoria`; sem isso, a auditoria
   dizia "autorizada, não executada" de uma chave destruída, e a anulação
-  administrativa ficava sem desfecho nenhum). Quem não mata chave nenhuma e já
+  administrativa ficava sem desfecho nenhum). **A regra vale para toda
+  falha antes de o registro ir ao disco** (a I3 do adversário da
+  AUD-JUNTO): a selagem que falha, uma entrada do registro que não se monta
+  (a diferença de `concluir`, o marcador de `gravar_operacao`) e o conteúdo
+  do registro que não se monta, depois da selagem, caem no mesmo caminho
+  (`falhou_antes_da_gravacao`). A persistência fica indisponível, com o
+  motivo; a morte vale até o boot; a execução vai para a auditoria, no
+  máximo uma vez; as entradas já montadas e os pendentes da fila das
+  mensagens — o que uma operação de mensagem anotou — são tirados e
+  zerados; e, em `concluir` com `desfazer`, o que a operação concedeu volta,
+  em qualquer um desses erros. Com a persistência indisponível,
+  `gravar_mensagens` e `confirmar_armazem` já recusam: o zeramento dos
+  pendentes é a segunda rede — uma entrada de atualização A/B anotada por
+  `slots::anotar_no_registro`, que ficasse na fila, iria ao disco num
+  registro `MENSAGENS`, que vai sem execução, quando a persistência
+  voltasse. Antes, esses erros voltavam calados, sem a persistência
+  indisponível e sem a execução. O caminho só se alcança com um campo de
+  mais de 64 KiB, que nenhum caminho de hoje produz: o caso `chaves: a
+  montagem que falha deixa a execucao da morte na auditoria` usa um gancho
+  da suíte que faz a próxima montagem falhar, uma vez, e confere, no
+  `key.destroy` e no `key.revoke`, nos dois pontos, que a persistência cai,
+  que a execução está na auditoria, que a fila ficou vazia e que o
+  `gravar_mensagens` recusa; e, no `concluir` que concede, que o agente
+  registrado sai. O `admin.revoke` por quórum tem o seu caso de enxurrada
+  (`admin.revoke: a enxurrada na preparacao do quorum nao leva o
+  desfecho`): a revogação de um administrador não anula chaves — só a de
+  uma Pessoa e a de um agente anulam —, e por isso não há selagem; o
+  gancho da suíte do fim da selagem roda também no fim da preparação de
+  uma operação que não mata chave, a mesma janela, e com a enxurrada ali e
+  outra depois da primeira cópia o desfecho do quórum fica no registro da
+  lápide; registrado antes da gravação, é recusado. Quem não mata chave nenhuma e já
   registrou a execução com a ordem — o pareamento, a troca da própria
   senha — a passa pronta.
 - **A fotografia de uma gravação.** Quando o que estava pendente antes da

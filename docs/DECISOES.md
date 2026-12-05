@@ -5627,11 +5627,12 @@ em 30/11/2026.
     execução: autorizada, não executada. A suíte a reproduz com a gravação
     que falha, e não pela bancada de quedas, que não tem um ponto nem um
     cenário do `device.forget` ou das chaves.
-  - Uma falha ao montar as entradas de `concluir` — antes da gravação —
+  - ~~Uma falha ao montar as entradas de `concluir` — antes da gravação —
     não põe a persistência indisponível, e a execução já registrada pode ir
     ao disco depois, num registro sem a mudança, seguida do registro da
-    falha. É anterior a este lote nos desfechos administrativos; nas
-    chaves, a execução é registrada depois de a entrada estar pronta.
+    falha.~~ Feito (a I3 do adversário, commit b308563): toda falha antes de
+    o registro ir ao disco — as entradas, a selagem, o conteúdo — põe a
+    persistência indisponível, registra a execução e zera os pendentes.
   - A janela da atualização A/B se abre na suíte só pelo gancho, com a
     falha provocada no lugar da escrita: o caso confere que a gravação
     passou das recusas sem deixar no journal o estado de uma atualização
@@ -5657,11 +5658,19 @@ em 30/11/2026.
     cópias da gravação saem de uma fotografia só do anel, até a execução.
     Nos caminhos que registram pela gravação — as chaves e as operações
     administrativas e de quórum —, uma falha ao montar as entradas não
-    deixa execução registrada: o terceiro risco residual acima fica só no
-    pareamento e na troca da própria senha, que a passam pronta. Uma
+    deixa execução registrada no journal sem a mudança. Uma
     selagem que falha registra a execução (o adversário das I1 e I2): a
     morte vale até o boot, e a persistência, indisponível, não a leva ao
-    journal sem a mudança.
+    journal sem a mudança. A I3 do mesmo adversário — uma entrada que não
+    se monta, ou o conteúdo do registro que não se monta, voltava calada,
+    sem a persistência indisponível e sem a execução, e deixava na fila os
+    pendentes que o próximo registro de mensagens levaria sem execução —
+    cai no mesmo caminho da selagem que falha: a persistência indisponível,
+    a execução na auditoria uma vez só, os pendentes zerados, e a concessão
+    desfeita em `concluir`. Alcançável só com um campo de mais de 64 KiB;
+    o caso usa um gancho da suíte (nenhuma semântica nova: a regra "uma
+    gravação que falhou deixa a persistência indisponível, e a morte vale
+    até o boot" estendida a toda falha antes da gravação).
     Os números e os casos estão em [PERSISTENCIA, A auditoria no
     journal](PERSISTENCIA.md#a-auditoria-no-journal).
 
