@@ -100,6 +100,13 @@ pub const IST_VERIFICACAO_DA_MAQUINA: u16 = 3;
 /// do `#DB`, que volta ou passa à pilha do fio.
 const TAM_PILHA: usize = 4096 * 5;
 
+/// A pilha do double fault é maior: além de registrar a falha e entrar em
+/// post-mortem, o tratador faz o fecho do PCR 8 (R13-BOOT, I3) quando o boot
+/// ainda não o fez — a âncora, a sessão salgada, a leitura autenticada. O
+/// adversário da I3 contou uns 19,6 KiB disso no kernel de depuração, perto
+/// demais dos 20 KiB, numa pilha sem guarda. 48 KiB dão a folga.
+const TAM_PILHA_DOUBLE_FAULT: usize = 4096 * 12;
+
 /// Uma pilha da IST.
 ///
 /// O `UnsafeCell` não é decoração: um `static` sem mutabilidade interior vai
@@ -107,17 +114,17 @@ const TAM_PILHA: usize = 4096 * 5;
 /// o quadro da exceção aqui. O `UnsafeCell` é o que faz o linker colocá-la
 /// numa seção gravável.
 #[repr(align(16))]
-struct PilhaEmergencia(UnsafeCell<[u8; TAM_PILHA]>);
+struct PilhaEmergencia<const N: usize = TAM_PILHA>(UnsafeCell<[u8; N]>);
 
 // SAFETY: quem escreve em cada uma destas regiões é o processador, ao
 // entregar uma exceção ao núcleo **dono** dela — cada núcleo tem as suas, e
 // nenhum código Rust as lê ou escreve. A impl existe apenas para permitir
 // guardá-las num `static`.
-unsafe impl Sync for PilhaEmergencia {}
+unsafe impl<const N: usize> Sync for PilhaEmergencia<N> {}
 
 /// As pilhas de double fault, uma por núcleo.
-static PILHAS_DOUBLE_FAULT: [PilhaEmergencia; MAX_NUCLEOS] =
-    [const { PilhaEmergencia(UnsafeCell::new([0; TAM_PILHA])) }; MAX_NUCLEOS];
+static PILHAS_DOUBLE_FAULT: [PilhaEmergencia<TAM_PILHA_DOUBLE_FAULT>; MAX_NUCLEOS] =
+    [const { PilhaEmergencia(UnsafeCell::new([0; TAM_PILHA_DOUBLE_FAULT])) }; MAX_NUCLEOS];
 
 /// As pilhas de NMI, uma por núcleo.
 static PILHAS_NMI: [PilhaEmergencia; MAX_NUCLEOS] =
@@ -261,10 +268,10 @@ pub fn nucleo_atual() -> usize {
 }
 
 /// O topo de uma pilha da IST.
-fn topo(pilha: &PilhaEmergencia) -> VirtAddr {
+fn topo<const N: usize>(pilha: &PilhaEmergencia<N>) -> VirtAddr {
     // A pilha do x86 cresce para baixo, então o ponteiro que entregamos é o
     // **topo** da região, não o início.
-    VirtAddr::from_ptr(pilha.0.get()) + TAM_PILHA as u64
+    VirtAddr::from_ptr(pilha.0.get()) + N as u64
 }
 
 /// Monta e carrega a GDT e o TSS do núcleo zero. Chame uma vez, antes da IDT.
