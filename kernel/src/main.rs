@@ -805,11 +805,18 @@ fn panic(info: &PanicInfo) -> ! {
     // que é a evidência; com as travas do caminho do TPM soltas, como na
     // falha fatal, e sem o log. Ver `fecho::no_fim`.
     //
+    // A entropia entra com o gerador: a cada tantos pedidos, ele se
+    // realimenta do virtio-rng (`aleatorio::preencher`), e um núcleo parado
+    // com a trava dela na mão — ou este, num pânico de dentro dela — deixaria
+    // o fecho girando ali para sempre, sem reiniciar a tentativa. A falha
+    // fatal já a destrava.
+    //
     // SAFETY: como acima: o kernel já está em falha irrecuperável e os
     // outros núcleos foram parados.
     unsafe {
         tpm::destravar();
         persistencia::destravar();
+        virtio::entropia::destravar();
         aleatorio::destravar();
         fecho::destravar();
     }
