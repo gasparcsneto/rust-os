@@ -43503,6 +43503,10 @@ static CASOS: &[Caso] = &[
         f: fecho::o_fecho_e_idempotente,
     },
     Caso {
+        nome: "fecho: o recuo: a primeira ancora falha no PCR_Extend e o fecho se faz por outra, com a EK da persistencia",
+        f: fecho::o_fecho_tenta_de_novo_por_outra_ancora,
+    },
+    Caso {
         nome: "identidade: a area do selo, as copias, o reparo e a decisao, sem nascer por cima do journal",
         f: identidade_a_area_do_selo_e_a_decisao,
     },

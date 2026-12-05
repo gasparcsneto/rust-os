@@ -243,3 +243,71 @@ pub fn o_fecho_e_idempotente() -> Resultado {
     }
     Ok(())
 }
+
+/// O recuo do fecho: a primeira âncora falha no `TPM2_PCR_Extend` — o TPM
+/// recusa o HMAC adulterado no caminho —, e o fecho se faz por uma âncora
+/// nova, com a EK conferida contra a da persistência aberta. Num PCR de
+/// teste (o 16, o de depuração), para não mexer no PCR 8 do boot. A âncora
+/// da persistência segue de pé depois.
+pub fn o_fecho_tenta_de_novo_por_outra_ancora() -> Resultado {
+    use crate::tpm::falhas::{Falha, armar, desarmar, pendente};
+    const PCR_EXTEND: u32 = 0x182;
+    const PCR_DE_TESTE: u32 = 16;
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    armar(PCR_EXTEND, Falha::ComandoAdulterado, 1);
+    let r = fecho::estender_com_recuo(PCR_DE_TESTE);
+    let sobrou = pendente();
+    desarmar();
+    if sobrou {
+        return Err("a falha armada no PCR_Extend nao aconteceu");
+    }
+    let (antes, depois) = match r {
+        Ok(v) => v,
+        Err(e) => {
+            crate::log_error!("teste", "o fecho com o recuo: {}", e.motivo());
+            return Err("o fecho desistiu na primeira ancora, sem tentar outra");
+        }
+    };
+    if depois != ancora::medida::estendido(&antes, &fecho::resumo()) {
+        return Err("o PCR de teste depois do recuo nao e o de antes estendido pelo fecho");
+    }
+    // A EK do recuo é a da persistência aberta: com outra no lugar dela — o
+    // barramento que responde com outra chave —, o recuo é recusado antes
+    // de qualquer sessão, e o PCR não anda.
+    if crate::persistencia::ek_fixada().is_some() {
+        let s = Selecao::nova(&[PCR_DE_TESTE]).ok_or("o PCR de teste nao e selecionavel")?;
+        let ler = || {
+            crate::persistencia::com_uma_ancora(|a, t| {
+                a.ler_pcrs(t, s, &mut crate::persistencia::Sorteio)
+                    .map(|m| *m.valor(PCR_DE_TESTE).expect("lido na selecao"))
+            })
+            .map_err(|e| e.motivo())
+        };
+        let antes = ler()?;
+        crate::persistencia::trocar_a_ek_do_recuo_de_teste(true);
+        armar(PCR_EXTEND, Falha::ComandoAdulterado, 1);
+        let r = fecho::estender_com_recuo(PCR_DE_TESTE);
+        desarmar();
+        crate::persistencia::trocar_a_ek_do_recuo_de_teste(false);
+        match r {
+            Err(ancora::Erro::ChaveDoTpmTrocada) => {}
+            Ok(_) => return Err("o recuo fechou por uma ancora sem a EK da persistencia"),
+            Err(e) => {
+                crate::log_error!("teste", "o recuo com outra EK: {}", e.motivo());
+                return Err("o recuo com outra EK nao foi recusado pela EK");
+            }
+        }
+        if ler()? != antes {
+            return Err("o recuo recusado estendeu o PCR de teste");
+        }
+    } else {
+        crate::log_warn!(
+            "teste",
+            "a persistencia esta fechada: a EK do recuo nao se confere neste boot"
+        );
+    }
+    // E a âncora da persistência, que recebeu o comando recusado, segue boa.
+    ler_o_pcr_8().map(|_| ())
+}

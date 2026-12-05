@@ -35,9 +35,16 @@
 //! ([`ancora::Ancora::estender_pcr`]). A âncora é a da persistência aberta,
 //! com a EK conferida contra a fixada no journal; sem ela — a persistência
 //! recusada, por exemplo —, uma conectada só para o fecho
-//! ([`crate::persistencia::com_uma_ancora`]). No boot, o PCR 8 é lido antes
-//! e depois, e o depois tem de ser o antes estendido pelo fecho: um PCR que
-//! andou de outro jeito é um fecho que falhou.
+//! ([`crate::persistencia::com_uma_ancora`]). Se ela falha, uma nova, com a
+//! EK da persistência aberta conferida ([`estender_com_recuo`]), no boot e
+//! no fim. O PCR 8 é lido antes e depois, e o depois tem de ser o antes
+//! estendido pelo fecho: um PCR que andou de outro jeito é um fecho que
+//! falhou.
+//!
+//! Só o banco SHA-256 do PCR 8 se fecha — o `TPM2_PCR_Extend` leva um resumo
+//! só, e o TPM não estende um banco sem resumo. É o banco das políticas da
+//! âncora ([`ancora::medida`]); os outros bancos alocados ficam com o valor
+//! de antes do fecho, e uma política que os selecionasse não se fecharia.
 //!
 //! Sem TPM, o fecho não se faz — não há o que fechar —, e o kernel diz isso
 //! no log e no `system.info`.
@@ -218,10 +225,23 @@ pub(crate) fn estender_e_conferir(
         Ok((antes, depois))
     };
     if nova {
-        crate::persistencia::com_uma_ancora_nova(passo)
+        crate::persistencia::com_uma_ancora_nova(crate::persistencia::ek_fixada().as_ref(), passo)
     } else {
         crate::persistencia::com_uma_ancora(passo)
     }
+}
+
+/// O fecho com o recuo, o mesmo no boot e no fim: pela âncora de
+/// [`crate::persistencia::com_uma_ancora`]; se ela falhar — a sessão dela
+/// pode ter ficado fora de passo com o TPM num comando anterior —, por uma
+/// âncora conectada só para isto, com a EK conferida contra a da
+/// persistência quando ela está aberta. Dois fechos só afastam mais o PCR.
+///
+/// A EK conferida no recuo é o que impede um barramento que mente de
+/// trocar a falha da primeira tentativa por um "fechado" forjado: sem ela,
+/// a segunda sessão seria salgada para qualquer chave que respondesse.
+pub(crate) fn estender_com_recuo(pcr: u32) -> Result<([u8; 32], [u8; 32]), ancora::Erro> {
+    estender_e_conferir(pcr, false).or_else(|_| estender_e_conferir(pcr, true))
 }
 
 /// O fecho do boot: depois da última abertura, com qualquer desfecho dela.
@@ -255,7 +275,7 @@ pub fn fechar() {
         );
         return;
     }
-    match estender_e_conferir(PCR, false) {
+    match estender_com_recuo(PCR) {
         Ok((antes, depois)) => {
             crate::arch::sem_interrupcoes(|| {
                 *RELATO.lock() = Relato {
@@ -311,7 +331,7 @@ pub fn no_fim(via: Via) -> Option<Result<&'static str, &'static str>> {
         return Some(Ok("nenhum TPM iniciado: nada a fechar"));
     }
     ESTADO.store(Estado::EmCurso as u8, Ordering::Release);
-    let r = estender_e_conferir(PCR, false).or_else(|_| estender_e_conferir(PCR, true));
+    let r = estender_com_recuo(PCR);
     Some(match r {
         Ok((antes, depois)) => {
             *RELATO.lock() = Relato {

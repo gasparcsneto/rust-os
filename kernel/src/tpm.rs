@@ -626,6 +626,8 @@ pub mod falhas {
             0x131 | 0x153 | 0x157 | 0x15E => 1,
             // PolicyNV: o índice duas vezes e a sessão de política.
             0x149 => 3,
+            // PCR_Extend: o PCR.
+            0x182 => 1,
             // NV_Read, NV_Write, NV_Increment: o índice duas vezes.
             _ => 2,
         }

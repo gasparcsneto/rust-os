@@ -3835,16 +3835,44 @@ pub(crate) fn com_uma_ancora<R>(
     if com(|p| p.aberta.is_some()) {
         return com_a_ancora(f);
     }
-    com_uma_ancora_nova(f)
+    com_uma_ancora_nova(None, f)
 }
 
-/// [`com_uma_ancora`] sempre com uma âncora conectada só para o passo, sem
-/// EK fixada: o fim, quando a da persistência falhou no meio de um comando.
+/// A EK da âncora da persistência aberta — a conferida, na abertura, com a
+/// fixada no journal —, ou `None` com ela fechada.
+pub(crate) fn ek_fixada() -> Option<[u8; 64]> {
+    #[allow(unused_mut)]
+    let mut ek = com(|p| p.aberta.as_ref().map(|a| a.ancora.ponto_do_tpm()));
+    #[cfg(feature = "modo-teste")]
+    if EK_DO_RECUO_TROCADA.load(Ordering::Acquire)
+        && let Some(e) = ek.as_mut()
+    {
+        e[63] ^= 1;
+    }
+    ek
+}
+
+#[cfg(feature = "modo-teste")]
+static EK_DO_RECUO_TROCADA: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Só para a suíte: [`ek_fixada`] passa a dar outra EK que a do TPM — o
+/// barramento que responde com uma chave que não é a da persistência.
+#[cfg(feature = "modo-teste")]
+pub fn trocar_a_ek_do_recuo_de_teste(trocar: bool) {
+    EK_DO_RECUO_TROCADA.store(trocar, Ordering::Release);
+}
+
+/// [`com_uma_ancora`] sempre com uma âncora conectada só para o passo: o
+/// recuo do fecho, quando a da persistência falhou. A EK é conferida com
+/// `esperada` antes de qualquer sessão, se vier uma — a da persistência
+/// aberta, [`ek_fixada`] —, ou aceita como vier, sem ela.
 pub(crate) fn com_uma_ancora_nova<R>(
+    esperada: Option<&[u8; 64]>,
     f: impl FnOnce(&mut ancora::Ancora, &mut crate::tpm::Interface) -> Result<R, ancora::Erro>,
 ) -> Result<R, ancora::Erro> {
     let mut conectada = Conectada(Some(no_tpm(|t| {
-        ancora::Ancora::conectar(t, INDICE_DA_ANCORA, [0; 32], None)
+        ancora::Ancora::conectar(t, INDICE_DA_ANCORA, [0; 32], esperada)
     })?));
     let a = conectada.0.as_mut().expect("posta acima");
     no_tpm(|t| f(a, t))
