@@ -892,6 +892,15 @@ fn pela_sessao<T: Tpm>(
         decifrar_a_resposta,
         auditar,
     } = pedido;
+    // O parâmetro cifrado é um `TPM2B` inteiro em `parametros`: um `resto`
+    // depois dele não se cifra, e a conta abaixo leria o tamanho num lugar
+    // e os bytes noutro. Nenhum pedido deste pacote faz isso; um que fizesse
+    // é recusado aqui, e não chega ao índice fora do lugar.
+    if cifrar_o_primeiro && !resto.is_empty() {
+        return Err(Erro::RespostaMalformada(
+            "o parametro cifrado nao pode vir com resto",
+        ));
+    }
     let mut nonce_caller = [0u8; TAM];
     sorteio.sortear(&mut nonce_caller)?;
     let chave = ChaveDeHmac::nova(&sessao.chave, senha);
@@ -907,14 +916,16 @@ fn pela_sessao<T: Tpm>(
     // autenticação — ver o cabeçalho do pacote.
     if cifrar_o_primeiro {
         atributos |= DECIFRAR;
-        let n = u16::from_be_bytes([parametros[0], parametros[1]]) as usize;
-        cripto::cfb(
-            &chave,
-            &nonce_caller,
-            &sessao.nonce_tpm,
-            &mut parametros[2..2 + n],
-            false,
-        );
+        let n = match parametros {
+            [a, b, ..] => u16::from_be_bytes([*a, *b]) as usize,
+            _ => return Err(Erro::RespostaMalformada("o parametro cifrado sem tamanho")),
+        };
+        let dados = parametros
+            .get_mut(2..2 + n)
+            .ok_or(Erro::RespostaMalformada(
+                "o parametro cifrado maior que os parametros",
+            ))?;
+        cripto::cfb(&chave, &nonce_caller, &sessao.nonce_tpm, dados, false);
     }
     // Até três nomes: o `TPM2_PolicyNV` tem o índice duas vezes e a sessão
     // de política.

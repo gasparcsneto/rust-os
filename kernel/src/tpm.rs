@@ -565,27 +565,25 @@ pub mod falhas {
         resposta: &mut [u8; MAIOR_QUADRO],
     ) -> Result<usize, Erro> {
         let codigo = u32::from_be_bytes([comando[6], comando[7], comando[8], comando[9]]);
+        let mut copia = [0u8; MAIOR_QUADRO];
+        copia[..comando.len()].copy_from_slice(comando);
         let falha = {
             let mut plano = PLANO.lock();
             match *plano {
                 Some((c, f, n)) if c == codigo => {
+                    // Uma adulteração que não se sabe fazer neste comando
+                    // não consome o plano: o comando não vai, e a falha
+                    // armada fica pendente — o caso que a armou vê que ela
+                    // não aconteceu.
+                    if f == Falha::ComandoAdulterado {
+                        adulterar(&mut copia[..comando.len()], codigo)?;
+                    }
                     *plano = if n > 1 { Some((c, f, n - 1)) } else { None };
                     Some(f)
                 }
                 _ => None,
             }
         };
-        let mut copia = [0u8; MAIOR_QUADRO];
-        copia[..comando.len()].copy_from_slice(comando);
-        if falha == Some(Falha::ComandoAdulterado) {
-            // O último byte do HMAC da sessão, que vem logo antes dos
-            // parâmetros: em todo comando com sessão, o fim da área de
-            // autorização.
-            let area = 10 + 4 * handles(codigo);
-            let tam_area =
-                u32::from_be_bytes(copia[area..area + 4].try_into().expect("4 bytes")) as usize;
-            copia[area + 4 + tam_area - 1] ^= 0x5A;
-        }
         procurar(&copia[..comando.len()]);
         let n = i.trocar_de_fato(&copia[..comando.len()], resposta)?;
         procurar(&resposta[..n]);
@@ -614,22 +612,53 @@ pub mod falhas {
         }
     }
 
-    /// Quantos handles os comandos que a âncora manda levam antes da área
-    /// de autorização.
-    fn handles(codigo: u32) -> usize {
+    /// Troca o último byte do HMAC da sessão, que vem logo antes dos
+    /// parâmetros: em todo comando com sessão, o fim da área de autorização.
+    /// Um comando sem área, ou um código que [`handles`] não conhece, é um
+    /// `Err` — nunca um índice fora do quadro.
+    fn adulterar(c: &mut [u8], codigo: u32) -> Result<(), Erro> {
+        let sem_mapa = Erro::Transporte("o injetor nao sabe onde fica a autorizacao deste comando");
+        if c.get(0..2) != Some(&[0x80, 0x02][..]) {
+            return Err(sem_mapa);
+        }
+        let area = 10 + 4 * handles(codigo).ok_or(sem_mapa)?;
+        let tam = match c.get(area..area + 4) {
+            Some(&[a, b, d, e]) => u32::from_be_bytes([a, b, d, e]) as usize,
+            _ => return Err(sem_mapa),
+        };
+        let ultimo = (area + 4 + tam)
+            .checked_sub(1)
+            .filter(|&u| tam > 0 && u < c.len())
+            .ok_or(sem_mapa)?;
+        c[ultimo] ^= 0x5A;
+        Ok(())
+    }
+
+    /// Quantos handles cada comando que a âncora manda leva antes da área
+    /// de autorização — ou dos parâmetros, sem área. `None` para um código
+    /// que a tabela não lista: o injetor recusa, em vez de chutar.
+    fn handles(codigo: u32) -> Option<usize> {
         match codigo {
-            // NV_DefineSpace e NV_UndefineSpace: a hierarquia (e o índice).
-            0x12A => 1,
-            0x122 => 2,
+            // Startup; FlushContext (o handle vai nos parâmetros); PCR_Read
+            // (a sessão de auditoria logo depois do cabeçalho).
+            0x144 | 0x165 | 0x17E => Some(0),
+            // NV_DefineSpace: a hierarquia. NV_ReadPublic: o índice.
+            0x12A | 0x169 => Some(1),
             // CreatePrimary: a hierarquia. Create e Load: o primário.
             // Unseal: o objeto selado.
-            0x131 | 0x153 | 0x157 | 0x15E => 1,
-            // PolicyNV: o índice duas vezes e a sessão de política.
-            0x149 => 3,
+            0x131 | 0x153 | 0x157 | 0x15E => Some(1),
+            // PolicyRestart, PolicyPCR, PolicyCommandCode: a sessão de
+            // política.
+            0x180 | 0x17F | 0x16C => Some(1),
             // PCR_Extend e PCR_Event: o PCR.
-            0x182 | 0x13C => 1,
-            // NV_Read, NV_Write, NV_Increment: o índice duas vezes.
-            _ => 2,
+            0x182 | 0x13C => Some(1),
+            // NV_UndefineSpace: a hierarquia e o índice. NV_Read, NV_Write,
+            // NV_Increment: o índice duas vezes. StartAuthSession: a chave
+            // do sal e a entidade do vínculo.
+            0x122 | 0x14E | 0x137 | 0x134 | 0x176 => Some(2),
+            // PolicyNV: o índice duas vezes e a sessão de política.
+            0x149 => Some(3),
+            _ => None,
         }
     }
 }

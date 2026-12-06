@@ -115,15 +115,28 @@ pub const MAIOR_EVENTO: usize = 1024;
 pub const MAIOR_EVENTO_NO_QUADRO: usize =
     MAIOR_QUADRO - 10 - 4 - (4 + 4 + 2 + TAM + 1 + 2 + TAM) - 2;
 
-/// Os bancos que um `TPM2_PCR_Event` pode devolver, cada um com o tamanho
-/// do resumo dele (parte 2, 6.3 e 10.3.1). Um algoritmo fora desta lista
-/// não tem tamanho conhecido, e a lista não se lê depois dele.
-const BANCOS_CONHECIDOS: [(u16, usize); 5] = [
+/// Os algoritmos de hash que um `TPM2_PCR_Event` pode devolver, cada um com
+/// o tamanho do resumo dele (parte 2, 6.3 e 10.3.1; o registro de
+/// algoritmos da TCG). A resposta traz um resumo por algoritmo que o TPM
+/// **implementa** — na referência da TCG, `count = HASH_COUNT` —, e não por
+/// banco alocado: um algoritmo na lista não quer dizer banco, e o SHA-256
+/// nela não prova o banco SHA-256 alocado (isso, a leitura autenticada
+/// depois prova).
+///
+/// Um algoritmo fora desta tabela não tem tamanho conhecido, e a lista não
+/// se lê depois dele: a resposta é recusada. A falha é fechada — o TPM já
+/// estendeu o PCR, e o fecho fica `failed` (o recuo e o fim estendem de
+/// novo, e recusam de novo); nenhum selo preso ao PCR de antes abre. Um TPM
+/// com um algoritmo novo pede uma linha aqui.
+const BANCOS_CONHECIDOS: [(u16, usize); 8] = [
     (0x0004, 20), // SHA-1
     (SHA256, TAM),
     (0x000C, 48), // SHA-384
     (0x000D, 64), // SHA-512
     (0x0012, 32), // SM3-256
+    (0x0027, 32), // SHA3-256
+    (0x0028, 48), // SHA3-384
+    (0x0029, 64), // SHA3-512
 ];
 
 /// Um conjunto de PCR do banco SHA-256.
@@ -279,13 +292,15 @@ pub fn resumo_do_evento(dado: &[u8]) -> [u8; TAM] {
 }
 
 /// Confere os parâmetros da resposta de um `TPM2_PCR_Event(dado)` — um
-/// `TPML_DIGEST_VALUES`, um resumo por banco alocado: cada banco é um dos
-/// [`BANCOS_CONHECIDOS`], com o tamanho dele, e aparece uma vez só; nada
-/// sobra depois da lista; e o SHA-256 está nela, com `H(dado)`.
+/// `TPML_DIGEST_VALUES`, um resumo por algoritmo de hash implementado pelo
+/// TPM: cada algoritmo é um dos [`BANCOS_CONHECIDOS`], com o tamanho dele, e
+/// aparece uma vez só; nada sobra depois da lista; e o SHA-256 está nela,
+/// com `H(dado)`.
 ///
 /// A resposta já chega aqui autenticada pela sessão: o que isto recusa é um
-/// TPM que respondeu outra coisa que a especificação manda — ou um banco
-/// SHA-256 que não andou com o evento.
+/// TPM que respondeu outra coisa que a especificação manda, ou um algoritmo
+/// que a tabela não conhece. Que o banco SHA-256 está alocado e andou com o
+/// evento, isto não diz: diz a leitura autenticada depois.
 pub(crate) fn conferir_os_resumos_do_evento(rp: &[u8], dado: &[u8]) -> Result<(), Erro> {
     let mut l = Leitor { bytes: rp, pos: 0 };
     let quantos = l.u32()?;
@@ -301,7 +316,7 @@ pub(crate) fn conferir_os_resumos_do_evento(rp: &[u8], dado: &[u8]) -> Result<()
             .find(|(_, (a, _))| *a == alg)
             .map(|(i, (_, tam))| (i, *tam))
             .ok_or(Erro::RespostaMalformada(
-                "o PCR_Event devolveu um banco de algoritmo desconhecido",
+                "o PCR_Event devolveu um algoritmo de hash desconhecido",
             ))?;
         if vistos & (1 << i) != 0 {
             return Err(Erro::RespostaMalformada(
@@ -487,12 +502,14 @@ impl Ancora {
     /// SHA-256, o PCR fica `H(antes ‖ H(dado))`: o mesmo valor do
     /// `estender_pcr(pcr, resumo_do_evento(dado))`.
     ///
-    /// A resposta — um resumo por banco alocado — volta autenticada pelo
-    /// HMAC da sessão, e tem de ser bem formada: cada banco conhecido, com o
-    /// tamanho dele, uma vez só, nada depois da lista, e o SHA-256 nela, com
-    /// o `H(dado)` que se espera (`conferir_os_resumos_do_evento`). Como
-    /// no extend, a leitura autenticada do PCR depois é o que diz que o
-    /// banco SHA-256 dele está alocado.
+    /// A resposta — um resumo por algoritmo de hash que o TPM implementa,
+    /// e não por banco alocado — volta autenticada pelo HMAC da sessão, e
+    /// tem de ser bem formada: cada algoritmo conhecido, com o tamanho dele,
+    /// uma vez só, nada depois da lista, e o SHA-256 nela, com o `H(dado)`
+    /// que se espera (`conferir_os_resumos_do_evento`). Um algoritmo que a
+    /// âncora não conhece recusa a resposta, com o PCR já estendido: a falha
+    /// é fechada. Como no extend, é a leitura autenticada do PCR depois que
+    /// prova o banco SHA-256 dele alocado.
     ///
     /// Recusado antes de ir ao TPM: um PCR fora dos 24, um `dado` vazio, um
     /// maior que o `TPM2B_EVENT` ([`MAIOR_EVENTO`]) ou que o quadro
