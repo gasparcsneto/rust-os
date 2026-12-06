@@ -13091,10 +13091,13 @@ nada nele:
    sequência: o log não ganha a linha dela (`console: a sequencia de
    atencao: o console por cima das janelas, com o foco; Esc as traz de
    volta`) nem a do `Esc`;
-2. **a sequência.** `sendkey ctrl-alt-delete`: a linha sai, uma vez só; e o
+2. **a sequência.** `sendkey ctrl-alt-delete`: a linha sai, e uma só na leitura
+   do log em que aparece (uma repetição depois dela não se conta); e o
    clique do mouse no **OK** da janela, com o console por cima, não a
    fecha — o ponteiro não acha janela nenhuma (a árvore continua a
-   listá-la);
+   listá-la). Sozinho, isso também passaria com um clique que errasse o
+   OK: quem prova que o clique acerta é o passo 3, em que o mesmo clique
+   fecha a janela;
 3. **o `Esc`.** `sendkey esc`: sai a linha `as janelas de volta; o foco
    fica no console ate um clique`, e o clique no OK que a sonda das janelas
    já dava a seguir fecha a janela — que só fecha se ela voltou.
@@ -13104,7 +13107,8 @@ por uma tecla. A tecla que edita a linha do console por cima — um
 caractere, o backspace, o Enter — é a tecla da Pessoa na linha e a arrenda
 por 60 s (`PRAZO_IMPLICITO_MS`); o `set_value` do agente da sonda da rede,
 logo adiante, voltou `CONFLICT` (medido na primeira rodada, e a tecla saiu).
-Roda onde a fumaça roda, e o QEMU a entregou nos quatro teclados medidos:
+Roda onde a fumaça roda, e o QEMU a entregou nos quatro teclados medidos
+(em depuração; o release e o `--video virtio` ficam para a CI):
 o PS/2 e o USB no x86, o `virtio-input` e o USB no ARM — a sequência, o
 `Esc` e as três teclas do negativo chegaram em todos: o QEMU não tomou a
 sequência para si em nenhum dispositivo. A CI a roda nos jobs da fumaça, sem job novo. A

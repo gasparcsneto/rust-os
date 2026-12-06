@@ -5260,7 +5260,9 @@ teclado.** Decidida em 30/11/2026.
       para si — a tira da Pessoa. A fumaça do kernel de produção a aperta
       pelo emulador, como a Pessoa (`sendkey ctrl-alt-delete` e `sendkey
       esc`, no lote CAD-FUMACA; ver o README, em Consoles): o log diz o
-      console por cima, e o clique do mouse não alcança a janela; a suíte
+      console por cima — o foco é a palavra do kernel no log, não
+      provada por uma tecla (ver o README, em Consoles) —, e o clique do
+      mouse não alcança a janela; a suíte
       a aperta, além disso, pelos eventos de cada driver.
 - **Feito, no sub-lote (d)** — a 3(d) e a 3(c): o rastro da tecla.
   - **A medida, antes do código.** A sonda `rastro:` da suíte lê tudo o que
