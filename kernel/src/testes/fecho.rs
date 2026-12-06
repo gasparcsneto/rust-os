@@ -315,3 +315,97 @@ pub fn o_fecho_tenta_de_novo_por_outra_ancora() -> Resultado {
     // E a âncora da persistência, que recebeu o comando recusado, segue boa.
     ler_o_pcr_8().map(|_| ())
 }
+
+/// Os bancos que o `swtpm` da suíte aloca além do SHA-256 — os quatro do
+/// `GetActivePcrBanks` medidos na bancada (`docs/DECISOES.md`, R13-BOOT
+/// I0) —, com o tamanho do resumo de cada um.
+const OUTROS_BANCOS: [(u16, usize, &str); 3] = [
+    (0x0004, 20, "SHA-1"),
+    (0x000C, 48, "SHA-384"),
+    (0x000D, 64, "SHA-512"),
+];
+
+/// `TPM2_PCR_Read` cru, sem sessão, de um PCR num banco que não é o SHA-256
+/// — a âncora só lê esse —, com o resumo de `tam` bytes. Um observador da
+/// suíte, não um caminho do kernel: o resultado não é autenticado, e não
+/// sai daqui. `None` se o banco não está alocado.
+fn ler_cru(
+    t: &mut crate::tpm::Interface,
+    banco: u16,
+    tam: usize,
+    pcr: u32,
+) -> Result<Option<[u8; 64]>, ancora::Erro> {
+    use ancora::Tpm;
+    let malformado = ancora::Erro::RespostaMalformada("o PCR_Read cru malformado");
+    let mut c = [0u8; 20];
+    c[0..2].copy_from_slice(&0x8001u16.to_be_bytes());
+    c[2..6].copy_from_slice(&20u32.to_be_bytes());
+    c[6..10].copy_from_slice(&0x17Eu32.to_be_bytes());
+    c[10..14].copy_from_slice(&1u32.to_be_bytes());
+    c[14..16].copy_from_slice(&banco.to_be_bytes());
+    c[16] = 3;
+    c[17 + (pcr / 8) as usize] = 1 << (pcr % 8);
+    let mut r = [0u8; ancora::MAIOR_QUADRO];
+    let n = t.trocar(&c, &mut r)?;
+    let r = &r[..n];
+    // cabeçalho (10) | updateCounter (4) | TPML_PCR_SELECTION (10) |
+    // TPML_DIGEST (4, e 2 + tam por resumo)
+    if n < 28 || r[6..10] != [0, 0, 0, 0] {
+        return Err(malformado);
+    }
+    match u32::from_be_bytes([r[24], r[25], r[26], r[27]]) {
+        0 if n == 28 => Ok(None),
+        1 if tam <= 64 && n == 30 + tam && u16::from_be_bytes([r[28], r[29]]) as usize == tam => {
+            let mut v = [0u8; 64];
+            v[..tam].copy_from_slice(&r[30..]);
+            Ok(Some(v))
+        }
+        _ => Err(malformado),
+    }
+}
+
+/// O fecho estende **todo** banco alocado do PCR, e não só o SHA-256: o
+/// fecho de teste, pela mesma função do boot, no PCR 16 (o de depuração, o
+/// do caso do recuo), move o SHA-1, o SHA-384 e o SHA-512 dele — que o
+/// `TPM2_PCR_Extend` com o resumo SHA-256 só deixava como estavam. O
+/// SHA-256 a própria função confere. Os outros bancos são lidos crus, sem
+/// sessão: a suíte só observa; o valor exato deles fica com os casos da
+/// âncora no hospedeiro, que têm o SHA-384 e o SHA-512.
+pub fn o_fecho_estende_todos_os_bancos() -> Resultado {
+    const PCR_DE_TESTE: u32 = 16;
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    let ler = || {
+        crate::persistencia::com_uma_ancora(|_, t| {
+            let mut v = [None; OUTROS_BANCOS.len()];
+            for (i, (banco, tam, _)) in OUTROS_BANCOS.iter().enumerate() {
+                v[i] = ler_cru(t, *banco, *tam, PCR_DE_TESTE)?;
+            }
+            Ok(v)
+        })
+        .map_err(|e| e.motivo())
+    };
+    let antes = ler()?;
+    let (antes256, depois256) =
+        fecho::estender_e_conferir(PCR_DE_TESTE, false).map_err(|e| e.motivo())?;
+    if depois256 == antes256 {
+        return Err("o fecho de teste nao moveu o banco SHA-256");
+    }
+    let depois = ler()?;
+    for (i, (_, _, nome)) in OUTROS_BANCOS.iter().enumerate() {
+        let (Some(a), Some(d)) = (antes[i], depois[i]) else {
+            crate::log_error!("teste", "o banco {} do PCR de teste nao esta alocado", nome);
+            return Err("um banco que o swtpm aloca nao esta alocado");
+        };
+        if a == d {
+            crate::log_error!(
+                "teste",
+                "o banco {} do PCR de teste nao andou com o fecho",
+                nome
+            );
+            return Err("o fecho nao estendeu todos os bancos do PCR");
+        }
+    }
+    Ok(())
+}

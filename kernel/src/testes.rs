@@ -43519,6 +43519,10 @@ static CASOS: &[Caso] = &[
         f: fecho::o_fecho_tenta_de_novo_por_outra_ancora,
     },
     Caso {
+        nome: "fecho: todos os bancos: o fecho de teste estende o SHA-1, o SHA-384 e o SHA-512 do PCR, e nao so o SHA-256",
+        f: fecho::o_fecho_estende_todos_os_bancos,
+    },
+    Caso {
         nome: "identidade: a area do selo, as copias, o reparo e a decisao, sem nascer por cima do journal",
         f: identidade_a_area_do_selo_e_a_decisao,
     },

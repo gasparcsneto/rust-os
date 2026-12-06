@@ -815,6 +815,10 @@ fn abrir_pela_politica<T: Tpm>(
 
 #[cfg(test)]
 mod testes {
+    extern crate std;
+
+    use std::vec::Vec;
+
     use super::*;
 
     fn hex(s: &str) -> [u8; TAM] {
@@ -876,6 +880,118 @@ mod testes {
     #[test]
     fn o_estendido_e_o_da_especificacao() {
         assert_eq!(estendido(&[0; TAM], &[0xAB; TAM]), hex(ESTENDIDO));
+    }
+
+    /// Uma resposta de `TPM2_PCR_Event`: a lista com estes bancos.
+    fn lista(bancos: &[(u16, &[u8])]) -> Vec<u8> {
+        let mut v = (bancos.len() as u32).to_be_bytes().to_vec();
+        for (alg, r) in bancos {
+            v.extend_from_slice(&alg.to_be_bytes());
+            v.extend_from_slice(r);
+        }
+        v
+    }
+
+    /// A resposta de um TPM com os quatro bancos do `swtpm` passa; com só o
+    /// SHA-256, também. Os resumos dos outros bancos só se conferem pelo
+    /// tamanho.
+    #[test]
+    fn os_resumos_do_evento_bem_formados_passam() {
+        let dado = b"Duke fecho v1";
+        let h = resumo_do_evento(dado);
+        let todos = lista(&[
+            (0x0004, &[1; 20]),
+            (SHA256, &h),
+            (0x000C, &[3; 48]),
+            (0x000D, &[4; 64]),
+        ]);
+        assert_eq!(conferir_os_resumos_do_evento(&todos, dado), Ok(()));
+        assert_eq!(
+            conferir_os_resumos_do_evento(&lista(&[(SHA256, &h)]), dado),
+            Ok(())
+        );
+        // A ordem dos bancos é a do TPM, e não importa.
+        let invertida = lista(&[(0x000C, &[3; 48]), (0x0012, &[5; 32]), (SHA256, &h)]);
+        assert_eq!(conferir_os_resumos_do_evento(&invertida, dado), Ok(()));
+    }
+
+    /// Cada forma de uma resposta errada é recusada: o SHA-256 trocado,
+    /// ausente ou repetido; outro banco repetido; um algoritmo desconhecido;
+    /// a lista truncada, com bytes a mais, ou com uma contagem que mente; e
+    /// um resumo com o tamanho de outro banco.
+    #[test]
+    fn os_resumos_do_evento_malformados_sao_recusados() {
+        let dado = b"Duke fecho v1";
+        let h = resumo_do_evento(dado);
+        let mut trocado = h;
+        trocado[31] ^= 1;
+        let outro = resumo_do_evento(b"outro evento");
+        let recusadas: [(&str, Vec<u8>); 13] = [
+            (
+                "sha-256 trocado",
+                lista(&[(0x0004, &[1; 20]), (SHA256, &trocado)]),
+            ),
+            ("sha-256 de outro evento", lista(&[(SHA256, &outro)])),
+            (
+                "sha-256 ausente",
+                lista(&[(0x0004, &[1; 20]), (0x000C, &[3; 48])]),
+            ),
+            ("lista vazia", lista(&[])),
+            ("sha-256 repetido", lista(&[(SHA256, &h), (SHA256, &h)])),
+            (
+                "sha-256 repetido, o segundo outro",
+                lista(&[(SHA256, &h), (SHA256, &outro)]),
+            ),
+            (
+                "sha-1 repetido",
+                lista(&[(0x0004, &[1; 20]), (SHA256, &h), (0x0004, &[1; 20])]),
+            ),
+            (
+                "algoritmo desconhecido",
+                lista(&[(SHA256, &h), (0x0010, &[0; 32])]),
+            ),
+            (
+                "sha-384 com 32 bytes",
+                lista(&[(SHA256, &h), (0x000C, &[3; 32])]),
+            ),
+            ("vazia de todo", Vec::new()),
+            ("truncada", {
+                let mut v = lista(&[(SHA256, &h), (0x000C, &[3; 48])]);
+                v.pop();
+                v
+            }),
+            ("um byte a mais", {
+                let mut v = lista(&[(SHA256, &h)]);
+                v.push(0);
+                v
+            }),
+            ("a contagem que mente", {
+                let mut v = lista(&[(SHA256, &h)]);
+                v[..4].copy_from_slice(&u32::MAX.to_be_bytes());
+                v
+            }),
+        ];
+        for (caso, r) in recusadas {
+            assert!(
+                matches!(
+                    conferir_os_resumos_do_evento(&r, dado),
+                    Err(Erro::RespostaMalformada(_))
+                ),
+                "{caso}"
+            );
+        }
+        // A contagem menor que a lista: sobram bytes.
+        let mut v = lista(&[(SHA256, &h), (0x000C, &[3; 48])]);
+        v[..4].copy_from_slice(&1u32.to_be_bytes());
+        assert!(conferir_os_resumos_do_evento(&v, dado).is_err());
+    }
+
+    /// O limite do evento no quadro: o quadro da âncora inteiro, menos o
+    /// que o comando leva além do evento.
+    #[test]
+    fn o_maior_evento_cabe_no_quadro() {
+        assert_eq!(MAIOR_EVENTO_NO_QUADRO, 931);
+        const { assert!(MAIOR_EVENTO_NO_QUADRO < MAIOR_EVENTO) };
     }
 
     const RESUMO_02478: &str = "1dd7f26aa2818969c6f07eb6326c2a846eb7137ec5a9ad475c830408a0ec0a74";

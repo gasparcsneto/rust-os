@@ -1,5 +1,6 @@
 //! As políticas medidas da âncora contra um TPM de verdade (R13-BOOT, I1):
-//! o `TPM2_PCR_Extend`, a leitura autenticada dos PCR, a política calculada
+//! o `TPM2_PCR_Extend`, o `TPM2_PCR_Event` — o do fecho, que estende todo
+//! banco alocado —, a leitura autenticada dos PCR, a política calculada
 //! em software e provada no `swtpm`, e o objeto selado preso a ela — ver
 //! `ancora::medida`.
 //!
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 use ancora::cofre::{Cofre, objeto};
 use ancora::medida::{self, Medicao, SeladoMedido, Selecao};
 use ancora::{Ancora, Erro, MAIOR_QUADRO, Sorteio, Tpm};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384, Sha512};
 
 const INDICE: u32 = 0x0180_D0E0;
 const SENHA: [u8; 32] = [0x3C; 32];
@@ -45,6 +46,7 @@ const INTEGRIDADE: u32 = 0x1DF;
 
 const CC_PCR_READ: u32 = 0x17E;
 const CC_PCR_EXTEND: u32 = 0x182;
+const CC_PCR_EVENT: u32 = 0x13C;
 const CC_PCR_ALLOCATE: u32 = 0x12B;
 const CC_START_AUTH_SESSION: u32 = 0x176;
 const CC_POLICY_GET_DIGEST: u32 = 0x189;
@@ -811,4 +813,292 @@ fn leitura_de_mais_de_oito_pcrs_recusada() {
         Err(Erro::RespostaMalformada(_))
     ));
     c.fechar(&mut tpm);
+}
+
+// ---------------------------------------------------------------------------
+// O `TPM2_PCR_Event`: o fecho em todos os bancos
+// ---------------------------------------------------------------------------
+
+/// Os bancos do `swtpm`, pelo algoritmo.
+const SHA1: u16 = 0x0004;
+const SHA256: u16 = 0x000B;
+const SHA384: u16 = 0x000C;
+const SHA512: u16 = 0x000D;
+
+/// O evento do fecho do kernel (`atualizacao::medicao::FECHO`), escrito
+/// aqui à parte.
+const EVENTO_DO_FECHO: &[u8] = b"Duke fecho v1";
+
+/// `TPM2_PCR_Read` cru, sem sessão, de um PCR num banco qualquer — a âncora
+/// só lê o SHA-256. `None` se o banco não está alocado: o TPM devolve a
+/// seleção vazia e nenhum resumo.
+fn ler_cru<T: Tpm>(tpm: &mut T, banco: u16, pcr: u32) -> Option<Vec<u8>> {
+    let mut mascara = [0u8; 3];
+    mascara[(pcr / 8) as usize] = 1 << (pcr % 8);
+    let mut corpo = 1u32.to_be_bytes().to_vec();
+    corpo.extend_from_slice(&banco.to_be_bytes());
+    corpo.push(3);
+    corpo.extend_from_slice(&mascara);
+    let (rc, r) = mandar(tpm, &a_mao(0x8001, CC_PCR_READ, &corpo));
+    assert_eq!(rc, 0, "PCR_Read cru");
+    // updateCounter (4) | TPML_PCR_SELECTION (4 + 2 + 1 + 3) | TPML_DIGEST
+    assert_eq!(&r[4..8], &1u32.to_be_bytes(), "uma selecao na resposta");
+    let quantos = u32::from_be_bytes(r[14..18].try_into().unwrap());
+    if quantos == 0 {
+        assert_eq!(&r[11..14], &[0, 0, 0], "a selecao lida nao esta vazia");
+        return None;
+    }
+    assert_eq!(quantos, 1);
+    let n = u16::from_be_bytes(r[18..20].try_into().unwrap()) as usize;
+    assert_eq!(r.len(), 20 + n);
+    Some(r[20..].to_vec())
+}
+
+/// `E(antes, H(dado))` num banco de hash `H`.
+fn estendido_em<D: Digest>(antes: &[u8], dado: &[u8]) -> Vec<u8> {
+    let evento = D::digest(dado);
+    let mut h = D::new();
+    h.update(antes);
+    h.update(&evento);
+    h.finalize().to_vec()
+}
+
+/// O `TPM2_PCR_Event` estende **todo** banco alocado: o SHA-256 com o mesmo
+/// valor do `TPM2_PCR_Extend(H(dado))`, e o SHA-1, o SHA-384 e o SHA-512
+/// também — que o `TPM2_PCR_Extend` com o resumo SHA-256 só deixa como
+/// estavam. O comando vai pela sessão, com o PCR como a entidade.
+#[test]
+fn o_evento_estende_todos_os_bancos() {
+    let mut tpm = Swtpm::novo("evento");
+    let (mut a, c) = conectado(&mut tpm, None);
+    let m = medir(&mut tpm, &mut a, "v1", None);
+    c.fechar(&mut tpm);
+    for banco in [SHA1, SHA384, SHA512] {
+        assert!(
+            ler_cru(&mut tpm, banco, FECHO).is_some(),
+            "o swtpm nao alocou o banco {banco:#06x}"
+        );
+    }
+
+    // O extend, como era o fecho: só o SHA-256 anda.
+    let antes384 = ler_cru(&mut tpm, SHA384, 9).unwrap();
+    let antes1 = ler_cru(&mut tpm, SHA1, 9).unwrap();
+    a.estender_pcr(&mut tpm, 9, &sha(&[EVENTO_DO_FECHO]), &mut DoSistema)
+        .unwrap();
+    assert_eq!(ler_cru(&mut tpm, SHA384, 9).unwrap(), antes384);
+    assert_eq!(ler_cru(&mut tpm, SHA1, 9).unwrap(), antes1);
+
+    // O evento: todos andam.
+    let antes1 = ler_cru(&mut tpm, SHA1, FECHO).unwrap();
+    let antes384 = ler_cru(&mut tpm, SHA384, FECHO).unwrap();
+    let antes512 = ler_cru(&mut tpm, SHA512, FECHO).unwrap();
+    let mut t = Interposto::novo(&mut tpm);
+    a.registrar_evento_pcr(&mut t, FECHO, EVENTO_DO_FECHO, &mut DoSistema)
+        .unwrap();
+    let (comando, _) = t
+        .trocas
+        .iter()
+        .find(|(c, _)| codigo_do_comando(c) == CC_PCR_EVENT)
+        .expect("o PCR_Event foi ao TPM");
+    assert_eq!(&comando[0..2], &[0x80, 0x02], "o PCR_Event vai pela sessao");
+    assert_eq!(&comando[10..14], &FECHO.to_be_bytes(), "o PCR e a entidade");
+    assert!(comando.ends_with(EVENTO_DO_FECHO));
+    // E a leitura autenticada depois.
+    assert_eq!(codigo_do_comando(&t.trocas.last().unwrap().0), CC_PCR_READ);
+    drop(t);
+
+    let lida = a
+        .ler_pcrs(&mut tpm, Selecao::nova(&[FECHO]).unwrap(), &mut DoSistema)
+        .unwrap();
+    assert_eq!(
+        lida.valor(FECHO).unwrap(),
+        &medida::estendido(m.valor(FECHO).unwrap(), &sha(&[EVENTO_DO_FECHO]))
+    );
+    assert_eq!(
+        lida.valor(FECHO).unwrap(),
+        &medida::estendido(
+            m.valor(FECHO).unwrap(),
+            &medida::resumo_do_evento(EVENTO_DO_FECHO)
+        )
+    );
+    assert_eq!(
+        ler_cru(&mut tpm, SHA256, FECHO).unwrap(),
+        lida.valor(FECHO).unwrap()
+    );
+    assert_eq!(
+        ler_cru(&mut tpm, SHA384, FECHO).unwrap(),
+        estendido_em::<Sha384>(&antes384, EVENTO_DO_FECHO)
+    );
+    assert_eq!(
+        ler_cru(&mut tpm, SHA512, FECHO).unwrap(),
+        estendido_em::<Sha512>(&antes512, EVENTO_DO_FECHO)
+    );
+    let depois1 = ler_cru(&mut tpm, SHA1, FECHO).unwrap();
+    assert_eq!(depois1.len(), 20);
+    assert_ne!(depois1, antes1, "o banco SHA-1 nao andou");
+}
+
+/// Os bancos da resposta de um `TPM2_PCR_Event`, lidos e escritos de novo
+/// com o tamanho dos parâmetros acertado: para o interposto mexer na lista
+/// sem quebrar o formato do quadro.
+fn mexer_na_lista(r: &mut Vec<u8>, f: impl FnOnce(&mut Vec<(u16, Vec<u8>)>)) {
+    let tam = u32::from_be_bytes(r[10..14].try_into().unwrap()) as usize;
+    let p = &r[14..14 + tam];
+    let quantos = u32::from_be_bytes(p[..4].try_into().unwrap());
+    let mut bancos = Vec::new();
+    let mut i = 4;
+    for _ in 0..quantos {
+        let alg = u16::from_be_bytes(p[i..i + 2].try_into().unwrap());
+        let n = match alg {
+            SHA1 => 20,
+            SHA256 => 32,
+            SHA384 => 48,
+            SHA512 => 64,
+            _ => panic!("banco inesperado {alg:#06x}"),
+        };
+        bancos.push((alg, p[i + 2..i + 2 + n].to_vec()));
+        i += 2 + n;
+    }
+    assert_eq!(i, tam);
+    f(&mut bancos);
+    let mut novo = (bancos.len() as u32).to_be_bytes().to_vec();
+    for (alg, d) in &bancos {
+        novo.extend_from_slice(&alg.to_be_bytes());
+        novo.extend_from_slice(d);
+    }
+    let sessao = r[14 + tam..].to_vec();
+    let mut q = r[..10].to_vec();
+    q.extend_from_slice(&(novo.len() as u32).to_be_bytes());
+    q.extend_from_slice(&novo);
+    q.extend_from_slice(&sessao);
+    let n = q.len() as u32;
+    q[2..6].copy_from_slice(&n.to_be_bytes());
+    *r = q;
+}
+
+/// A resposta do `TPM2_PCR_Event` vem autenticada: um resumo trocado, a
+/// lista truncada, sem o SHA-256 ou com ele repetido, e a resposta de um
+/// evento anterior repetida — nenhuma passa. As formas da lista que o HMAC
+/// não deixa chegar até a conferência dela têm os casos de unidade em
+/// `ancora::medida`.
+#[test]
+fn a_resposta_do_evento_e_autenticada() {
+    let mut tpm = Swtpm::novo("evento-adulterado");
+    let (mut a, c) = conectado(&mut tpm, None);
+    medir(&mut tpm, &mut a, "v1", None);
+    c.fechar(&mut tpm);
+    let mut t = Interposto::novo(&mut tpm);
+    a.registrar_evento_pcr(&mut t, 9, b"um", &mut DoSistema)
+        .unwrap();
+
+    type Mexida = fn(&mut Vec<(u16, Vec<u8>)>);
+    let mexidas: [(&str, Mexida); 5] = [
+        ("um resumo SHA-256 trocado", |l| {
+            let i = l.iter().position(|b| b.0 == SHA256).unwrap();
+            l[i].1[0] ^= 1;
+        }),
+        ("um resumo SHA-384 trocado", |l| {
+            let i = l.iter().position(|b| b.0 == SHA384).unwrap();
+            l[i].1[47] ^= 1;
+        }),
+        ("a lista truncada", |l| {
+            l.pop();
+        }),
+        ("sem o SHA-256", |l| l.retain(|b| b.0 != SHA256)),
+        ("o SHA-256 repetido", |l| {
+            let s = l.iter().find(|b| b.0 == SHA256).unwrap().clone();
+            l.push(s);
+        }),
+    ];
+    for (caso, mexida) in mexidas {
+        let antes = ler_cru(t.tpm, SHA256, 9).unwrap();
+        t.mexer = Some(Box::new(move |c, r, _| {
+            if codigo_do_comando(c) == CC_PCR_EVENT {
+                mexer_na_lista(r, mexida);
+            }
+        }));
+        assert_eq!(
+            a.registrar_evento_pcr(&mut t, 9, b"dois", &mut DoSistema),
+            Err(Erro::RespostaNaoAutenticada),
+            "{caso}"
+        );
+        // O TPM estendeu — a resposta é que não vale: a falha do fecho é
+        // de quem chama.
+        t.mexer = None;
+        assert_ne!(ler_cru(t.tpm, SHA256, 9).unwrap(), antes, "{caso}");
+    }
+
+    // A resposta de sucesso de um evento anterior, repetida.
+    t.mexer = Some(Box::new(|c, r, antes| {
+        if codigo_do_comando(c) == CC_PCR_EVENT {
+            let velha = antes
+                .iter()
+                .rfind(|(c, _)| codigo_do_comando(c) == CC_PCR_EVENT)
+                .unwrap();
+            *r = velha.1.clone();
+        }
+    }));
+    assert_eq!(
+        a.registrar_evento_pcr(&mut t, FECHO, EVENTO_DO_FECHO, &mut DoSistema),
+        Err(Erro::RespostaNaoAutenticada)
+    );
+    // Sem o interposto, o evento passa de novo — por uma sessão nova.
+    t.mexer = None;
+    a.registrar_evento_pcr(&mut t, FECHO, EVENTO_DO_FECHO, &mut DoSistema)
+        .unwrap();
+}
+
+/// O que não pode ir ao TPM é recusado antes dele: o evento vazio, o maior
+/// que o `TPM2B_EVENT`, o que não cabe no quadro, e o PCR fora dos 24. O
+/// maior evento que cabe vai, e estende o SHA-256 com o resumo dele.
+#[test]
+fn o_evento_fora_dos_limites_nao_vai_ao_tpm() {
+    let mut tpm = Swtpm::novo("evento-limites");
+    let (mut a, c) = conectado(&mut tpm, None);
+    c.fechar(&mut tpm);
+    let mut t = Interposto::novo(&mut tpm);
+    let grande = vec![0x5Au8; medida::MAIOR_EVENTO + 1];
+    let recusados: [(u32, &[u8]); 6] = [
+        (9, &[]),
+        (9, &grande),
+        (9, &grande[..medida::MAIOR_EVENTO]),
+        (9, &grande[..medida::MAIOR_EVENTO_NO_QUADRO + 1]),
+        (24, b"um"),
+        (0x4000_0007, b"um"),
+    ];
+    for (pcr, dado) in recusados {
+        assert!(
+            matches!(
+                a.registrar_evento_pcr(&mut t, pcr, dado, &mut DoSistema),
+                Err(Erro::RespostaMalformada(_))
+            ),
+            "PCR {pcr}, {} bytes",
+            dado.len()
+        );
+        assert!(
+            t.trocas.is_empty(),
+            "PCR {pcr}, {} bytes: foi ao TPM",
+            dado.len()
+        );
+    }
+
+    let maior = &grande[..medida::MAIOR_EVENTO_NO_QUADRO];
+    let antes = a
+        .ler_pcrs(&mut t, Selecao::nova(&[9]).unwrap(), &mut DoSistema)
+        .unwrap();
+    a.registrar_evento_pcr(&mut t, 9, maior, &mut DoSistema)
+        .unwrap();
+    let depois = a
+        .ler_pcrs(&mut t, Selecao::nova(&[9]).unwrap(), &mut DoSistema)
+        .unwrap();
+    assert_eq!(
+        depois.valor(9).unwrap(),
+        &medida::estendido(antes.valor(9).unwrap(), &sha(&[maior]))
+    );
+    let (comando, _) = t
+        .trocas
+        .iter()
+        .find(|(c, _)| codigo_do_comando(c) == CC_PCR_EVENT)
+        .unwrap();
+    assert_eq!(comando.len(), MAIOR_QUADRO, "o maior evento enche o quadro");
 }
