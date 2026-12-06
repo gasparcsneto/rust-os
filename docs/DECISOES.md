@@ -5257,9 +5257,11 @@ teclado.** Decidida em 30/11/2026.
       que ele está por cima, além de as janelas sumirem.
     - **A sequência não é exigida**, e um teclado de verdade que não a
       entregue — um *firmware* que a intercepte, um emulador que a tome
-      para si — a tira da Pessoa. A bancada que a aperta pelo emulador
-      (`sendkey ctrl-alt-delete`) ainda não existe: a suíte a aperta pelos
-      eventos de cada driver.
+      para si — a tira da Pessoa. A fumaça do kernel de produção a aperta
+      pelo emulador, como a Pessoa (`sendkey ctrl-alt-delete` e `sendkey
+      esc`, no lote CAD-FUMACA; ver o README, em Consoles): o log diz o
+      console por cima, e o clique do mouse não alcança a janela; a suíte
+      a aperta, além disso, pelos eventos de cada driver.
 - **Feito, no sub-lote (d)** — a 3(d) e a 3(c): o rastro da tecla.
   - **A medida, antes do código.** A sonda `rastro:` da suíte lê tudo o que
     um processo de outro principal lê — os relatórios do `system.read` sem

@@ -13081,6 +13081,36 @@ noutro núcleo —, as teclas a caminho, os serviços que caem com o console
 por cima, e a saída de um processo nele e antes dele, e as janelas fora da
 tela sem a tarefa do console.
 
+**A fumaça aperta a sequência** (o lote CAD-FUMACA). No kernel de
+produção, no meio da sonda das janelas — com o "Sobre o Duke" aberto —, o
+`xtask` a aperta como a Pessoa, pelo `sendkey` do monitor do QEMU, o mesmo
+caminho do F1 da barra, e confere pelo que o kernel já relata, sem mudar
+nada nele:
+
+1. **o negativo.** `delete`, `ctrl-delete` e `alt-delete` não são a
+   sequência: o log não ganha a linha dela (`console: a sequencia de
+   atencao: o console por cima das janelas, com o foco; Esc as traz de
+   volta`) nem a do `Esc`;
+2. **a sequência.** `sendkey ctrl-alt-delete`: a linha sai, uma vez só; e o
+   clique do mouse no **OK** da janela, com o console por cima, não a
+   fecha — o ponteiro não acha janela nenhuma (a árvore continua a
+   listá-la);
+3. **o `Esc`.** `sendkey esc`: sai a linha `as janelas de volta; o foco
+   fica no console ate um clique`, e o clique no OK que a sonda das janelas
+   já dava a seguir fecha a janela — que só fecha se ela voltou.
+
+O foco, "com o foco", é a palavra do kernel no log: a bancada não o prova
+por uma tecla. A tecla que edita a linha do console por cima — um
+caractere, o backspace, o Enter — é a tecla da Pessoa na linha e a arrenda
+por 60 s (`PRAZO_IMPLICITO_MS`); o `set_value` do agente da sonda da rede,
+logo adiante, voltou `CONFLICT` (medido na primeira rodada, e a tecla saiu).
+Roda onde a fumaça roda, e o QEMU a entregou nos quatro teclados medidos:
+o PS/2 e o USB no x86, o `virtio-input` e o USB no ARM — a sequência, o
+`Esc` e as três teclas do negativo chegaram em todos: o QEMU não tomou a
+sequência para si em nenhum dispositivo. A CI a roda nos jobs da fumaça, sem job novo. A
+mutação — o kernel que ignora o `delete` com o Ctrl e o Alt apertados —
+reprova a sonda: `o kernel nao escreveu a sequencia de atencao ... em 8 s`.
+
 **O que fica**, sem alegar mais:
 
 - **quem não aperta a sequência.** A janela que se passa pelo Terminal —
@@ -17830,9 +17860,10 @@ driver faz é extrair o par `(código, pressionada)` do formato dele.
 Pessoa aperta Ctrl+Alt+Del: o console físico vem por cima de todas as
 janelas, com o foco, e nenhuma janela o cobre nem toma o teclado enquanto
 ele está lá; o `Esc` traz as janelas de volta. Só o teclado a produz: a
-suíte a aperta pelos eventos de cada driver, e, no emulador, o caminho é
-o `sendkey ctrl-alt-delete` do monitor — nenhuma bancada a aperta ainda.
-Ver [Consoles](#consoles).
+suíte a aperta pelos eventos de cada driver, e a fumaça do kernel de
+produção a aperta como a Pessoa — o `sendkey ctrl-alt-delete` do monitor, com
+uma janela aberta, e o `sendkey esc` que devolve as janelas. Ver
+[Consoles](#consoles).
 
 **O teclado tem dono.** A fila de teclas é consumida pelo interpretador, e só
 por ele. `keyboard.read` lê um histórico paralelo, consumido separado —
