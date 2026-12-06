@@ -16,6 +16,11 @@ use super::Resultado;
 use crate::fecho;
 use crate::registro_tcg::{self, Pcr8, Registro};
 
+/// O código do `TPM2_PCR_Event`, o comando do fecho — escrito aqui, e não
+/// tirado da âncora: um fecho que voltasse a outro comando não passa pelos
+/// casos que armam falhas nele.
+const PCR_EVENT: u32 = 0x13C;
+
 /// O PCR 8, pela leitura autenticada da âncora.
 fn ler_o_pcr_8() -> Result<[u8; 32], &'static str> {
     let s = Selecao::nova(&[8]).ok_or("o PCR 8 nao e selecionavel")?;
@@ -244,24 +249,23 @@ pub fn o_fecho_e_idempotente() -> Resultado {
     Ok(())
 }
 
-/// O recuo do fecho: a primeira âncora falha no `TPM2_PCR_Extend` — o TPM
+/// O recuo do fecho: a primeira âncora falha no `TPM2_PCR_Event` — o TPM
 /// recusa o HMAC adulterado no caminho —, e o fecho se faz por uma âncora
 /// nova, com a EK conferida contra a da persistência aberta. Num PCR de
 /// teste (o 16, o de depuração), para não mexer no PCR 8 do boot. A âncora
 /// da persistência segue de pé depois.
 pub fn o_fecho_tenta_de_novo_por_outra_ancora() -> Resultado {
     use crate::tpm::falhas::{Falha, armar, desarmar, pendente};
-    const PCR_EXTEND: u32 = 0x182;
     const PCR_DE_TESTE: u32 = 16;
     if !crate::tpm::presente() {
         return Ok(());
     }
-    armar(PCR_EXTEND, Falha::ComandoAdulterado, 1);
+    armar(PCR_EVENT, Falha::ComandoAdulterado, 1);
     let r = fecho::estender_com_recuo(PCR_DE_TESTE);
     let sobrou = pendente();
     desarmar();
     if sobrou {
-        return Err("a falha armada no PCR_Extend nao aconteceu");
+        return Err("a falha armada no PCR_Event nao aconteceu");
     }
     let (antes, depois) = match r {
         Ok(v) => v,
@@ -287,7 +291,7 @@ pub fn o_fecho_tenta_de_novo_por_outra_ancora() -> Resultado {
         };
         let antes = ler()?;
         crate::persistencia::trocar_a_ek_do_recuo_de_teste(true);
-        armar(PCR_EXTEND, Falha::ComandoAdulterado, 1);
+        armar(PCR_EVENT, Falha::ComandoAdulterado, 1);
         let r = fecho::estender_com_recuo(PCR_DE_TESTE);
         desarmar();
         crate::persistencia::trocar_a_ek_do_recuo_de_teste(false);

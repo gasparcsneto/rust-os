@@ -5,8 +5,9 @@
 //!
 //! Os blocos, e só eles:
 //!
-//! - o `TPM2_PCR_Extend` — [`Ancora::estender_pcr`] — e a leitura
-//!   **autenticada** dos PCR — [`Ancora::ler_pcrs`];
+//! - o `TPM2_PCR_Extend` — [`Ancora::estender_pcr`] —, o `TPM2_PCR_Event`,
+//!   que estende todo banco alocado — [`Ancora::registrar_evento_pcr`] — e a
+//!   leitura **autenticada** dos PCR — [`Ancora::ler_pcrs`];
 //! - a política, calculada em software como função pura —
 //!   [`Medicao::politica`] — e provada numa sessão de política — [`provar`];
 //! - selar e abrir um segredo preso a ela — [`Ancora::selar_medido`],
@@ -19,7 +20,7 @@
 //! decisões que não estão tomadas (as C-1 e C-2 da R13-BOOT). Os selos que o
 //! kernel usa — o cofre, preso ao índice de geração, e a identidade, sem
 //! política — não mudam. Do kernel, só o fecho e a conferência do registro
-//! de eventos (a I3) chamam este módulo: o extend e a leitura autenticada;
+//! de eventos (a I3) chamam este módulo: o evento e a leitura autenticada;
 //! selar e abrir pela política, só a suíte, com um segredo descartável.
 //!
 //! # A política
@@ -101,6 +102,29 @@ const BYTES_DA_MASCARA: u8 = 3;
 /// O banco em que se mede e se lê: o SHA-256. Um só, fixo — a política e a
 /// leitura não escolhem banco.
 const BANCO: u16 = SHA256;
+
+/// O maior `TPM2B_EVENT` que a especificação aceita: 1024 bytes (parte 2,
+/// 10.4.7).
+pub const MAIOR_EVENTO: usize = 1024;
+
+/// O maior evento que cabe num quadro da âncora pela sessão salgada — o
+/// limite que vale de fato, abaixo do da especificação: o quadro tem
+/// [`MAIOR_QUADRO`] bytes, e o evento divide-o com o cabeçalho (10), o PCR
+/// (4), a área de autorização (4 + 4 + 2 + 32 + 1 + 2 + 32) e o tamanho do
+/// `TPM2B` (2).
+pub const MAIOR_EVENTO_NO_QUADRO: usize =
+    MAIOR_QUADRO - 10 - 4 - (4 + 4 + 2 + TAM + 1 + 2 + TAM) - 2;
+
+/// Os bancos que um `TPM2_PCR_Event` pode devolver, cada um com o tamanho
+/// do resumo dele (parte 2, 6.3 e 10.3.1). Um algoritmo fora desta lista
+/// não tem tamanho conhecido, e a lista não se lê depois dele.
+const BANCOS_CONHECIDOS: [(u16, usize); 5] = [
+    (0x0004, 20), // SHA-1
+    (SHA256, TAM),
+    (0x000C, 48), // SHA-384
+    (0x000D, 64), // SHA-512
+    (0x0012, 32), // SM3-256
+];
 
 /// Um conjunto de PCR do banco SHA-256.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,6 +278,56 @@ pub fn resumo_do_evento(dado: &[u8]) -> [u8; TAM] {
     cripto::resumo(&[dado])
 }
 
+/// Confere os parâmetros da resposta de um `TPM2_PCR_Event(dado)` — um
+/// `TPML_DIGEST_VALUES`, um resumo por banco alocado: cada banco é um dos
+/// [`BANCOS_CONHECIDOS`], com o tamanho dele, e aparece uma vez só; nada
+/// sobra depois da lista; e o SHA-256 está nela, com `H(dado)`.
+///
+/// A resposta já chega aqui autenticada pela sessão: o que isto recusa é um
+/// TPM que respondeu outra coisa que a especificação manda — ou um banco
+/// SHA-256 que não andou com o evento.
+pub(crate) fn conferir_os_resumos_do_evento(rp: &[u8], dado: &[u8]) -> Result<(), Erro> {
+    let mut l = Leitor { bytes: rp, pos: 0 };
+    let quantos = l.u32()?;
+    let mut vistos = 0u8;
+    let mut com_o_sha256 = false;
+    // Cada volta lê ao menos dois bytes: um `quantos` mentiroso esbarra no
+    // fim da resposta.
+    for _ in 0..quantos {
+        let alg = l.u16()?;
+        let (i, tam) = BANCOS_CONHECIDOS
+            .iter()
+            .enumerate()
+            .find(|(_, (a, _))| *a == alg)
+            .map(|(i, (_, tam))| (i, *tam))
+            .ok_or(Erro::RespostaMalformada(
+                "o PCR_Event devolveu um banco de algoritmo desconhecido",
+            ))?;
+        if vistos & (1 << i) != 0 {
+            return Err(Erro::RespostaMalformada(
+                "o PCR_Event devolveu o mesmo banco duas vezes",
+            ));
+        }
+        vistos |= 1 << i;
+        let resumo = l.bytes(tam)?;
+        if alg == SHA256 {
+            if resumo != resumo_do_evento(dado) {
+                return Err(Erro::RespostaMalformada(
+                    "o resumo SHA-256 do PCR_Event nao e o do evento",
+                ));
+            }
+            com_o_sha256 = true;
+        }
+    }
+    l.fim()?;
+    if !com_o_sha256 {
+        return Err(Erro::RespostaMalformada(
+            "o PCR_Event nao devolveu o banco SHA-256",
+        ));
+    }
+    Ok(())
+}
+
 /// O valor de um PCR depois de `TPM2_PCR_Extend(resumo)` sobre `antes`, no
 /// banco SHA-256: `H(antes ‖ resumo)`. É a conta com que se prevê o valor
 /// esperado de uma medição.
@@ -390,6 +464,7 @@ impl Ancora {
                 entidades: &entidades,
                 senha: &[],
                 parametros: &mut p,
+                resto: &[],
                 cifrar_o_primeiro: false,
                 alca_da_resposta: None,
                 decifrar_a_resposta: false,
@@ -400,6 +475,77 @@ impl Ancora {
         if n != 0 {
             return Err(Erro::RespostaMalformada("o comando nao devolve parametros"));
         }
+        self.ler_pcrs(tpm, so_ele, sorteio).map(|_| ())
+    }
+
+    /// `TPM2_PCR_Event(pcr, dado)` pela sessão salgada, conferido pela
+    /// resposta autenticada e pela leitura autenticada do PCR.
+    ///
+    /// Ao contrário do [`Ancora::estender_pcr`], que leva um resumo só — e o
+    /// TPM não estende um banco sem resumo —, o TPM calcula aqui o resumo do
+    /// `dado` em **cada** banco alocado e estende todos (parte 3, 22.3). No
+    /// SHA-256, o PCR fica `H(antes ‖ H(dado))`: o mesmo valor do
+    /// `estender_pcr(pcr, resumo_do_evento(dado))`.
+    ///
+    /// A resposta — um resumo por banco alocado — volta autenticada pelo
+    /// HMAC da sessão, e tem de ser bem formada: cada banco conhecido, com o
+    /// tamanho dele, uma vez só, nada depois da lista, e o SHA-256 nela, com
+    /// o `H(dado)` que se espera (`conferir_os_resumos_do_evento`). Como
+    /// no extend, a leitura autenticada do PCR depois é o que diz que o
+    /// banco SHA-256 dele está alocado.
+    ///
+    /// Recusado antes de ir ao TPM: um PCR fora dos 24, um `dado` vazio, um
+    /// maior que o `TPM2B_EVENT` ([`MAIOR_EVENTO`]) ou que o quadro
+    /// ([`MAIOR_EVENTO_NO_QUADRO`]). O `dado` vai como está, sem cópia: o
+    /// fecho chama isto no fim de um pânico, numa pilha curta.
+    pub fn registrar_evento_pcr<T: Tpm>(
+        &mut self,
+        tpm: &mut T,
+        pcr: u32,
+        dado: &[u8],
+        sorteio: &mut dyn Sorteio,
+    ) -> Result<(), Erro> {
+        let so_ele = Selecao::nova(&[pcr]).ok_or(Erro::RespostaMalformada(
+            "o PCR nao e um dos 24 do banco SHA-256",
+        ))?;
+        if dado.is_empty() {
+            return Err(Erro::RespostaMalformada("o evento do PCR esta vazio"));
+        }
+        if dado.len() > MAIOR_EVENTO {
+            return Err(Erro::RespostaMalformada(
+                "o evento do PCR passa dos 1024 bytes do TPM2B_EVENT",
+            ));
+        }
+        if dado.len() > MAIOR_EVENTO_NO_QUADRO {
+            return Err(Erro::RespostaMalformada(
+                "o evento do PCR nao cabe num quadro da ancora",
+            ));
+        }
+        // O tamanho do TPM2B_EVENT; os bytes dele vão como o resto.
+        let mut tam = (dado.len() as u16).to_be_bytes();
+        let nome = pcr.to_be_bytes();
+        let entidades = [Entidade {
+            handle: pcr,
+            nome: &nome,
+        }];
+        let mut saida = [0; MAIOR_QUADRO];
+        let n = self.pela_sessao(
+            tpm,
+            sorteio,
+            Pedido {
+                codigo: comando::PCR_EVENT,
+                entidades: &entidades,
+                senha: &[],
+                parametros: &mut tam,
+                resto: dado,
+                cifrar_o_primeiro: false,
+                alca_da_resposta: None,
+                decifrar_a_resposta: false,
+                auditar: false,
+            },
+            &mut saida,
+        )?;
+        conferir_os_resumos_do_evento(&saida[..n], dado)?;
         self.ler_pcrs(tpm, so_ele, sorteio).map(|_| ())
     }
 
@@ -423,6 +569,7 @@ impl Ancora {
                 entidades: &[],
                 senha: &[],
                 parametros: &mut p,
+                resto: &[],
                 cifrar_o_primeiro: false,
                 alca_da_resposta: None,
                 decifrar_a_resposta: false,
@@ -501,6 +648,7 @@ impl Ancora {
                 entidades: &entidades,
                 senha: &[],
                 parametros: &mut p.bytes[..tam],
+                resto: &[],
                 cifrar_o_primeiro: true,
                 alca_da_resposta: None,
                 decifrar_a_resposta: false,
@@ -643,6 +791,7 @@ fn abrir_pela_politica<T: Tpm>(
             entidades: &entidades,
             senha: &[],
             parametros: &mut [],
+            resto: &[],
             cifrar_o_primeiro: false,
             alca_da_resposta: None,
             decifrar_a_resposta: true,

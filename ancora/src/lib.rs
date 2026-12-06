@@ -252,6 +252,7 @@ mod comando {
     pub const POLICY_PCR: u32 = 0x0000_017F;
     pub const POLICY_COMMAND_CODE: u32 = 0x0000_016C;
     pub const PCR_EXTEND: u32 = 0x0000_0182;
+    pub const PCR_EVENT: u32 = 0x0000_013C;
     pub const PCR_READ: u32 = 0x0000_017E;
 }
 
@@ -828,6 +829,11 @@ struct Pedido<'a> {
     entidades: &'a [Entidade<'a>],
     senha: &'a [u8],
     parametros: &'a mut [u8],
+    /// O resto dos parâmetros, depois de `parametros`: vai como está, sem
+    /// cifra, e entra no `cpHash` na mesma ordem. Para um parâmetro grande
+    /// que quem chama já tem e não precisa copiar para um buffer mutável na
+    /// pilha — o evento do `TPM2_PCR_Event`.
+    resto: &'a [u8],
     cifrar_o_primeiro: bool,
     /// Onde pôr o handle que a resposta traz antes dos parâmetros — o do
     /// objeto que o comando criou ou carregou —, se ela traz um.
@@ -880,6 +886,7 @@ fn pela_sessao<T: Tpm>(
         entidades,
         senha,
         parametros,
+        resto,
         cifrar_o_primeiro,
         alca_da_resposta,
         decifrar_a_resposta,
@@ -921,6 +928,7 @@ fn pela_sessao<T: Tpm>(
         &codigo_do_comando.to_be_bytes(),
         &nomes[..tam_nomes],
         parametros,
+        resto,
     ]);
     let hmac = cripto::hmac(
         chave.como_bytes(),
@@ -937,6 +945,7 @@ fn pela_sessao<T: Tpm>(
     q.u8(atributos);
     q.tpm2b(&hmac);
     q.bytes(parametros);
+    q.bytes(resto);
     let mut r = [0; MAIOR_QUADRO];
     let (codigo, mut leitor) = trocar(tpm, q.fechar(), &mut r)?;
     if codigo != codigo::SUCESSO {
@@ -1366,6 +1375,7 @@ impl Ancora {
                 entidades: &entidades,
                 senha: senha_do_dono,
                 parametros: &mut p.bytes[..tam],
+                resto: &[],
                 cifrar_o_primeiro: true,
                 alca_da_resposta: None,
                 decifrar_a_resposta: false,
@@ -1402,6 +1412,7 @@ impl Ancora {
                 entidades,
                 senha,
                 parametros,
+                resto: &[],
                 cifrar_o_primeiro: false,
                 alca_da_resposta: None,
                 decifrar_a_resposta: false,

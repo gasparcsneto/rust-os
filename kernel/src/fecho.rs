@@ -30,21 +30,27 @@
 //!
 //! # Como
 //!
-//! Pelo caminho da âncora, e por nenhum outro: o `TPM2_PCR_Extend` pela
-//! sessão salgada, conferido pela leitura autenticada do próprio PCR
-//! ([`ancora::Ancora::estender_pcr`]). A âncora é a da persistência aberta,
-//! com a EK conferida contra a fixada no journal; sem ela — a persistência
-//! recusada, por exemplo —, uma conectada só para o fecho
+//! Pelo caminho da âncora, e por nenhum outro: o `TPM2_PCR_Event(PCR 8,
+//! FECHO)` pela sessão salgada, com a resposta autenticada e conferida, e a
+//! leitura autenticada do próprio PCR depois
+//! ([`ancora::Ancora::registrar_evento_pcr`]). A âncora é a da persistência
+//! aberta, com a EK conferida contra a fixada no journal; sem ela — a
+//! persistência recusada, por exemplo —, uma conectada só para o fecho
 //! ([`crate::persistencia::com_uma_ancora`]). Se ela falha, uma nova, com a
 //! EK da persistência aberta conferida ([`estender_com_recuo`]), no boot e
 //! no fim. O PCR 8 é lido antes e depois, e o depois tem de ser o antes
 //! estendido pelo fecho: um PCR que andou de outro jeito é um fecho que
 //! falhou.
 //!
-//! Só o banco SHA-256 do PCR 8 se fecha — o `TPM2_PCR_Extend` leva um resumo
-//! só, e o TPM não estende um banco sem resumo. É o banco das políticas da
-//! âncora ([`ancora::medida`]); os outros bancos alocados ficam com o valor
-//! de antes do fecho, e uma política que os selecionasse não se fecharia.
+//! **Todo banco alocado** do PCR 8 anda: o `TPM2_PCR_Event` leva o evento, e
+//! não um resumo, e o TPM calcula o resumo dele e estende cada banco — o
+//! SHA-1, o SHA-256, o SHA-384 e o SHA-512 do `swtpm`. Na primeira forma do
+//! fecho, a da I3, ele era um `TPM2_PCR_Extend` com o resumo SHA-256 só, e
+//! os outros bancos ficavam com o valor de antes dele. A conferência segue
+//! no banco SHA-256 — o das políticas da âncora ([`ancora::medida`]) —, onde
+//! o valor é o mesmo de antes: `H(antes ‖ H(FECHO))`. Os outros bancos, a
+//! âncora não lê; a resposta do TPM, autenticada, diz só que o SHA-256 está
+//! entre eles.
 //!
 //! Sem TPM, o fecho não se faz — não há o que fechar —, e o kernel diz isso
 //! no log e no `system.info`.
@@ -206,16 +212,26 @@ pub(crate) fn estender_e_conferir(
         "o PCR do fecho nao e um dos 24",
     ))?;
     let passo = |a: &mut ancora::Ancora, t: &mut crate::tpm::Interface| {
+        // O `and_then`, e não o `?`: o `?` sobre a `Medicao` — 24 resumos —
+        // a copiava mais vezes no quadro desta função, que está no pior
+        // caminho da pilha do fim (no x86, a IST do double fault).
         let ler = |a: &mut ancora::Ancora, t: &mut crate::tpm::Interface| {
-            a.ler_pcrs(t, so_ele, &mut crate::persistencia::Sorteio)?
-                .valor(pcr)
-                .copied()
-                .ok_or(ancora::Erro::RespostaMalformada(
-                    "a leitura nao trouxe o PCR",
-                ))
+            a.ler_pcrs(t, so_ele, &mut crate::persistencia::Sorteio)
+                .and_then(|m| {
+                    m.valor(pcr)
+                        .copied()
+                        .ok_or(ancora::Erro::RespostaMalformada(
+                            "a leitura nao trouxe o PCR",
+                        ))
+                })
         };
         let antes = ler(a, t)?;
-        a.estender_pcr(t, pcr, &resumo, &mut crate::persistencia::Sorteio)?;
+        a.registrar_evento_pcr(
+            t,
+            pcr,
+            atualizacao::medicao::FECHO,
+            &mut crate::persistencia::Sorteio,
+        )?;
         let depois = ler(a, t)?;
         if depois != ancora::medida::estendido(&antes, &resumo) {
             return Err(ancora::Erro::RespostaMalformada(
