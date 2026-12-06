@@ -1402,7 +1402,14 @@ imagem é a pergunta que o comando responde em qualquer máquina nova.
   salgada: o sucesso volta autenticado, e um fecho não se finge; e a leitura
   autenticada do PCR depois confere que o banco SHA-256 dele está alocado —
   um banco não alocado, e o `TPM_RH_NULL`, o TPM pula em silêncio e responde
-  sucesso);
+  sucesso); `Ancora::registrar_evento_pcr` (o `TPM2_PCR_Event` pela mesma
+  sessão — o do fecho, desde o FECHO-EVENT, abaixo: o TPM calcula o resumo
+  do evento e estende **todo** banco alocado; a resposta, um resumo por
+  banco, volta autenticada e é conferida — cada banco conhecido com o
+  tamanho dele, uma vez só, nada sobrando, e o SHA-256 nela com o `H(evento)`
+  —, e a leitura autenticada depois, como no extend; o evento vazio, o maior
+  que o `TPM2B_EVENT` (1024 bytes) ou que o quadro da âncora (931) e o PCR
+  fora dos 24 são recusados antes do TPM);
   `Ancora::ler_pcrs` (a leitura autenticada); `Medicao::politica` (a conta
   em software, pura); `medida::provar` (os mesmos passos, mandados a uma
   sessão de política ou de teste); `Ancora::selar_medido`,
@@ -1446,8 +1453,16 @@ imagem é a pergunta que o comando responde em qualquer máquina nova.
   `TPM2_PCR_Allocate` com a senha vazia da plataforma do `swtpm`) e no
   `TPM_RH_NULL`, recusados, e o selo que então não abre — com o mesmo
   `0x1C4` de uma medição diferente, que é diagnóstico e não decisão (o
-  `PolicyPCR` vai sem sessão); a leitura de mais de oito PCR, recusada. A conta em software tem vetores
-  calculados fora do pacote (o `hashlib`).
+  `PolicyPCR` vai sem sessão); a leitura de mais de oito PCR, recusada; o
+  `PCR_Event` que estende o SHA-256 com o valor do extend e anda também no
+  SHA-1, no SHA-384 e no SHA-512 (lidos por um `PCR_Read` cru do caso, os
+  dois últimos conferidos pela conta), enquanto o extend os deixa parados;
+  a resposta dele com um resumo trocado, a lista truncada, sem o SHA-256 ou
+  com ele repetido, e a de um evento anterior, recusadas pelo HMAC; e o
+  evento fora dos limites, que não vai ao TPM. A conta em software tem vetores
+  calculados fora do pacote (o `hashlib`); a conferência da lista do
+  `PCR_Event`, casos de unidade com cada forma malformada (o HMAC não as deixa
+  chegar a ela no `swtpm`).
 - **As mutações** (uma de cada vez, restauradas): ver o relatório da I1. Todas
   morreram.
 - **O que fica para a I3 e a I4.** O fecho no pânico e na falha fatal, e
@@ -1694,9 +1709,19 @@ do adversário do B4 da auditoria.
   (`fecho::estender_com_recuo`), com a EK conferida contra a da persistência
   aberta, quando ela está aberta: um barramento que mente não troca a falha
   da primeira por um "fechado" forjado. Dois fechos só afastam mais o PCR.
-  Só o banco SHA-256 do PCR 8 se fecha — o das políticas da âncora; os
-  outros bancos alocados (o `swtpm` aloca o SHA-1, o 384 e o 512) ficam com
-  o valor de antes do fecho, e uma política medida da I4 não os seleciona.
+  **Todo banco alocado do PCR 8 se fecha** (o FECHO-EVENT, achado 3 do
+  adversário da I3, [B]): o fecho é um `TPM2_PCR_Event(8, FECHO)`
+  (`Ancora::registrar_evento_pcr`), e o TPM calcula o resumo do evento em
+  cada banco — o `swtpm` aloca o SHA-1, o 256, o 384 e o 512 — e estende
+  todos. Na primeira forma, um `TPM2_PCR_Extend` com o resumo SHA-256 só,
+  os outros bancos ficavam com o valor de antes do fecho: sem efeito enquanto
+  as políticas da âncora só selecionam o SHA-256, mas a I4 vai depender do
+  fecho. No SHA-256 o valor é o mesmo, `E(antes, H(FECHO))`: a conferência,
+  os vetores e o `xtask` não mudam. A conferência segue no SHA-256; os outros
+  bancos o kernel não lê — a resposta autenticada só diz que o SHA-256 está
+  entre eles. O `ler` do fecho deixou o `?` sobre a `Medicao` pelo
+  `and_then`, e o pior caminho da pilha do fim, medido no x86 em depuração,
+  caiu de 19 184 para 18 400 bytes (de 23 288 para 22 504 com `modo-teste`).
   Sem TPM, o
   fecho não se faz e o kernel diz isso (`sem TPM: o fecho do PCR 8 nao se
   faz`).

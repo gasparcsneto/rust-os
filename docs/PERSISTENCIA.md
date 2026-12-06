@@ -1926,7 +1926,10 @@ abertura, nele, só o coletor grava. No ARM a bancada boota pelo
 Ao lado do cofre, o `ancora` tem os blocos das políticas medidas
 (`ancora/src/medida.rs`): o `TPM2_PCR_Extend` pela sessão salgada, com a
 resposta autenticada e conferido pela leitura do PCR (um banco não alocado
-o TPM pula em silêncio); a leitura dos PCR **autenticada** — o
+o TPM pula em silêncio); o `TPM2_PCR_Event`, pela mesma sessão, que leva o
+evento e não um resumo — o TPM estende todo banco alocado, e a resposta
+autenticada, um resumo por banco, é conferida, com o SHA-256 do evento
+nela —, seguido da mesma leitura; a leitura dos PCR **autenticada** — o
 `TPM2_PCR_Read` com a sessão salgada como sessão de auditoria, de modo que
 a resposta volta com o HMAC dela; a política calculada em software, como
 função pura da seleção de PCR e dos valores esperados — o `PolicyPCR` e o
@@ -1935,7 +1938,7 @@ nome, sem abrir, um objeto preso a ela, sob o mesmo primário do cofre.
 
 São só blocos. A seleção é um parâmetro, e a forma da política dos selos
 de produção depende das C-1 e C-2 da R13-BOOT, não decididas: do kernel, só
-o fecho e a conferência do registro de eventos (a I3, abaixo) usam o extend
+o fecho e a conferência do registro de eventos (a I3, abaixo) usam o evento
 e a leitura autenticada, e nenhum selo daqui muda — o das sementes continua
 preso ao índice de geração, e o da identidade, sem política. Os casos contra
 o `swtpm` estão em `ancora/tests/medida.rs`; o registro, em
@@ -1945,8 +1948,8 @@ o `swtpm` estão em `ancora/tests/medida.rs`; o registro, em
 
 Depois da última abertura do boot — as sementes, em `persistencia::abrir` —,
 o kernel estende o PCR 8 com o evento fixo `Duke fecho v1`
-(`atualizacao::medicao::FECHO`), pelo extend da âncora e conferido pela
-leitura autenticada: o PCR 8 lido antes e depois, e o depois tem de ser o
+(`atualizacao::medicao::FECHO`), pelo `TPM2_PCR_Event` da âncora e
+conferido pela leitura autenticada: o PCR 8 lido antes e depois, e o depois tem de ser o
 antes estendido pelo fecho (`kernel/src/fecho.rs`). Daí até o próximo reset
 do TPM, nenhuma política que espere o PCR 8 deste boot se satisfaz.
 
@@ -1963,9 +1966,12 @@ do TPM, nenhuma política que espere o PCR 8 deste boot se satisfaz.
   passo com o TPM, ou a falha no meio de um comando dela —, uma nova, com a
   EK conferida contra a da persistência aberta, quando ela está aberta
   (`fecho::estender_com_recuo`): dois fechos só afastam mais o PCR, e um
-  barramento que mente não troca a falha por um fecho forjado. Só o banco
-  SHA-256 do PCR 8 se fecha, o das políticas da âncora; os outros bancos
-  alocados ficam como estavam.
+  barramento que mente não troca a falha por um fecho forjado.
+- **Todos os bancos.** O `TPM2_PCR_Event` leva o evento, e o TPM estende
+  cada banco alocado do PCR 8 — o SHA-1, o SHA-256, o SHA-384 e o SHA-512
+  do `swtpm` —, e não só o SHA-256, o das políticas da âncora, como o
+  `TPM2_PCR_Extend` da primeira forma do fecho. A conferência segue no
+  SHA-256, com o mesmo valor de antes.
 - **Sem TPM**, não se faz — não há o que fechar —, e o kernel diz isso no
   log e no `system.info` (`measured_boot.closure`: `no_tpm`).
 - **Nada muda nos selos.** O cofre (ICP-5) continua preso ao índice de
