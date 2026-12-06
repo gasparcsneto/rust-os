@@ -2926,6 +2926,17 @@ fn key_create(params: Json, w: &mut JsonWriter) -> fmt::Result {
                 m
             );
             chaves::desfazer_criacao(&dono, nome);
+            // A execução "criada" — se a gravação a pediu antes de falhar —
+            // já está na auditoria, e a chave, desfeita, não existe: o
+            // desfecho diz isso depois, como a administração (A3 do
+            // adversário da AUD-JUNTO).
+            crate::autorizacao::auditar_execucao(
+                &alloc::format!("{recurso} {dominio}"),
+                Codigo::Error,
+                // Curto: o detalhe da auditoria passa de 96 bytes cortado, e
+                // o motivo já está no log do kernel.
+                "criacao desfeita: nao gravada no journal",
+            );
             return Err((
                 Codigo::Error,
                 "a chave nao ficou gravada no journal: nenhuma nasceu",
@@ -3070,6 +3081,16 @@ fn key_destroy(params: Json, w: &mut JsonWriter) -> fmt::Result {
         #[cfg(feature = "modo-teste")]
         crate::autorizacao::gancho_da_reconfirmacao();
         crate::autorizacao::reconfirmar()?;
+        // Sem persistência de pé, nenhuma chave morre: a destruição que não
+        // ficasse gravada valeria só até o boot, e uma persistência
+        // recusada — o journal que não confere — não é rebaixada por uma
+        // gravação que falha atrás dela (A1 do adversário da AUD-JUNTO).
+        crate::persistencia::exigir().map_err(|_| {
+            (
+                Codigo::Error,
+                "sem persistencia, nenhuma chave morre: a destruicao nao ficaria gravada",
+            )
+        })?;
         let v = crate::chaves::destruir(&dono, nome).map_err(como_recusa)?;
         // A lápide no journal, com a execução — feita com a ordem na mão,
         // citando a decisão, logo antes da gravação: depois da selagem das
@@ -3080,19 +3101,30 @@ fn key_destroy(params: Json, w: &mut JsonWriter) -> fmt::Result {
         // boot, como toda revogação que não ficou gravada; e a persistência,
         // indisponível, não deixa nada assinar até lá.
         let mut registro = 0;
-        let gravada = crate::chaves::gravavel(&dono, nome)
+        let execucao = || {
+            registro = crate::autorizacao::auditar_execucao(
+                recurso,
+                Codigo::Allow,
+                &alloc::format!("destruida {} {}", crate::chaves::ALGORITMO, v.impressao()),
+            );
+            registro
+        };
+        // A lápide que não se monta — depois de a chave já estar morta — cai
+        // na mesma regra de toda falha antes da gravação: a persistência
+        // indisponível e a execução na auditoria, uma vez (A2 do adversário
+        // da AUD-JUNTO).
+        let gravada = match crate::chaves::gravavel(&dono, nome)
             .ok_or("a chave destruida nao esta na tabela")
             .and_then(|g| crate::persistencia::entrada_da_chave_morta(&g))
-            .and_then(|e| {
-                crate::persistencia::gravar_operacao("key.destroy", recurso, &mut [e], || {
-                    registro = crate::autorizacao::auditar_execucao(
-                        recurso,
-                        Codigo::Allow,
-                        &alloc::format!("destruida {} {}", crate::chaves::ALGORITMO, v.impressao()),
-                    );
-                    registro
-                })
-            });
+        {
+            Ok(e) => {
+                crate::persistencia::gravar_operacao("key.destroy", recurso, &mut [e], execucao)
+            }
+            Err(m) => {
+                crate::persistencia::falhou_a_montagem_da_operacao(m, execucao);
+                Err(m)
+            }
+        };
         if gravada.is_err() {
             return Err((
                 Codigo::Error,

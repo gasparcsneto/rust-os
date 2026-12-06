@@ -1571,7 +1571,7 @@ fn gravar_com_a_execucao(
 ) -> Result<(), &'static str> {
     let resultado = em_ordem(|| gravar_sozinho(tipo_do_registro, dados, execucao));
     if let Err(motivo) = resultado {
-        com(|p| p.estado = Estado::Indisponivel("uma gravacao no journal falhou"));
+        rebaixar_a_indisponivel("uma gravacao no journal falhou");
         crate::log_error!("persistencia", "a gravacao falhou: {}", motivo);
     }
     resultado
@@ -2722,7 +2722,7 @@ fn compactar() -> Result<(), &'static str> {
             )
         }
         Err(FalhaDaCompactacao::Falhou(m)) => {
-            com(|p| p.estado = Estado::Indisponivel("uma compactacao do journal falhou"));
+            rebaixar_a_indisponivel("uma compactacao do journal falhou");
             crate::log_error!("persistencia", "a compactacao falhou: {}", m);
             (
                 politica::Codigo::Error,
@@ -3571,10 +3571,7 @@ fn concluir_a_proxima(p: Proxima) {
     #[cfg(feature = "quedas")]
     crate::quedas::aqui(crate::quedas::Ponto::GeracaoPendente);
     if let Err(m) = avancar_a_geracao(p.valor) {
-        com(|q| {
-            q.estado =
-                Estado::Indisponivel("a geracao da selagem nao avancou: o proximo boot completa")
-        });
+        rebaixar_a_indisponivel("a geracao da selagem nao avancou: o proximo boot completa");
         crate::log_error!(
             "persistencia",
             "a geracao da selagem nao chegou a {}: {}",
@@ -3826,7 +3823,7 @@ fn limpar_a_particao() -> Result<(), Estado> {
     #[cfg(feature = "quedas")]
     crate::quedas::aqui(crate::quedas::Ponto::LimpezaComecou);
     if let Err(m) = zerar_fora_do_journal() {
-        com(|p| p.estado = Estado::Indisponivel("a limpeza da particao falhou"));
+        rebaixar_a_indisponivel("a limpeza da particao falhou");
         crate::log_error!("persistencia", "a limpeza da particao falhou: {}", m);
         return Err(Estado::Indisponivel("a limpeza da particao falhou"));
     }
@@ -4134,6 +4131,25 @@ fn exigir_o_journal() -> Result<(), &'static str> {
     }
 }
 
+/// O rebaixamento de uma persistência que falhou: de `Disponivel` a
+/// `Indisponivel(motivo)`, e **só** dali. Uma `Recusada` — o journal que não
+/// confere com a âncora — nunca é rebaixada: a recusa é a que fecha as
+/// credenciais ([`revogacoes_desconhecidas`] só a vê nela), e um
+/// `Indisponivel` por cima a reabriria sem que ninguém soubesse quais
+/// revogações o disco perdeu. Uma `Indisponivel` já posta também fica com o
+/// primeiro motivo, e uma `Fechada` — o boot ainda não abriu — não é
+/// persistência que tenha falhado. Toda falha de gravação, de compactação ou
+/// de montagem de uma operação passa por aqui; as outras atribuições de
+/// `Indisponivel` são a abertura do boot, que decide o estado e não rebaixa
+/// nenhum, e os `Err` que a levam até ela.
+fn rebaixar_a_indisponivel(motivo: &'static str) {
+    com(|p| {
+        if p.estado == Estado::Disponivel {
+            p.estado = Estado::Indisponivel(motivo);
+        }
+    });
+}
+
 /// O estado de autoridade antes de uma operação: o que ela pode mudar, para
 /// gravar a diferença — e desfazer, se a gravação falhar.
 pub struct Foto {
@@ -4333,14 +4349,20 @@ fn gravar_com_as_mortes(
 /// [`confirmar_armazem`] já recusam, e nada leva uma entrada anotada ao
 /// disco: o zeramento é a segunda rede — uma entrada de atualização A/B que
 /// ficasse na fila iria, num registro sem execução, quando a persistência
-/// voltasse.
+/// voltasse. A fila vazia depois é conferida pela suíte; o zeramento da
+/// memória das entradas e dos pendentes é higiene que nenhum caso cobre — a
+/// suíte não olha a memória que foi liberada.
+///
+/// Uma persistência `Recusada` não é rebaixada ([`rebaixar_a_indisponivel`]):
+/// a falha antes da gravação, ali, devolve o erro e registra a execução do
+/// mesmo jeito, e as credenciais continuam fechadas.
 fn falhou_antes_da_gravacao(
     indisponivel: &'static str,
     causa: &'static str,
     entradas: &mut [Vec<u8>],
     execucao: impl FnOnce() -> u64,
 ) {
-    com(|p| p.estado = Estado::Indisponivel(indisponivel));
+    rebaixar_a_indisponivel(indisponivel);
     crate::log_error!(
         "persistencia",
         "a operacao nao chegou ao journal ({}): {}",
@@ -4358,9 +4380,28 @@ fn falhou_antes_da_gravacao(
     execucao();
 }
 
+/// A operação que o dono de uma chave fez, cuja entrada — a lápide, ou a
+/// vista que a monta — não se montou **depois** de a morte já valer em
+/// memória: a mesma falha antes da gravação de [`gravar_operacao`]
+/// ([`falhou_antes_da_gravacao`]) — a persistência indisponível, a morte
+/// valendo até o boot, os pendentes tirados — e a execução na auditoria, uma
+/// vez. Com a ordem das gravações na mão; sem entradas a zerar, porque
+/// nenhuma se montou.
+pub fn falhou_a_montagem_da_operacao(causa: &'static str, execucao: impl FnOnce() -> u64) {
+    em_ordem(|| {
+        falhou_antes_da_gravacao(
+            "as entradas do registro da operacao nao se montaram",
+            causa,
+            &mut [],
+            execucao,
+        )
+    });
+}
+
 /// A lápide de uma chave: `[dono, nome, estado, domínio, criada em ms,
 /// pública]` — tudo o que é público, e nada da privada.
 pub fn entrada_da_chave_morta(g: &crate::chaves::Gravavel) -> Result<Vec<u8>, &'static str> {
+    falha_de_montagem_de_teste(PONTO_DA_LAPIDE)?;
     entrada(
         tipo::CHAVE_MORTA,
         &[
@@ -5479,9 +5520,12 @@ fn rodar_o_gancho_do_fim_da_selagem() {
 }
 
 /// Os pontos em que a suíte faz a montagem de uma operação falhar: o
-/// marcador e as entradas dela, e o conteúdo do registro.
+/// marcador e as entradas dela, o conteúdo do registro, e a lápide.
 pub const PONTO_DAS_ENTRADAS: u64 = 1;
 pub const PONTO_DO_CONTEUDO: u64 = 2;
+/// A lápide de uma chave morta, montada por quem chama antes de entregá-la à
+/// gravação — ver [`falhou_a_montagem_da_operacao`].
+pub const PONTO_DA_LAPIDE: u64 = 3;
 
 /// Só na suíte: o ponto da montagem que falha na próxima vez, ou zero. Uma
 /// entrada de mais de 64 KiB é o que faria a montagem falhar de verdade, e
