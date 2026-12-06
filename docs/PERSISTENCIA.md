@@ -1928,8 +1928,11 @@ Ao lado do cofre, o `ancora` tem os blocos das políticas medidas
 resposta autenticada e conferido pela leitura do PCR (um banco não alocado
 o TPM pula em silêncio); o `TPM2_PCR_Event`, pela mesma sessão, que leva o
 evento e não um resumo — o TPM estende todo banco alocado, e a resposta
-autenticada, um resumo por banco, é conferida, com o SHA-256 do evento
-nela —, seguido da mesma leitura; a leitura dos PCR **autenticada** — o
+autenticada, um resumo por algoritmo de hash que o TPM implementa (não por
+banco alocado), é conferida, com o SHA-256 do evento nela; um algoritmo
+que a âncora não conhece a recusa, com o PCR já estendido, e o fecho fica
+`failed` —, seguido da mesma leitura, que é o que prova o banco SHA-256
+alocado; a leitura dos PCR **autenticada** — o
 `TPM2_PCR_Read` com a sessão salgada como sessão de auditoria, de modo que
 a resposta volta com o HMAC dela; a política calculada em software, como
 função pura da seleção de PCR e dos valores esperados — o `PolicyPCR` e o

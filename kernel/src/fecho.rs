@@ -49,8 +49,12 @@
 //! os outros bancos ficavam com o valor de antes dele. A conferência segue
 //! no banco SHA-256 — o das políticas da âncora ([`ancora::medida`]) —, onde
 //! o valor é o mesmo de antes: `H(antes ‖ H(FECHO))`. Os outros bancos, a
-//! âncora não lê; a resposta do TPM, autenticada, diz só que o SHA-256 está
-//! entre eles.
+//! âncora não lê. A resposta do TPM, autenticada, traz um resumo por
+//! algoritmo de hash que ele **implementa** — e não por banco alocado —, e
+//! é a leitura autenticada depois que prova o banco SHA-256 alocado. Um
+//! algoritmo que a âncora não conhece faz a resposta ser recusada com o PCR
+//! já estendido: o fecho fica `failed`, uma falha fechada — nenhum selo
+//! preso ao PCR 8 de antes abre.
 //!
 //! Sem TPM, o fecho não se faz — não há o que fechar —, e o kernel diz isso
 //! no log e no `system.info`.

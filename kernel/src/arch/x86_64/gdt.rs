@@ -104,7 +104,10 @@ const TAM_PILHA: usize = 4096 * 5;
 /// post-mortem, o tratador faz o fecho do PCR 8 (R13-BOOT, I3) quando o boot
 /// ainda não o fez — a âncora, a sessão salgada, a leitura autenticada. O
 /// adversário da I3 contou uns 19,6 KiB disso no kernel de depuração, perto
-/// demais dos 20 KiB, numa pilha sem guarda. 48 KiB dão a folga.
+/// demais dos 20 KiB, numa pilha sem guarda. 48 KiB dão a folga: medido no
+/// FECHO-EVENT, com a sonda de pilha somada, o pior caminho do tratador
+/// inteiro — o fecho e o post-mortem — fica em uns 37 KiB em depuração e
+/// 41,5 KiB com `modo-teste` (`docs/DECISOES.md`, a I3).
 const TAM_PILHA_DOUBLE_FAULT: usize = 4096 * 12;
 
 /// Uma pilha da IST.

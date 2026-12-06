@@ -1405,9 +1405,14 @@ imagem é a pergunta que o comando responde em qualquer máquina nova.
   sucesso); `Ancora::registrar_evento_pcr` (o `TPM2_PCR_Event` pela mesma
   sessão — o do fecho, desde o FECHO-EVENT, abaixo: o TPM calcula o resumo
   do evento e estende **todo** banco alocado; a resposta, um resumo por
-  banco, volta autenticada e é conferida — cada banco conhecido com o
-  tamanho dele, uma vez só, nada sobrando, e o SHA-256 nela com o `H(evento)`
-  —, e a leitura autenticada depois, como no extend; o evento vazio, o maior
+  algoritmo de hash que o TPM **implementa** (na referência da TCG, `count =
+  HASH_COUNT`), e não por banco alocado, volta autenticada e é conferida —
+  cada algoritmo conhecido (SHA-1, SHA-256, 384 e 512, SM3-256 e SHA3-256,
+  384 e 512) com o tamanho dele, uma vez só, nada sobrando, e o SHA-256 nela
+  com o `H(evento)` —, e a leitura autenticada depois, que é o que prova o
+  banco SHA-256 alocado, como no extend; um algoritmo que a âncora não
+  conhece recusa a resposta com o PCR já estendido — a falha é fechada, e
+  o fecho fica `failed`; o evento vazio, o maior
   que o `TPM2B_EVENT` (1024 bytes) ou que o quadro da âncora (931) e o PCR
   fora dos 24 são recusados antes do TPM);
   `Ancora::ler_pcrs` (a leitura autenticada); `Medicao::politica` (a conta
@@ -1462,7 +1467,10 @@ imagem é a pergunta que o comando responde em qualquer máquina nova.
   evento fora dos limites, que não vai ao TPM. A conta em software tem vetores
   calculados fora do pacote (o `hashlib`); a conferência da lista do
   `PCR_Event`, casos de unidade com cada forma malformada (o HMAC não as deixa
-  chegar a ela no `swtpm`).
+  chegar a ela no `swtpm`) e com os SHA-3 (o de 32 bytes passa; com o tamanho
+  de outro, ou repetido, não); e o parâmetro cifrado mal montado — com um
+  `resto` depois dele, ou sem os bytes que o tamanho promete —, recusado
+  pela sessão com `Err`, sem pânico e sem ir ao TPM.
 - **As mutações** (uma de cada vez, restauradas): ver o relatório da I1. Todas
   morreram.
 - **O que fica para a I3 e a I4.** O fecho no pânico e na falha fatal, e
@@ -1718,10 +1726,18 @@ do adversário do B4 da auditoria.
   as políticas da âncora só selecionam o SHA-256, mas a I4 vai depender do
   fecho. No SHA-256 o valor é o mesmo, `E(antes, H(FECHO))`: a conferência,
   os vetores e o `xtask` não mudam. A conferência segue no SHA-256; os outros
-  bancos o kernel não lê — a resposta autenticada só diz que o SHA-256 está
-  entre eles. O `ler` do fecho deixou o `?` sobre a `Medicao` pelo
-  `and_then`, e o pior caminho da pilha do fim, medido no x86 em depuração,
-  caiu de 19 184 para 18 400 bytes (de 23 288 para 22 504 com `modo-teste`).
+  bancos o kernel não lê, e a resposta autenticada — um resumo por algoritmo
+  que o TPM implementa — não prova banco nenhum: o banco SHA-256 alocado,
+  prova-o a leitura autenticada. O `ler` do fecho deixou o `?` sobre a
+  `Medicao` pelo `and_then`, 784 bytes a menos no pior caminho da pilha do
+  fim. Medido no x86 com a sonda de pilha somada (`sub $0x1000,%rsp`
+  repetido nos quadros de mais de uma página), o pior caminho de
+  `fecho::no_fim` fica em 19 600 bytes em depuração, 24 256 com
+  `modo-teste` e 11 888 em release; o do tratador do double fault inteiro,
+  que passa pelo post-mortem (`agent::servir`), em 37 816, 42 536 e 17 896.
+  A pilha da IST do double fault tem 48 KiB (`TAM_PILHA_DOUBLE_FAULT`,
+  `kernel/src/arch/x86_64/gdt.rs`); a menor folga, a da depuração com
+  `modo-teste`, é de uns 6,6 KiB.
   Sem TPM, o
   fecho não se faz e o kernel diz isso (`sem TPM: o fecho do PCR 8 nao se
   faz`).
