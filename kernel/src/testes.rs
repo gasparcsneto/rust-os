@@ -45275,6 +45275,10 @@ static CASOS: &[Caso] = &[
         f: chaves_a_montagem_que_falha_deixa_a_execucao_da_morte_na_auditoria,
     },
     Caso {
+        nome: "persistencia: a recusada nao e rebaixada por uma gravacao que falha",
+        f: persistencia_a_recusada_nao_e_rebaixada_por_uma_gravacao_que_falha,
+    },
+    Caso {
         nome: "admin.revoke: a enxurrada na preparacao do quorum nao leva o desfecho",
         f: admin_revoke_a_enxurrada_na_preparacao_nao_leva_o_desfecho,
     },
@@ -53554,6 +53558,7 @@ fn chaves_sem_o_journal_nada_nasce() -> Resultado {
         }
         // A gravação que falha.
         let anterior = crate::persistencia::forcar_estado_de_teste(Estado::Disponivel);
+        let antes = cabeca_da_auditoria();
         crate::persistencia::falhar_a_proxima_gravacao_de_teste(true);
         let r = criar_chave(pessoa, "chave:bancada");
         crate::persistencia::falhar_a_proxima_gravacao_de_teste(false);
@@ -53567,6 +53572,23 @@ fn chaves_sem_o_journal_nada_nasce() -> Resultado {
         {
             crate::log_error!("teste", "{}", r);
             return Err("a criacao que nao ficou gravada nao se desfez");
+        }
+        // A auditoria diz o que aconteceu: a criacao autorizada e executada
+        // que o journal nao recebeu — e, depois dela, o erro (A3 do
+        // adversario do AUD-JUNTO-3).
+        let criada = registros_depois(antes, |e| {
+            e.metodo == "key.create"
+                && matches!(e.codigo, politica::Codigo::Allow)
+                && e.detalhe.contains("criada")
+        });
+        let erro = registros_depois(antes, |e| {
+            e.metodo == "key.create"
+                && matches!(e.codigo, politica::Codigo::Error)
+                && e.detalhe.contains("criacao desfeita")
+        });
+        if criada.len() != 1 || erro.len() != 1 || erro[0].0 <= criada[0].0 {
+            crate::log_error!("teste", "{} criadas, {} erros", criada.len(), erro.len());
+            return Err("a criacao desfeita nao deixou o erro depois da execucao na auditoria");
         }
         if !fs_verdade(&criar_chave(pessoa, "chave:bancada"), "created") {
             return Err("o nome da criacao desfeita ficou preso");
@@ -55211,8 +55233,13 @@ fn chaves_a_selagem_que_falha_deixa_a_execucao_da_morte_na_auditoria() -> Result
 /// Antes, a falha voltava calada: a execução da morte não ia para a
 /// auditoria, os pendentes ficavam na fila para o próximo registro de
 /// mensagens, e a concessão que falhou na montagem não era desfeita.
+///
+/// Só da suíte: a volta a `Disponivel` do fim de cada cenário
+/// (`persistencia_de_volta`) deixa o coletor levar ao journal a execução da
+/// morte sem a lápide — o journal do caso fica com a execução e sem a
+/// mudança, o que a persistência indisponível não deixaria no kernel.
 fn chaves_a_montagem_que_falha_deixa_a_execucao_da_morte_na_auditoria() -> Resultado {
-    use crate::persistencia::{PONTO_DAS_ENTRADAS, PONTO_DO_CONTEUDO};
+    use crate::persistencia::{PONTO_DA_LAPIDE, PONTO_DAS_ENTRADAS, PONTO_DO_CONTEUDO};
     let anterior = crate::persistencia::estado();
 
     /// Um cenário: a morte de `chave:bancada` — pelo dono (`key.destroy`) ou
@@ -55323,49 +55350,182 @@ fn chaves_a_montagem_que_falha_deixa_a_execucao_da_morte_na_auditoria() -> Resul
     cenario(anterior, 197, PONTO_DO_CONTEUDO, false)?;
     cenario(anterior, 198, PONTO_DAS_ENTRADAS, true)?;
     cenario(anterior, 199, PONTO_DO_CONTEUDO, true)?;
+    // A lápide que o dono não consegue montar, depois de a chave já estar
+    // morta (o A2 do adversário do AUD-JUNTO-3): a mesma regra, e a
+    // execução da morte na auditoria uma vez — antes, o `key.destroy`
+    // pulava a gravação, a persistência ficava de pé e a execução se perdia.
+    // E a da administração, em que a lápide entra na diferença.
+    cenario(anterior, 200, PONTO_DA_LAPIDE, false)?;
+    cenario(anterior, 201, PONTO_DA_LAPIDE, true)?;
 
     // A operação que concede — o `concluir` com `desfazer` — também volta
-    // do erro da montagem: o agente que ela registrou sai, e a execução é
-    // chamada uma vez.
-    let chave = sigilo::publica_de(&[0x5E; 32]);
-    let r = (|| -> Resultado {
-        let foto = crate::persistencia::Foto::tirar();
-        crate::identidade::registrar_agente_de_teste(chave, "agente-montagem", "operador");
-        let antes = cabeca_da_auditoria();
-        crate::persistencia::falhar_a_proxima_montagem_de_teste(PONTO_DAS_ENTRADAS);
-        let mut chamadas = 0;
-        let r =
-            crate::persistencia::concluir(&foto, "teste.montagem", "agente-montagem", true, || {
-                chamadas += 1;
-                execucao_do_caso("teste.montagem", "agente-montagem")
-            });
-        if crate::persistencia::desarmar_a_falha_na_montagem_de_teste() {
-            return Err("o concluir nao chegou ao ponto da montagem que falha");
-        }
-        if r.is_ok() || chamadas != 1 {
-            return Err(
-                "a montagem que falhou no concluir nao voltou o erro, ou a execucao nao foi uma",
+    // do erro da montagem, nos dois pontos que a alcançam: o agente que ela
+    // registrou sai, e a execução é chamada uma vez.
+    fn concessao(anterior: crate::persistencia::Estado, ponto: u64, byte: u8) -> Resultado {
+        let chave = sigilo::publica_de(&[byte; 32]);
+        let r = (|| -> Resultado {
+            let foto = crate::persistencia::Foto::tirar();
+            crate::identidade::registrar_agente_de_teste(chave, "agente-montagem", "operador");
+            let antes = cabeca_da_auditoria();
+            crate::persistencia::falhar_a_proxima_montagem_de_teste(ponto);
+            let mut chamadas = 0;
+            let r = crate::persistencia::concluir(
+                &foto,
+                "teste.montagem",
+                "agente-montagem",
+                true,
+                || {
+                    chamadas += 1;
+                    execucao_do_caso("teste.montagem", "agente-montagem")
+                },
             );
+            if crate::persistencia::desarmar_a_falha_na_montagem_de_teste() {
+                return Err("o concluir nao chegou ao ponto da montagem que falha");
+            }
+            if r.is_ok() || chamadas != 1 {
+                return Err(
+                    "a montagem que falhou no concluir nao voltou o erro, ou a execucao nao foi uma",
+                );
+            }
+            if crate::identidade::agentes()
+                .iter()
+                .any(|a| a.chave == chave)
+            {
+                return Err("o agente que a operacao registrou nao saiu com a montagem que falhou");
+            }
+            if crate::persistencia::estado() == anterior {
+                return Err("o concluir que falhou deixou a persistencia de pe");
+            }
+            let execucoes = registros_depois(antes, |e| e.metodo == "teste.montagem");
+            if execucoes.len() != 1 {
+                return Err("a operacao que concedia nao tem a execucao na auditoria");
+            }
+            Ok(())
+        })();
+        crate::persistencia::desarmar_a_falha_na_montagem_de_teste();
+        crate::identidade::esquecer_registrados();
+        persistencia_de_volta(anterior);
+        r
+    }
+    concessao(anterior, PONTO_DAS_ENTRADAS, 0x5E)?;
+    concessao(anterior, PONTO_DO_CONTEUDO, 0x5F)
+}
+
+/// O A1 do adversário do AUD-JUNTO-3: uma persistência `Recusada` — o
+/// journal que não confere com a âncora — nunca é rebaixada a
+/// `Indisponivel` por uma gravação que falha, nem por uma montagem que
+/// falha antes dela. A recusa é o que fecha as credenciais
+/// (`revogacoes_desconhecidas`), e um `Indisponivel` por cima as reabriria
+/// sem que se saiba quais revogações o disco perdeu. E o `key.destroy`, que
+/// não conferia o estado, não destrói nada sob ela: a serial — que não é
+/// credencial, e o gate deixa passar — com o papel de operador, para a
+/// chave que ela criou com a persistência de pé.
+///
+/// O journal do caso fica com a criação da chave da serial e sem mais nada;
+/// a persistência volta ao estado de antes ao fim.
+fn persistencia_a_recusada_nao_e_rebaixada_por_uma_gravacao_que_falha() -> Resultado {
+    use crate::autorizacao::Chamador;
+    use crate::persistencia::{
+        Estado, PONTO_DAS_ENTRADAS, PONTO_DO_CONTEUDO, falhar_a_proxima_montagem_de_teste,
+    };
+    let anterior = crate::persistencia::estado();
+    let r = (|| -> Resultado {
+        // Uma gravação que falha, e as montagens que falham, sob a recusa.
+        for ponto in [0, PONTO_DAS_ENTRADAS, PONTO_DO_CONTEUDO] {
+            crate::persistencia::forcar_estado_de_teste(Estado::Recusada("recusada pela suite"));
+            if ponto != 0 {
+                falhar_a_proxima_montagem_de_teste(ponto);
+            }
+            let mut chamadas = 0;
+            let r = crate::persistencia::gravar_operacao("teste.recusada", "x", &mut [], || {
+                chamadas += 1;
+                execucao_do_caso("teste.recusada", "x")
+            });
+            if ponto != 0 && crate::persistencia::desarmar_a_falha_na_montagem_de_teste() {
+                return Err("a operacao nao chegou ao ponto da montagem que falha");
+            }
+            if r.is_ok() || chamadas != 1 {
+                return Err("a gravacao sob a recusa nao falhou, ou a execucao nao foi uma");
+            }
+            if crate::persistencia::revogacoes_desconhecidas().is_none() {
+                return Err("a gravacao que falhou rebaixou a recusa e reabriu as credenciais");
+            }
         }
-        if crate::identidade::agentes()
-            .iter()
-            .any(|a| a.chave == chave)
-        {
-            return Err("o agente que a operacao registrou nao saiu com a montagem que falhou");
+        // Uma gravação direta, pelo caminho de toda gravação.
+        crate::persistencia::forcar_estado_de_teste(Estado::Recusada("recusada pela suite"));
+        let execucao = execucao_do_caso("teste.recusada", "y");
+        let r = crate::persistencia::gravar_de_teste(diario::estado::tipo::OPERACAO, &[], execucao);
+        if r.is_ok() || crate::persistencia::revogacoes_desconhecidas().is_none() {
+            return Err("a gravacao direta sob a recusa passou, ou rebaixou a recusa");
         }
-        if crate::persistencia::estado() == anterior {
-            return Err("o concluir que falhou deixou a persistencia de pe");
+        // O `Indisponivel` que já está fica como está: o rebaixamento é só
+        // de `Disponivel`.
+        crate::persistencia::forcar_estado_de_teste(Estado::Indisponivel("o primeiro motivo"));
+        let execucao = execucao_do_caso("teste.recusada", "z");
+        let r = crate::persistencia::gravar_de_teste(diario::estado::tipo::OPERACAO, &[], execucao);
+        if r.is_ok() || crate::persistencia::estado() != Estado::Indisponivel("o primeiro motivo") {
+            return Err("a gravacao sob o indisponivel passou, ou trocou o motivo");
         }
-        let execucoes = registros_depois(antes, |e| e.metodo == "teste.montagem");
-        if execucoes.len() != 1 {
-            return Err("a operacao que concedia nao tem a execucao na auditoria");
+        // E o que era de pé cai, como sempre: a base do rebaixamento.
+        crate::persistencia::forcar_estado_de_teste(Estado::Disponivel);
+        crate::persistencia::falhar_a_proxima_montagem_de_teste(PONTO_DO_CONTEUDO);
+        let r = crate::persistencia::gravar_operacao("teste.recusada", "x", &mut [], || {
+            execucao_do_caso("teste.recusada", "x")
+        });
+        crate::persistencia::desarmar_a_falha_na_montagem_de_teste();
+        if r.is_ok() || !matches!(crate::persistencia::estado(), Estado::Indisponivel(_)) {
+            return Err("a montagem que falha com a persistencia de pe nao a rebaixou");
         }
         Ok(())
     })();
     crate::persistencia::desarmar_a_falha_na_montagem_de_teste();
-    crate::identidade::esquecer_registrados();
+    crate::persistencia::esvaziar_pendentes_de_teste();
     persistencia_de_volta(anterior);
-    r
+    r?;
+
+    // O `key.destroy` sob a recusa — e sob a indisponibilidade — não
+    // destrói: a chave fica viva, e o estado, o que estava.
+    com_chaves(|| {
+        let serial = Chamador::Sessao(crate::agent::sessao::SERIAL);
+        let como_operador = politica_trocada(&[("serial sistema", "serial operador")])?;
+        com_a_politica(como_operador, || {
+            let r = (|| -> Resultado {
+                if !fs_verdade(&criar_chave(serial, "chave:bancada"), "created") {
+                    return Err("a chave da serial nao nasceu");
+                }
+                for (estado, motivo) in [
+                    (
+                        Estado::Recusada("recusada pela suite"),
+                        "sem persistencia, nenhuma chave morre: a destruicao nao ficaria gravada",
+                    ),
+                    (
+                        Estado::Indisponivel("indisponivel pela suite"),
+                        "sem persistencia, nenhuma chave morre: a destruicao nao ficaria gravada",
+                    ),
+                ] {
+                    crate::persistencia::forcar_estado_de_teste(estado);
+                    let r = chave_so(serial, "key.destroy", "chave:bancada");
+                    let estado_depois = crate::persistencia::estado();
+                    crate::persistencia::forcar_estado_de_teste(anterior);
+                    if !chave_recusada(&r, "destroyed", "ERROR", motivo) {
+                        crate::log_error!("teste", "{}", r);
+                        return Err("o key.destroy sem a persistencia de pe nao foi recusado");
+                    }
+                    if estado_depois != estado {
+                        return Err("o key.destroy recusado mudou o estado da persistencia");
+                    }
+                    if fs_texto(&chave_so(serial, "key.read", "chave:bancada"), "state").as_deref()
+                        != Some("active")
+                    {
+                        return Err("a chave morreu com a persistencia sem estar de pe");
+                    }
+                }
+                Ok(())
+            })();
+            persistencia_de_volta(anterior);
+            r
+        })
+    })
 }
 
 /// A I2 do adversário da AUD-JUNTO, medida: a morte de uma das 64 vivas — a
