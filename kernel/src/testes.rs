@@ -54994,6 +54994,10 @@ fn admin_revoke_a_enxurrada_na_preparacao_nao_leva_o_desfecho() -> Resultado {
         crate::persistencia::no_fim_da_selagem_de_teste(None);
         crate::persistencia::coleta_de_teste::anexar_depois_da_proxima_copia(0);
         persistencia_de_volta(anterior);
+        // O journal reposto trouxe as Pessoas que os casos de antes gravaram
+        // nele: o seguinte começa com as da imagem, como depois de
+        // `com_chaves`.
+        crate::pessoas::esquecer_registradas();
         r
     })
 }
