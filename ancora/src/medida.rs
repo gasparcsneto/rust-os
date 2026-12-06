@@ -1003,6 +1003,39 @@ mod testes {
         assert!(conferir_os_resumos_do_evento(&v, dado).is_err());
     }
 
+    /// Os SHA-3 do registro da TCG: um TPM que os implementa os devolve na
+    /// lista, com ou sem banco alocado. Com o tamanho certo, passam; com
+    /// outro, ou repetidos, não.
+    #[test]
+    fn os_resumos_do_evento_com_o_sha3() {
+        let dado = b"Duke fecho v1";
+        let h = resumo_do_evento(dado);
+        let todos = lista(&[
+            (0x0004, &[1; 20]),
+            (SHA256, &h),
+            (0x0027, &[7; 32]),
+            (0x0028, &[8; 48]),
+            (0x0029, &[9; 64]),
+        ]);
+        assert_eq!(conferir_os_resumos_do_evento(&todos, dado), Ok(()));
+        assert_eq!(
+            conferir_os_resumos_do_evento(&lista(&[(SHA256, &h), (0x0027, &[7; 32])]), dado),
+            Ok(())
+        );
+        let recusadas = [
+            lista(&[(SHA256, &h), (0x0027, &[7; 48])]),
+            lista(&[(SHA256, &h), (0x0027, &[7; 32]), (0x0027, &[7; 32])]),
+            lista(&[(SHA256, &h), (0x0029, &[9; 48])]),
+            lista(&[(SHA256, &h), (0x002A, &[0; 32])]),
+        ];
+        for r in recusadas {
+            assert!(matches!(
+                conferir_os_resumos_do_evento(&r, dado),
+                Err(Erro::RespostaMalformada(_))
+            ));
+        }
+    }
+
     /// O limite do evento no quadro: o quadro da âncora inteiro, menos o
     /// que o comando leva além do evento.
     #[test]
