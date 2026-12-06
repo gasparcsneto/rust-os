@@ -551,6 +551,27 @@ veio do disco.
   lápide; registrado antes da gravação, é recusado. Quem não mata chave nenhuma e já
   registrou a execução com a ordem — o pareamento, a troca da própria
   senha — a passa pronta.
+  **A `Recusada` não é rebaixada** (o A1 do adversário do lote seguinte):
+  o journal que não confere com a âncora é o que fecha as credenciais
+  (`revogacoes_desconhecidas` só o vê na recusa), e um `Indisponivel` por
+  cima as reabriria sem que se saiba que revogações o disco perdeu. O
+  rebaixamento a `Indisponivel` — por uma gravação que falha, por esta
+  falha antes da gravação, por uma compactação ou pela geração que não
+  avançou — é um auxiliar só (`rebaixar_a_indisponivel`) e parte **só de
+  `Disponivel`**; a falha sob a recusa devolve o erro e registra a
+  execução do mesmo jeito. Pela mesma razão o `key.destroy` confere a
+  persistência (`exigir`) antes de destruir, como o `key.create` e a
+  assinatura, e a lápide que o dono não consegue montar — depois de a
+  chave já estar morta — cai na mesma regra
+  (`falhou_a_montagem_da_operacao`), em vez de pular a gravação e perder a
+  execução (o gancho da suíte ganhou o ponto da lápide). A criação desfeita
+  — a gravação que falha — deixa na auditoria o registro de erro depois do
+  "criada", como a administração. Os casos: `persistencia: a recusada nao e
+  rebaixada por uma gravacao que falha` (a `Recusada` e o `key.destroy`), o
+  da montagem que falha (a lápide, e a concessão desfeita também no
+  conteúdo) e o de `chaves: sem o journal nada nasce`. O zeramento da
+  memória das entradas e dos pendentes, em `falhou_antes_da_gravacao`, é
+  higiene que nenhum caso cobre: a suíte não olha a memória liberada.
 - **A fotografia de uma gravação.** Quando o que estava pendente antes da
   execução não cabe com ela num registro, os mais antigos vão antes, em
   registros só de auditoria — cada um um disco escrito e descarregado. As

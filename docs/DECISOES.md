@@ -5671,6 +5671,22 @@ em 30/11/2026.
     o caso usa um gancho da suíte (nenhuma semântica nova: a regra "uma
     gravação que falhou deixa a persistência indisponível, e a morte vale
     até o boot" estendida a toda falha antes da gravação).
+  - **O adversário do lote da I3 (A1 a A3).** A1: o `Indisponivel` era
+    posto por cima de uma `Recusada` — por uma gravação que falhava, ou por
+    esta mesma falha antes da gravação —, o que zerava
+    `revogacoes_desconhecidas()` e reabria as credenciais que o gate fecha
+    no journal recusado; o `key.destroy`, que não conferia a persistência,
+    chegava lá. Agora o rebaixamento é um auxiliar só, e **só de
+    `Disponivel`** — a `Recusada` nunca é rebaixada, que é a semântica que
+    ela já tinha —, e o `key.destroy` confere a persistência antes de
+    destruir, como o `key.create`. A2: a lápide que o dono não monta, depois
+    de a chave morta, pulava a gravação e perdia a execução; agora cai na
+    regra da I3. A3: a criação desfeita deixa um registro de erro depois do
+    "criada", como a administração. Endurecimento, sem semântica nova.
+    Casos: `persistencia: a recusada nao e rebaixada por uma gravacao que
+    falha`, o da I3 com a lápide e a concessão no conteúdo, e o da criação
+    sem o journal. O zeramento da memória das entradas e dos pendentes não
+    tem caso: é higiene sem gancho de memória.
     Os números e os casos estão em [PERSISTENCIA, A auditoria no
     journal](PERSISTENCIA.md#a-auditoria-no-journal).
 
