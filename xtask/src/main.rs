@@ -25602,7 +25602,7 @@ fn conversar(
     sob_arvore(&mut escrita, &mut leitor)?;
     sob_barra(monitor, &mut escrita, &mut leitor)?;
     sob_mouse(qmp, teclado, &mut escrita, &mut leitor)?;
-    sob_janelas(qmp, &mut escrita, &mut leitor)?;
+    sob_janelas(monitor, qmp, &mut escrita, &mut leitor)?;
     sob_formulario(arch, monitor, qmp, &mut escrita, &mut leitor)?;
     sob_interface_nativa(arch, &mut escrita, &mut leitor)?;
     sob_o_armazem(arch, &mut escrita, &mut leitor)?;
@@ -27170,6 +27170,7 @@ fn moldura_depois(arvore: &str, marca: &str) -> Option<(u32, u32, u32, u32)> {
 /// pelo servidor lançado no boot de produção, e confere pelo que o agente
 /// lê: a árvore semântica, onde a janela aparece, anda e some.
 fn sob_janelas(
+    monitor: &Path,
     qmp: &Path,
     escrita: &mut UnixStream,
     leitor: &mut BufReader<UnixStream>,
@@ -27301,6 +27302,19 @@ fn sob_janelas(
     let depois = &arvore[arvore.find(TITULO).unwrap_or(0)..];
     let (ox, oy, ol, oa) = moldura_depois(depois, r#""role":"button","label":"OK""#)
         .ok_or_else(|| format!("janelas: a janela nao tem o botao OK\n  {arvore}"))?;
+
+    // A sequência de atenção segura, com a janela aberta: Ctrl+Alt+Del pelo
+    // monitor traz o console físico por cima, com o foco, e o clique no OK
+    // não acha a janela; o Esc as devolve, e o clique abaixo a fecha.
+    sob_a_atencao_segura(
+        monitor,
+        &mut qe,
+        &mut ql,
+        &mut pedir,
+        tela,
+        (ox, oy, ol, oa),
+    )?;
+
     levar_o_ponteiro(
         &mut qe,
         &mut ql,
@@ -27316,6 +27330,158 @@ fn sob_janelas(
         "o clique no OK nao fechou a janela",
     )?;
     println!("  [janelas] ok  o OK do toolkit fechou a janela, pelo clique");
+    Ok(())
+}
+
+/// O que o kernel escreve, no subsistema `console`, quando completa o passo
+/// da sequência de atenção segura — `interpretador::atender_a_atencao`.
+const ATENCAO_APERTADA: &str =
+    "a sequencia de atencao: o console por cima das janelas, com o foco; Esc as traz de volta";
+/// E quando o `Esc` devolve as janelas.
+const ATENCAO_DESFEITA: &str = "as janelas de volta; o foco fica no console ate um clique";
+
+/// Manda ao monitor do QEMU as `teclas` (`sendkey`), uma por vez, com um
+/// respiro entre elas — o mesmo caminho do F1 da barra: o dispositivo de
+/// teclado da máquina entrega ao kernel como um teclado de verdade.
+fn mandar_teclas(monitor: &Path, teclas: &[&str], quem: &str) -> Result<(), String> {
+    let mut mon = UnixStream::connect(monitor)
+        .map_err(|e| format!("{quem}: o monitor nao aceitou conexao: {e}"))?;
+    for tecla in teclas {
+        mon.write_all(format!("sendkey {tecla}\n").as_bytes())
+            .and_then(|()| mon.flush())
+            .map_err(|e| format!("{quem}: falha ao mandar `{tecla}`: {e}"))?;
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Ok(())
+}
+
+/// Quantas linhas do subsistema `console`, de `desde` em diante, dizem
+/// `mensagem` — inteira.
+fn linhas_do_console(
+    pedir: &mut dyn FnMut(&str, &str) -> Result<String, String>,
+    desde: u64,
+    mensagem: &str,
+    quem: &str,
+) -> Result<usize, String> {
+    let resposta = pedir("log.tail", r#"{"count":64}"#)?;
+    Ok(linhas_desde(&resposta, desde, quem)?
+        .iter()
+        .filter(|r| r.subsistema == "console" && r.mensagem == mensagem)
+        .count())
+}
+
+/// Espera, até 8 s, a linha `mensagem` do console de `desde` em diante, e
+/// devolve quantas vezes ela saiu.
+fn esperar_linha_do_console(
+    pedir: &mut dyn FnMut(&str, &str) -> Result<String, String>,
+    desde: u64,
+    mensagem: &str,
+    quem: &str,
+) -> Result<usize, String> {
+    let limite = std::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let n = linhas_do_console(pedir, desde, mensagem, quem)?;
+        if n > 0 {
+            return Ok(n);
+        }
+        if std::time::Instant::now() >= limite {
+            let log = pedir("log.tail", r#"{"count":16}"#)?;
+            return Err(format!(
+                "{quem}: o kernel nao escreveu `{mensagem}` em 8 s\n  {log}"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A sequência de atenção segura, pelo teclado da máquina — o
+/// `sendkey ctrl-alt-delete` do monitor —, com a janela "Sobre o Duke"
+/// aberta (`ok` é a moldura do botão OK dela, na árvore).
+///
+/// # O que ela confere
+///
+/// 1. **Sem a sequência, o console não está por cima.** `Delete` sozinho,
+///    com o Ctrl, com o Alt: nenhuma dessas é a sequência, e o kernel não
+///    escreve a linha dela.
+/// 2. **Com ela, o console vem por cima, com o foco.** O kernel escreve a
+///    linha do passo (uma só vez) — é a única prova do foco que a bancada
+///    tem —, e o clique no OK da janela não a fecha — o ponteiro não acha
+///    janela nenhuma.
+///
+/// # Por que nenhuma tecla de edição
+///
+/// A tecla que edita a linha do console por cima — um caractere, o
+/// backspace, o Enter — é a tecla da Pessoa na linha: arrenda a linha por
+/// 60 s (`coordenacao::PRAZO_IMPLICITO_MS`), e o `set_value` do agente das
+/// sondas seguintes, na mesma linha, voltaria `CONFLICT` (medido: a sonda da
+/// rede reprovou). Provar o foco por uma tecla custaria um minuto de espera
+/// por execução.
+/// 3. **Com o `Esc`, as janelas voltam.** O kernel escreve a linha do `Esc`;
+///    o clique no OK, a seguir, fecha a janela — quem a prova de volta.
+///
+/// O que o QEMU não entrega é o que ela descobre: a sequência perdida num
+/// dispositivo reprova com a causa dita, e não se contorna no kernel.
+fn sob_a_atencao_segura(
+    monitor: &Path,
+    qe: &mut UnixStream,
+    ql: &mut BufReader<UnixStream>,
+    pedir: &mut dyn FnMut(&str, &str) -> Result<String, String>,
+    tela: (u32, u32),
+    ok: (u32, u32, u32, u32),
+) -> Result<(), String> {
+    const QUEM: &str = "atencao";
+    const TITULO: &str = r#""role":"window","label":"Sobre o Duke""#;
+    let (ox, oy, ol, oa) = ok;
+
+    // 1. O estado de antes: nenhuma das teclas que se parecem com a
+    // sequência a produz.
+    let desde = desde_do_log(pedir, QUEM)?;
+    mandar_teclas(monitor, &["delete", "ctrl-delete", "alt-delete"], QUEM)?;
+    std::thread::sleep(Duration::from_millis(800));
+    for mensagem in [ATENCAO_APERTADA, ATENCAO_DESFEITA] {
+        let n = linhas_do_console(pedir, desde, mensagem, QUEM)?;
+        if n != 0 {
+            return Err(format!(
+                "{QUEM}: sem a sequencia, o kernel escreveu `{mensagem}` ({n} vez(es))"
+            ));
+        }
+    }
+    println!(
+        "  [atencao] ok  sem a sequencia (Delete, Ctrl+Delete, Alt+Delete), o console nao veio por cima"
+    );
+
+    // 2. A sequência.
+    let desde = desde_do_log(pedir, QUEM)?;
+    mandar_teclas(monitor, &["ctrl-alt-delete"], QUEM)?;
+    let n = esperar_linha_do_console(pedir, desde, ATENCAO_APERTADA, QUEM)?;
+    if n != 1 {
+        return Err(format!(
+            "{QUEM}: a sequencia apertada uma vez saiu {n} vezes no log"
+        ));
+    }
+    println!(
+        "  [atencao] ok  Ctrl+Alt+Del pelo monitor: o kernel diz o console por cima, com o foco"
+    );
+
+    // O ponteiro: nenhuma janela o recebe. O clique no OK da janela, com o
+    // console por cima, não a fecha.
+    levar_o_ponteiro(qe, ql, pedir, (ox + ol / 2, oy + oa / 2), tela)?;
+    botao_do_mouse(qe, ql, true)?;
+    botao_do_mouse(qe, ql, false)?;
+    std::thread::sleep(Duration::from_millis(1200));
+    let arvore = pedir("ui.tree", "{}")?;
+    if !arvore.contains(TITULO) {
+        return Err(format!(
+            "{QUEM}: o clique no OK fechou a janela com o console por cima\n  {arvore}"
+        ));
+    }
+    println!("  [atencao] ok  o clique no OK, com o console por cima, nao alcanca a janela");
+
+    // 3. O Esc.
+    let desde = desde_do_log(pedir, QUEM)?;
+    mandar_teclas(monitor, &["esc"], QUEM)?;
+    esperar_linha_do_console(pedir, desde, ATENCAO_DESFEITA, QUEM)?;
+    println!("  [atencao] ok  Esc pelo monitor: as janelas de volta");
     Ok(())
 }
 
@@ -35840,6 +36006,49 @@ mod testes {
                 "remoto remoto\n",
             ]
         );
+    }
+
+    /// A conta das linhas da sequência de atenção no log: só o subsistema
+    /// `console`, só a mensagem inteira, só de `desde` em diante — a linha
+    /// velha, a de outro subsistema e a que só começa igual não contam.
+    #[test]
+    fn a_conta_das_linhas_da_atencao() {
+        use super::*;
+        let linha = |seq: u64, sub: &str, msg: &str| {
+            format!(
+                r#"{{"seq":{seq},"uptime_ms":{seq},"level":"info","subsystem":"{sub}","message":"{msg}"}}"#
+            )
+        };
+        let registros = [
+            linha(3, "console", ATENCAO_APERTADA),
+            linha(4, "console", ATENCAO_APERTADA),
+            linha(5, "usuario", ATENCAO_APERTADA),
+            linha(6, "console", &format!("{ATENCAO_APERTADA} e mais")),
+            linha(7, "console", ATENCAO_DESFEITA),
+        ]
+        .join(",");
+        let resposta = format!(
+            r#"{{"jsonrpc":"2.0","id":3,"result":{{"records":[{registros}],"total_emitted":8}}}}"#
+        );
+        let mut pedir = |_: &str, _: &str| -> Result<String, String> { Ok(resposta.clone()) };
+        assert_eq!(
+            linhas_do_console(&mut pedir, 4, ATENCAO_APERTADA, "t"),
+            Ok(1)
+        );
+        assert_eq!(
+            linhas_do_console(&mut pedir, 3, ATENCAO_APERTADA, "t"),
+            Ok(2)
+        );
+        assert_eq!(
+            linhas_do_console(&mut pedir, 5, ATENCAO_APERTADA, "t"),
+            Ok(0)
+        );
+        assert_eq!(
+            linhas_do_console(&mut pedir, 3, ATENCAO_DESFEITA, "t"),
+            Ok(1)
+        );
+        // Uma leitura que não alcança `desde` é erro, e não zero.
+        assert!(linhas_do_console(&mut pedir, 1, ATENCAO_APERTADA, "t").is_err());
     }
 
     /// Os registros de um `log.tail`: o número, o relógio, o subsistema e a
