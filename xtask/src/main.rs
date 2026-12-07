@@ -6003,8 +6003,9 @@ fn selecao_dos_selos_fora(
 /// - no kernel, fora da suíte, ver [`selecao_dos_selos_fora`];
 /// - na âncora, o `reiniciar_pcr` e o código do `TPM2_PCR_Reset` só sob
 ///   `#[cfg(feature = "modo-teste")]`;
-/// - nos manifestos, a feature `modo-teste` da âncora só pela `modo-teste`
-///   do kernel, e pelos testes da própria âncora.
+/// - no grafo que o cargo resolve para o kernel em cada alvo
+///   ([`grafo_de_producao_fora`]), a feature `modo-teste` da âncora só na
+///   compilação da suíte, e o kernel de produção sem feature nenhuma.
 ///
 /// Devolve o que estiver fora.
 fn conferir_pcrs_dos_selos(raiz: &Path) -> Result<Vec<String>, String> {
@@ -6046,49 +6047,137 @@ fn conferir_pcrs_dos_selos(raiz: &Path) -> Result<Vec<String>, String> {
             .map_err(|e| format!("não foi possível ler {arquivo}: {e}"))?;
         fora.extend(so_sob_a_feature_de_teste(arquivo, &texto, marca));
     }
-    // Os manifestos: a feature da âncora só pela suíte do kernel.
-    let mut manifestos = vec![String::from("Cargo.toml")];
-    for entrada in std::fs::read_dir(raiz)
-        .map_err(|e| format!("não foi possível listar {}: {e}", raiz.display()))?
-    {
-        let entrada = entrada.map_err(|e| format!("erro ao listar o projeto: {e}"))?;
-        let nome = entrada.file_name().to_string_lossy().into_owned();
-        if entrada.path().join("Cargo.toml").is_file() {
-            manifestos.push(format!("{nome}/Cargo.toml"));
+    // A feature da âncora só pela suíte do kernel: pelo grafo que o cargo
+    // resolve, e não pelo texto dos manifestos — uma dependência em tabela,
+    // a fraca (`ancora?/modo-teste`), a renomeada ou a de um manifesto mais
+    // fundo dão o mesmo grafo (o B5 (a) do adversário do lote 1).
+    fora.extend(features_de_teste_no_grafo_fora(&raiz.join("kernel")));
+    Ok(fora)
+}
+
+/// O `cargo tree` do kernel em `dir` para o `alvo`, com `features`: cada
+/// pacote do grafo resolvido das dependências normais e de build, numa
+/// linha `nome vX (origem)|f1,f2` — as features que o resolvedor liga nele
+/// nesta compilação. Com o lock do commit, sem a rede primeiro, e com ela se
+/// faltar o índice, como o [`metadata_com_o_lock`].
+fn grafo_de_features_do_kernel(
+    dir: &Path,
+    alvo: &str,
+    features: &[&str],
+) -> Result<String, String> {
+    let rodar = |sem_rede: bool| {
+        let mut cargo = Command::new(env!("CARGO"));
+        cargo
+            .args(["tree", "--locked", "--target", alvo, "-e", "normal,build"])
+            .args(["--prefix", "none", "-f", "{p}|{f}"])
+            .current_dir(dir);
+        if !features.is_empty() {
+            cargo.args(["--features", &features.join(",")]);
         }
-    }
-    manifestos.sort();
-    let mut pela_suite = false;
-    for manifesto in &manifestos {
-        let texto = std::fs::read_to_string(raiz.join(manifesto))
-            .map_err(|e| format!("não foi possível ler {manifesto}: {e}"))?;
-        for (n, linha) in texto.lines().enumerate() {
-            let codigo = linha.split('#').next().unwrap_or("").trim();
-            let pede = codigo.contains("ancora/modo-teste")
-                || (codigo.contains("ancora") && codigo.contains("\"modo-teste\""));
-            if !pede {
-                continue;
-            }
-            if manifesto == "kernel/Cargo.toml" && codigo.starts_with("modo-teste") {
-                pela_suite = true;
-            } else if manifesto != "ancora/Cargo.toml"
-                || codigo != "ancora = { path = \".\", features = [\"modo-teste\"] }"
-            {
-                fora.push(format!(
-                    "{manifesto}:{}: o reinício de PCR da âncora fora da suíte: {}",
-                    n + 1,
-                    linha.trim()
-                ));
-            }
+        if sem_rede {
+            cargo.arg("--offline");
         }
+        cargo
+            .output()
+            .map_err(|e| format!("o cargo não rodou: {e}"))
+    };
+    let mut saida = rodar(true)?;
+    if !saida.status.success() {
+        saida = rodar(false)?;
     }
-    if !pela_suite {
-        fora.push(
-            "kernel/Cargo.toml: a suíte não pede o reinício de PCR da âncora: a conferência está cega"
-                .into(),
+    if saida.status.success() {
+        return Ok(String::from_utf8_lossy(&saida.stdout).into_owned());
+    }
+    let erro = String::from_utf8_lossy(&saida.stderr);
+    Err(erro
+        .lines()
+        .find(|l| l.starts_with("error"))
+        .or_else(|| erro.lines().next())
+        .unwrap_or("")
+        .trim()
+        .to_string())
+}
+
+/// As features do pacote `nome` em `grafo` (a saída de
+/// [`grafo_de_features_do_kernel`]), unidas de todas as linhas dele; `None`
+/// se ele não está no grafo.
+fn features_no_grafo(grafo: &str, nome: &str) -> Option<std::collections::BTreeSet<String>> {
+    let mut achou = false;
+    let mut todas = std::collections::BTreeSet::new();
+    for linha in grafo.lines() {
+        let linha = linha.trim().trim_end_matches("(*)").trim_end();
+        let Some((pacote, features)) = linha.rsplit_once('|') else {
+            continue;
+        };
+        if pacote.split_whitespace().next() != Some(nome) {
+            continue;
+        }
+        achou = true;
+        todas.extend(
+            features
+                .split(',')
+                .map(str::trim)
+                .filter(|f| !f.is_empty())
+                .map(String::from),
         );
     }
-    Ok(fora)
+    achou.then_some(todas)
+}
+
+/// O que os grafos do kernel no `alvo` têm fora da regra da A14: `sem`, o
+/// da compilação de produção (sem feature nenhuma), com uma feature no
+/// kernel ou a `modo-teste` na âncora; e `com_teste`, o da suíte, sem a
+/// `modo-teste` na âncora — o controle de que o grafo lido é o de verdade.
+fn grafo_de_producao_fora(alvo: &str, sem: &str, com_teste: &str) -> Vec<String> {
+    let mut fora = Vec::new();
+    match features_no_grafo(sem, "duke") {
+        Some(f) if f.is_empty() => {}
+        Some(f) => fora.push(format!(
+            "kernel/Cargo.toml: o kernel de produção ({alvo}) liga as features {f:?} sem \
+             `--features`: um `default`, ou uma dependência que as pede"
+        )),
+        None => fora.push(format!(
+            "kernel/Cargo.toml: o kernel não está no grafo de {alvo}: a conferência está cega"
+        )),
+    }
+    match features_no_grafo(sem, "ancora") {
+        Some(f) if f.contains("modo-teste") => fora.push(format!(
+            "kernel/Cargo.toml: no grafo do kernel de produção ({alvo}), a âncora tem a \
+             `modo-teste` — o reinício de PCR fora da suíte: uma dependência que a pede, em \
+             qualquer grafia de qualquer manifesto"
+        )),
+        Some(_) => {}
+        None => fora.push(format!(
+            "kernel/Cargo.toml: a âncora não está no grafo de {alvo}: a conferência está cega"
+        )),
+    }
+    if !features_no_grafo(com_teste, "ancora").is_some_and(|f| f.contains("modo-teste")) {
+        fora.push(format!(
+            "kernel/Cargo.toml: a suíte ({alvo}) não liga a `modo-teste` da âncora: a \
+             conferência do grafo está cega"
+        ));
+    }
+    fora
+}
+
+/// [`grafo_de_producao_fora`] nos dois alvos do kernel em `dir`. O `cargo
+/// tree` que não responde é um achado: falha fechada.
+fn features_de_teste_no_grafo_fora(dir: &Path) -> Vec<String> {
+    let mut fora = Vec::new();
+    for arch in [Arquitetura::X86_64, Arquitetura::Aarch64] {
+        let alvo = arch.alvo();
+        match (
+            grafo_de_features_do_kernel(dir, alvo, &[]),
+            grafo_de_features_do_kernel(dir, alvo, &["modo-teste"]),
+        ) {
+            (Ok(sem), Ok(com)) => fora.extend(grafo_de_producao_fora(alvo, &sem, &com)),
+            (Err(e), _) | (_, Err(e)) => fora.push(format!(
+                "kernel/Cargo.toml: o `cargo tree` do kernel ({alvo}) não respondeu: {e}: as \
+                 features não se conferem"
+            )),
+        }
+    }
+    fora
 }
 
 /// Se a primeira linha de `texto` com `marca` está sob
@@ -6520,6 +6609,63 @@ mod testes_da_selecao_dos_selos {
                 .0
                 .is_empty()
         );
+    }
+
+    /// O B5 (a) do adversário do lote 1: a `modo-teste` da âncora pelo grafo
+    /// resolvido. O de hoje passa nos dois alvos. Toda grafia que a uniria
+    /// ao kernel de produção — uma dependência em tabela, a fraca
+    /// `ancora?/modo-teste`, a renomeada, a de um manifesto mais fundo, um
+    /// `default` — dá o mesmo grafo, o da compilação com a `modo-teste`: o
+    /// grafo de verdade da suíte, posto no lugar do de produção, reprova. Um
+    /// grafo sem a âncora ou sem o kernel, ou uma suíte sem a feature, está
+    /// cego.
+    #[test]
+    fn a_feature_de_teste_da_ancora_pelo_grafo() {
+        let dir = raiz_do_projeto().join("kernel");
+        assert_eq!(features_de_teste_no_grafo_fora(&dir), Vec::<String>::new());
+        let alvo = Arquitetura::X86_64.alvo();
+        let sem = grafo_de_features_do_kernel(&dir, alvo, &[]).unwrap();
+        let com = grafo_de_features_do_kernel(&dir, alvo, &["modo-teste"]).unwrap();
+        assert_eq!(
+            features_no_grafo(&sem, "ancora"),
+            Some(std::collections::BTreeSet::new())
+        );
+        assert!(
+            features_no_grafo(&com, "ancora")
+                .unwrap()
+                .contains("modo-teste")
+        );
+        let achados = grafo_de_producao_fora(alvo, &com, &com);
+        assert_eq!(achados.len(), 2, "{achados:?}");
+        assert!(achados[0].contains("liga as features"), "{achados:?}");
+        assert!(
+            achados[1].contains("a âncora tem a `modo-teste`"),
+            "{achados:?}"
+        );
+        // Linhas de mentira: a repetida (`(*)`) conta, e a de outro pacote
+        // com o mesmo prefixo não.
+        let k = "duke v0.1.0 (/k)|\n";
+        let mentira = |ancora: &str| format!("{k}ancora v0.1.0 (/a)|\n{ancora}");
+        assert!(grafo_de_producao_fora(alvo, &mentira(""), &com).is_empty());
+        for ancora in [
+            "ancora v0.1.0 (/a)|modo-teste (*)\n",
+            "ancora v0.1.0 (/a)|default,modo-teste\n",
+        ] {
+            assert_eq!(
+                grafo_de_producao_fora(alvo, &mentira(ancora), &com).len(),
+                1,
+                "{ancora}"
+            );
+        }
+        assert!(
+            grafo_de_producao_fora(alvo, &mentira("ancora-x v1.0.0|modo-teste\n"), &com).is_empty()
+        );
+        assert_eq!(
+            grafo_de_producao_fora(alvo, "duke v0.1.0 (/k)|quedas\n", &com).len(),
+            2
+        );
+        assert_eq!(grafo_de_producao_fora(alvo, &sem, &sem).len(), 1);
+        assert_eq!(grafo_de_producao_fora(alvo, "", &com).len(), 2);
     }
 
     /// O `reiniciar_pcr` só sob a feature: no `impl` com o atributo, ou com o
