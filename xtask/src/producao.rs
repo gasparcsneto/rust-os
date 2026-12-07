@@ -914,9 +914,13 @@ pub(crate) fn conferir_a_compilacao_de_producao(features: &[&str]) -> Result<(),
     Ok(())
 }
 
-/// O kernel de uma imagem publicada, conferido antes de compilar: o único
-/// caminho do `publicar` até o compilador (o `cargo xtask invariantes`
-/// confere).
+/// O kernel de uma imagem publicada, conferido antes e depois de compilar:
+/// o único caminho do `publicar` até o compilador (o `cargo xtask
+/// invariantes` confere). Antes, as features ([`conferir_a_compilacao_de_producao`])
+/// e o config do cargo ([`conferir_o_config_de_producao`]); depois, o ELF
+/// ([`conferir_os_simbolos_de_producao`]) — o artefato, e não só as
+/// entradas, fecha de uma vez todo caminho por que o código de teste
+/// entraria (o B1 do adversário do lote 1 da R13-I4).
 pub(crate) fn compilar_o_kernel_de_producao(
     arch: Arquitetura,
     release: bool,
@@ -924,7 +928,100 @@ pub(crate) fn compilar_o_kernel_de_producao(
     saida: &Path,
 ) -> Result<PathBuf, String> {
     conferir_a_compilacao_de_producao(features)?;
-    super::compilar_o_kernel(arch, release, features, Some(saida))
+    conferir_o_config_de_producao(&super::raiz_do_projeto(), None)?;
+    let elf = super::compilar_o_kernel(arch, release, features, Some(saida))?;
+    conferir_os_simbolos_de_producao(&elf)?;
+    Ok(elf)
+}
+
+/// O config do cargo como o cargo o lê em `kernel/` de `raiz` — os arquivos
+/// de cima, o do `CARGO_HOME` (o de `cargo_home`, quando dado) e as
+/// variáveis —, com os rustflags exatos da lista
+/// (`config_do_kernel_fora`). A conferência do começo de todo comando
+/// aceita um `--cfg` com qualquer valor; um `--cfg` com a feature das quedas no
+/// config do usuário ligaria a feature que [`conferir_a_compilacao_de_producao`]
+/// recusa pelo nome.
+pub(crate) fn conferir_o_config_de_producao(
+    raiz: &Path,
+    cargo_home: Option<&Path>,
+) -> Result<(), String> {
+    let fora = super::config_do_kernel_fora_com(raiz, cargo_home);
+    if fora.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "a compilação de produção não se faz com este config do cargo: {}",
+            fora.join("; ")
+        ))
+    }
+}
+
+/// Os símbolos que só a compilação de teste tem: a suíte, o plano das
+/// quedas, o reinício de PCR da âncora e a troca da instantânea da
+/// configuração. Um deles num kernel de produção é código de teste que
+/// entrou por fora das features — um rustflag, um config, um manifesto.
+pub(crate) const SIMBOLOS_DE_TESTE: [&str; 4] = [
+    "duke::testes::",
+    "duke::quedas::",
+    "reiniciar_pcr",
+    "trocar_de_teste",
+];
+
+/// Os símbolos de [`SIMBOLOS_DE_TESTE`] em `tabela`, a saída do `llvm-nm
+/// --demangle`: cada linha com um deles, até cinco, e quantas são.
+pub(crate) fn simbolos_de_teste_em(tabela: &str) -> (Vec<String>, usize) {
+    let mut achados = Vec::new();
+    let mut total = 0usize;
+    for linha in tabela.lines() {
+        if SIMBOLOS_DE_TESTE.iter().any(|s| linha.contains(s)) {
+            total += 1;
+            if achados.len() < 5 {
+                achados.push(linha.trim().to_string());
+            }
+        }
+    }
+    (achados, total)
+}
+
+/// Confere o ELF do kernel de produção: nenhum de [`SIMBOLOS_DE_TESTE`]. A
+/// tabela sai do `llvm-nm --demangle`, antes de o `publicar` tirar os
+/// símbolos da imagem.
+pub(crate) fn conferir_os_simbolos_de_producao(elf: &Path) -> Result<(), String> {
+    let nm = super::ferramenta_llvm("llvm-nm")?;
+    let saida = std::process::Command::new(&nm)
+        .arg("--demangle")
+        .arg(elf)
+        .output()
+        .map_err(|e| format!("não foi possível invocar o llvm-nm: {e}"))?;
+    if !saida.status.success() {
+        return Err(format!(
+            "o llvm-nm falhou ao ler {}: {}",
+            elf.display(),
+            String::from_utf8_lossy(&saida.stderr)
+        ));
+    }
+    let tabela = String::from_utf8_lossy(&saida.stdout);
+    if tabela.lines().count() == 0 {
+        return Err(format!(
+            "o llvm-nm não leu símbolo nenhum de {}: a conferência está cega",
+            elf.display()
+        ));
+    }
+    let (achados, total) = simbolos_de_teste_em(&tabela);
+    if total > 0 {
+        return Err(format!(
+            "o kernel de produção em {} tem {total} símbolo(s) da compilação de teste — a \
+             suíte, as quedas, o reinício de PCR ou a troca da instantânea —, que entraram \
+             sem passar pelas features (um rustflag ou um config de fora). Os primeiros:\n  {}",
+            elf.display(),
+            achados.join("\n  ")
+        ));
+    }
+    println!(
+        "[xtask] o kernel de produção não tem símbolo da compilação de teste ({} símbolos lidos)",
+        tabela.lines().count()
+    );
+    Ok(())
 }
 
 /// `cargo xtask publicar <chave> <versão> <geração>`: a imagem de slot de
@@ -1501,6 +1598,121 @@ mod testes {
         // recusadas.
         assert!(conferir_a_compilacao_de_producao(&["outra"]).is_err());
         assert!(FEATURES_DE_PRODUCAO.is_empty());
+    }
+
+    /// O B1 do adversário do lote 1 da R13-I4: a compilação do kernel não
+    /// herda os rustflags que o cargo lê do ambiente como config — o
+    /// `CARGO_BUILD_RUSTFLAGS` e o `CARGO_TARGET_<alvo>_RUSTFLAGS` dos dois
+    /// alvos do kernel, sempre; o de outro alvo, quando está no ambiente —,
+    /// nem os do build do `xtask`. A parte da suíte só vai quando pedida.
+    #[test]
+    fn o_kernel_nao_herda_os_rustflags_do_ambiente() {
+        let tiradas = super::super::variaveis_tiradas_do_kernel(&[
+            "PATH".into(),
+            "CARGO_TARGET_RISCV64GC_UNKNOWN_NONE_ELF_RUSTFLAGS".into(),
+            "CARGO_TARGET_X86_64_UNKNOWN_NONE_LINKER".into(),
+            "CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS".into(),
+        ]);
+        for v in [
+            "CARGO_ENCODED_RUSTFLAGS",
+            "RUSTFLAGS",
+            "CARGO_TARGET_DIR",
+            "CARGO_BUILD_RUSTFLAGS",
+            "CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS",
+            "CARGO_TARGET_AARCH64_UNKNOWN_NONE_SOFTFLOAT_RUSTFLAGS",
+            "CARGO_TARGET_RISCV64GC_UNKNOWN_NONE_ELF_RUSTFLAGS",
+        ] {
+            assert_eq!(
+                tiradas.iter().filter(|t| *t == v).count(),
+                1,
+                "{v}: {tiradas:?}"
+            );
+        }
+        assert!(
+            !tiradas
+                .iter()
+                .any(|t| t == "PATH" || t.ends_with("_LINKER")),
+            "{tiradas:?}"
+        );
+        // E no comando de verdade, pelo `get_envs`: cada uma tirada (`None`).
+        let mut cargo = std::process::Command::new("cargo");
+        super::super::ambiente_do_kernel(&mut cargo, None);
+        let ambiente: Vec<(String, Option<String>)> = cargo
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        for v in [
+            "CARGO_BUILD_RUSTFLAGS",
+            "CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS",
+            "CARGO_TARGET_AARCH64_UNKNOWN_NONE_SOFTFLOAT_RUSTFLAGS",
+            "RUSTFLAGS",
+            "CARGO_ENCODED_RUSTFLAGS",
+            "CARGO_TARGET_DIR",
+            crate::partes::DA_SUITE,
+        ] {
+            assert!(
+                ambiente.contains(&(v.to_string(), None)),
+                "{v} nao foi tirada: {ambiente:?}"
+            );
+        }
+        assert!(
+            !ambiente.iter().any(|(_, v)| v.is_some()),
+            "sem parte, nada se poe: {ambiente:?}"
+        );
+    }
+
+    /// A conferência do ELF de produção (o item (c) do B1 do adversário do
+    /// lote 1 da R13-I4): cada símbolo de teste numa tabela do `llvm-nm
+    /// --demangle` reprova, contado; a de um kernel sem eles passa.
+    #[test]
+    fn os_simbolos_de_teste_reprovam_o_kernel_de_producao() {
+        let limpo = "ffffffff80001000 T duke::configuracao::medir\n\
+                     ffffffff80002000 t duke::configuracao::tomar_segredo\n\
+                     ffffffff80003000 t <ancora::Ancora>::ler_pcrs::<duke::tpm::Tis>\n";
+        assert_eq!(simbolos_de_teste_em(limpo), (Vec::new(), 0));
+        for simbolo in [
+            "ffffffff80004000 t duke::testes::executar_todos",
+            "ffffffff80004000 t duke::quedas::carregar::<duke::persistencia::Particao>",
+            "ffffffff80004000 t <ancora::Ancora>::reiniciar_pcr::<duke::tpm::Tis>",
+            "ffffffff80004000 t duke::configuracao::trocar_de_teste",
+            "ffffffff80004000 t duke::armazem::trocar_de_teste",
+        ] {
+            let (achados, total) = simbolos_de_teste_em(&format!("{limpo}{simbolo}\n"));
+            assert_eq!((achados.as_slice(), total), (&[simbolo.to_string()][..], 1));
+        }
+        let muitos: String = (0..9)
+            .map(|i| format!("ffffffff8000{i}000 t duke::testes::caso_{i}\n"))
+            .collect();
+        let (achados, total) = simbolos_de_teste_em(&muitos);
+        assert_eq!((achados.len(), total), (5, 9));
+        assert_eq!(
+            SIMBOLOS_DE_TESTE,
+            [
+                "duke::testes::",
+                "duke::quedas::",
+                "reiniciar_pcr",
+                "trocar_de_teste"
+            ]
+        );
+    }
+
+    /// A conferência de um ELF de verdade, à mão: `DUKE_ELF_A_CONFERIR` com
+    /// o caminho de um kernel e `DUKE_ELF_E_DE_TESTE` com `1` se ele é o da
+    /// suíte (tem de reprovar) ou `0` se é o de produção (tem de passar).
+    /// Ignorado na CI: pede um kernel compilado.
+    #[test]
+    #[ignore = "pede um ELF do kernel: DUKE_ELF_A_CONFERIR e DUKE_ELF_E_DE_TESTE"]
+    fn a_conferencia_dos_simbolos_num_elf_de_verdade() {
+        let elf = std::env::var("DUKE_ELF_A_CONFERIR").expect("DUKE_ELF_A_CONFERIR");
+        let de_teste = std::env::var("DUKE_ELF_E_DE_TESTE").expect("DUKE_ELF_E_DE_TESTE") == "1";
+        let r = conferir_os_simbolos_de_producao(Path::new(&elf));
+        println!("{elf}: {r:?}");
+        assert_eq!(r.is_err(), de_teste, "{r:?}");
     }
 
     /// O `operar --imagem` lê e confere a imagem antes de abrir o canal: o

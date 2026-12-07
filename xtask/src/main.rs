@@ -987,6 +987,42 @@ fn compilar_o_kernel_com(
     Ok(elf)
 }
 
+/// As variáveis que a compilação do kernel não herda: as que descrevem o
+/// build do `xtask` (os rustflags dele e o diretório de saída) e os
+/// rustflags que o cargo lê do ambiente como config — o
+/// `CARGO_BUILD_RUSTFLAGS` e o `CARGO_TARGET_<alvo>_RUSTFLAGS`, que ele
+/// **soma** aos do `kernel/.cargo`. Um `--cfg` com a feature das quedas ali ligaria
+/// a feature sem o `--features`, e o `publicar` conferiria a lista vazia (o
+/// B1 do adversário do lote 1 da R13-I4, a classe da A14): os rustflags do
+/// kernel são os do config dele, e só. As dos dois alvos do kernel saem
+/// sempre; as de outro alvo, quando estão em `do_ambiente`.
+fn variaveis_tiradas_do_kernel(do_ambiente: &[String]) -> Vec<String> {
+    let mut tiradas: Vec<String> = [
+        "CARGO_ENCODED_RUSTFLAGS",
+        "RUSTFLAGS",
+        "CARGO_TARGET_DIR",
+        "CARGO_BUILD_RUSTFLAGS",
+    ]
+    .iter()
+    .map(|v| v.to_string())
+    .collect();
+    for arch in [Arquitetura::X86_64, Arquitetura::Aarch64] {
+        tiradas.push(format!(
+            "CARGO_TARGET_{}_RUSTFLAGS",
+            arch.alvo().to_ascii_uppercase().replace(['-', '.'], "_")
+        ));
+    }
+    for nome in do_ambiente {
+        if nome.starts_with("CARGO_TARGET_")
+            && nome.ends_with("_RUSTFLAGS")
+            && !tiradas.contains(nome)
+        {
+            tiradas.push(nome.clone());
+        }
+    }
+    tiradas
+}
+
 /// O ambiente da compilação do kernel.
 ///
 /// O cargo exporta variáveis que descrevem o build *do xtask*. Se elas
@@ -1000,7 +1036,10 @@ fn compilar_o_kernel_com(
 /// kernel quando ela muda, aparece ou some: o rustc registra a variável
 /// lida entre as dependências da compilação.
 fn ambiente_do_kernel(cargo: &mut Command, parte: Option<protocolo::partes::Parte>) {
-    for var in ["CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", "CARGO_TARGET_DIR"] {
+    let do_ambiente: Vec<String> = std::env::vars_os()
+        .map(|(nome, _)| nome.to_string_lossy().into_owned())
+        .collect();
+    for var in variaveis_tiradas_do_kernel(&do_ambiente) {
         cargo.env_remove(var);
     }
     cargo.env_remove(partes::DA_SUITE);
@@ -15094,8 +15133,15 @@ fn textos_do_json(json: &str) -> Option<Vec<String>> {
 /// falha fechada. O config de `kernel/` é também o da raiz — o cargo lê os
 /// diretórios de cima —, e o que ele não pode ter, a raiz também não.
 fn config_do_kernel_fora(raiz: &Path) -> Vec<String> {
+    config_do_kernel_fora_com(raiz, None)
+}
+
+/// [`config_do_kernel_fora`], com o `CARGO_HOME` em `cargo_home` quando
+/// dado — o teste do B1 do adversário do lote 1 da R13-I4 põe ali um config
+/// do usuário com um `--cfg` a mais.
+fn config_do_kernel_fora_com(raiz: &Path, cargo_home: Option<&Path>) -> Vec<String> {
     let dir = raiz.join("kernel");
-    let consultar = |chave: &str| compilador::valor_do_config(&dir, chave);
+    let consultar = |chave: &str| compilador::valor_do_config(&dir, chave, cargo_home);
     let mut fora = Vec::new();
     let nao_respondeu = |e: String, fora: &mut Vec<String>| {
         fora.push(format!(
@@ -19629,6 +19675,48 @@ mod testes_dos_nomes_protegidos {
     /// hospedeiro e o de um `cfg(…)`, também no config da raiz, que o cargo lê
     /// de dentro de `kernel/` —, a `[source]`, a `[patch]`, a `[host]` e o
     /// perfil inteiro, também sem rustflags.
+    /// O B1 do adversário do lote 1 da R13-I4: o config do usuário — o
+    /// `config.toml` de um `CARGO_HOME` temporário — com um
+    /// `--cfg` a mais, com a feature das quedas, nos rustflags do alvo ou nos do
+    /// build, faz a compilação de produção recusar antes de compilar, pelo
+    /// config como o cargo o lê. O mesmo `CARGO_HOME` vazio passa.
+    #[test]
+    fn a_producao_recusa_o_cfg_do_config_do_usuario() {
+        let raiz = arvore_do_build("producao-cargo-home");
+        let casa = crate::temporario::Temporario::novo("producao-cargo-home-casa");
+        assert_eq!(
+            crate::producao::conferir_o_config_de_producao(&raiz, Some(casa.caminho())),
+            Ok(())
+        );
+        let cfg = "[\"--cfg\", 'feature=\"quedas\"']";
+        for (config, chave) in [
+            (
+                format!("[target.x86_64-unknown-none]\nrustflags = {cfg}\n"),
+                "`target.x86_64-unknown-none.rustflags`",
+            ),
+            (
+                format!("[target.aarch64-unknown-none-softfloat]\nrustflags = {cfg}\n"),
+                "`target.aarch64-unknown-none-softfloat.rustflags`",
+            ),
+            (format!("[build]\nrustflags = {cfg}\n"), "`build.rustflags`"),
+        ] {
+            std::fs::write(casa.join("config.toml"), &config).unwrap();
+            let e = crate::producao::conferir_o_config_de_producao(&raiz, Some(casa.caminho()))
+                .expect_err(&config);
+            assert!(
+                e.starts_with("a compilação de produção não se faz com este config do cargo")
+                    && e.contains(chave)
+                    && e.contains(crate::persistencia::FEATURE_DE_QUEDAS),
+                "{config}: {e}"
+            );
+        }
+        std::fs::remove_file(casa.join("config.toml")).unwrap();
+        assert_eq!(
+            crate::producao::conferir_o_config_de_producao(&raiz, Some(casa.caminho())),
+            Ok(())
+        );
+    }
+
     #[test]
     fn o_config_efetivo_do_kernel() {
         assert_eq!(

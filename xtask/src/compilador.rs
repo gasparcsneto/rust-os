@@ -1441,9 +1441,16 @@ fn config_inteiro(dir: &Path) -> Result<String, String> {
 /// (`target.<alvo>.rustflags`, `build.rustflags`), e não na de uma tabela
 /// inteira, de que o cargo só as cita. A consulta é a do cargo nightly
 /// (`-Zunstable-options config get`); o canário diz se ela mudar. Falha
-/// fechada: uma resposta que não se entende é um erro.
-pub(crate) fn valor_do_config(dir: &Path, chave: &str) -> Result<Option<String>, String> {
-    let saida = Command::new(env!("CARGO"))
+/// fechada: uma resposta que não se entende é um erro. Com `cargo_home`,
+/// o `CARGO_HOME` é o dele — o config do usuário que o cargo lê de lá —; sem
+/// ele, o do ambiente.
+pub(crate) fn valor_do_config(
+    dir: &Path,
+    chave: &str,
+    cargo_home: Option<&Path>,
+) -> Result<Option<String>, String> {
+    let mut cargo = Command::new(env!("CARGO"));
+    cargo
         .args([
             "-Zunstable-options",
             "config",
@@ -1452,7 +1459,11 @@ pub(crate) fn valor_do_config(dir: &Path, chave: &str) -> Result<Option<String>,
             "json-value",
             chave,
         ])
-        .current_dir(dir)
+        .current_dir(dir);
+    if let Some(casa) = cargo_home {
+        cargo.env("CARGO_HOME", casa);
+    }
+    let saida = cargo
         .output()
         .map_err(|e| format!("o cargo não rodou: {e}"))?;
     if saida.status.success() {
