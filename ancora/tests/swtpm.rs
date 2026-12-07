@@ -1094,7 +1094,10 @@ fn o_selado_mexido_e_recusado() {
 /// passou pelo interposto (A1): nem na resposta do `TPM2_Create`, nem no
 /// `TPM2_Load`. Janelas de 16 bytes: um acaso de 16 bytes iguais não acontece.
 fn sem_o_bloco_privado(i: &Interposto, privado: &[u8], de_que: &str) {
-    assert!(privado.len() >= 16, "o bloco privado de {de_que} e curto demais");
+    assert!(
+        privado.len() >= 16,
+        "o bloco privado de {de_que} e curto demais"
+    );
     let quadros = i.comandos.iter().chain(&i.respostas);
     for (n, b) in quadros.enumerate() {
         assert!(
