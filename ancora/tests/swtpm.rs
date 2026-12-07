@@ -1090,8 +1090,24 @@ fn o_selado_mexido_e_recusado() {
     assert_eq!(e, Some(Erro::Codigo(INTEGRIDADE)), "a geracao trocada");
 }
 
+/// O bloco privado de um selado não aparece em claro em nenhum quadro que
+/// passou pelo interposto (A1): nem na resposta do `TPM2_Create`, nem no
+/// `TPM2_Load`. Janelas de 16 bytes: um acaso de 16 bytes iguais não acontece.
+fn sem_o_bloco_privado(i: &Interposto, privado: &[u8], de_que: &str) {
+    assert!(privado.len() >= 16, "o bloco privado de {de_que} e curto demais");
+    let quadros = i.comandos.iter().chain(&i.respostas);
+    for (n, b) in quadros.enumerate() {
+        assert!(
+            !b.windows(16).any(|w| privado.windows(16).any(|p| p == w)),
+            "o bloco privado de {de_que} passou em claro no quadro {n}"
+        );
+    }
+}
+
 /// A semente não passa em claro pelo barramento: nem na selagem, nem na
-/// abertura. A senha do índice de geração também não.
+/// abertura. A senha do índice de geração também não. E o bloco privado do
+/// selado também não (A1): o `outPrivate` volta cifrado do `TPM2_Create`, o
+/// `inPrivate` vai cifrado ao `TPM2_Load`.
 #[test]
 fn a_semente_nao_passa_pelo_barramento() {
     let mut tpm = Swtpm::novo("cofre-escuta");
@@ -1120,6 +1136,7 @@ fn a_semente_nao_passa_pelo_barramento() {
             "a senha do indice de geracao passou pelo barramento"
         );
     }
+    sem_o_bloco_privado(&i, selado.privado(), "uma semente");
 }
 
 /// A resposta do `TPM2_Unseal` vem cifrada **e** autenticada: um byte do
@@ -1681,6 +1698,7 @@ fn a_identidade_nao_passa_pelo_barramento() {
             "a chave da identidade passou pelo barramento"
         );
     }
+    sem_o_bloco_privado(&i, selado.privado(), "a identidade");
 }
 
 /// Outro TPM: a EK da área não é a dele, e a conexão recusa antes de

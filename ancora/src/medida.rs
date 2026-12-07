@@ -668,7 +668,9 @@ impl Ancora {
                 resto: &[],
                 cifrar_o_primeiro: true,
                 alca_da_resposta: None,
-                decifrar_a_resposta: false,
+                // O `outPrivate`, o primeiro parâmetro da resposta, volta
+                // cifrado pela sessão: o bloco privado não passa em claro.
+                decifrar_a_resposta: true,
                 auditar: false,
             },
             &mut saida,

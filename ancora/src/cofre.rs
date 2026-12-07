@@ -40,6 +40,17 @@
 //! da sessão de política sobre o `cpHash`, que tem o nome do objeto: o TPM
 //! recusa abrir outro objeto posto no mesmo handle.
 //!
+//! O bloco privado também não passa em claro (R13-I4, A1): ele volta do
+//! `TPM2_Create` como o primeiro parâmetro da resposta (`outPrivate`),
+//! cifrado pela sessão salgada, e vai ao `TPM2_Load` como o primeiro
+//! parâmetro (`inPrivate`), cifrado por ela. A regra é uma só para todo
+//! selado deste pacote — as sementes, a identidade e o selo medido —, e o
+//! HMAC de cada lado cobre o texto cifrado. Quem escuta o barramento não
+//! leva o bloco para carregá-lo noutra hora: o que guarda as sementes é a
+//! política **e** o bloco não vazar — o journal cifrado no disco, a sessão
+//! no trânsito. Nada muda no selo nem no formato: o TPM recebe e devolve o
+//! mesmo bloco, só que sem o expor no fio.
+//!
 //! # O bloqueio
 //!
 //! O primário e o objeto selado têm `noDA`, e o índice de geração é
@@ -571,7 +582,9 @@ impl Ancora {
                 resto: &[],
                 cifrar_o_primeiro: true,
                 alca_da_resposta: None,
-                decifrar_a_resposta: false,
+                // O `outPrivate`, o primeiro parâmetro da resposta, volta
+                // cifrado pela sessão: o bloco privado não passa em claro.
+                decifrar_a_resposta: true,
                 auditar: false,
             },
             &mut saida,
@@ -625,7 +638,7 @@ impl Ancora {
     }
 
     /// `TPM2_Load` de um selado sob o primário do `cofre`, pela sessão
-    /// salgada. A alça vai para `alca` assim que lida — quem chama a tira
+    /// salgada, com o bloco privado cifrado por ela (A1). A alça vai para `alca` assim que lida — quem chama a tira
     /// do TPM, carregado ou não —, e o nome que o TPM deu ao objeto,
     /// autenticado com a resposta, tem de ser `nome`: o da parte pública
     /// que foi.
@@ -658,7 +671,9 @@ impl Ancora {
                 senha: &[],
                 parametros: &mut p.bytes[..tam],
                 resto: &[],
-                cifrar_o_primeiro: false,
+                // O `inPrivate`, o primeiro parâmetro, vai cifrado pela
+                // sessão: o bloco privado não passa em claro.
+                cifrar_o_primeiro: true,
                 alca_da_resposta: Some(alca),
                 decifrar_a_resposta: false,
                 auditar: false,
@@ -953,7 +968,9 @@ impl Ancora {
                 resto: &[],
                 cifrar_o_primeiro: true,
                 alca_da_resposta: None,
-                decifrar_a_resposta: false,
+                // O `outPrivate`, o primeiro parâmetro da resposta, volta
+                // cifrado pela sessão: o bloco privado não passa em claro.
+                decifrar_a_resposta: true,
                 auditar: false,
             },
             &mut saida,

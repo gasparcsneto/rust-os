@@ -645,6 +645,45 @@ fn selar_depois_do_fecho_e_conferir_pelo_nome() {
     c.fechar(&mut tpm);
 }
 
+/// O bloco privado do selo medido não passa em claro pelo barramento (A1):
+/// volta cifrado do `TPM2_Create` e vai cifrado ao `TPM2_Load`, na selagem,
+/// na conferência sem abrir e na abertura. O segredo também não.
+#[test]
+fn o_bloco_privado_do_selo_medido_nao_passa_pelo_barramento() {
+    let mut tpm = Swtpm::novo("bloco");
+    let mut t = Interposto::novo(&mut tpm);
+    let (mut a, c) = conectado(&mut t, None);
+    let m = medir(&mut t, &mut a, "v1", None);
+    let selado = a
+        .selar_medido(&mut t, &c, &m, &segredo(7), &mut DoSistema)
+        .unwrap();
+    a.conferir_selo_medido(&mut t, &c, &m, &selado, &mut DoSistema)
+        .unwrap();
+    let aberto = a
+        .abrir_medido(&mut t, &c, &m, &selado, &mut DoSistema)
+        .unwrap();
+    assert_eq!(aberto.como_bytes(), &segredo(7));
+    let codigos: Vec<u32> = t.trocas.iter().map(|(c, _)| codigo_do_comando(c)).collect();
+    for esperado in [0x153, CC_LOAD, CC_UNSEAL] {
+        assert!(codigos.contains(&esperado), "o comando {esperado:#x} nao passou");
+    }
+    let privado = selado.privado();
+    assert!(privado.len() >= 16);
+    for (n, (c, r)) in t.trocas.iter().enumerate() {
+        for b in [c, r] {
+            assert!(
+                !b.windows(16).any(|w| privado.windows(16).any(|p| p == w)),
+                "o bloco privado passou em claro na troca {n}"
+            );
+            assert!(
+                !b.windows(8).any(|w| segredo(7).windows(8).any(|p| p == w)),
+                "o segredo passou em claro na troca {n}"
+            );
+        }
+    }
+    c.fechar(&mut t);
+}
+
 /// A leitura dos PCR vem autenticada pela sessão salgada: uma resposta com
 /// um byte trocado, uma resposta repetida de antes do fecho, ou uma
 /// resposta sem sessão, são recusadas.
