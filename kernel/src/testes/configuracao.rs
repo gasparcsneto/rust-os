@@ -369,7 +369,7 @@ pub fn a_troca_no_vfs_depois_da_instantanea_nao_muda_nada() -> Resultado {
         let politica_depois = politica_de_agora();
         let lidas = crate::vfs::leituras_da_configuracao() - contador;
         // E o VFS de agora tem a hostil: a troca valeu.
-        let pelo_vfs = crate::vfs::ler_tudo(configuracao::CAMINHO_DA_POLITICA);
+        let pelo_vfs = crate::vfs::ler_tudo(Arquivo::Politica.caminho());
         (depois, politica_depois, lidas, pelo_vfs)
     })?;
     let (depois, politica_depois, lidas, pelo_vfs) = r;

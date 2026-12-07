@@ -16625,7 +16625,7 @@ fn sigilo_resposta_que_nao_sai_encerra_a_sessao() -> Resultado {
 /// kernel continua lendo-a pelo caminho dele.
 fn sigilo_a_chave_do_duke_nao_se_le() -> Resultado {
     use crate::vfs::{Erro, ler_segredo, ler_tudo, listar};
-    let caminho = crate::identidade::CAMINHO_DA_CHAVE;
+    let caminho = crate::configuracao::Arquivo::Chave.caminho();
     if ler_tudo(caminho).err() != Some(Erro::Reservado)
         || ler_tudo("/etc//duke/./privado/chave").err() != Some(Erro::Reservado)
         || listar("/etc/duke/privado", |_| {}).err() != Some(Erro::Reservado)
@@ -16644,7 +16644,7 @@ fn sigilo_a_chave_do_duke_nao_se_le() -> Resultado {
         Ok(bytes) if bytes.len() == 65 => {}
         _ => return Err("o kernel nao le a propria chave"),
     }
-    if ler_segredo(crate::configuracao::CAMINHO_DOS_AGENTES).is_ok() {
+    if ler_segredo(crate::configuracao::Arquivo::Agentes.caminho()).is_ok() {
         return Err("ler_segredo leu fora do diretorio reservado");
     }
     // E o registro da imagem chegou: os quatro agentes e o grupo de três

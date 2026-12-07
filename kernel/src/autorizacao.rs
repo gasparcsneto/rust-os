@@ -63,9 +63,9 @@ use alloc::vec::Vec;
 
 use crate::agent::registry::{Acesso, Command, Mais, Plano};
 
-/// Onde a política mora no disco: na configuração medida (R13-I4); os
-/// bytes vêm da instantânea do boot — ver [`crate::configuracao`].
-pub use crate::configuracao::CAMINHO_DA_POLITICA;
+// Onde a política mora no disco: na configuração medida (R13-I4); os
+// bytes vêm da instantânea do boot — ver [`crate::configuracao`].
+// O caminho sai pelo `Arquivo::caminho` (R13-I4, o B5 (c) do lote 1).
 
 /// Quantos registros a auditoria guarda na memória. Os que saem pela ponta
 /// deixam o elo como âncora — ver [`politica::auditoria`].
@@ -918,7 +918,7 @@ pub fn carregar() {
         crate::log_error!(
             "politica",
             "{}: {}; vale a de emergencia",
-            CAMINHO_DA_POLITICA,
+            crate::configuracao::Arquivo::Politica.caminho(),
             detalhe
         );
     }
@@ -934,7 +934,7 @@ pub fn carregar() {
     auditar(
         &sistema,
         "policy.load",
-        CAMINHO_DA_POLITICA,
+        crate::configuracao::Arquivo::Politica.caminho(),
         codigo,
         &resumo,
         &detalhe,

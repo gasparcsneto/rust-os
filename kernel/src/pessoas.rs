@@ -88,11 +88,11 @@ use sigilo::credencial::{self, Credencial, Custo, TAM_SAL, TAM_VERIFICADOR};
 use sigilo::pessoas::{Estado, IdPessoa, Pessoa};
 use sigilo::registro::nome_valido;
 
-/// Onde mora o registro de pessoas. No diretório reservado: o verificador
-/// não é a senha, mas quem o tem pode testar palpites fora da máquina. Na
-/// configuração medida (R13-I4): os bytes vêm da instantânea do boot, uma
-/// vez — ver [`crate::configuracao::tomar_segredo`].
-pub use crate::configuracao::CAMINHO_DAS_PESSOAS;
+// Onde mora o registro de pessoas. No diretório reservado: o verificador
+// não é a senha, mas quem o tem pode testar palpites fora da máquina. Na
+// configuração medida (R13-I4): os bytes vêm da instantânea do boot, uma
+// vez — ver [`crate::configuracao::tomar_segredo`].
+// O caminho sai pelo `Arquivo::caminho` (R13-I4, o B5 (c) do lote 1).
 
 /// Quantas pessoas o registro guarda. Revogadas contam: elas ficam.
 pub const MAIOR_REGISTRO: usize = 64;
@@ -236,7 +236,7 @@ fn ler_o_registro_medido() -> Vec<Pessoa> {
             crate::log_info!(
                 "pessoas",
                 "{} ({}): nenhuma pessoa registrada",
-                CAMINHO_DAS_PESSOAS,
+                crate::configuracao::Arquivo::Pessoas.caminho(),
                 e.motivo()
             );
             Vec::new()
@@ -260,7 +260,11 @@ fn carregar_com(pessoas: Vec<Pessoa>) {
 
 fn ler_registro(bytes: &[u8]) -> Vec<Pessoa> {
     let Ok(texto) = core::str::from_utf8(bytes) else {
-        crate::log_error!("pessoas", "{} nao e texto", CAMINHO_DAS_PESSOAS);
+        crate::log_error!(
+            "pessoas",
+            "{} nao e texto",
+            crate::configuracao::Arquivo::Pessoas.caminho()
+        );
         return Vec::new();
     };
     let mut pessoas: Vec<Pessoa> = Vec::new();
@@ -275,7 +279,7 @@ fn ler_registro(bytes: &[u8]) -> Vec<Pessoa> {
                     crate::log_warn!(
                         "pessoas",
                         "{}:{}: identificador ou nome repetido, ignorada",
-                        CAMINHO_DAS_PESSOAS,
+                        crate::configuracao::Arquivo::Pessoas.caminho(),
                         i + 1
                     );
                     continue;
@@ -286,7 +290,7 @@ fn ler_registro(bytes: &[u8]) -> Vec<Pessoa> {
             Err(e) => crate::log_warn!(
                 "pessoas",
                 "{}:{}: {}, ignorada",
-                CAMINHO_DAS_PESSOAS,
+                crate::configuracao::Arquivo::Pessoas.caminho(),
                 i + 1,
                 e.motivo()
             ),

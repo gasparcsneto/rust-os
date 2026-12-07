@@ -55,25 +55,31 @@ use crate::trava::Mutex;
 /// O diretório medido.
 pub const DIRETORIO: &str = forma::DIRETORIO;
 
+// Os caminhos são privados (o B5 (c) do adversário do lote 1 da R13-I4):
+// quem lê a configuração a pede pelo [`Arquivo`], e o caminho só sai pelo
+// [`Arquivo::caminho`], para o log. Um `vfs::ler_tudo(CAMINHO_…)` noutro
+// módulo nem compila, e o `cargo xtask invariantes` recusa o caminho de um
+// `Arquivo` numa linha que chama o VFS.
+
 /// O registro das chaves que assinam as imagens que a máquina aceita — ver
 /// [`crate::slots`].
-pub const CAMINHO_DAS_CHAVES_DE_ATUALIZACAO: &str = "/etc/duke/atualizacao";
+const CAMINHO_DAS_CHAVES_DE_ATUALIZACAO: &str = "/etc/duke/atualizacao";
 /// Os administradores: o grupo do quórum — ver [`crate::identidade`].
-pub const CAMINHO_DOS_ADMINISTRADORES: &str = "/etc/duke/administradores";
+const CAMINHO_DOS_ADMINISTRADORES: &str = "/etc/duke/administradores";
 /// Os agentes que falam pelas portas.
-pub const CAMINHO_DOS_AGENTES: &str = "/etc/duke/agentes";
+const CAMINHO_DOS_AGENTES: &str = "/etc/duke/agentes";
 /// Os editores, que selam código.
-pub const CAMINHO_DOS_EDITORES: &str = "/etc/duke/editores";
+const CAMINHO_DOS_EDITORES: &str = "/etc/duke/editores";
 /// Os domínios de assinatura — ver [`crate::chaves`].
-pub const CAMINHO_DOS_DOMINIOS: &str = "/etc/duke/dominios";
+const CAMINHO_DOS_DOMINIOS: &str = "/etc/duke/dominios";
 /// As fontes de hora — o mesmo de `hora::registro::CAMINHO`.
-pub const CAMINHO_DAS_FONTES_DE_HORA: &str = "/etc/duke/tempo";
+const CAMINHO_DAS_FONTES_DE_HORA: &str = "/etc/duke/tempo";
 /// A política — ver [`crate::autorizacao`].
-pub const CAMINHO_DA_POLITICA: &str = "/etc/duke/politica";
+const CAMINHO_DA_POLITICA: &str = "/etc/duke/politica";
 /// As pessoas que entram pelo console — ver [`crate::pessoas`].
-pub const CAMINHO_DAS_PESSOAS: &str = "/etc/duke/privado/pessoas";
+const CAMINHO_DAS_PESSOAS: &str = "/etc/duke/privado/pessoas";
 /// A chave do Duke da imagem — ver [`crate::selo`].
-pub const CAMINHO_DA_CHAVE: &str = "/etc/duke/privado/chave";
+const CAMINHO_DA_CHAVE: &str = "/etc/duke/privado/chave";
 
 /// Se dois textos são iguais, numa constante.
 const fn iguais(a: &str, b: &str) -> bool {
@@ -99,23 +105,23 @@ pub const REPETICOES: usize = 3;
 /// Os arquivos que o kernel lê, cada um pelo leitor dele.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arquivo {
-    /// [`CAMINHO_DAS_CHAVES_DE_ATUALIZACAO`].
+    /// `/etc/duke/atualizacao`.
     Atualizacao,
-    /// [`CAMINHO_DOS_ADMINISTRADORES`].
+    /// `/etc/duke/administradores`.
     Administradores,
-    /// [`CAMINHO_DOS_AGENTES`].
+    /// `/etc/duke/agentes`.
     Agentes,
-    /// [`CAMINHO_DOS_EDITORES`].
+    /// `/etc/duke/editores`.
     Editores,
-    /// [`CAMINHO_DOS_DOMINIOS`].
+    /// `/etc/duke/dominios`.
     Dominios,
-    /// [`CAMINHO_DAS_FONTES_DE_HORA`].
+    /// `/etc/duke/tempo`.
     Tempo,
-    /// [`CAMINHO_DA_POLITICA`].
+    /// `/etc/duke/politica`.
     Politica,
-    /// [`CAMINHO_DAS_PESSOAS`]: um segredo.
+    /// `/etc/duke/privado/pessoas`: um segredo.
     Pessoas,
-    /// [`CAMINHO_DA_CHAVE`]: um segredo.
+    /// `/etc/duke/privado/chave`: um segredo.
     Chave,
 }
 

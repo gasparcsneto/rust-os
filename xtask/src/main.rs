@@ -6217,6 +6217,19 @@ fn configuracao_fora(relativo: &str, texto: &str) -> Vec<String> {
                 achou("`/etc/duke` lido fora da instantânea da configuração");
             }
         }
+        // O caminho de um arquivo da configuração, ou o das fontes de hora,
+        // numa linha que chama o VFS: a releitura sem o literal (o B5 (c) do
+        // adversário do lote 1). Os `CAMINHO_*` são privados do módulo, e o
+        // caminho sai só pelo `Arquivo::caminho`, para o log.
+        if relativo != "configuracao.rs"
+            && codigo.contains("vfs::")
+            && (codigo.contains("Arquivo::")
+                || codigo.contains(".caminho()")
+                || codigo.contains("registro::CAMINHO")
+                || codigo.contains("configuracao::CAMINHO_"))
+        {
+            achou("um caminho da configuração medida passado ao VFS fora da instantânea");
+        }
         if (codigo.contains("ler_segredo(") || codigo.contains("listar_segredo("))
             && relativo != "configuracao.rs"
             && !(relativo == "vfs/mod.rs"
@@ -6358,6 +6371,18 @@ mod testes_da_configuracao_medida {
                 "  crate::fecho::estender_evento_com_recuo(PCR, ev.bytes())",
             ),
             ("slots.rs", "/// o `/etc/duke/atualizacao`, num comentario"),
+            (
+                "identidade.rs",
+                "    crate::log_error!(\"agent\", \"{}\", Arquivo::Chave.caminho());",
+            ),
+            (
+                "imagem.rs",
+                "    match crate::vfs::ler_tudo_com_origem(CAMINHO) {",
+            ),
+            (
+                "configuracao.rs",
+                "        crate::vfs::ler_tudo(Arquivo::Politica.caminho())",
+            ),
         ];
         for (arquivo, linha) in passa {
             assert!(
@@ -6392,6 +6417,19 @@ mod testes_da_configuracao_medida {
             (
                 "configuracao.rs",
                 "  let m = atualizacao::medicao::evento(o, a, &r);",
+            ),
+            (
+                "autorizacao.rs",
+                "    crate::vfs::ler_tudo(crate::configuracao::Arquivo::Politica.caminho())",
+            ),
+            ("chaves.rs", "    let b = vfs::ler_tudo(a.caminho());"),
+            (
+                "pessoas.rs",
+                "    crate::vfs::ler_tudo(hora::registro::CAMINHO)",
+            ),
+            (
+                "slots.rs",
+                "    crate::vfs::ler_tudo(crate::configuracao::CAMINHO_DA_POLITICA)",
             ),
         ];
         for (arquivo, linha) in reprova {

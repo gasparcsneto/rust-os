@@ -3334,7 +3334,7 @@ pub(crate) mod verificacao_de_teste {
 fn policy_show(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     let politica = crate::autorizacao::com_politica(Clone::clone);
     w.begin_object()?;
-    w.field_str("path", crate::autorizacao::CAMINHO_DA_POLITICA)?;
+    w.field_str("path", crate::configuracao::Arquivo::Politica.caminho())?;
     w.field_bool("from_disk", crate::autorizacao::politica_do_disco())?;
     w.field_str("serial_role", politica.serial())?;
     w.field_str("local_role", politica.local())?;

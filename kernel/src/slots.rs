@@ -17,7 +17,7 @@
 //! 3. [`conferir_e_montar`]: com a raiz montada, a imagem de onde o kernel
 //!    veio — o cabeçalho do slot, o manifesto, a assinatura com uma chave
 //!    do registro da máquina
-//!    ([`crate::configuracao::CAMINHO_DAS_CHAVES_DE_ATUALIZACAO`]), a arquitetura, o
+//!    ([`crate::configuracao::Arquivo::Atualizacao`]), a arquitetura, o
 //!    formato do estado, e o pacote, lido inteiro para a memória, conferido
 //!    e montado por cima da raiz.
 //! 4. [`reconciliar`]: com a persistência aberta, a decisão do crate,
@@ -72,7 +72,7 @@ use crate::trava::Mutex;
 pub const FORMATO_DO_ESTADO: u32 = 1;
 
 // O registro das chaves de atualização da máquina
-// (`configuracao::CAMINHO_DAS_CHAVES_DE_ATUALIZACAO`): as públicas Ed25519
+// (`configuracao::Arquivo::Atualizacao`): as públicas Ed25519
 // que podem assinar um manifesto, no formato do registro de editores —
 // `ed25519:<hex> <nome>` por linha. Mora na raiz, com a identidade e a
 // política: é da máquina, e uma atualização não o troca. Lido da

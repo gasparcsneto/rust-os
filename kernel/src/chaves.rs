@@ -76,9 +76,9 @@ use sigilo::chaves::{Dominio, Dominios, Privada, TAM_PUBLICA};
 
 use crate::trava::Mutex;
 
-/// Onde está o registro de domínios: na configuração medida (R13-I4); os
-/// bytes vêm da instantânea do boot — ver [`crate::configuracao`].
-pub use crate::configuracao::CAMINHO_DOS_DOMINIOS;
+// Onde está o registro de domínios: na configuração medida (R13-I4); os
+// bytes vêm da instantânea do boot — ver [`crate::configuracao`].
+// O caminho sai pelo `Arquivo::caminho` (R13-I4, o B5 (c) do lote 1).
 
 /// O algoritmo de toda chave desta etapa.
 pub const ALGORITMO: &str = "ed25519";
@@ -332,7 +332,7 @@ fn ler_dominios() -> Option<Dominios> {
         crate::log_info!(
             "chaves",
             "{} nao existe: nenhum dominio, nenhuma assinatura",
-            CAMINHO_DOS_DOMINIOS
+            crate::configuracao::Arquivo::Dominios.caminho()
         );
         return None;
     };
@@ -340,7 +340,7 @@ fn ler_dominios() -> Option<Dominios> {
         crate::log_error!(
             "chaves",
             "{} nao e texto: nenhum dominio",
-            CAMINHO_DOS_DOMINIOS
+            crate::configuracao::Arquivo::Dominios.caminho()
         );
         return None;
     };
@@ -353,7 +353,7 @@ fn ler_dominios() -> Option<Dominios> {
             crate::log_error!(
                 "chaves",
                 "{}: {}; registro recusado inteiro, nenhum dominio",
-                CAMINHO_DOS_DOMINIOS,
+                crate::configuracao::Arquivo::Dominios.caminho(),
                 e
             );
             None

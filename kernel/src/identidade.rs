@@ -56,7 +56,6 @@ use sigilo::registro::{self, ErroDeLinha};
 // (R13-I4). Os bytes vêm da instantânea do boot, e não do disco — ver
 // [`crate::configuracao`].
 use crate::configuracao::Arquivo;
-pub use crate::configuracao::{CAMINHO_DA_CHAVE, CAMINHO_DAS_FONTES_DE_HORA, CAMINHO_DOS_EDITORES};
 
 /// Quantos agentes o registro guarda. Um teto para que `agent.register` não
 /// seja um jeito de esgotar a memória do kernel.
@@ -225,7 +224,11 @@ fn ler_a_chave() -> (Option<[u8; TAM_CHAVE]>, SituacaoDaChave) {
             match chave {
                 Some(c) => (Some(c), SituacaoDaChave::Em(OrigemDaChave::Imagem)),
                 None => {
-                    crate::log_error!("agent", "{} nao tem uma chave valida", CAMINHO_DA_CHAVE);
+                    crate::log_error!(
+                        "agent",
+                        "{} nao tem uma chave valida",
+                        Arquivo::Chave.caminho()
+                    );
                     (None, SituacaoDaChave::Sem("a chave da imagem nao e valida"))
                 }
             }
@@ -241,7 +244,7 @@ fn ler_a_chave() -> (Option<[u8; TAM_CHAVE]>, SituacaoDaChave) {
             crate::log_error!(
                 "agent",
                 "{} nao foi lido: {}",
-                CAMINHO_DA_CHAVE,
+                Arquivo::Chave.caminho(),
                 motivo.motivo()
             );
             (None, SituacaoDaChave::Sem("a chave da imagem nao foi lida"))
@@ -441,12 +444,12 @@ fn ler_editores() -> Vec<Editor> {
         crate::log_info!(
             "agent",
             "{} nao existe: so o codigo da imagem roda",
-            CAMINHO_DOS_EDITORES
+            Arquivo::Editores.caminho()
         );
         return Vec::new();
     };
     let Ok(texto) = core::str::from_utf8(&bytes) else {
-        crate::log_error!("agent", "{} nao e texto", CAMINHO_DOS_EDITORES);
+        crate::log_error!("agent", "{} nao e texto", Arquivo::Editores.caminho());
         return Vec::new();
     };
     let mut editores: Vec<Editor> = Vec::new();
@@ -457,7 +460,7 @@ fn ler_editores() -> Vec<Editor> {
                     crate::log_warn!(
                         "agent",
                         "{}: mais de {} editores",
-                        CAMINHO_DOS_EDITORES,
+                        Arquivo::Editores.caminho(),
                         MAIOR_REGISTRO
                     );
                     break;
@@ -468,7 +471,7 @@ fn ler_editores() -> Vec<Editor> {
                     crate::log_warn!(
                         "agent",
                         "{}:{}: editor repetido, ignorado",
-                        CAMINHO_DOS_EDITORES,
+                        Arquivo::Editores.caminho(),
                         i + 1
                     );
                     continue;
@@ -479,7 +482,7 @@ fn ler_editores() -> Vec<Editor> {
                 });
             }
             Ok(None) => {}
-            Err(e) => avisar_linha(CAMINHO_DOS_EDITORES, i + 1, e),
+            Err(e) => avisar_linha(Arquivo::Editores.caminho(), i + 1, e),
         }
     }
     editores
@@ -495,7 +498,7 @@ fn ler_fontes_de_hora() -> Option<hora::registro::Registro> {
         crate::log_info!(
             "agent",
             "{} nao existe: sem fontes de hora, o relogio civil fica no RTC",
-            CAMINHO_DAS_FONTES_DE_HORA
+            Arquivo::Tempo.caminho()
         );
         return None;
     };
@@ -503,7 +506,7 @@ fn ler_fontes_de_hora() -> Option<hora::registro::Registro> {
         crate::log_error!(
             "agent",
             "{} nao e texto: sem fontes de hora",
-            CAMINHO_DAS_FONTES_DE_HORA
+            Arquivo::Tempo.caminho()
         );
         return None;
     };
@@ -513,7 +516,7 @@ fn ler_fontes_de_hora() -> Option<hora::registro::Registro> {
                 crate::log_warn!(
                     "agent",
                     "{}: quorum {} com {} fontes: as respostas sao conferidas e registradas, e o relogio nunca se move",
-                    CAMINHO_DAS_FONTES_DE_HORA,
+                    Arquivo::Tempo.caminho(),
                     r.quorum(),
                     r.fontes().len()
                 );
@@ -524,7 +527,7 @@ fn ler_fontes_de_hora() -> Option<hora::registro::Registro> {
             crate::log_error!(
                 "agent",
                 "{}: {}; registro recusado inteiro, sem fontes de hora",
-                CAMINHO_DAS_FONTES_DE_HORA,
+                Arquivo::Tempo.caminho(),
                 e
             );
             None
