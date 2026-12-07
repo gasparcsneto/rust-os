@@ -4387,6 +4387,18 @@ const CHAMADAS_PROTEGIDAS: &[(&str, &[&str])] = &[
     ),
     ("listar_segredo(", &["kernel/src/configuracao.rs"]),
     ("configuracao::medir()", &["kernel/src/main.rs"]),
+    // Os dois segredos da instantânea, cada um a um dono: a chave à
+    // identidade, as pessoas ao registro delas (o B5 (d) do adversário do
+    // lote 1 da R13-I4). Pelo nome da função, e não pelo caminho: um `use`
+    // não a esconde.
+    (
+        "tomar_segredo(",
+        &[
+            "kernel/src/configuracao.rs",
+            "kernel/src/identidade.rs",
+            "kernel/src/pessoas.rs",
+        ],
+    ),
     ("identidade::carregar()", &["kernel/src/main.rs"]),
     ("autorizacao::carregar()", &["kernel/src/main.rs"]),
     ("pessoas::carregar()", &["kernel/src/main.rs"]),

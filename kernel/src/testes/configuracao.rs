@@ -624,6 +624,46 @@ pub fn a_formula_do_pcr_8_e_uma_so() -> Resultado {
     Ok(())
 }
 
+/// A medição é idempotente (o B5 (d) do adversário do lote 1): a segunda
+/// chamada de `medir` não estende o PCR 8, não troca a medida nem a
+/// instantânea, não relê o disco e não entrega os segredos de novo.
+pub fn a_segunda_medicao_nao_faz_nada() -> Resultado {
+    let m = configuracao::medida().ok_or("a configuracao nao foi medida")?;
+    let pcr_antes = if crate::tpm::presente() {
+        Some(ler_o_pcr_8()?)
+    } else {
+        None
+    };
+    let lidas = crate::vfs::leituras_da_configuracao();
+    configuracao::medir();
+    let lidas_depois = crate::vfs::leituras_da_configuracao();
+    let pcr_depois = if crate::tpm::presente() {
+        Some(ler_o_pcr_8()?)
+    } else {
+        None
+    };
+    if pcr_antes != pcr_depois {
+        return Err("a segunda medicao estendeu o PCR 8 de novo");
+    }
+    if lidas_depois != lidas {
+        return Err("a segunda medicao releu /etc/duke");
+    }
+    let depois = configuracao::medida().ok_or("a medida sumiu")?;
+    if depois.c != m.c || depois.evento != m.evento {
+        return Err("a segunda medicao trocou a medida do boot");
+    }
+    if configuracao::recalcular() != Some(m.c) {
+        return Err("a segunda medicao trocou a instantanea do boot");
+    }
+    for segredo in [Arquivo::Pessoas, Arquivo::Chave] {
+        if let Ok(mut b) = configuracao::tomar_segredo(segredo) {
+            sigilo::zeroize::Zeroize::zeroize(&mut b);
+            return Err("a segunda medicao entregou um segredo de novo");
+        }
+    }
+    Ok(())
+}
+
 /// A raiz que existe e não se lista é ilegível, e não ausente (o B3 do
 /// adversário do lote 1): o btrfs diz `NaoEncontrado` de uma entrada que
 /// ele não descreve — um link, um nó de dispositivo, um item sem inode —, e

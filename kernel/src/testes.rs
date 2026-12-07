@@ -43531,6 +43531,10 @@ static CASOS: &[Caso] = &[
         nome: "configuracao: a formula do PCR 8 e uma so: com o ev(C) que falhou, o PCR 8 sem ele nao e esperado, e sem medida nada e",
         f: configuracao::a_formula_do_pcr_8_e_uma_so,
     },
+    Caso {
+        nome: "configuracao: a segunda medicao nao estende o PCR 8, nao rele o disco e nao entrega os segredos de novo",
+        f: configuracao::a_segunda_medicao_nao_faz_nada,
+    },
     // O fecho do PCR 8 e o registro de eventos (R13-BOOT, I3), nesta ordem:
     // o par do selo descartável faz o fecho de um boot de teste, e vem
     // depois dos que leem o PCR 8 que o boot deixou.

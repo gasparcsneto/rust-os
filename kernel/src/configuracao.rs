@@ -48,6 +48,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use atualizacao::configuracao::{self as forma, Estado, Tipo, codigo};
+use core::sync::atomic::{AtomicBool, Ordering};
 use sigilo::zeroize::Zeroize;
 
 use crate::trava::Mutex;
@@ -267,6 +268,9 @@ pub struct Medida {
 
 static INSTANTANEA: Mutex<Option<Instantanea>> = Mutex::new(None);
 static MEDIDA: Mutex<Option<Medida>> = Mutex::new(None);
+/// Se [`medir`] já rodou neste boot: a segunda chamada não relê o disco,
+/// não entrega os segredos de novo e não estende o PCR 8 outra vez.
+static MEDIDO: AtomicBool = AtomicBool::new(false);
 
 /// Solta as travas deste módulo, para a falha fatal: o `system.info` do
 /// post-mortem relata a configuração. Ver `traps::fatal`.
@@ -475,7 +479,23 @@ fn instantanea_e_c() -> (Instantanea, [u8; 32]) {
 /// A medição do boot: lê `/etc/duke`, guarda a instantânea, calcula o `C` e
 /// estende o PCR 8 com o evento dele. Uma vez por boot, antes de qualquer
 /// leitor da configuração e de qualquer selo, com a raiz ou sem ela.
+///
+/// Idempotente, como o [`crate::fecho::fechar`]: a segunda chamada só
+/// avisa. Ela releria o disco por cima da instantânea do boot, entregaria
+/// os dois segredos de novo e estenderia um segundo `ev(C)` no PCR 8 (o B5
+/// (d) do adversário do lote 1 da R13-I4).
 pub fn medir() {
+    if MEDIDO
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        crate::log_warn!(
+            "configuracao",
+            "a medicao ja foi feita neste boot: a segunda nao rele o disco nem estende o PCR {}",
+            crate::fecho::PCR
+        );
+        return;
+    }
     let (inst, c) = instantanea_e_c();
     let (raiz, entradas) = match &inst {
         Instantanea::Ausente => (0, 0),
