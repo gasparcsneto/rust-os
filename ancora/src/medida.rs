@@ -139,6 +139,29 @@ const BANCOS_CONHECIDOS: [(u16, usize); 8] = [
     (0x0029, 64), // SHA3-512
 ];
 
+/// Os PCR que a localidade 0 reinicia (`TPM2_PCR_Reset`): o 16, o de
+/// depuração, e o 23, o da aplicação, em que a suíte simula boots (parte 2
+/// da especificação, a tabela dos atributos dos PCR da plataforma de PC).
+pub const PCRS_REINICIAVEIS: [u32; 2] = [16, 23];
+
+/// Se a seleção de um selo medido pode ter os [`PCRS_REINICIAVEIS`]: só na
+/// compilação de teste (`de_teste`). Fora dela, um selo preso ao 16 ou ao
+/// 23 abriria depois de um reinício — a garantia da A14 (R13-I4) no código,
+/// e não só no texto que o `cargo xtask invariantes` lê (o B5 (b) do
+/// adversário do lote 1).
+fn selecao_aceita(selecao: Selecao, de_teste: bool) -> bool {
+    de_teste || !PCRS_REINICIAVEIS.iter().any(|p| selecao.contem(*p))
+}
+
+/// [`selecao_aceita`] com a feature desta compilação: a `modo-teste`.
+fn conferir_a_selecao(selecao: Selecao) -> Result<(), Erro> {
+    if selecao_aceita(selecao, cfg!(feature = "modo-teste")) {
+        Ok(())
+    } else {
+        Err(Erro::SelecaoReiniciavel)
+    }
+}
+
 /// Um conjunto de PCR do banco SHA-256.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selecao(u32);
@@ -639,6 +662,7 @@ impl Ancora {
         segredo: &[u8; TAM],
         sorteio: &mut dyn Sorteio,
     ) -> Result<SeladoMedido, Erro> {
+        conferir_a_selecao(medicao.selecao())?;
         let politica = medicao.politica();
         let mut modelo = Quadro::vazio();
         publico_do_selado(&mut modelo, &politica, &[]);
@@ -704,6 +728,7 @@ impl Ancora {
         selado: &SeladoMedido,
         sorteio: &mut dyn Sorteio,
     ) -> Result<(), Erro> {
+        conferir_a_selecao(medicao.selecao())?;
         let alca = self.carregar_medido(tpm, cofre, medicao, selado, sorteio);
         match alca {
             Ok(a) => {
@@ -735,6 +760,7 @@ impl Ancora {
         selado: &SeladoMedido,
         sorteio: &mut dyn Sorteio,
     ) -> Result<Semente, Erro> {
+        conferir_a_selecao(medicao.selecao())?;
         let (alca, nome) = match self.carregar_medido(tpm, cofre, medicao, selado, sorteio) {
             Ok(a) => (a, selado.publico(&medicao.politica()).1),
             Err((a, e)) => {
@@ -914,6 +940,38 @@ mod testes {
         assert!(s.pcrs().eq([0, 2, 4, 7, 8, 23]));
         assert!(Selecao::nova(&[]).is_none());
         assert!(Selecao::nova(&[24]).is_none());
+    }
+
+    /// O B5 (b) do adversário do lote 1 da R13-I4: fora da compilação de
+    /// teste, a seleção de um selo medido com o 16 ou o 23 é recusada — a
+    /// dos selos ({0, 2, 4, 7, 8}) passa; na de teste, as duas passam. Os
+    /// testes deste pacote compilam com a `modo-teste` (a dependência de si
+    /// mesmo), e por isso a conta se confere pelos dois lados do `de_teste`.
+    #[test]
+    fn a_selecao_reiniciavel_so_na_compilacao_de_teste() {
+        let dos_selos = Selecao::nova(&[0, 2, 4, 7, 8]).unwrap();
+        for pcrs in [&[23][..], &[16], &[0, 2, 4, 7, 8, 23], &[8, 16]] {
+            let s = Selecao::nova(pcrs).unwrap();
+            assert!(!selecao_aceita(s, false), "{pcrs:?}");
+            assert!(selecao_aceita(s, true), "{pcrs:?}");
+        }
+        assert!(selecao_aceita(dos_selos, false));
+        assert!(selecao_aceita(dos_selos, true));
+        for p in 0..PCRS {
+            let s = Selecao::nova(&[p]).unwrap();
+            assert_eq!(
+                selecao_aceita(s, false),
+                !PCRS_REINICIAVEIS.contains(&p),
+                "{p}"
+            );
+        }
+        // A desta compilação, com a feature (a dependência de si mesmo): o
+        // 23 passa, como a suíte pede.
+        assert_eq!(conferir_a_selecao(Selecao::nova(&[23]).unwrap()), Ok(()));
+        assert_eq!(
+            Erro::SelecaoReiniciavel.motivo(),
+            "a medicao do selo tem um PCR reiniciavel (16 ou 23) fora da compilacao de teste"
+        );
     }
 
     #[test]

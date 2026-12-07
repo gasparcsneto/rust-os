@@ -166,6 +166,10 @@ pub enum Erro {
     /// atributos, outra política — ou o que voltou aberto não é a semente
     /// que ele guardava.
     SeladoEstranho,
+    /// A medição de um selo tem um PCR que a localidade 0 reinicia — o 16
+    /// ou o 23 —, fora da compilação de teste: um selo preso a ele abriria
+    /// depois de um `TPM2_PCR_Reset` (R13-I4, A14).
+    SelecaoReiniciavel,
 }
 
 impl Erro {
@@ -186,6 +190,9 @@ impl Erro {
             Erro::ChaveDoTpmTrocada => "a chave de endosso do TPM nao e a que o journal conhece",
             Erro::SemEntropia => "sem entropia para a sessao com o TPM",
             Erro::SeladoEstranho => "o objeto selado nao e o que o Duke cria",
+            Erro::SelecaoReiniciavel => {
+                "a medicao do selo tem um PCR reiniciavel (16 ou 23) fora da compilacao de teste"
+            }
         }
     }
 }
