@@ -6117,6 +6117,63 @@ Decididas em 7/12/2026.
   revogação confirmada não é revertida pela inundação nem pelo reboot** —
   demonstrado diretamente, sem presumir que a contrapressão sozinha baste.
   Uma mudança a mais na semântica da persistência é uma [C] própria.
+
+  **AUD-INUNDA — CLOSED (7/12/2026), implementada.** As chamadas de sistema que o gate decide
+  (fs.open, process.exec, process.fork, terminal.attach, system.listen dos nomes do sistema e
+  surface.focus) pedem a **vez** antes de decidir (`kernel/src/contrapressao.rs`): uma ficha do
+  balde do processo (32/s, rajada 64), do titular — a identidade da COTA-SOMA, a do nascimento do
+  processo, guardada no fio e herdada na bifurcação: a sessão de pessoa que acaba não faz dos
+  processos que ficaram outro titular —, em todas as sessões e processos, com a parte dele em três
+  quartos do balde de todos dividida pelos titulares que pedem no último segundo, até 64/s e
+  rajada 128 — e de todos (256/s, rajada 384, teto de defesa); e, acima delas, a marca do anel (o
+  `TETO` do caminho da auditoria: com o journal três quartos de anel atrás, toda chamada espera).
+  Sem a vez, o fio dorme com um prazo do escalonador, sem trava nenhuma na mão (conferido a cada
+  espera na suíte), e a chamada roda de novo pelo gate inteiro: nada é recusado nem gravado por
+  volume. Não esperam — mas decidem e vão à auditoria como todos — o kernel (o coletor) e os
+  serviços essenciais reconhecidos (janelas e Terminal).
+
+  **O fecho do I1.** A execução de uma mudança e a fotografia do que a gravação leva saem da mesma
+  tomada da trava da auditoria (`persistencia::FotografiaNaExecucao`), sem mudar a semântica da
+  persistência (o que vai ao disco, em que ordem, o que o boot aceita), para toda mudança que
+  registra a execução — ou a decisão que é a execução dela — dentro do fecho da gravação
+  (`persistencia::concluir`, `persistencia::confirmar_a_restauracao`): as mortes de chave e as
+  revogações de identidade (`key.destroy`, `agent.revoke`), a desfeita de uma relação de
+  dispositivo (`device.forget`, e a do outro que desistiu), a troca da própria senha, o
+  pareamento e a restauração de uma cópia — esta registrada com a base já escrita, logo antes do
+  ponto de commit, e não antes da E/S da base. Para essas, a revogação confirmada não volta pelo
+  reboot nem pela inundação. **Ficam com a fotografia da gravação**, e com a janela entre o
+  registro e ela: o lote do armazém (a execução registrada com a ordem logo antes da confirmação,
+  sem E/S no meio), o desfecho da atualização A/B, e as gravações que recebem uma execução
+  registrada fora do fecho. O lugar da fotografia (8 KiB) é pedido sem abortar: sem ele, a gravação
+  fotografa como antes.
+
+  **Medidas** (x86_64 e aarch64): um processo fica em 64/s com a rajada; quatro de um titular em
+  duas sessões, no do titular (≈128/s); seis titulares dividem o ritmo (258–264/s no total, nenhum
+  abaixo de 2/3 do maior) e um sétimo que pede pouco não espera; o maior atraso do journal fica
+  perto de 520 (marca 768, anel 1 024), sem auditoria perdida; o journal leva ≥1 200 registros/s,
+  quase cinco vezes o ritmo de todos. **Casos**: os onze `inunda:`, entre eles a revogação
+  (`key.destroy` e `agent.revoke`), a desfeita (`device.forget`) e a restauração de uma cópia com
+  um anel inteiro de registros logo depois da execução (e, na restauração, outro no meio da E/S da
+  base), que reprovam com o código de antes e passam a passar; o processo de verdade que espera e
+  roda a chamada de novo; e o processo de uma sessão encerrada no nascimento dele, que espera pelo
+  titular da pessoa. **Mutações**: oito mortas no primeiro lote; a do balde de todos sozinho
+  sobrevive, equivalente (as partes já o respeitam). Nas correções do adversário: a identidade do
+  nascimento desfeita, a desfeita com a execução antes da gravação, a restauração com a execução
+  antes da base e a restauração sem a fotografia do anexo, mortas; a leitura do fio do núcleo fora
+  das interrupções mascaradas sobrevive (a corrida da preempção não se provoca: a prova é a
+  leitura). **Riscos residuais**: os serviços essenciais não
+  esperam nem na marca; acima de 16 titulares simultâneos, os excedentes dividem um balde; a espera
+  vai só às contas do `security.metrics` (`budget.syscall_waits`), não à auditoria; o prazo tem a
+  granularidade do tique; dentro de um titular a ficha é de quem chega primeiro, sem justiça entre os processos dele; sem journal não há marca; o pedido nativo (PEDIR) de um processo grava
+  as recusas do manifesto, do comando só do canal e do processo sem papel antes da taxa do papel e
+  fora da vez; é anterior a este lote e está proposto ao dono à parte (C-PEDIR).
+
+  **A revisão adversarial.** Duas rodadas. A primeira achou A1 a A8: a A1 é a [C] C-PEDIR, anterior ao
+  lote, à espera do dono; A2, A3, A4 e A7 se corrigiram em [B] e A5, A6 e A8 ficaram escritas. A segunda,
+  contra as correções, achou só informativos anteriores ao diff ou impossíveis de provocar — entre
+  eles, a restauração que falha grava primeiro a execução de sucesso e depois a falha (`copia.rs`) —,
+  e as quedas das bancadas `senha` (11 fronteiras) e `copia` (12) passaram nas duas arquiteturas:
+  a linha de rodadas acabou ali, pelo critério de 6.2 do CLAUDE.md.
 - **AUD-CAMPO-RESUMO — R1.** O resumo do vazio nas recusas do console por
   campo não declarado; o formato, a cadeia, o journal, a C1 da auditoria e
   o I7 preservados; os registros anteriores não se corrigem, e isso fica
