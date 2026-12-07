@@ -33,3 +33,16 @@ hmac = { version = "0.13.0", default-features = false }
 aes = { version = "0.9.0", default-features = false }
 cfb-mode = { version = "0.9.1", default-features = false }
 p256 = { version = "0.14.0", default-features = false, features = ["arithmetic", "ecdh"] }
+
+[features]
+# Só para a suíte do kernel e os testes deste pacote: o `TPM2_PCR_Reset`
+# ([`Ancora::reiniciar_pcr`]), que simula boots num PCR reiniciável da
+# localidade 0 — o 23 — dentro de um boot só (R13-I4, I4.0). Num kernel de
+# produção ele seria um jeito de desfazer uma medição: só a feature
+# `modo-teste` do kernel o pede, e o `cargo xtask invariantes` confere.
+modo-teste = []
+
+[dev-dependencies]
+# Os testes deste pacote contra o `swtpm` usam o `reiniciar_pcr`: a
+# dependência de si mesmo liga a feature só na compilação dos testes.
+ancora = { path = ".", features = ["modo-teste"] }

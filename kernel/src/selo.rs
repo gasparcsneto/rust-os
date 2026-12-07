@@ -72,6 +72,29 @@ use crate::persistencia;
 /// O método da auditoria.
 const METODO: &str = "system.identity";
 
+/// Os PCR dos selos medidos da R13-I4 (o desenho, §2.1): o código do
+/// firmware (0), o das opções (2), o do carregador (4), o Secure Boot (7) e
+/// o PCR do Duke (8), onde o iniciador mede o `M`, o kernel a configuração e
+/// o fecho fecha.
+///
+/// **Uma constante, e a única seleção fora da suíte** (A14). Uma seleção
+/// com um PCR reiniciável da localidade 0 — o 16 ou o 23 — tornaria o selo
+/// trivial: qualquer código no boot o reinicia e o estende com o que o selo
+/// espera. A {23} só existe na suíte (`testes/boots_simulados.rs`), com o
+/// `ancora::Ancora::reiniciar_pcr`, que só a feature `modo-teste` compila. O
+/// `cargo xtask invariantes` confere o texto desta linha e que nenhum outro
+/// lugar do kernel monta uma seleção para selar.
+#[cfg_attr(not(feature = "modo-teste"), allow(dead_code))]
+pub const PCRS_DOS_SELOS: [u32; 5] = [0, 2, 4, 7, 8];
+
+/// A seleção dos selos medidos: [`PCRS_DOS_SELOS`], sempre. A suíte confere
+/// que é ela; o selo medido do boot (a I4.3) sela e abre com ela — até lá,
+/// fora da suíte, ninguém a chama.
+#[cfg_attr(not(feature = "modo-teste"), allow(dead_code))]
+pub fn selecao_dos_selos() -> ancora::medida::Selecao {
+    ancora::medida::Selecao::nova(&PCRS_DOS_SELOS).expect("os PCR dos selos sao dos 24")
+}
+
 /// A cópia que não era igual à aberta, e se a reescrita dela deu certo.
 type Reparo = Option<(usize, Result<(), &'static str>)>;
 

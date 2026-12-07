@@ -645,6 +645,92 @@ fn selar_depois_do_fecho_e_conferir_pelo_nome() {
     c.fechar(&mut tpm);
 }
 
+/// O PCR 23, o da suíte (R13-I4, I4.0): reiniciado e estendido como um
+/// boot simulado, ele troca a medição dentro de um boot só. Um selo S1
+/// preso a {23} abre na medição dele, não abre noutra, e volta a abrir
+/// quando a simulação volta à dele. O PCR 8 não se reinicia da localidade 0.
+#[test]
+fn o_pcr_23_simula_boots_e_o_s1_segue_a_medicao() {
+    const SIMULADO: u32 = 23;
+    let mut tpm = Swtpm::novo("pcr23");
+    let (mut a, c) = conectado(&mut tpm, None);
+    let so_o_23 = Selecao::nova(&[SIMULADO]).unwrap();
+    let simular = |tpm: &mut Swtpm, a: &mut Ancora, m: &[u8], cfg: &[u8]| {
+        a.reiniciar_pcr(tpm, SIMULADO, &mut DoSistema).unwrap();
+        a.registrar_evento_pcr(tpm, SIMULADO, m, &mut DoSistema)
+            .unwrap();
+        a.registrar_evento_pcr(tpm, SIMULADO, cfg, &mut DoSistema)
+            .unwrap();
+        a.ler_pcrs(tpm, so_o_23, &mut DoSistema).unwrap()
+    };
+    let esperada = |m: &[u8], cfg: &[u8]| {
+        let v = medida::estendido(
+            &medida::estendido(&[0; 32], &medida::resumo_do_evento(m)),
+            &medida::resumo_do_evento(cfg),
+        );
+        Medicao::nova(so_o_23, &[v]).unwrap()
+    };
+    let mu_a = simular(&mut tpm, &mut a, b"evento M_a", b"evento C_a");
+    assert_eq!(mu_a, esperada(b"evento M_a", b"evento C_a"));
+    // O vetor calculado fora (o mesmo do caso de unidade).
+    assert_eq!(
+        mu_a.politica(),
+        hex32("b17928965f3809795daea49ac5f1943865204801692ff3b8956215a51c996e65")
+    );
+    let selado = a
+        .selar_medido(&mut tpm, &c, &mu_a, &segredo(23), &mut DoSistema)
+        .unwrap();
+    assert_eq!(
+        a.abrir_medido(&mut tpm, &c, &mu_a, &selado, &mut DoSistema)
+            .unwrap()
+            .como_bytes(),
+        &segredo(23)
+    );
+    // Outra configuração: a medição muda, e o selo não abre.
+    let mu_b = simular(&mut tpm, &mut a, b"evento M_a", b"evento C_b");
+    assert_ne!(mu_b, mu_a);
+    assert_eq!(
+        a.abrir_medido(&mut tpm, &c, &mu_a, &selado, &mut DoSistema)
+            .err(),
+        Some(Erro::Codigo(MEDICAO_DIFERENTE))
+    );
+    // A ordem dos eventos também conta.
+    let trocada = simular(&mut tpm, &mut a, b"evento C_a", b"evento M_a");
+    assert_ne!(trocada, mu_a);
+    assert_eq!(
+        a.abrir_medido(&mut tpm, &c, &mu_a, &selado, &mut DoSistema)
+            .err(),
+        Some(Erro::Codigo(MEDICAO_DIFERENTE))
+    );
+    // De volta à medição do selo: abre de novo, no mesmo boot.
+    assert_eq!(
+        simular(&mut tpm, &mut a, b"evento M_a", b"evento C_a"),
+        mu_a
+    );
+    assert_eq!(
+        a.abrir_medido(&mut tpm, &c, &mu_a, &selado, &mut DoSistema)
+            .unwrap()
+            .como_bytes(),
+        &segredo(23)
+    );
+    // O PCR 8 não se reinicia da localidade 0: o TPM recusa, e ele fica.
+    let so_o_8 = Selecao::nova(&[FECHO]).unwrap();
+    a.estender_pcr(&mut tpm, FECHO, &sha(&[b"algo"]), &mut DoSistema)
+        .unwrap();
+    let antes = a.ler_pcrs(&mut tpm, so_o_8, &mut DoSistema).unwrap();
+    assert!(matches!(
+        a.reiniciar_pcr(&mut tpm, FECHO, &mut DoSistema),
+        Err(Erro::Codigo(_))
+    ));
+    // O erro fechou a sessão; a âncora abre outra sozinha.
+    assert_eq!(a.ler_pcrs(&mut tpm, so_o_8, &mut DoSistema).unwrap(), antes);
+    c.fechar(&mut tpm);
+}
+
+fn hex32(s: &str) -> [u8; 32] {
+    core::array::from_fn(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+}
+
 /// O bloco privado do selo medido não passa em claro pelo barramento (A1):
 /// volta cifrado do `TPM2_Create` e vai cifrado ao `TPM2_Load`, na selagem,
 /// na conferência sem abrir e na abertura. O segredo também não.
@@ -665,7 +751,10 @@ fn o_bloco_privado_do_selo_medido_nao_passa_pelo_barramento() {
     assert_eq!(aberto.como_bytes(), &segredo(7));
     let codigos: Vec<u32> = t.trocas.iter().map(|(c, _)| codigo_do_comando(c)).collect();
     for esperado in [0x153, CC_LOAD, CC_UNSEAL] {
-        assert!(codigos.contains(&esperado), "o comando {esperado:#x} nao passou");
+        assert!(
+            codigos.contains(&esperado),
+            "o comando {esperado:#x} nao passou"
+        );
     }
     let privado = selado.privado();
     assert!(privado.len() >= 16);

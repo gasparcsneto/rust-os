@@ -790,6 +790,63 @@ impl Ancora {
     }
 }
 
+/// Só com a feature `modo-teste` (R13-I4, I4.0, A14): o reinício de um PCR,
+/// para a suíte simular boots dentro de um boot só.
+#[cfg(feature = "modo-teste")]
+impl Ancora {
+    /// `TPM2_PCR_Reset(pcr)` pela sessão salgada, conferido pela leitura
+    /// autenticada: o PCR tem de voltar a zero no banco SHA-256.
+    ///
+    /// Da localidade 0 só se reiniciam o 16 (o de depuração) e o 23 (o da
+    /// aplicação): os outros o TPM recusa (parte 2, a tabela dos atributos
+    /// dos PCR da plataforma de PC). É o que deixa a suíte trocar a medição
+    /// num PCR que nenhum boot usa — o 23 —, nas duas arquiteturas e sem
+    /// firmware. Nunca num kernel de produção: com ele, uma medição se
+    /// desfaria. Por isso a feature, e não só a regra do TPM.
+    pub fn reiniciar_pcr<T: Tpm>(
+        &mut self,
+        tpm: &mut T,
+        pcr: u32,
+        sorteio: &mut dyn Sorteio,
+    ) -> Result<(), Erro> {
+        let so_ele = Selecao::nova(&[pcr]).ok_or(Erro::RespostaMalformada(
+            "o PCR nao e um dos 24 do banco SHA-256",
+        ))?;
+        let nome = pcr.to_be_bytes();
+        let entidades = [Entidade {
+            handle: pcr,
+            nome: &nome,
+        }];
+        let mut saida = [0; MAIOR_QUADRO];
+        let n = self.pela_sessao(
+            tpm,
+            sorteio,
+            Pedido {
+                codigo: comando::PCR_RESET,
+                entidades: &entidades,
+                senha: &[],
+                parametros: &mut [],
+                resto: &[],
+                cifrar_o_primeiro: false,
+                alca_da_resposta: None,
+                decifrar_a_resposta: false,
+                auditar: false,
+            },
+            &mut saida,
+        )?;
+        if n != 0 {
+            return Err(Erro::RespostaMalformada("o comando nao devolve parametros"));
+        }
+        let lido = self.ler_pcrs(tpm, so_ele, sorteio)?;
+        if lido.valor(pcr) != Some(&[0; TAM]) {
+            return Err(Erro::RespostaMalformada(
+                "o PCR reiniciado nao voltou a zero",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// O `TPM2_Unseal` do objeto `alca`, de nome `nome`, pela sessão de
 /// política `sessao`, com a resposta cifrada por ela.
 fn abrir_pela_politica<T: Tpm>(
@@ -894,6 +951,30 @@ mod testes {
         let s = Selecao::nova(&[16]).unwrap();
         let m = Medicao::nova(s, &[[0; TAM]]).unwrap();
         assert_eq!(m.politica(), hex(POLITICA_16));
+    }
+
+    /// A seleção da suíte (R13-I4, I4.0): o PCR 23, reiniciado e estendido
+    /// com dois eventos, e a política S1 sobre ele. Os vetores saíram do
+    /// `hashlib` do Python, fora deste pacote:
+    /// `E(E(0, H("evento M_a")), H("evento C_a"))`, a seleção com a máscara
+    /// `00 00 80`, e os dois passos.
+    #[test]
+    fn a_politica_do_pcr_23_e_a_calculada_fora() {
+        let v = estendido(
+            &estendido(&[0; TAM], &resumo_do_evento(b"evento M_a")),
+            &resumo_do_evento(b"evento C_a"),
+        );
+        assert_eq!(
+            v,
+            hex("d4b8bd8f126d316d0af838ed3ce8f2e6fa25d554c8a114d3def680a7f236357d")
+        );
+        let s = Selecao::nova(&[23]).unwrap();
+        assert_eq!(s.bytes(), [0, 0, 0, 1, 0, 0x0B, 3, 0, 0, 0x80]);
+        let m = Medicao::nova(s, &[v]).unwrap();
+        assert_eq!(
+            m.politica(),
+            hex("b17928965f3809795daea49ac5f1943865204801692ff3b8956215a51c996e65")
+        );
     }
 
     #[test]

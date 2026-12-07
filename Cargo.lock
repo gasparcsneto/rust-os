@@ -95,6 +95,7 @@ name = "ancora"
 version = "0.1.0"
 dependencies = [
  "aes 0.9.3",
+ "ancora",
  "cfb-mode",
  "hmac 0.13.0",
  "p256",

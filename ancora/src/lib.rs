@@ -254,6 +254,8 @@ mod comando {
     pub const PCR_EXTEND: u32 = 0x0000_0182;
     pub const PCR_EVENT: u32 = 0x0000_013C;
     pub const PCR_READ: u32 = 0x0000_017E;
+    #[cfg(feature = "modo-teste")]
+    pub const PCR_RESET: u32 = 0x0000_013D;
 }
 
 /// Um comando sem área de autorização.

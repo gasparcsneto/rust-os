@@ -886,6 +886,47 @@ pub(crate) fn montar_o_disco(
     Ok(efi)
 }
 
+/// A feature do kernel das imagens de bancada (R13-I4, A2 (a) e A14): sem
+/// efeito até a I4.3, que põe nela a precedência da chave em arquivo.
+pub(crate) const FEATURE_DA_IMAGEM_DE_BANCADA: &str = "imagem-de-bancada";
+
+/// As features do kernel de uma imagem publicada: nenhuma. A compilação de
+/// produção é a que não tem `modo-teste` (a suíte, o `TPM2_PCR_Reset`, o
+/// servidor de hora de teste), o `quedas` (o plano das quedas lido do disco)
+/// nem a `imagem-de-bancada` (A14).
+pub(crate) const FEATURES_DE_PRODUCAO: &[&str] = &[];
+
+/// Confere que `features` é a compilação de produção: só as de
+/// [`FEATURES_DE_PRODUCAO`]. Recusa toda outra, a da suíte, a das quedas e
+/// a da bancada pelo nome; o `cargo xtask invariantes` confere que cada
+/// feature do kernel é recusada aqui.
+pub(crate) fn conferir_a_compilacao_de_producao(features: &[&str]) -> Result<(), String> {
+    for f in features {
+        if !FEATURES_DE_PRODUCAO.contains(f) {
+            return Err(format!(
+                "a feature `{f}` do kernel não vai a uma imagem publicada: só a compilação \
+                 de produção se publica — sem `modo-teste`, sem `{}` e sem `{}`",
+                super::persistencia::FEATURE_DE_QUEDAS,
+                FEATURE_DA_IMAGEM_DE_BANCADA
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// O kernel de uma imagem publicada, conferido antes de compilar: o único
+/// caminho do `publicar` até o compilador (o `cargo xtask invariantes`
+/// confere).
+pub(crate) fn compilar_o_kernel_de_producao(
+    arch: Arquitetura,
+    release: bool,
+    features: &[&str],
+    saida: &Path,
+) -> Result<PathBuf, String> {
+    conferir_a_compilacao_de_producao(features)?;
+    super::compilar_o_kernel(arch, release, features, Some(saida))
+}
+
 /// `cargo xtask publicar <chave> <versão> <geração>`: a imagem de slot de
 /// uma versão do produto para `arch` — o kernel de produção, o pacote do
 /// produto e o manifesto, assinado pela chave de atualização em `chave` —,
@@ -923,7 +964,7 @@ pub(crate) fn publicar(
     let alvo_do_kernel = super::raiz_do_projeto()
         .join("target")
         .join("producao-kernel");
-    let elf = super::compilar_o_kernel(arch, release, &[], Some(&alvo_do_kernel))?;
+    let elf = compilar_o_kernel_de_producao(arch, release, FEATURES_DE_PRODUCAO, &alvo_do_kernel)?;
     let kernel = std::fs::read(super::kernel_para_a_esp(&elf)?)
         .map_err(|e| format!("não foi possível ler o kernel: {e}"))?;
     // O teto do iniciador: acima dele a imagem não é montada — ver
@@ -1429,6 +1470,38 @@ pub(crate) fn operar(
 mod testes {
     use super::*;
     use crate::temporario::Temporario;
+
+    /// O `publicar` recusa a compilação da suíte, a das quedas e a da
+    /// bancada, sozinhas ou junto de outra (R13-I4, I4.0, A14); a de
+    /// produção, sem feature nenhuma, passa.
+    #[test]
+    fn o_publicar_recusa_as_compilacoes_de_teste_e_de_bancada() {
+        assert_eq!(
+            conferir_a_compilacao_de_producao(FEATURES_DE_PRODUCAO),
+            Ok(())
+        );
+        assert_eq!(conferir_a_compilacao_de_producao(&[]), Ok(()));
+        for f in [
+            "modo-teste",
+            super::super::persistencia::FEATURE_DE_QUEDAS,
+            FEATURE_DA_IMAGEM_DE_BANCADA,
+        ] {
+            let e = conferir_a_compilacao_de_producao(&[f]).expect_err(f);
+            assert!(e.contains(f), "{e}");
+            assert!(conferir_a_compilacao_de_producao(&[f, f]).is_err(), "{f}");
+        }
+        assert!(
+            conferir_a_compilacao_de_producao(&[
+                super::super::persistencia::FEATURE_DE_QUEDAS,
+                "modo-teste"
+            ])
+            .is_err()
+        );
+        // E uma que não existe também: a lista é a das aceitas, não a das
+        // recusadas.
+        assert!(conferir_a_compilacao_de_producao(&["outra"]).is_err());
+        assert!(FEATURES_DE_PRODUCAO.is_empty());
+    }
 
     /// O `operar --imagem` lê e confere a imagem antes de abrir o canal: o
     /// método tem de ser o `update.stage`, e o kernel do manifesto não pode

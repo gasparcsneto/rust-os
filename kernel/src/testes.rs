@@ -30,6 +30,7 @@ use crate::rede::placa::PlacaDeRede;
 
 mod adocao;
 mod aviso;
+mod boots_simulados;
 mod caminho;
 mod coleta;
 mod contador;
@@ -43534,6 +43535,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "fecho: todos os bancos: o fecho de teste estende o SHA-1, o SHA-384 e o SHA-512 do PCR, e nao so o SHA-256",
         f: fecho::o_fecho_estende_todos_os_bancos,
+    },
+    Caso {
+        nome: "medida: o_pcr_23_simula_boots: a selecao dos selos e a {0,2,4,7,8}, e o PCR 23 reiniciado troca a medicao de um selo S1 no mesmo boot",
+        f: boots_simulados::o_pcr_23_simula_boots,
     },
     Caso {
         nome: "identidade: a area do selo, as copias, o reparo e a decisao, sem nascer por cima do journal",

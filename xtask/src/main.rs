@@ -5889,6 +5889,368 @@ fn conferir_quedas_so_na_bancada(raiz: &Path) -> Result<Vec<String>, String> {
     Ok(fora)
 }
 
+/// A linha da seleção dos selos medidos (R13-I4, A14), como o kernel a
+/// escreve em `kernel/src/selo.rs`: uma constante, sem o 16 nem o 23.
+const LINHA_DOS_PCRS_DOS_SELOS: &str = "pub const PCRS_DOS_SELOS: [u32; 5] = [0, 2, 4, 7, 8];";
+
+/// Onde o kernel, fora da suíte, monta uma seleção de PCR, e como: o fecho
+/// (o PCR dele), a conferência do registro (os PCR 0 a 15, para ler) e a
+/// seleção dos selos (a constante). Uma nova é revisada.
+const SELECOES_DO_KERNEL: [(&str, &str); 3] = [
+    ("kernel/src/fecho.rs", "Selecao::nova(&[pcr])"),
+    ("kernel/src/registro_tcg.rs", "Selecao::nova(&pcrs)"),
+    ("kernel/src/selo.rs", "Selecao::nova(&PCRS_DOS_SELOS)"),
+];
+
+/// O que uma fonte do kernel de fora da suíte tem contra a seleção dos
+/// selos (R13-I4, A14): o reinício de um PCR ou o PCR dos boots simulados
+/// (só a suíte os tem), uma seleção montada fora de
+/// [`SELECOES_DO_KERNEL`], e a definição da constante com outro texto que
+/// [`LINHA_DOS_PCRS_DOS_SELOS`]. Conta em `achados` as seleções da lista e
+/// a linha da constante (a última posição).
+fn selecao_dos_selos_fora(
+    relativo: &str,
+    texto: &str,
+    achados: &mut [usize; SELECOES_DO_KERNEL.len() + 1],
+) -> Vec<String> {
+    let mut fora = Vec::new();
+    for (n, linha) in texto.lines().enumerate() {
+        let codigo = linha.split("//").next().unwrap_or("");
+        let mut achou = |motivo: &str| {
+            fora.push(format!("{relativo}:{}: {motivo}: {}", n + 1, linha.trim()));
+        };
+        if codigo.contains("reiniciar_pcr")
+            || codigo.contains("PCR_RESET")
+            || codigo.contains("PCR_SIMULADO")
+        {
+            achou("o reinício de um PCR, ou o PCR dos boots simulados, fora da suíte");
+        }
+        if codigo.contains("Selecao::nova(") {
+            match SELECOES_DO_KERNEL
+                .iter()
+                .position(|(arq, chamada)| *arq == relativo && codigo.contains(chamada))
+            {
+                Some(i) => achados[i] += 1,
+                None => achou("uma seleção de PCR fora das do fecho, do registro e dos selos"),
+            }
+        }
+        if codigo.contains("PCRS_DOS_SELOS:") {
+            if relativo == "kernel/src/selo.rs" && linha.trim() == LINHA_DOS_PCRS_DOS_SELOS {
+                achados[SELECOES_DO_KERNEL.len()] += 1;
+            } else {
+                achou("a seleção dos selos com outro texto que o da constante {0, 2, 4, 7, 8}");
+            }
+        }
+    }
+    fora
+}
+
+/// A seleção dos selos medidos é a constante {0, 2, 4, 7, 8} fora da suíte,
+/// e o reinício de PCR, com que a suíte simula boots no 23, só existe nela
+/// (R13-I4, I4.0, A14):
+///
+/// - no kernel, fora da suíte, ver [`selecao_dos_selos_fora`];
+/// - na âncora, o `reiniciar_pcr` e o código do `TPM2_PCR_Reset` só sob
+///   `#[cfg(feature = "modo-teste")]`;
+/// - nos manifestos, a feature `modo-teste` da âncora só pela `modo-teste`
+///   do kernel, e pelos testes da própria âncora.
+///
+/// Devolve o que estiver fora.
+fn conferir_pcrs_dos_selos(raiz: &Path) -> Result<Vec<String>, String> {
+    let mut fora = Vec::new();
+    let mut achados = [0usize; SELECOES_DO_KERNEL.len() + 1];
+    percorrer_fontes(&raiz.join("kernel/src"), &mut |caminho| {
+        let relativo = caminho
+            .strip_prefix(raiz)
+            .unwrap_or(caminho)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if da_suite_no_projeto(&relativo) {
+            return Ok(());
+        }
+        let texto = std::fs::read_to_string(caminho)
+            .map_err(|e| format!("não foi possível ler {relativo}: {e}"))?;
+        fora.extend(selecao_dos_selos_fora(&relativo, &texto, &mut achados));
+        Ok(())
+    })?;
+    for ((arquivo, chamada), n) in SELECOES_DO_KERNEL.iter().zip(&achados) {
+        if *n == 0 {
+            fora.push(format!(
+                "{arquivo}: `{chamada}` não aparece: a conferência das seleções está cega"
+            ));
+        }
+    }
+    if achados[SELECOES_DO_KERNEL.len()] != 1 {
+        fora.push(format!(
+            "kernel/src/selo.rs: a linha `{LINHA_DOS_PCRS_DOS_SELOS}` aparece {} vezes, e não uma",
+            achados[SELECOES_DO_KERNEL.len()]
+        ));
+    }
+    // A âncora: o que reinicia um PCR, só sob a feature.
+    for (arquivo, marca) in [
+        ("ancora/src/medida.rs", "pub fn reiniciar_pcr<"),
+        ("ancora/src/lib.rs", "pub const PCR_RESET:"),
+    ] {
+        let texto = std::fs::read_to_string(raiz.join(arquivo))
+            .map_err(|e| format!("não foi possível ler {arquivo}: {e}"))?;
+        fora.extend(so_sob_a_feature_de_teste(arquivo, &texto, marca));
+    }
+    // Os manifestos: a feature da âncora só pela suíte do kernel.
+    let mut manifestos = vec![String::from("Cargo.toml")];
+    for entrada in std::fs::read_dir(raiz)
+        .map_err(|e| format!("não foi possível listar {}: {e}", raiz.display()))?
+    {
+        let entrada = entrada.map_err(|e| format!("erro ao listar o projeto: {e}"))?;
+        let nome = entrada.file_name().to_string_lossy().into_owned();
+        if entrada.path().join("Cargo.toml").is_file() {
+            manifestos.push(format!("{nome}/Cargo.toml"));
+        }
+    }
+    manifestos.sort();
+    let mut pela_suite = false;
+    for manifesto in &manifestos {
+        let texto = std::fs::read_to_string(raiz.join(manifesto))
+            .map_err(|e| format!("não foi possível ler {manifesto}: {e}"))?;
+        for (n, linha) in texto.lines().enumerate() {
+            let codigo = linha.split('#').next().unwrap_or("").trim();
+            let pede = codigo.contains("ancora/modo-teste")
+                || (codigo.contains("ancora") && codigo.contains("\"modo-teste\""));
+            if !pede {
+                continue;
+            }
+            if manifesto == "kernel/Cargo.toml" && codigo.starts_with("modo-teste") {
+                pela_suite = true;
+            } else if manifesto != "ancora/Cargo.toml"
+                || codigo != "ancora = { path = \".\", features = [\"modo-teste\"] }"
+            {
+                fora.push(format!(
+                    "{manifesto}:{}: o reinício de PCR da âncora fora da suíte: {}",
+                    n + 1,
+                    linha.trim()
+                ));
+            }
+        }
+    }
+    if !pela_suite {
+        fora.push(
+            "kernel/Cargo.toml: a suíte não pede o reinício de PCR da âncora: a conferência está cega"
+                .into(),
+        );
+    }
+    Ok(fora)
+}
+
+/// Se a primeira linha de `texto` com `marca` está sob
+/// `#[cfg(feature = "modo-teste")]`: ela mesma, ou o `impl` que a contém,
+/// logo depois do atributo. Devolve o que estiver fora.
+fn so_sob_a_feature_de_teste(arquivo: &str, texto: &str, marca: &str) -> Vec<String> {
+    const ATRIBUTO: &str = "#[cfg(feature = \"modo-teste\")]";
+    let linhas: Vec<&str> = texto.lines().collect();
+    let Some(i) = linhas.iter().position(|l| l.contains(marca)) else {
+        return vec![format!(
+            "{arquivo}: `{marca}` não aparece: a conferência está cega"
+        )];
+    };
+    if linhas.iter().filter(|l| l.contains(marca)).count() != 1 {
+        return vec![format!("{arquivo}: `{marca}` aparece mais de uma vez")];
+    }
+    // Logo acima: o atributo, com no máximo os comentários de documentação
+    // entre os dois.
+    let acima = |j: usize| {
+        linhas[..j]
+            .iter()
+            .rev()
+            .find(|l| !l.trim_start().starts_with("///"))
+            .map(|l| l.trim())
+    };
+    if acima(i) == Some(ATRIBUTO) {
+        return Vec::new();
+    }
+    // Ou o `impl` que a contém: o último antes dela, no começo da linha.
+    if let Some(j) = linhas[..i].iter().rposition(|l| l.starts_with("impl "))
+        && acima(j) == Some(ATRIBUTO)
+        && !linhas[j..i].iter().any(|l| l.starts_with('}'))
+    {
+        return Vec::new();
+    }
+    vec![format!(
+        "{arquivo}:{}: `{marca}` fora de `{ATRIBUTO}`: só a suíte reinicia um PCR",
+        i + 1
+    )]
+}
+
+/// Só a compilação de produção se publica (R13-I4, I4.0, A14): cada feature
+/// do kernel — a da suíte, a das quedas, a da bancada — é recusada pela
+/// conferência do `publicar`, e o `publicar` só chega ao compilador por
+/// ela (`producao::compilar_o_kernel_de_producao`). Devolve o que estiver
+/// fora.
+fn conferir_publicacao_so_de_producao(raiz: &Path) -> Result<Vec<String>, String> {
+    let mut fora = Vec::new();
+    for (nome, _) in FEATURES_DO_KERNEL {
+        if producao::conferir_a_compilacao_de_producao(&[nome]).is_ok() {
+            fora.push(format!(
+                "xtask/src/producao.rs: o `publicar` aceita a feature `{nome}` do kernel: só a \
+                 compilação de produção se publica"
+            ));
+        }
+    }
+    const ARQUIVO: &str = "xtask/src/producao.rs";
+    let texto = std::fs::read_to_string(raiz.join(ARQUIVO))
+        .map_err(|e| format!("não foi possível ler {ARQUIVO}: {e}"))?;
+    fora.extend(compilacao_da_publicacao_fora(ARQUIVO, &texto));
+    Ok(fora)
+}
+
+/// O que `texto` — o `producao.rs` — tem fora da regra: o kernel compilado
+/// fora de `compilar_o_kernel_de_producao`, ou o `publicar` sem passar por
+/// ela.
+fn compilacao_da_publicacao_fora(arquivo: &str, texto: &str) -> Vec<String> {
+    let mut fora = Vec::new();
+    let mut dentro = "";
+    let mut publicar_conferido = false;
+    for (n, linha) in texto.lines().enumerate() {
+        if let Some(resto) = linha
+            .strip_prefix("fn ")
+            .or(linha.strip_prefix("pub fn "))
+            .or(linha.strip_prefix("pub(crate) fn "))
+        {
+            dentro = resto.split(['(', '<']).next().unwrap_or("");
+        }
+        let codigo = linha.split("//").next().unwrap_or("");
+        if (codigo.contains("compilar_o_kernel(")
+            || codigo.contains("compilar_o_kernel_com(")
+            || codigo.contains("build_com("))
+            && dentro != "compilar_o_kernel_de_producao"
+        {
+            fora.push(format!(
+                "{arquivo}:{}: o kernel compilado fora da compilação de produção conferida, em \
+                 `{dentro}`: {}",
+                n + 1,
+                linha.trim()
+            ));
+        }
+        if dentro == "publicar" && codigo.contains("compilar_o_kernel_de_producao(") {
+            publicar_conferido = true;
+        }
+    }
+    if !publicar_conferido {
+        fora.push(format!(
+            "{arquivo}: o `publicar` não compila o kernel por `compilar_o_kernel_de_producao`"
+        ));
+    }
+    fora
+}
+
+#[cfg(test)]
+mod testes_da_selecao_dos_selos {
+    use super::*;
+
+    /// A árvore de hoje passa nas duas conferências da I4.0.
+    #[test]
+    fn a_arvore_de_hoje_passa() {
+        let raiz = raiz_do_projeto();
+        assert_eq!(conferir_pcrs_dos_selos(&raiz), Ok(Vec::new()));
+        assert_eq!(conferir_publicacao_so_de_producao(&raiz), Ok(Vec::new()));
+    }
+
+    fn fora(relativo: &str, texto: &str) -> (Vec<String>, [usize; 4]) {
+        let mut achados = [0; SELECOES_DO_KERNEL.len() + 1];
+        (
+            selecao_dos_selos_fora(relativo, texto, &mut achados),
+            achados,
+        )
+    }
+
+    /// A seleção {23} fora da suíte, de cada jeito, reprova: a constante com
+    /// outro PCR, uma seleção montada no selo, o reinício de um PCR, o PCR
+    /// dos boots simulados. A de hoje passa e conta.
+    #[test]
+    fn a_selecao_23_fora_da_suite_reprova() {
+        let selo = "pub const PCRS_DOS_SELOS: [u32; 5] = [0, 2, 4, 7, 8];\n\
+                    pub fn s() -> S { ancora::medida::Selecao::nova(&PCRS_DOS_SELOS).expect(\"\") }\n";
+        assert_eq!(fora("kernel/src/selo.rs", selo), (Vec::new(), [0, 0, 1, 1]));
+        for mutante in [
+            selo.replace("7, 8]", "7, 23]"),
+            selo.replace("[u32; 5] = [0, 2, 4, 7, 8]", "[u32; 1] = [23]"),
+            selo.replace("&PCRS_DOS_SELOS", "&[23]"),
+            selo.replace("(&PCRS_DOS_SELOS)", "(&[PCR_SIMULADO])"),
+            format!("{selo}fn r() {{ a.reiniciar_pcr(t, 8, s) }}\n"),
+            format!("{selo}const X: u32 = comando::PCR_RESET;\n"),
+        ] {
+            assert!(
+                !fora("kernel/src/selo.rs", &mutante).0.is_empty(),
+                "{mutante}"
+            );
+        }
+        // A constante noutro arquivo, ou a seleção do selo noutro arquivo.
+        assert!(!fora("kernel/src/main.rs", selo).0.is_empty());
+        // O fecho e o registro, com as deles, passam; com outra, não.
+        assert!(
+            fora(
+                "kernel/src/fecho.rs",
+                "let s = Selecao::nova(&[pcr]).ok_or(x)?;"
+            )
+            .0
+            .is_empty()
+        );
+        assert!(
+            !fora(
+                "kernel/src/fecho.rs",
+                "let s = Selecao::nova(&[23]).ok_or(x)?;"
+            )
+            .0
+            .is_empty()
+        );
+        // Num comentário, não conta.
+        assert!(
+            fora("kernel/src/fecho.rs", "/// o `reiniciar_pcr` da suite")
+                .0
+                .is_empty()
+        );
+    }
+
+    /// O `reiniciar_pcr` só sob a feature: no `impl` com o atributo, ou com o
+    /// atributo logo acima; sem ele, ou com o `impl` já fechado, reprova.
+    #[test]
+    fn o_reinicio_so_sob_a_feature() {
+        let bom = "#[cfg(feature = \"modo-teste\")]\nimpl Ancora {\n    /// doc\n    pub fn reiniciar_pcr<T>() {}\n}\n";
+        assert!(so_sob_a_feature_de_teste("a", bom, "pub fn reiniciar_pcr<").is_empty());
+        let sem = bom.replace("#[cfg(feature = \"modo-teste\")]\n", "");
+        assert!(!so_sob_a_feature_de_teste("a", &sem, "pub fn reiniciar_pcr<").is_empty());
+        let outra = bom.replace("modo-teste", "outra");
+        assert!(!so_sob_a_feature_de_teste("a", &outra, "pub fn reiniciar_pcr<").is_empty());
+        let fechado = "#[cfg(feature = \"modo-teste\")]\nimpl Ancora {\n}\nimpl Ancora {\n    pub fn reiniciar_pcr<T>() {}\n}\n";
+        assert!(!so_sob_a_feature_de_teste("a", fechado, "pub fn reiniciar_pcr<").is_empty());
+        let constante = "    #[cfg(feature = \"modo-teste\")]\n    pub const PCR_RESET: u32 = 1;\n";
+        assert!(so_sob_a_feature_de_teste("a", constante, "pub const PCR_RESET:").is_empty());
+        assert!(
+            !so_sob_a_feature_de_teste(
+                "a",
+                "pub const PCR_RESET: u32 = 1;\n",
+                "pub const PCR_RESET:"
+            )
+            .is_empty()
+        );
+        assert!(!so_sob_a_feature_de_teste("a", "", "pub const PCR_RESET:").is_empty());
+    }
+
+    /// O `publicar` só compila o kernel pela compilação de produção
+    /// conferida; outra chamada, ou o `publicar` sem ela, reprova.
+    #[test]
+    fn a_publicacao_so_pela_compilacao_de_producao() {
+        let bom = "pub(crate) fn compilar_o_kernel_de_producao() {\n    super::compilar_o_kernel(a, r, f, s)\n}\n\
+                   pub(crate) fn publicar() {\n    let elf = compilar_o_kernel_de_producao(a, r, F, &s)?;\n}\n";
+        assert!(compilacao_da_publicacao_fora("p", bom).is_empty());
+        let direto = bom.replace(
+            "compilar_o_kernel_de_producao(a, r, F, &s)",
+            "super::compilar_o_kernel(a, r, &[], Some(&s))",
+        );
+        assert_eq!(compilacao_da_publicacao_fora("p", &direto).len(), 2);
+        let outra = format!("{bom}fn outra() {{\n    super::build_com(a, r, &[\"x\"])\n}}\n");
+        assert_eq!(compilacao_da_publicacao_fora("p", &outra).len(), 1);
+    }
+}
+
 /// O servidor de Roughtime de teste (`hora::servidor_de_teste`, a feature
 /// `servidor` do pacote `hora`) é só da suíte: a feature `modo-teste` do
 /// kernel é a única que o pede, e nenhum outro manifesto do projeto o
@@ -14896,11 +15258,19 @@ const MACROS_PROCEDURAIS_DO_GRAFO: [(&str, &[&str]); 5] = [
 /// que o cargo resolve, e não pelo texto do manifesto: o `default` escrito
 /// de qualquer jeito aparece lá como é, e o `default-features` de uma
 /// dependência, que tem a mesma palavra, não.
-const FEATURES_DO_KERNEL: [(&str, &[&str]); 2] = [
-    ("modo-teste", &["protocolo/arrays", "hora/servidor"]),
+const FEATURES_DO_KERNEL: [(&str, &[&str]); 3] = [
+    // A suíte; e, desde a R13-I4 (I4.0), o `TPM2_PCR_Reset` da âncora, com
+    // que ela simula boots no PCR 23 ([`conferir_pcrs_dos_selos`]).
+    (
+        "modo-teste",
+        &["protocolo/arrays", "hora/servidor", "ancora/modo-teste"],
+    ),
     // A feature da bancada de persistência, pelo nome que só ela escreve
     // (`conferir_quedas_so_na_bancada`).
     (persistencia::FEATURE_DE_QUEDAS, &[]),
+    // A das imagens de bancada (R13-I4, A14), que o `publicar` recusa como
+    // as outras duas ([`conferir_publicacao_so_de_producao`]).
+    (producao::FEATURE_DA_IMAGEM_DE_BANCADA, &[]),
 ];
 
 /// Um pacote da saída do `cargo metadata`: o nome, a origem — `None` para
@@ -20970,6 +21340,10 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
     // aparece em nenhum outro lugar do `xtask`, e nenhuma outra compilação
     // a pede.
     fora.extend(conferir_quedas_so_na_bancada(&raiz)?);
+    // E só a compilação de produção se publica, com a seleção dos selos
+    // constante e o reinício de PCR só na suíte (R13-I4, A14).
+    fora.extend(conferir_publicacao_so_de_producao(&raiz)?);
+    fora.extend(conferir_pcrs_dos_selos(&raiz)?);
     // O journal se reaplica antes de alguém poder falar: no `main.rs`, a
     // abertura da persistência vem antes da primeira tarefa que atende um
     // agente e antes da suíte. Uma abertura depois disso seria uma janela
@@ -21069,7 +21443,9 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
              a hora só anda pelos tratadores de time.sync e time.confirm, depois do gate, com \
              o servidor de teste só na suíte e o da bancada de tempo escrito à parte; e as \
              chaves de assinatura só mudam pelos handlers delas, pela prova e pela revogação \
-             do dono, e a assinatura só sai depois da auditoria no journal"
+             do dono, e a assinatura só sai depois da auditoria no journal; e só a compilação \
+             de produção se publica, com a seleção dos selos medidos constante e o reinício de \
+             PCR só na suíte"
         );
         Ok(ExitCode::SUCCESS)
     } else {

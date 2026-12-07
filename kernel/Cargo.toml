@@ -20,13 +20,22 @@ license = "MIT OR Apache-2.0"
 # `std` e de um sistema operacional por baixo — coisas que não temos.
 # E o servidor de Roughtime do pacote `hora`, sem `std`: os servidores de
 # hora de dentro da máquina, na suíte — ver `src/rede/bancada_hora.rs`.
-modo-teste = ["protocolo/arrays", "hora/servidor"]
+# E o `TPM2_PCR_Reset` da âncora (`ancora/modo-teste`), com que a suíte
+# simula boots no PCR 23 — ver `src/testes/boots_simulados.rs`.
+modo-teste = ["protocolo/arrays", "hora/servidor", "ancora/modo-teste"]
 
 # Só para a bancada de persistência: quedas de energia em pontos exatos da
 # gravação, num plano lido do fim da partição de estado — ver
 # `src/quedas.rs`. Nenhuma outra compilação a pede, e o `cargo xtask
 # invariantes` confere.
 quedas = []
+
+# A compilação das imagens de bancada (R13-I4, A2 (a) e A14). Sem efeito até
+# a I4.3, que põe nela a precedência da chave em arquivo
+# (`/etc/duke/privado/chave`). A compilação de produção é a que não tem
+# `modo-teste`, `quedas` nem esta: só ela se publica — o `cargo xtask
+# publicar` recusa as três, e o `cargo xtask invariantes` confere.
+imagem-de-bancada = []
 
 [dependencies]
 # O contrato com o iniciador UEFI: o que ele entrega ao kernel e onde cada
