@@ -71476,21 +71476,35 @@ fn codigo_o_instalador_pela_rede() -> Resultado {
                     })
                     .ok_or("a recusa do executar nao foi gravada")?;
                     // O processo — o filho do instalador, que executa — e o
-                    // programa, o do instalador: o nome sai antes do motivo
-                    // quando o detalhe passa do teto, e o resumo fica. O
-                    // motivo inteiro, e a decisão.
+                    // programa, o do instalador, com o motivo e a decisão.
+                    // O detalhe é exatamente o que a auditoria compõe deles:
+                    // acima do teto, o nome sai antes do motivo, e o motivo
+                    // perde o fim numa palavra só quando o fio e a decisão
+                    // têm dígitos demais (a decisão passa de 100 000 numa
+                    // suíte em release; a CI 618).
                     let quem = e
                         .detalhe
                         .strip_prefix("pelo processo ")
                         .and_then(|resto| resto.split_once(" ("))
-                        .and_then(|(f, resto)| {
-                            Some((f.parse::<u64>().ok()?, resto.split_once("): ")?.0))
-                        });
-                    let certo = quem.is_some_and(|(filho, programa)| {
-                        filhos.contains(&filho)
-                            && (programa == alloc::format!("instalador {resumo}")
-                                || programa == alloc::format!("? {resumo}"))
-                    }) && e.detalhe.contains(&alloc::format!("): {motivo}; decisao "));
+                        .and_then(|(f, _)| f.parse::<u64>().ok());
+                    let decisao = e
+                        .detalhe
+                        .rsplit_once("; decisao ")
+                        .and_then(|(_, d)| d.parse::<u64>().ok());
+                    let certo = match (quem, decisao) {
+                        (Some(filho), Some(d)) => {
+                            filhos.contains(&filho)
+                                && e.detalhe
+                                    == politica::auditoria::detalhe_composto(
+                                        Some(&alloc::format!(
+                                            "pelo processo {filho} (instalador {resumo})"
+                                        )),
+                                        motivo,
+                                        &alloc::format!("; decisao {d}"),
+                                    )
+                        }
+                        _ => false,
+                    };
                     if !certo {
                         crate::log_error!("teste", "{:?} {:?} {}", e, filhos, resumo);
                         return Err(
