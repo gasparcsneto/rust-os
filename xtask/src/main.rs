@@ -1983,9 +1983,10 @@ fn iniciador(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
     // registro de eventos da entrega contra os PCR lidos pela leitura
     // autenticada, e leu o PCR 8 fechado do M do slot A — a conta feita
     // aqui.
-    match medida::m_do_slot(&disco, atualizacao::Slot::A)
-        .and_then(|m| medida::conferir_o_boot_medido(&bruto, arch, &m))
-    {
+    match medida::m_do_slot(&disco, atualizacao::Slot::A).and_then(|m| {
+        let c = medida::c_da_configuracao(&arquivos_do_disco_de_testes()?);
+        medida::conferir_o_boot_medido(&bruto, arch, &m, &c)
+    }) {
         Ok(nota) => println!("  [conferido] o boot medido: {nota}"),
         Err(motivo) => {
             eprintln!("[xtask] iniciador: o boot medido: {motivo}");
@@ -4338,16 +4339,15 @@ const CHAMADAS_PROTEGIDAS: &[(&str, &[&str])] = &[
     ),
     // A exceção do boot: a chave privada, os registros e a política são
     // lidos antes de haver o que decidir — e só ali. A leitura do diretório
-    // reservado é definida no VFS e chamada só pela identidade e pelo
-    // registro de pessoas; as três cargas, só pelo boot.
+    // reservado é definida no VFS e chamada só pela instantânea da
+    // configuração medida (R13-I4), que entrega os segredos à identidade e
+    // ao registro de pessoas; a medição e as três cargas, só pelo boot.
     (
         "ler_segredo(",
-        &[
-            "kernel/src/vfs/mod.rs",
-            "kernel/src/identidade.rs",
-            "kernel/src/pessoas.rs",
-        ],
+        &["kernel/src/vfs/mod.rs", "kernel/src/configuracao.rs"],
     ),
+    ("listar_segredo(", &["kernel/src/configuracao.rs"]),
+    ("configuracao::medir()", &["kernel/src/main.rs"]),
     ("identidade::carregar()", &["kernel/src/main.rs"]),
     ("autorizacao::carregar()", &["kernel/src/main.rs"]),
     ("pessoas::carregar()", &["kernel/src/main.rs"]),
@@ -6139,6 +6139,230 @@ fn compilacao_da_publicacao_fora(arquivo: &str, texto: &str) -> Vec<String> {
         ));
     }
     fora
+}
+
+/// O que uma fonte do kernel de fora da suíte tem contra a configuração
+/// medida (R13-I4, I4.1, §1.1 e A16), `relativo` a partir de `kernel/src/`:
+///
+/// - um literal com `etc/duke` fora de `configuracao.rs`, menos as exceções
+///   da medida — o `etc/duke/rede` em `rede/`, o `etc/duke/imagem` em
+///   `imagem.rs` — e a linha do `DIRETORIO_RESERVADO` no VFS, que protege e
+///   não lê;
+/// - o `ler_segredo` ou o `listar_segredo` do VFS fora de `configuracao.rs`
+///   (e das definições, no VFS);
+/// - um evento estendido num PCR fora do fecho e da configuração: o
+///   `registrar_evento_pcr` e o `estender_pcr` só em `fecho.rs`, e o caminho
+///   do evento (`estender_evento_*`) só lá e em `configuracao.rs`;
+/// - a origem do kernel no PCR 8 (`OrigemDoKernel`) fora de `configuracao.rs`;
+/// - o evento do iniciador (`medicao::evento`) fora de `registro_tcg.rs`,
+///   que só o calcula para conferir: o kernel não estende um `ev(M)` (A16).
+fn configuracao_fora(relativo: &str, texto: &str) -> Vec<String> {
+    let mut fora = Vec::new();
+    for (n, linha) in texto.lines().enumerate() {
+        let codigo = linha.split("//").next().unwrap_or("");
+        let mut achou = |motivo: &str| {
+            fora.push(format!(
+                "kernel/src/{relativo}:{}: {motivo}: {}",
+                n + 1,
+                linha.trim()
+            ));
+        };
+        if relativo != "configuracao.rs" && codigo.contains("etc/duke") {
+            let excecao = (relativo.starts_with("rede/")
+                && codigo.matches("etc/duke").count() == codigo.matches("etc/duke/rede").count())
+                || (relativo == "imagem.rs"
+                    && codigo.matches("etc/duke").count()
+                        == codigo.matches("etc/duke/imagem").count())
+                || (relativo == "vfs/mod.rs" && codigo.contains("pub const DIRETORIO_RESERVADO"));
+            if !excecao {
+                achou("`/etc/duke` lido fora da instantânea da configuração");
+            }
+        }
+        if (codigo.contains("ler_segredo(") || codigo.contains("listar_segredo("))
+            && relativo != "configuracao.rs"
+            && !(relativo == "vfs/mod.rs"
+                && (codigo.contains("pub fn ler_segredo(")
+                    || codigo.contains("pub fn listar_segredo<")))
+        {
+            achou("um segredo do kernel lido fora da instantânea da configuração");
+        }
+        if (codigo.contains("registrar_evento_pcr(") || codigo.contains("estender_pcr("))
+            && relativo != "fecho.rs"
+        {
+            achou("um PCR estendido fora do caminho do fecho");
+        }
+        if (codigo.contains("estender_evento_com_recuo(")
+            || codigo.contains("estender_evento_e_conferir("))
+            && relativo != "fecho.rs"
+            && relativo != "configuracao.rs"
+        {
+            achou("um evento no PCR fora do fecho e da configuração");
+        }
+        if codigo.contains("OrigemDoKernel") && relativo != "configuracao.rs" {
+            achou("a origem do kernel no PCR 8 fora da configuração");
+        }
+        // O evento do iniciador (`medicao::evento`, o `ev(M)`) o kernel só
+        // calcula para conferir, e não estende (A16).
+        if codigo.contains("medicao::evento(") && relativo != "registro_tcg.rs" {
+            achou("o evento do iniciador montado fora da conferência do registro");
+        }
+    }
+    fora
+}
+
+/// A configuração de confiança só pela instantânea medida (R13-I4, I4.1):
+/// [`configuracao_fora`] em cada fonte do kernel de fora da suíte; o
+/// `configuracao.rs` lendo os segredos e estendendo o evento dele (senão a
+/// conferência está cega); e o iniciador sem a origem do kernel — ele não
+/// constrói o evento da configuração (A16). Devolve o que estiver fora.
+fn conferir_configuracao_medida(raiz: &Path) -> Result<Vec<String>, String> {
+    let mut fora = Vec::new();
+    percorrer_fontes(&raiz.join("kernel/src"), &mut |caminho| {
+        let relativo = caminho
+            .strip_prefix(raiz.join("kernel/src"))
+            .unwrap_or(caminho)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if da_suite_no_projeto(&format!("kernel/src/{relativo}")) {
+            return Ok(());
+        }
+        let texto = std::fs::read_to_string(caminho)
+            .map_err(|e| format!("não foi possível ler kernel/src/{relativo}: {e}"))?;
+        fora.extend(configuracao_fora(&relativo, &texto));
+        Ok(())
+    })?;
+    let configuracao = std::fs::read_to_string(raiz.join("kernel/src/configuracao.rs"))
+        .map_err(|e| format!("não foi possível ler kernel/src/configuracao.rs: {e}"))?;
+    for marca in [
+        "crate::vfs::ler_segredo(",
+        "crate::vfs::listar_segredo(",
+        "evento_do_kernel(",
+        "estender_evento_com_recuo(",
+    ] {
+        if !configuracao.contains(marca) {
+            fora.push(format!(
+                "kernel/src/configuracao.rs: `{marca}` não aparece: a conferência está cega"
+            ));
+        }
+    }
+    percorrer_fontes(&raiz.join("iniciador/src"), &mut |caminho| {
+        let texto = std::fs::read_to_string(caminho)
+            .map_err(|e| format!("não foi possível ler {}: {e}", caminho.display()))?;
+        for (n, linha) in texto.lines().enumerate() {
+            let codigo = linha.split("//").next().unwrap_or("");
+            if [
+                "OrigemDoKernel",
+                "evento_do_kernel",
+                "DOMINIO_DA_CONFIGURACAO",
+            ]
+            .iter()
+            .any(|m| codigo.contains(m))
+            {
+                fora.push(format!(
+                    "{}:{}: o iniciador constrói o evento do kernel: {}",
+                    caminho.strip_prefix(raiz).unwrap_or(caminho).display(),
+                    n + 1,
+                    linha.trim()
+                ));
+            }
+        }
+        Ok(())
+    })?;
+    Ok(fora)
+}
+
+#[cfg(test)]
+mod testes_da_configuracao_medida {
+    use super::*;
+
+    /// A árvore de hoje passa.
+    #[test]
+    fn a_arvore_de_hoje_passa() {
+        assert_eq!(
+            conferir_configuracao_medida(&raiz_do_projeto()),
+            Ok(Vec::new())
+        );
+    }
+
+    /// Cada desvio reprova, e as exceções nomeadas passam.
+    #[test]
+    fn os_desvios_reprovam() {
+        let passa = [
+            (
+                "configuracao.rs",
+                "pub const C: &str = \"/etc/duke/politica\";",
+            ),
+            (
+                "rede/configuracao.rs",
+                "pub const CAMINHO: &str = \"/etc/duke/rede\";",
+            ),
+            ("rede/pilha.rs", "    \"o /etc/duke/rede nao se leu\";"),
+            (
+                "imagem.rs",
+                "pub const CAMINHO: &str = \"/etc/duke/imagem\";",
+            ),
+            (
+                "vfs/mod.rs",
+                "pub const DIRETORIO_RESERVADO: &str = \"/etc/duke/privado\";",
+            ),
+            (
+                "vfs/mod.rs",
+                "pub fn ler_segredo(caminho: &str) -> Result<Vec<u8>, Erro> {",
+            ),
+            ("configuracao.rs", "    crate::vfs::ler_segredo(&caminho)"),
+            (
+                "fecho.rs",
+                "        a.registrar_evento_pcr(t, pcr, evento, s)?;",
+            ),
+            (
+                "configuracao.rs",
+                "  crate::fecho::estender_evento_com_recuo(PCR, ev.bytes())",
+            ),
+            ("slots.rs", "/// o `/etc/duke/atualizacao`, num comentario"),
+        ];
+        for (arquivo, linha) in passa {
+            assert!(
+                configuracao_fora(arquivo, linha).is_empty(),
+                "{arquivo}: {linha}"
+            );
+        }
+        let reprova = [
+            (
+                "slots.rs",
+                "let b = crate::vfs::ler_tudo(\"/etc/duke/atualizacao\");",
+            ),
+            ("autorizacao.rs", "const X: &str = \"etc/duke/x\";"),
+            ("rede/pilha.rs", "    \"o /etc/duke/politica\";"),
+            ("imagem.rs", "\"/etc/duke/imagem\" e \"/etc/duke/x\""),
+            ("vfs/mod.rs", "let x = \"/etc/duke/agentes\";"),
+            (
+                "pessoas.rs",
+                "    crate::vfs::ler_segredo(CAMINHO_DAS_PESSOAS)",
+            ),
+            ("identidade.rs", "    crate::vfs::listar_segredo(c, f)"),
+            (
+                "configuracao.rs",
+                "        a.registrar_evento_pcr(t, 8, ev, s)?;",
+            ),
+            ("main.rs", "        a.estender_pcr(t, 8, &r, s)?;"),
+            (
+                "registro_tcg.rs",
+                "  crate::fecho::estender_evento_com_recuo(PCR, ev.bytes())",
+            ),
+            ("registro_tcg.rs", "  medicao::OrigemDoKernel::Configuracao"),
+            (
+                "configuracao.rs",
+                "  let m = atualizacao::medicao::evento(o, a, &r);",
+            ),
+        ];
+        for (arquivo, linha) in reprova {
+            assert_eq!(
+                configuracao_fora(arquivo, linha).len(),
+                1,
+                "{arquivo}: {linha}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -21344,6 +21568,8 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
     // constante e o reinício de PCR só na suíte (R13-I4, A14).
     fora.extend(conferir_publicacao_so_de_producao(&raiz)?);
     fora.extend(conferir_pcrs_dos_selos(&raiz)?);
+    // E a configuração de confiança só pela instantânea medida (R13-I4).
+    fora.extend(conferir_configuracao_medida(&raiz)?);
     // O journal se reaplica antes de alguém poder falar: no `main.rs`, a
     // abertura da persistência vem antes da primeira tarefa que atende um
     // agente e antes da suíte. Uma abertura depois disso seria uma janela
@@ -21445,7 +21671,8 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
              chaves de assinatura só mudam pelos handlers delas, pela prova e pela revogação \
              do dono, e a assinatura só sai depois da auditoria no journal; e só a compilação \
              de produção se publica, com a seleção dos selos medidos constante e o reinício de \
-             PCR só na suíte"
+             PCR só na suíte; e a configuração de confiança só se lê pela instantânea medida, \
+             com o PCR 8 estendido só pelo fecho e pela configuração"
         );
         Ok(ExitCode::SUCCESS)
     } else {

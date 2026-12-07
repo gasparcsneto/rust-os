@@ -63,8 +63,9 @@ use alloc::vec::Vec;
 
 use crate::agent::registry::{Acesso, Command, Mais, Plano};
 
-/// Onde a política mora no disco.
-pub const CAMINHO_DA_POLITICA: &str = "/etc/duke/politica";
+/// Onde a política mora no disco: na configuração medida (R13-I4); os
+/// bytes vêm da instantânea do boot — ver [`crate::configuracao`].
+pub use crate::configuracao::CAMINHO_DA_POLITICA;
 
 /// Quantos registros a auditoria guarda na memória. Os que saem pela ponta
 /// deixam o elo como âncora — ver [`politica::auditoria`].
@@ -889,21 +890,22 @@ pub fn carregar() {
         servico: None,
         remoto: None,
     };
-    let (politica, codigo, detalhe, resumo) = match crate::vfs::ler_tudo(CAMINHO_DA_POLITICA) {
-        Ok(bytes) => {
-            let resumo = bytes.clone();
-            match politica_que_vigora(&bytes) {
-                Ok(p) => (p, Codigo::Allow, String::new(), resumo),
-                Err(motivo) => (Politica::emergencia(), Codigo::DenyPolicy, motivo, resumo),
+    let (politica, codigo, detalhe, resumo) =
+        match crate::configuracao::bytes(crate::configuracao::Arquivo::Politica) {
+            Ok(bytes) => {
+                let resumo = bytes.clone();
+                match politica_que_vigora(&bytes) {
+                    Ok(p) => (p, Codigo::Allow, String::new(), resumo),
+                    Err(motivo) => (Politica::emergencia(), Codigo::DenyPolicy, motivo, resumo),
+                }
             }
-        }
-        Err(e) => (
-            Politica::emergencia(),
-            Codigo::DenyPolicy,
-            e.motivo().to_string(),
-            alloc::vec::Vec::new(),
-        ),
-    };
+            Err(e) => (
+                Politica::emergencia(),
+                Codigo::DenyPolicy,
+                e.motivo().to_string(),
+                alloc::vec::Vec::new(),
+            ),
+        };
     let do_disco = codigo.permite();
     if do_disco {
         crate::log_info!(

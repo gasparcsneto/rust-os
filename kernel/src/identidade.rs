@@ -51,16 +51,12 @@ use crate::trava::Mutex;
 use sigilo::TAM_CHAVE;
 use sigilo::registro::{self, ErroDeLinha};
 
-/// Onde está a chave privada do Duke.
-pub const CAMINHO_DA_CHAVE: &str = "/etc/duke/privado/chave";
-/// Onde estão os agentes autorizados.
-pub const CAMINHO_DOS_AGENTES: &str = "/etc/duke/agentes";
-/// Onde estão os administradores.
-pub const CAMINHO_DOS_ADMINISTRADORES: &str = "/etc/duke/administradores";
-/// Onde estão os editores de código.
-pub const CAMINHO_DOS_EDITORES: &str = "/etc/duke/editores";
-/// Onde estão as fontes de hora.
-pub const CAMINHO_DAS_FONTES_DE_HORA: &str = hora::registro::CAMINHO;
+// Onde estão a chave privada do Duke, os agentes, os administradores, os
+// editores de código e as fontes de hora: na configuração medida
+// (R13-I4). Os bytes vêm da instantânea do boot, e não do disco — ver
+// [`crate::configuracao`].
+use crate::configuracao::Arquivo;
+pub use crate::configuracao::{CAMINHO_DA_CHAVE, CAMINHO_DAS_FONTES_DE_HORA, CAMINHO_DOS_EDITORES};
 
 /// Quantos agentes o registro guarda. Um teto para que `agent.register` não
 /// seja um jeito de esgotar a memória do kernel.
@@ -202,7 +198,24 @@ static IDENTIDADE: Mutex<Identidade> = Mutex::new(Identidade {
 /// persistência. Um arquivo que existe e não tem uma chave não deixa o selo
 /// decidir: a imagem diz que a chave é dela, e ela não está lá.
 pub fn carregar() {
-    let (chave, situacao) = match crate::vfs::ler_segredo(CAMINHO_DA_CHAVE) {
+    let (chave, situacao) = ler_a_chave();
+    #[cfg(feature = "modo-teste")]
+    crate::arch::sem_interrupcoes(|| *CHAVE_DA_IMAGEM_DE_TESTE.lock() = Some((chave, situacao)));
+    carregar_com(chave, situacao);
+}
+
+/// Só para a suíte: a chave da imagem como o boot a leu, para
+/// [`esquecer_registrados`] devolvê-la. A instantânea da configuração
+/// entrega a chave uma vez só ([`crate::configuracao::tomar_segredo`]): a
+/// suíte, que volta ao registro da imagem a cada caso, guarda aqui a cópia
+/// que fora dela não existe.
+#[cfg(feature = "modo-teste")]
+static CHAVE_DA_IMAGEM_DE_TESTE: Mutex<Option<(Option<[u8; TAM_CHAVE]>, SituacaoDaChave)>> =
+    Mutex::new(None);
+
+/// A chave do Duke da imagem, da instantânea medida — entregue uma vez.
+fn ler_a_chave() -> (Option<[u8; TAM_CHAVE]>, SituacaoDaChave) {
+    match crate::configuracao::tomar_segredo(Arquivo::Chave) {
         Ok(bytes) => {
             let texto = core::str::from_utf8(&bytes).unwrap_or("");
             let chave = sigilo::de_hex(texto);
@@ -233,9 +246,14 @@ pub fn carregar() {
             );
             (None, SituacaoDaChave::Sem("a chave da imagem nao foi lida"))
         }
-    };
+    }
+}
 
-    let agentes: Vec<Agente> = ler_arquivo(CAMINHO_DOS_AGENTES, false)
+/// Os registros da imagem — os agentes, os administradores, os editores e
+/// as fontes de hora, da instantânea medida —, com a `chave` e a
+/// `situacao` dadas.
+fn carregar_com(chave: Option<[u8; TAM_CHAVE]>, situacao: SituacaoDaChave) {
+    let agentes: Vec<Agente> = ler_arquivo(Arquivo::Agentes, false)
         .into_iter()
         .map(|(chave, nome, papel, _)| Agente {
             chave,
@@ -244,7 +262,7 @@ pub fn carregar() {
             papel,
         })
         .collect();
-    let administradores: Vec<Administrador> = ler_arquivo(CAMINHO_DOS_ADMINISTRADORES, true)
+    let administradores: Vec<Administrador> = ler_arquivo(Arquivo::Administradores, true)
         .into_iter()
         .map(|(chave, nome, papel, assinatura)| Administrador {
             chave,
@@ -370,8 +388,9 @@ type Entrada = (
 /// outras entram. Recusar o arquivo inteiro por uma linha deixaria todo
 /// agente de fora por um erro de digitação em outro — e um arquivo ausente é
 /// um registro vazio, e não um erro: é o estado de uma máquina sem agentes.
-fn ler_arquivo(caminho: &str, administradores: bool) -> Vec<Entrada> {
-    let Ok(bytes) = crate::vfs::ler_tudo(caminho) else {
+fn ler_arquivo(arquivo: Arquivo, administradores: bool) -> Vec<Entrada> {
+    let caminho = arquivo.caminho();
+    let Ok(bytes) = crate::configuracao::bytes(arquivo) else {
         crate::log_info!("agent", "{} nao existe: nenhuma chave dali", caminho);
         return Vec::new();
     };
@@ -418,7 +437,7 @@ fn ler_arquivo(caminho: &str, administradores: bool) -> Vec<Entrada> {
 /// antes da reserva com o nome reservado some assim, e o código daquele
 /// editor deixa de rodar até a linha ganhar outro nome — falha fechada.
 fn ler_editores() -> Vec<Editor> {
-    let Ok(bytes) = crate::vfs::ler_tudo(CAMINHO_DOS_EDITORES) else {
+    let Ok(bytes) = crate::configuracao::bytes(Arquivo::Editores) else {
         crate::log_info!(
             "agent",
             "{} nao existe: so o codigo da imagem roda",
@@ -472,7 +491,7 @@ fn ler_editores() -> Vec<Editor> {
 /// lido seria uma confiança que ninguém escreveu. Ausente ou recusado: sem
 /// fonte nenhuma, e o relógio civil fica no RTC. Ver `hora::registro`.
 fn ler_fontes_de_hora() -> Option<hora::registro::Registro> {
-    let Ok(bytes) = crate::vfs::ler_tudo(CAMINHO_DAS_FONTES_DE_HORA) else {
+    let Ok(bytes) = crate::configuracao::bytes(Arquivo::Tempo) else {
         crate::log_info!(
             "agent",
             "{} nao existe: sem fontes de hora, o relogio civil fica no RTC",
@@ -988,7 +1007,9 @@ pub fn esquecer_lapides_de_teste() {
 /// encontra o registro da imagem.
 #[cfg(feature = "modo-teste")]
 pub fn esquecer_registrados() {
-    carregar();
+    let (chave, situacao) = crate::arch::sem_interrupcoes(|| *CHAVE_DA_IMAGEM_DE_TESTE.lock())
+        .unwrap_or((None, SituacaoDaChave::Pendente));
+    carregar_com(chave, situacao);
 }
 
 /// Só para a suíte: uma impressão do registro — os agentes, os

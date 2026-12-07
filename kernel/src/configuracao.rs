@@ -1,0 +1,692 @@
+//! A configuração de confiança: a instantânea de `/etc/duke`, medida no PCR 8
+//! antes de qualquer selo (R13-I4, C-1, I4.1).
+//!
+//! # O que é
+//!
+//! No boot, logo depois da raiz montada — ou sem ela —, [`medir`] lê a
+//! subárvore `/etc/duke` inteira, menos as duas exceções (`rede` e
+//! `imagem`, ver [`atualizacao::configuracao::EXCECOES`]), calcula o `C` na
+//! forma canônica ([`atualizacao::configuracao::canonica`]) e estende o PCR
+//! 8 com o evento `Duke configuracao v1 ‖ arquitetura ‖ C`, pelo mesmo
+//! caminho do fecho ([`crate::fecho::estender_evento_com_recuo`]). Um evento
+//! por boot, sempre: com um arquivo ilegível, sem raiz (o estado 2 dela) e
+//! com os limites passados. Sem TPM, não há evento.
+//!
+//! # Ler tudo, medir, e só depois interpretar
+//!
+//! Antes da medição rodam só o sistema de arquivos (a listagem e a leitura)
+//! e o hash. Os interpretadores — o registro das chaves de atualização, os
+//! agentes, os administradores, os editores, os domínios, as fontes de hora,
+//! a política e as pessoas — rodam **depois** do evento, e sobre os bytes
+//! **medidos**: nenhum deles lê o disco. Eles pedem a esta instantânea, por
+//! [`bytes`] — e os dois segredos, as pessoas e a chave da imagem, por
+//! [`tomar_segredo`], que os entrega e não guarda cópia. O resumo de cada
+//! arquivo fica: o `C` sai de novo da instantânea sem os segredos (A7).
+//!
+//! Uma leitura só. Um disco que respondesse diferente na segunda vez não tem
+//! segunda vez. A instalação de uma imagem nova (`slots`) relê o registro
+//! das chaves daqui: o registro medido.
+//!
+//! # As recusas, e os estados
+//!
+//! - Um arquivo ausente não está na listagem; um vazio está; um que não se
+//!   lê está, com o código do erro — e o leitor dele vê o erro, como antes.
+//! - Os erros passageiros (`SemMemoria`, `DoDispositivo`) se repetem até
+//!   [`REPETICOES`] vezes antes de virar o estado 2 (A11).
+//! - Passar de um limite (64 entradas, 4 níveis) é o estado 2 da raiz: os
+//!   leitores não veem arquivo nenhum, e os padrões do código valem.
+//!
+//! # O que este módulo não é
+//!
+//! Nem uma autoridade, nem uma decisão: ele lê, mede e entrega bytes. O
+//! selo que dependerá do PCR 8 é a I4.3; o que cada leitor faz dos bytes é
+//! dele. O `cargo xtask invariantes` confere que nenhum outro arquivo do
+//! kernel, fora da suíte e das exceções, nomeia `/etc/duke` ou chama o
+//! `vfs::ler_segredo`.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use atualizacao::configuracao::{self as forma, Estado, Tipo, codigo};
+use sigilo::zeroize::Zeroize;
+
+use crate::trava::Mutex;
+
+/// O diretório medido.
+pub const DIRETORIO: &str = forma::DIRETORIO;
+
+/// O registro das chaves que assinam as imagens que a máquina aceita — ver
+/// [`crate::slots`].
+pub const CAMINHO_DAS_CHAVES_DE_ATUALIZACAO: &str = "/etc/duke/atualizacao";
+/// Os administradores: o grupo do quórum — ver [`crate::identidade`].
+pub const CAMINHO_DOS_ADMINISTRADORES: &str = "/etc/duke/administradores";
+/// Os agentes que falam pelas portas.
+pub const CAMINHO_DOS_AGENTES: &str = "/etc/duke/agentes";
+/// Os editores, que selam código.
+pub const CAMINHO_DOS_EDITORES: &str = "/etc/duke/editores";
+/// Os domínios de assinatura — ver [`crate::chaves`].
+pub const CAMINHO_DOS_DOMINIOS: &str = "/etc/duke/dominios";
+/// As fontes de hora — o mesmo de `hora::registro::CAMINHO`.
+pub const CAMINHO_DAS_FONTES_DE_HORA: &str = "/etc/duke/tempo";
+/// A política — ver [`crate::autorizacao`].
+pub const CAMINHO_DA_POLITICA: &str = "/etc/duke/politica";
+/// As pessoas que entram pelo console — ver [`crate::pessoas`].
+pub const CAMINHO_DAS_PESSOAS: &str = "/etc/duke/privado/pessoas";
+/// A chave do Duke da imagem — ver [`crate::selo`].
+pub const CAMINHO_DA_CHAVE: &str = "/etc/duke/privado/chave";
+
+/// Se dois textos são iguais, numa constante.
+const fn iguais(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const _: () = assert!(iguais(CAMINHO_DAS_FONTES_DE_HORA, hora::registro::CAMINHO));
+
+/// Quantas vezes um erro passageiro se repete antes de virar o estado 2.
+pub const REPETICOES: usize = 3;
+
+/// Os arquivos que o kernel lê, cada um pelo leitor dele.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arquivo {
+    /// [`CAMINHO_DAS_CHAVES_DE_ATUALIZACAO`].
+    Atualizacao,
+    /// [`CAMINHO_DOS_ADMINISTRADORES`].
+    Administradores,
+    /// [`CAMINHO_DOS_AGENTES`].
+    Agentes,
+    /// [`CAMINHO_DOS_EDITORES`].
+    Editores,
+    /// [`CAMINHO_DOS_DOMINIOS`].
+    Dominios,
+    /// [`CAMINHO_DAS_FONTES_DE_HORA`].
+    Tempo,
+    /// [`CAMINHO_DA_POLITICA`].
+    Politica,
+    /// [`CAMINHO_DAS_PESSOAS`]: um segredo.
+    Pessoas,
+    /// [`CAMINHO_DA_CHAVE`]: um segredo.
+    Chave,
+}
+
+impl Arquivo {
+    /// Todos.
+    pub const TODOS: [Arquivo; 9] = [
+        Arquivo::Atualizacao,
+        Arquivo::Administradores,
+        Arquivo::Agentes,
+        Arquivo::Editores,
+        Arquivo::Dominios,
+        Arquivo::Tempo,
+        Arquivo::Politica,
+        Arquivo::Pessoas,
+        Arquivo::Chave,
+    ];
+
+    /// O caminho, para o log.
+    pub const fn caminho(self) -> &'static str {
+        match self {
+            Arquivo::Atualizacao => CAMINHO_DAS_CHAVES_DE_ATUALIZACAO,
+            Arquivo::Administradores => CAMINHO_DOS_ADMINISTRADORES,
+            Arquivo::Agentes => CAMINHO_DOS_AGENTES,
+            Arquivo::Editores => CAMINHO_DOS_EDITORES,
+            Arquivo::Dominios => CAMINHO_DOS_DOMINIOS,
+            Arquivo::Tempo => CAMINHO_DAS_FONTES_DE_HORA,
+            Arquivo::Politica => CAMINHO_DA_POLITICA,
+            Arquivo::Pessoas => CAMINHO_DAS_PESSOAS,
+            Arquivo::Chave => CAMINHO_DA_CHAVE,
+        }
+    }
+
+    /// O caminho relativo a [`DIRETORIO`], como a instantânea o guarda.
+    pub fn relativo(self) -> &'static str {
+        self.caminho()
+            .strip_prefix(DIRETORIO)
+            .and_then(|r| r.strip_prefix('/'))
+            .expect("os caminhos da configuracao estao sob o diretorio")
+    }
+
+    /// Se é um segredo: só [`tomar_segredo`] o entrega.
+    pub const fn segredo(self) -> bool {
+        matches!(self, Arquivo::Pessoas | Arquivo::Chave)
+    }
+
+    fn do_relativo(relativo: &str) -> Option<Arquivo> {
+        Arquivo::TODOS
+            .into_iter()
+            .find(|a| a.relativo() == relativo)
+    }
+}
+
+/// Uma entrada da instantânea.
+struct Guardada {
+    /// Relativo a [`DIRETORIO`].
+    caminho: String,
+    tipo: Tipo,
+    estado: Estado,
+    /// O erro do sistema de arquivos, se ilegível — o que o leitor vê.
+    erro: Option<crate::vfs::Erro>,
+    /// Os bytes, só dos arquivos que o kernel lê ([`Arquivo`]), até um
+    /// segredo ser tomado.
+    bytes: Option<Vec<u8>>,
+}
+
+impl Drop for Guardada {
+    fn drop(&mut self) {
+        if let Some(b) = self.bytes.as_mut() {
+            b.zeroize();
+        }
+    }
+}
+
+/// A instantânea de um boot.
+enum Instantanea {
+    /// A raiz não existe.
+    Ausente,
+    /// A raiz se listou, as entradas na ordem dos bytes do caminho.
+    Listada(Vec<Guardada>),
+    /// A raiz não se leu: o código e o erro que os leitores veem.
+    Ilegivel(u8, crate::vfs::Erro),
+}
+
+impl Instantanea {
+    /// O `C` desta instantânea, dos resumos que ela guarda.
+    fn c(&self) -> Result<[u8; 32], forma::Erro> {
+        match self {
+            Instantanea::Ausente => forma::canonica(&forma::Raiz::Ausente),
+            Instantanea::Ilegivel(c, _) => forma::canonica(&forma::Raiz::Ilegivel(*c)),
+            Instantanea::Listada(g) => {
+                let entradas: Vec<forma::Entrada> = g
+                    .iter()
+                    .map(|e| forma::Entrada {
+                        caminho: e.caminho.as_bytes(),
+                        tipo: e.tipo,
+                        estado: e.estado,
+                    })
+                    .collect();
+                forma::canonica(&forma::Raiz::Listada(&entradas))
+            }
+        }
+    }
+}
+
+/// O que aconteceu com o evento do PCR 8.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Evento {
+    /// A medição ainda não rodou.
+    Pendente,
+    /// Sem TPM: não há PCR.
+    SemTpm,
+    /// Estendido e conferido: o PCR 8 de antes e o de depois.
+    Estendido {
+        /// O PCR 8 antes.
+        antes: [u8; 32],
+        /// O PCR 8 depois: o de antes estendido pelo evento.
+        depois: [u8; 32],
+    },
+    /// O TPM recusou, ou a conferência falhou.
+    Falhou(&'static str),
+}
+
+impl Evento {
+    fn em_ingles(self) -> &'static str {
+        match self {
+            Evento::Pendente => "pending",
+            Evento::SemTpm => "no_tpm",
+            Evento::Estendido { .. } => "extended",
+            Evento::Falhou(_) => "failed",
+        }
+    }
+}
+
+/// O que a medição deste boot deu: o `C` e o evento. O estado da raiz e as
+/// entradas estão na instantânea ([`relatar`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Medida {
+    /// O `C` medido.
+    pub c: [u8; 32],
+    /// O evento no PCR 8.
+    pub evento: Evento,
+}
+
+static INSTANTANEA: Mutex<Option<Instantanea>> = Mutex::new(None);
+static MEDIDA: Mutex<Option<Medida>> = Mutex::new(None);
+
+/// Solta as travas deste módulo, para a falha fatal: o `system.info` do
+/// post-mortem relata a configuração. Ver `traps::fatal`.
+///
+/// # Safety
+///
+/// Só no caminho da falha fatal, com os outros núcleos parados: quem tinha
+/// a trava não volta a usá-la.
+pub unsafe fn destravar() {
+    unsafe {
+        INSTANTANEA.force_unlock();
+        MEDIDA.force_unlock();
+    }
+}
+
+/// O código do estado 2 de um erro do sistema de arquivos.
+fn codigo_do(e: crate::vfs::Erro) -> u8 {
+    use crate::vfs::Erro as E;
+    match e {
+        E::NaoEhArquivo | E::NaoEhDiretorio => codigo::NAO_E_DO_TIPO,
+        E::GrandeDemais => codigo::GRANDE_DEMAIS,
+        E::SemMemoria => codigo::SEM_MEMORIA,
+        E::DoDispositivo => codigo::DO_DISPOSITIVO,
+        E::SemMontagem => codigo::SEM_MONTAGEM,
+        _ => codigo::OUTRO,
+    }
+}
+
+/// `f`, repetida até [`REPETICOES`] vezes num erro passageiro (A11).
+fn com_repeticao<T>(
+    mut f: impl FnMut() -> Result<T, crate::vfs::Erro>,
+) -> Result<T, crate::vfs::Erro> {
+    let mut r = f();
+    for _ in 0..REPETICOES {
+        match r {
+            Err(crate::vfs::Erro::SemMemoria | crate::vfs::Erro::DoDispositivo) => r = f(),
+            _ => break,
+        }
+    }
+    r
+}
+
+/// O caminho absoluto de um relativo.
+fn absoluto(relativo: &str) -> String {
+    if relativo.is_empty() {
+        String::from(DIRETORIO)
+    } else {
+        alloc::format!("{DIRETORIO}/{relativo}")
+    }
+}
+
+/// Os filhos de um diretório da configuração: o nome e o tipo. Sob o
+/// diretório reservado, pela listagem dos segredos.
+fn listar(relativo: &str) -> Result<Vec<(String, Tipo)>, crate::vfs::Erro> {
+    let caminho = absoluto(relativo);
+    com_repeticao(|| {
+        let mut filhos = Vec::new();
+        let anotar = |e: &crate::vfs::Entrada| {
+            let tipo = match e.tipo {
+                crate::vfs::Tipo::Arquivo => Tipo::Arquivo,
+                crate::vfs::Tipo::Diretorio => Tipo::Diretorio,
+            };
+            filhos.push((e.nome.clone(), tipo));
+        };
+        if crate::vfs::reservado(&caminho) {
+            crate::vfs::listar_segredo(&caminho, anotar)?;
+        } else {
+            crate::vfs::listar(&caminho, anotar)?;
+        }
+        Ok(filhos)
+    })
+}
+
+/// Os bytes de um arquivo da configuração. Sob o diretório reservado, pela
+/// leitura dos segredos.
+fn ler(relativo: &str) -> Result<Vec<u8>, crate::vfs::Erro> {
+    let caminho = absoluto(relativo);
+    com_repeticao(|| {
+        if crate::vfs::reservado(&caminho) {
+            crate::vfs::ler_segredo(&caminho)
+        } else {
+            crate::vfs::ler_tudo(&caminho)
+        }
+    })
+}
+
+/// Lê a subárvore inteira: a listagem, e o resumo de cada arquivo, com os
+/// bytes dos que o kernel lê. Para na primeira entrada além do limite.
+fn ler_a_arvore() -> Instantanea {
+    let filhos = match listar("") {
+        Ok(f) => f,
+        Err(crate::vfs::Erro::NaoEncontrado) => return Instantanea::Ausente,
+        Err(e) => return Instantanea::Ilegivel(codigo_do(e), e),
+    };
+    let mut guardadas: Vec<Guardada> = Vec::new();
+    // Os diretórios a percorrer, com os filhos já listados.
+    let mut pendentes: Vec<(String, Vec<(String, Tipo)>)> = alloc::vec![(String::new(), filhos)];
+    let mut medidas = 0usize;
+    while let Some((dir, filhos)) = pendentes.pop() {
+        for (nome, tipo) in filhos {
+            let caminho = if dir.is_empty() {
+                nome
+            } else {
+                alloc::format!("{dir}/{nome}")
+            };
+            if forma::e_excecao(caminho.as_bytes()) {
+                continue;
+            }
+            medidas += 1;
+            if medidas > forma::MAIOR_NUMERO_DE_ENTRADAS {
+                return Instantanea::Ilegivel(codigo::DEMAIS, crate::vfs::Erro::GrandeDemais);
+            }
+            let profundidade = caminho.split('/').count();
+            let (estado, erro, bytes) = match tipo {
+                Tipo::Arquivo => match ler(&caminho) {
+                    Ok(mut b) => {
+                        let estado = Estado::Legivel {
+                            tamanho: b.len() as u32,
+                            resumo: forma::resumo_do_arquivo(&b),
+                        };
+                        if Arquivo::do_relativo(&caminho).is_some() {
+                            (estado, None, Some(b))
+                        } else {
+                            b.zeroize();
+                            (estado, None, None)
+                        }
+                    }
+                    Err(e) => (Estado::Ilegivel(codigo_do(e)), Some(e), None),
+                },
+                Tipo::Diretorio if profundidade > forma::MAIOR_PROFUNDIDADE => {
+                    // Fundo demais: a forma o conta como o estado 2 da raiz,
+                    // e ninguém o lista.
+                    (
+                        Estado::Legivel {
+                            tamanho: 0,
+                            resumo: [0; 32],
+                        },
+                        None,
+                        None,
+                    )
+                }
+                Tipo::Diretorio => match listar(&caminho) {
+                    Ok(netos) => {
+                        pendentes.push((caminho.clone(), netos));
+                        (
+                            Estado::Legivel {
+                                tamanho: 0,
+                                resumo: [0; 32],
+                            },
+                            None,
+                            None,
+                        )
+                    }
+                    Err(e) => (Estado::Ilegivel(codigo_do(e)), Some(e), None),
+                },
+            };
+            guardadas.push(Guardada {
+                caminho,
+                tipo,
+                estado,
+                erro,
+                bytes,
+            });
+        }
+    }
+    guardadas.sort_unstable_by(|a, b| a.caminho.as_bytes().cmp(b.caminho.as_bytes()));
+    Instantanea::Listada(guardadas)
+}
+
+/// Lê a subárvore e põe a forma no lugar: com os limites passados, ou um
+/// caminho que a forma não aceita, a raiz ilegível — os leitores não veem
+/// arquivo nenhum. Devolve a instantânea e o `C`.
+fn instantanea_e_c() -> (Instantanea, [u8; 32]) {
+    let mut inst = ler_a_arvore();
+    let mut c = inst.c();
+    // A forma diz DEMAIS pelos níveis ou pelo tamanho de um caminho: a raiz
+    // fica ilegível também para os leitores, que não interpretam o que não
+    // se mediu.
+    let demais = forma::canonica(&forma::Raiz::Ilegivel(codigo::DEMAIS)).ok();
+    if c.is_ok() && c.ok() == demais {
+        inst = Instantanea::Ilegivel(codigo::DEMAIS, crate::vfs::Erro::GrandeDemais);
+    }
+    if c.is_err() {
+        // Um nome que o sistema de arquivos deu e a forma recusa: o estado 2
+        // da raiz, com o código do resto.
+        inst = Instantanea::Ilegivel(codigo::OUTRO, crate::vfs::Erro::CaminhoInvalido);
+        c = inst.c();
+    }
+    let c = c.expect("a raiz ilegivel com um codigo da tabela sempre tem forma");
+    (inst, c)
+}
+
+/// A medição do boot: lê `/etc/duke`, guarda a instantânea, calcula o `C` e
+/// estende o PCR 8 com o evento dele. Uma vez por boot, antes de qualquer
+/// leitor da configuração e de qualquer selo, com a raiz ou sem ela.
+pub fn medir() {
+    let (inst, c) = instantanea_e_c();
+    let (raiz, entradas) = match &inst {
+        Instantanea::Ausente => (0, 0),
+        Instantanea::Listada(g) => (1, g.len()),
+        Instantanea::Ilegivel(..) => (2, 0),
+    };
+    crate::arch::sem_interrupcoes(|| *INSTANTANEA.lock() = Some(inst));
+    let evento = if !crate::tpm::presente() {
+        Evento::SemTpm
+    } else {
+        let ev = atualizacao::medicao::evento_do_kernel(
+            atualizacao::medicao::OrigemDoKernel::Configuracao,
+            crate::slots::ARQUITETURA,
+            &c,
+        );
+        match crate::fecho::estender_evento_com_recuo(crate::fecho::PCR, ev.bytes()) {
+            Ok((antes, depois)) => Evento::Estendido { antes, depois },
+            Err(e) => Evento::Falhou(e.motivo()),
+        }
+    };
+    let medida = Medida { c, evento };
+    crate::arch::sem_interrupcoes(|| *MEDIDA.lock() = Some(medida));
+    let hex = crate::slots::hex(&c);
+    match evento {
+        Evento::Falhou(motivo) => crate::log_error!(
+            "configuracao",
+            "C = {} (raiz {}, {} entradas); o evento no PCR {} falhou: {}",
+            hex,
+            raiz,
+            entradas,
+            crate::fecho::PCR,
+            motivo
+        ),
+        _ => crate::log_info!(
+            "configuracao",
+            "C = {} (raiz {}, {} entradas); o evento no PCR {}: {}",
+            hex,
+            raiz,
+            entradas,
+            crate::fecho::PCR,
+            evento.em_ingles()
+        ),
+    }
+    #[cfg(feature = "modo-teste")]
+    crate::vfs::contar_leituras_da_configuracao(true);
+}
+
+/// A medição deste boot, depois de [`medir`].
+pub fn medida() -> Option<Medida> {
+    crate::arch::sem_interrupcoes(|| *MEDIDA.lock())
+}
+
+/// O evento que a medição estendeu no PCR 8, se estendeu: o que a
+/// conferência do registro põe entre o `ev(M)` e o fecho.
+pub fn evento_estendido() -> Option<atualizacao::medicao::Evento> {
+    let m = medida()?;
+    matches!(m.evento, Evento::Estendido { .. }).then(|| {
+        atualizacao::medicao::evento_do_kernel(
+            atualizacao::medicao::OrigemDoKernel::Configuracao,
+            crate::slots::ARQUITETURA,
+            &m.c,
+        )
+    })
+}
+
+/// O que a instantânea tem de `arquivo`, para `f`: os bytes, ou o erro que
+/// o leitor vê — `NaoEncontrado` se ausente, ou sem instantânea; o do
+/// sistema de arquivos, se ilegível; `NaoEhArquivo` se é um diretório;
+/// `Reservado` se é um segredo já tomado.
+fn com_a_entrada<R>(
+    arquivo: Arquivo,
+    f: impl FnOnce(&mut Guardada) -> Result<R, crate::vfs::Erro>,
+) -> Result<R, crate::vfs::Erro> {
+    crate::arch::sem_interrupcoes(|| {
+        let mut inst = INSTANTANEA.lock();
+        match inst.as_mut() {
+            None | Some(Instantanea::Ausente) => Err(crate::vfs::Erro::NaoEncontrado),
+            Some(Instantanea::Ilegivel(_, e)) => Err(*e),
+            Some(Instantanea::Listada(g)) => {
+                let relativo = arquivo.relativo();
+                let e = g
+                    .iter_mut()
+                    .find(|e| e.caminho == relativo)
+                    .ok_or(crate::vfs::Erro::NaoEncontrado)?;
+                if let Some(erro) = e.erro {
+                    return Err(erro);
+                }
+                if e.tipo != Tipo::Arquivo {
+                    return Err(crate::vfs::Erro::NaoEhArquivo);
+                }
+                f(e)
+            }
+        }
+    })
+}
+
+/// Os bytes medidos de `arquivo`, que não é segredo: uma cópia, a mesma em
+/// cada pedido. Ver [`com_a_entrada`] para os erros.
+pub fn bytes(arquivo: Arquivo) -> Result<Vec<u8>, crate::vfs::Erro> {
+    debug_assert!(!arquivo.segredo(), "um segredo sai por tomar_segredo");
+    if arquivo.segredo() {
+        return Err(crate::vfs::Erro::Reservado);
+    }
+    com_a_entrada(arquivo, |e| {
+        e.bytes.clone().ok_or(crate::vfs::Erro::Reservado)
+    })
+}
+
+/// Os bytes medidos do segredo `arquivo`, entregues uma vez: a instantânea
+/// não guarda cópia — só o resumo, que o `C` usa. O segundo pedido é
+/// `Reservado`. Quem recebe zera os bytes depois de usá-los.
+pub fn tomar_segredo(arquivo: Arquivo) -> Result<Vec<u8>, crate::vfs::Erro> {
+    if !arquivo.segredo() {
+        return Err(crate::vfs::Erro::CaminhoInvalido);
+    }
+    com_a_entrada(arquivo, |e| {
+        e.bytes.take().ok_or(crate::vfs::Erro::Reservado)
+    })
+}
+
+/// Só para a suíte: o `C` recalculado da instantânea de agora — dos
+/// resumos guardados, sem os segredos já tomados. É o medido enquanto a
+/// instantânea é a do boot (A7).
+#[cfg(feature = "modo-teste")]
+pub fn recalcular() -> Option<[u8; 32]> {
+    crate::arch::sem_interrupcoes(|| INSTANTANEA.lock().as_ref().map(|i| i.c().ok()))?
+}
+
+/// O objeto `configuration` do `measured_boot` do `system.info`: o `C`, a
+/// raiz, o evento, e cada entrada — sob `privado/`, só o caminho e o
+/// estado.
+pub fn relatar(w: &mut crate::agent::json::JsonWriter) -> core::fmt::Result {
+    let m = medida();
+    w.key("configuration")?;
+    w.begin_object()?;
+    w.key("digest")?;
+    match m {
+        Some(m) => w.str_value(&crate::slots::hex(&m.c))?,
+        None => w.null_value()?,
+    }
+    w.field_str(
+        "pcr8_event",
+        m.map_or(Evento::Pendente, |m| m.evento).em_ingles(),
+    )?;
+    match m.map(|m| m.evento) {
+        Some(Evento::Falhou(motivo)) => w.field_str("pcr8_event_error", motivo)?,
+        Some(Evento::Estendido { antes, depois }) => {
+            w.field_str("pcr8_before_event", &crate::slots::hex(&antes))?;
+            w.field_str("pcr8_after_event", &crate::slots::hex(&depois))?;
+        }
+        _ => {}
+    }
+    // A raiz e as entradas, numa cópia curta: o que se escreve não segura a
+    // trava.
+    let mut linhas: Vec<(String, Tipo, Estado)> = Vec::new();
+    let raiz = crate::arch::sem_interrupcoes(|| match INSTANTANEA.lock().as_ref() {
+        None => ("pending", None),
+        Some(Instantanea::Ausente) => ("absent", None),
+        Some(Instantanea::Ilegivel(c, _)) => ("unreadable", Some(*c)),
+        Some(Instantanea::Listada(g)) => {
+            linhas = g
+                .iter()
+                .map(|e| (e.caminho.clone(), e.tipo, e.estado))
+                .collect();
+            ("listed", None)
+        }
+    });
+    w.field_str("root", raiz.0)?;
+    if let Some(c) = raiz.1 {
+        w.field_u64("root_code", u64::from(c))?;
+    }
+    w.key("entries")?;
+    w.begin_array()?;
+    for (caminho, tipo, estado) in &linhas {
+        w.begin_object()?;
+        w.field_str("path", caminho)?;
+        let privado = caminho == "privado" || caminho.starts_with("privado/");
+        if !privado {
+            w.field_str(
+                "type",
+                match tipo {
+                    Tipo::Arquivo => "file",
+                    Tipo::Diretorio => "directory",
+                },
+            )?;
+        }
+        match estado {
+            Estado::Legivel { tamanho, resumo } => {
+                w.field_str("state", "readable")?;
+                if !privado && *tipo == Tipo::Arquivo {
+                    w.field_u64("size", u64::from(*tamanho))?;
+                    w.field_str("digest", &crate::slots::hex(resumo))?;
+                }
+            }
+            Estado::Ilegivel(c) => {
+                w.field_str("state", "unreadable")?;
+                if !privado {
+                    w.field_u64("code", u64::from(*c))?;
+                }
+            }
+        }
+        w.end_object()?;
+    }
+    w.end_array()?;
+    w.end_object()
+}
+
+/// Só para a suíte: a instantânea guardada de lado por
+/// [`trocar_de_teste`], para [`devolver_de_teste`].
+#[cfg(feature = "modo-teste")]
+pub struct Guardado(Option<Instantanea>);
+
+/// Só para a suíte: lê `/etc/duke` de novo, agora — com o que a suíte
+/// montou por cima dele —, e troca a instantânea por essa, sem estender o
+/// PCR 8 (o boot já o fechou) e sem contar as leituras dela no contador do
+/// VFS. Devolve a de antes, para [`devolver_de_teste`], e o `C` novo.
+#[cfg(feature = "modo-teste")]
+pub fn trocar_de_teste() -> (Guardado, [u8; 32]) {
+    crate::vfs::contar_leituras_da_configuracao(false);
+    let (inst, c) = instantanea_e_c();
+    crate::vfs::contar_leituras_da_configuracao(true);
+    let antiga = crate::arch::sem_interrupcoes(|| INSTANTANEA.lock().replace(inst));
+    (Guardado(antiga), c)
+}
+
+/// Só para a suíte: põe de volta a instantânea de antes de
+/// [`trocar_de_teste`].
+#[cfg(feature = "modo-teste")]
+pub fn devolver_de_teste(antiga: Guardado) {
+    let trocada =
+        crate::arch::sem_interrupcoes(|| core::mem::replace(&mut *INSTANTANEA.lock(), antiga.0));
+    drop(trocada);
+}

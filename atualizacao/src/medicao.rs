@@ -113,6 +113,55 @@ pub fn evento(origem: Origem, arq: Arquitetura, resumo: &[u8; TAM_RESUMO]) -> Ev
 }
 
 // ---------------------------------------------------------------------
+// A configuração (R13-I4, C-1, I4.1).
+// ---------------------------------------------------------------------
+
+/// O domínio do evento da configuração: o resumo que segue é o `C`, a
+/// forma canônica de `/etc/duke` ([`crate::configuracao`]).
+pub const DOMINIO_DA_CONFIGURACAO: &[u8] = b"Duke configuracao v1";
+
+/// O que o **kernel** mede no PCR 8 com um resumo. Um tipo à parte de
+/// [`Origem`], que é o do iniciador: o iniciador não constrói este, e o
+/// `cargo xtask invariantes` confere que ele não o nomeia (A16). No PCR 8
+/// o kernel só estende dois domínios — este e o [`FECHO`] —, e nunca o de
+/// um kernel: um PCR 8 sem o `ev(M)` não se "conserta" por ele.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrigemDoKernel {
+    /// A configuração de confiança lida antes de qualquer selo: o resumo é
+    /// o `C`.
+    Configuracao,
+}
+
+impl OrigemDoKernel {
+    /// O domínio do evento desta origem.
+    pub const fn dominio(self) -> &'static [u8] {
+        match self {
+            OrigemDoKernel::Configuracao => DOMINIO_DA_CONFIGURACAO,
+        }
+    }
+}
+
+/// O evento que o kernel estende no PCR 8: `domínio ‖ arquitetura ‖
+/// resumo`, a mesma forma do evento do iniciador. O da configuração tem
+/// `20 + 1 + 32 = 53` bytes, um tamanho que nenhum outro evento do PCR 8 tem
+/// (50, 54 e 13).
+pub fn evento_do_kernel(
+    origem: OrigemDoKernel,
+    arq: Arquitetura,
+    resumo: &[u8; TAM_RESUMO],
+) -> Evento {
+    let dominio = origem.dominio();
+    let mut bytes = [0u8; TAM_MAXIMO];
+    bytes[..dominio.len()].copy_from_slice(dominio);
+    bytes[dominio.len()] = byte_da_arquitetura(arq);
+    bytes[dominio.len() + 1..dominio.len() + 1 + TAM_RESUMO].copy_from_slice(resumo);
+    Evento {
+        bytes,
+        tamanho: dominio.len() + 1 + TAM_RESUMO,
+    }
+}
+
+// ---------------------------------------------------------------------
 // O fecho (R13-BOOT, I3).
 // ---------------------------------------------------------------------
 
@@ -323,7 +372,12 @@ mod testes {
     /// o do outro domínio, nem por truncamento. O do fecho entra na conta.
     #[test]
     fn nenhum_dominio_e_prefixo_do_outro() {
-        let todos = [DOMINIO_DO_MANIFESTO, DOMINIO_DA_ESP, FECHO];
+        let todos = [
+            DOMINIO_DO_MANIFESTO,
+            DOMINIO_DA_ESP,
+            FECHO,
+            DOMINIO_DA_CONFIGURACAO,
+        ];
         for (i, a) in todos.iter().enumerate() {
             for (j, b) in todos.iter().enumerate() {
                 if i != j {
@@ -331,6 +385,34 @@ mod testes {
                 }
             }
         }
+    }
+
+    /// O evento da configuração (R13-I4, I4.1): o domínio de 20 bytes, a
+    /// arquitetura e o `C`, 53 bytes — nenhum dos outros três tamanhos —, e
+    /// a arquitetura muda o evento.
+    #[test]
+    fn o_evento_da_configuracao_tem_a_forma_fixa() {
+        let e = evento_do_kernel(OrigemDoKernel::Configuracao, Arquitetura::X86_64, &M);
+        let b = e.bytes();
+        assert_eq!(b.len(), 53);
+        assert_eq!(&b[..20], b"Duke configuracao v1");
+        assert_eq!(b[20], 1);
+        assert_eq!(&b[21..], &M);
+        let arm = evento_do_kernel(OrigemDoKernel::Configuracao, Arquitetura::Aarch64, &M);
+        assert_eq!(arm.bytes()[20], 2);
+        assert_ne!(arm.bytes(), b);
+        for outro in [
+            evento(Origem::Manifesto, Arquitetura::X86_64, &M)
+                .bytes()
+                .len(),
+            evento(Origem::Esp, Arquitetura::X86_64, &M).bytes().len(),
+            FECHO.len(),
+        ] {
+            assert_ne!(outro, b.len());
+        }
+        assert!(b.len() <= TAM_MAXIMO);
+        // Nenhum domínio é o do fecho, nem o do manifesto.
+        assert!(!b.starts_with(FECHO) && !b.starts_with(DOMINIO_DO_MANIFESTO));
     }
 
     /// O fecho é fixo, byte a byte, e não tem o tamanho de nenhum evento de

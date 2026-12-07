@@ -211,7 +211,20 @@ pub(crate) fn estender_e_conferir(
     pcr: u32,
     nova: bool,
 ) -> Result<([u8; 32], [u8; 32]), ancora::Erro> {
-    let resumo = resumo();
+    estender_evento_e_conferir(pcr, atualizacao::medicao::FECHO, nova)
+}
+
+/// [`estender_e_conferir`] com outro `evento`: o caminho por que o kernel
+/// estende o PCR 8, o mesmo do fecho. Só dois eventos passam por aqui no
+/// PCR 8 (R13-I4, A16): o fecho e o da configuração
+/// ([`crate::configuracao::medir`]) — nunca o de um kernel; o `cargo xtask
+/// invariantes` confere quem chama.
+pub(crate) fn estender_evento_e_conferir(
+    pcr: u32,
+    evento: &[u8],
+    nova: bool,
+) -> Result<([u8; 32], [u8; 32]), ancora::Erro> {
+    let resumo = ancora::medida::resumo_do_evento(evento);
     let so_ele = ancora::medida::Selecao::nova(&[pcr]).ok_or(ancora::Erro::RespostaMalformada(
         "o PCR do fecho nao e um dos 24",
     ))?;
@@ -230,16 +243,11 @@ pub(crate) fn estender_e_conferir(
                 })
         };
         let antes = ler(a, t)?;
-        a.registrar_evento_pcr(
-            t,
-            pcr,
-            atualizacao::medicao::FECHO,
-            &mut crate::persistencia::Sorteio,
-        )?;
+        a.registrar_evento_pcr(t, pcr, evento, &mut crate::persistencia::Sorteio)?;
         let depois = ler(a, t)?;
         if depois != ancora::medida::estendido(&antes, &resumo) {
             return Err(ancora::Erro::RespostaMalformada(
-                "o PCR depois do fecho nao e o de antes estendido pelo fecho",
+                "o PCR depois do evento nao e o de antes estendido por ele",
             ));
         }
         Ok((antes, depois))
@@ -262,6 +270,15 @@ pub(crate) fn estender_e_conferir(
 /// a segunda sessão seria salgada para qualquer chave que respondesse.
 pub(crate) fn estender_com_recuo(pcr: u32) -> Result<([u8; 32], [u8; 32]), ancora::Erro> {
     estender_e_conferir(pcr, false).or_else(|_| estender_e_conferir(pcr, true))
+}
+
+/// [`estender_com_recuo`] com outro `evento` — o da configuração.
+pub(crate) fn estender_evento_com_recuo(
+    pcr: u32,
+    evento: &[u8],
+) -> Result<([u8; 32], [u8; 32]), ancora::Erro> {
+    estender_evento_e_conferir(pcr, evento, false)
+        .or_else(|_| estender_evento_e_conferir(pcr, evento, true))
 }
 
 /// O fecho do boot: depois da última abertura, com qualquer desfecho dela.

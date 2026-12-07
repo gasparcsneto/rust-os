@@ -109,8 +109,12 @@ pub fn registro_confere_com_os_pcrs() -> Resultado {
         };
     }
     let do_slot = crate::slots::arranque().is_some();
-    match (do_slot, r.pcr8) {
-        (true, Pcr8::Esperado) | (false, Pcr8::SemExpectativa) => {}
+    // Pelo `-kernel`, sem entrega, o PCR 8 também tem o que esperar desde a
+    // R13-I4: o `ev(C)` e o fecho sobre zero.
+    let pelo_kernel = !do_slot && !registro_tcg::veio_de_uma_entrega();
+    match (do_slot, pelo_kernel, r.pcr8) {
+        (true, _, Pcr8::Esperado) | (false, true, Pcr8::Esperado) => {}
+        (false, false, Pcr8::SemExpectativa) => {}
         _ => return Err("o PCR 8 lido nao e o esperado do M deste boot, ou nao se diz por que"),
     }
     match r.registro {

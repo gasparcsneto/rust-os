@@ -63,6 +63,7 @@
 extern crate alloc;
 
 pub mod cabecalho;
+pub mod configuracao;
 pub mod controle;
 pub mod disco;
 pub mod estado;

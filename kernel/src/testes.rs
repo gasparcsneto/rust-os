@@ -33,6 +33,7 @@ mod aviso;
 mod boots_simulados;
 mod caminho;
 mod coleta;
+mod configuracao;
 mod contador;
 mod cota;
 mod enlace;
@@ -16643,7 +16644,7 @@ fn sigilo_a_chave_do_duke_nao_se_le() -> Resultado {
         Ok(bytes) if bytes.len() == 65 => {}
         _ => return Err("o kernel nao le a propria chave"),
     }
-    if ler_segredo(crate::identidade::CAMINHO_DOS_AGENTES).is_ok() {
+    if ler_segredo(crate::configuracao::CAMINHO_DOS_AGENTES).is_ok() {
         return Err("ler_segredo leu fora do diretorio reservado");
     }
     // E o registro da imagem chegou: os quatro agentes e o grupo de três
@@ -42715,6 +42716,13 @@ static CASOS: &[Caso] = &[
         nome: "compositor: o console e a camada de baixo",
         f: compositor_o_console_e_a_camada_de_baixo,
     },
+    // Cedo, antes de qualquer caso que leia /etc/duke por um processo ou
+    // pelo fs.*: o contador do VFS diz que nenhum leitor do kernel releu a
+    // configuração depois da instantânea do boot (R13-I4, I4.1).
+    Caso {
+        nome: "configuracao: o contador do VFS em zero: nenhum leitor releu /etc/duke depois da instantanea do boot",
+        f: configuracao::o_contador_do_vfs_em_zero,
+    },
     // Logo depois, e não junto dos outros da adoção: é aqui que o journal
     // ainda tem poucos registros de auditoria — o anel que ele refaz fica
     // pela metade.
@@ -43509,6 +43517,16 @@ static CASOS: &[Caso] = &[
         nome: "identidade: o selo no TPM abre a chave, que nao passa pelo barramento; a EK de outro TPM e o selado mexido recusam",
         f: identidade_o_selo_no_tpm,
     },
+    // A configuração medida (R13-I4, I4.1): os dois que leem o PCR 8 do
+    // boot vêm antes do par do selo descartável, que faz um segundo fecho.
+    Caso {
+        nome: "configuracao: um ev(C) por boot no PCR 8, antes do fecho, sobre o ev(M) do slot ou sobre zero pelo -kernel",
+        f: configuracao::um_evento_c_por_boot_antes_do_fecho,
+    },
+    Caso {
+        nome: "configuracao: o PCR 8 lido e E(E(antes, H(ev(C))), H(fecho)), e o registro o chama de esperado",
+        f: configuracao::o_pcr_8_e_a_formula,
+    },
     // O fecho do PCR 8 e o registro de eventos (R13-BOOT, I3), nesta ordem:
     // o par do selo descartável faz o fecho de um boot de teste, e vem
     // depois dos que leem o PCR 8 que o boot deixou.
@@ -43539,6 +43557,22 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "medida: o_pcr_23_simula_boots: a selecao dos selos e a {0,2,4,7,8}, e o PCR 23 reiniciado troca a medicao de um selo S1 no mesmo boot",
         f: boots_simulados::o_pcr_23_simula_boots,
+    },
+    Caso {
+        nome: "configuracao: depois de tomar_segredo, o C recalculado da instantanea e o medido, e o segredo nao sai de novo",
+        f: configuracao::o_c_recalculado_depois_dos_segredos_e_o_medido,
+    },
+    Caso {
+        nome: "configuracao: a troca no VFS depois da instantanea nao muda os bytes, a politica nem o contador",
+        f: configuracao::a_troca_no_vfs_depois_da_instantanea_nao_muda_nada,
+    },
+    Caso {
+        nome: "configuracao: o erro passageiro se repete ate tres vezes antes de virar o estado 2",
+        f: configuracao::o_erro_passageiro_se_repete,
+    },
+    Caso {
+        nome: "configuracao: a forma da instantanea e a do hospedeiro: o 9, privado/, os diretorios e o vazio entram, rede e imagem nao",
+        f: configuracao::a_forma_da_instantanea_e_a_do_hospedeiro,
     },
     Caso {
         nome: "identidade: a area do selo, as copias, o reparo e a decisao, sem nascer por cima do journal",

@@ -1,0 +1,516 @@
+//! Os casos da configuração medida (R13-I4, I4.1): a instantânea de
+//! `/etc/duke`, o `ev(C)` no PCR 8 antes do fecho, e nenhum leitor relendo o
+//! disco.
+//!
+//! A ordem importa: o contador do VFS se confere antes de qualquer caso que
+//! leia `/etc/duke` por um processo ou pelo `fs.*`.
+
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+use atualizacao::configuracao::codigo;
+
+use super::Resultado;
+use crate::configuracao::{self, Arquivo, Evento};
+
+/// Nenhum leitor do kernel resolveu um caminho sob `/etc/duke` — fora das
+/// exceções — desde a instantânea do boot: o contador de `modo-teste` do
+/// VFS está em zero.
+pub fn o_contador_do_vfs_em_zero() -> Resultado {
+    let n = crate::vfs::leituras_da_configuracao();
+    if n != 0 {
+        crate::log_error!(
+            "teste",
+            "{} leituras sob a configuracao depois da instantanea",
+            n
+        );
+        return Err("um leitor releu /etc/duke depois da instantanea do boot");
+    }
+    Ok(())
+}
+
+/// O `ev(C)` estendido no PCR 8 no boot, uma vez, antes do fecho: o PCR 8
+/// de depois do evento é o de antes estendido por ele, e é o de antes do
+/// fecho — nada estendeu o PCR 8 entre os dois, o selo inclusive. Pelo
+/// `-kernel`, o de antes é zero (ninguém mediu antes do kernel); de um slot,
+/// é o `ev(M)` sobre zero. Sem TPM, o evento diz que não se fez.
+pub fn um_evento_c_por_boot_antes_do_fecho() -> Resultado {
+    let m = configuracao::medida().ok_or("a configuracao nao foi medida no boot")?;
+    if !crate::tpm::presente() {
+        return if m.evento == Evento::SemTpm {
+            Ok(())
+        } else {
+            Err("sem TPM, o evento da configuracao nao disse que nao se fez")
+        };
+    }
+    let Evento::Estendido { antes, depois } = m.evento else {
+        crate::log_error!("teste", "o evento da configuracao: {:?}", m.evento);
+        return Err("o boot nao estendeu o evento da configuracao no PCR 8");
+    };
+    let ev = configuracao::evento_estendido().ok_or("o evento estendido nao se refaz")?;
+    if ev.bytes().len() != 53 || !ev.bytes().starts_with(b"Duke configuracao v1") {
+        return Err("o evento estendido nao e o da configuracao");
+    }
+    if ev.bytes()[21..] != m.c {
+        return Err("o evento estendido nao leva o C medido");
+    }
+    if depois != ancora::medida::estendido(&antes, &ancora::medida::resumo_do_evento(ev.bytes())) {
+        return Err("o PCR 8 depois do evento nao e o de antes estendido por ele");
+    }
+    if crate::fecho::relato().antes != Some(depois) {
+        return Err("o PCR 8 antes do fecho nao e o que o evento da configuracao deixou");
+    }
+    let esperado_antes = match crate::slots::arranque() {
+        Some(a) => {
+            let ev_m = atualizacao::medicao::evento(
+                atualizacao::medicao::Origem::Manifesto,
+                crate::slots::ARQUITETURA,
+                &a.manifesto,
+            );
+            Some(ancora::medida::estendido(
+                &[0; 32],
+                &ancora::medida::resumo_do_evento(ev_m.bytes()),
+            ))
+        }
+        None if !crate::registro_tcg::veio_de_uma_entrega() => Some([0; 32]),
+        None => None,
+    };
+    if esperado_antes.is_some_and(|e| e != antes) {
+        crate::log_error!(
+            "teste",
+            "o PCR 8 antes do evento: {}",
+            crate::slots::hex(&antes)
+        );
+        return Err("o PCR 8 antes do evento da configuracao nao e o do iniciador (ou zero)");
+    }
+    Ok(())
+}
+
+/// O PCR 8 lido agora é a fórmula: `E(E(antes, H(ev(C))), H(fecho))`, com o
+/// `antes` do slot (`E(0, H(ev(M)))`) ou do `-kernel` (zero); e a
+/// conferência do registro o chama de esperado.
+pub fn o_pcr_8_e_a_formula() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    let s = ancora::medida::Selecao::nova(&[8]).ok_or("o PCR 8 nao e selecionavel")?;
+    let lido = crate::persistencia::com_uma_ancora(|a, t| {
+        a.ler_pcrs(t, s, &mut crate::persistencia::Sorteio)
+            .map(|m| *m.valor(8).expect("lido na selecao"))
+    })
+    .map_err(|e| e.motivo())?;
+    let m = configuracao::medida().ok_or("a configuracao nao foi medida")?;
+    let ev_c = configuracao::evento_estendido().ok_or("o evento da configuracao nao se fez")?;
+    let base = match crate::slots::arranque() {
+        Some(a) => ancora::medida::estendido(
+            &[0; 32],
+            &ancora::medida::resumo_do_evento(
+                atualizacao::medicao::evento(
+                    atualizacao::medicao::Origem::Manifesto,
+                    crate::slots::ARQUITETURA,
+                    &a.manifesto,
+                )
+                .bytes(),
+            ),
+        ),
+        None if !crate::registro_tcg::veio_de_uma_entrega() => [0; 32],
+        // Do iniciador, sem slot (a ESP): o que veio antes é o dele.
+        None => match m.evento {
+            Evento::Estendido { antes, .. } => antes,
+            _ => return Err("o evento da configuracao nao guardou o PCR 8 de antes"),
+        },
+    };
+    let formula = ancora::medida::estendido(
+        &ancora::medida::estendido(&base, &ancora::medida::resumo_do_evento(ev_c.bytes())),
+        &crate::fecho::resumo(),
+    );
+    if lido != formula {
+        crate::log_error!(
+            "teste",
+            "o PCR 8 lido {} e a formula {}",
+            crate::slots::hex(&lido),
+            crate::slots::hex(&formula)
+        );
+        return Err("o PCR 8 lido nao e E(E(antes, H(ev(C))), H(fecho))");
+    }
+    let r = crate::registro_tcg::resultado();
+    let sem_expectativa =
+        crate::slots::arranque().is_none() && crate::registro_tcg::veio_de_uma_entrega();
+    if !sem_expectativa && r.pcr8 != crate::registro_tcg::Pcr8::Esperado {
+        return Err("a conferencia do registro nao chama de esperado o PCR 8 da formula");
+    }
+    Ok(())
+}
+
+/// Depois de `tomar_segredo`, o `C` recalculado da instantânea — dos
+/// resumos que ela guarda, sem os bytes dos segredos — é o medido (A7); e o
+/// segredo já tomado não se toma de novo, nem sai como bytes.
+pub fn o_c_recalculado_depois_dos_segredos_e_o_medido() -> Resultado {
+    let m = configuracao::medida().ok_or("a configuracao nao foi medida")?;
+    if configuracao::recalcular() != Some(m.c) {
+        return Err("o C recalculado da instantanea nao e o medido");
+    }
+    for segredo in [Arquivo::Pessoas, Arquivo::Chave] {
+        match configuracao::tomar_segredo(segredo) {
+            Ok(mut b) => {
+                sigilo::zeroize::Zeroize::zeroize(&mut b);
+                return Err("um segredo tomado no boot saiu de novo da instantanea");
+            }
+            Err(crate::vfs::Erro::Reservado | crate::vfs::Erro::NaoEncontrado) => {}
+            Err(_) => return Err("o segredo tomado deu um erro inesperado"),
+        }
+    }
+    if configuracao::tomar_segredo(Arquivo::Politica).is_ok() {
+        return Err("um arquivo que nao e segredo saiu como segredo");
+    }
+    if configuracao::recalcular() != Some(m.c) {
+        return Err("o C recalculado mudou depois dos pedidos");
+    }
+    Ok(())
+}
+
+/// Um sistema de arquivos pequeno, em memória, para montar por cima de
+/// `/etc/duke`: cada entrada pelo caminho relativo — `None` um diretório,
+/// `Some` um arquivo com os bytes —, e uma falha passageira (`SemMemoria`)
+/// nas primeiras `falhas` leituras do arquivo `falho`. O nó `0` é a raiz; o
+/// nó `i + 1`, a entrada `i`.
+struct Plano {
+    arquivos: Vec<(&'static str, Option<Vec<u8>>)>,
+    falho: &'static str,
+    falhas: AtomicUsize,
+}
+
+impl Plano {
+    fn de(arquivos: &[(&'static str, Option<&[u8]>)]) -> Plano {
+        Plano {
+            arquivos: arquivos
+                .iter()
+                .map(|(c, b)| (*c, b.map(|b| b.to_vec())))
+                .collect(),
+            falho: "",
+            falhas: AtomicUsize::new(0),
+        }
+    }
+
+    /// O caminho do nó `id`: vazio, a raiz.
+    fn caminho(&self, id: u64) -> &str {
+        if id == 0 {
+            ""
+        } else {
+            self.arquivos[id as usize - 1].0
+        }
+    }
+
+    /// Os filhos do diretório `id`, na ordem da lista: o índice de cada um.
+    fn filhos(&self, id: u64) -> impl Iterator<Item = usize> + '_ {
+        let pai = alloc::string::String::from(self.caminho(id));
+        self.arquivos
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, (c, _))| {
+                let (dir, _) = c.rsplit_once('/').unwrap_or(("", c));
+                (dir == pai).then_some(i)
+            })
+    }
+
+    fn no(&self, i: usize) -> crate::vfs::No {
+        let (_, b) = &self.arquivos[i];
+        crate::vfs::No {
+            tipo: if b.is_some() {
+                crate::vfs::Tipo::Arquivo
+            } else {
+                crate::vfs::Tipo::Diretorio
+            },
+            id: i as u64 + 1,
+            tamanho: b.as_ref().map_or(0, |b| b.len() as u64),
+        }
+    }
+}
+
+impl crate::vfs::SistemaDeArquivos for Plano {
+    fn raiz(&self) -> crate::vfs::No {
+        crate::vfs::No {
+            tipo: crate::vfs::Tipo::Diretorio,
+            id: 0,
+            tamanho: 0,
+        }
+    }
+
+    fn procurar(
+        &self,
+        dir: &crate::vfs::No,
+        nome: &str,
+    ) -> Result<crate::vfs::No, crate::vfs::Erro> {
+        let i = self
+            .filhos(dir.id)
+            .find(|i| self.arquivos[*i].0.rsplit('/').next() == Some(nome))
+            .ok_or(crate::vfs::Erro::NaoEncontrado)?;
+        Ok(self.no(i))
+    }
+
+    fn ler(
+        &self,
+        no: &crate::vfs::No,
+        deslocamento: u64,
+        destino: &mut [u8],
+    ) -> Result<usize, crate::vfs::Erro> {
+        let (nome, conteudo) = &self.arquivos[no.id as usize - 1];
+        let conteudo = conteudo.as_deref().ok_or(crate::vfs::Erro::NaoEhArquivo)?;
+        if *nome == self.falho
+            && self
+                .falhas
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |f| f.checked_sub(1))
+                .is_ok()
+        {
+            return Err(crate::vfs::Erro::SemMemoria);
+        }
+        let resto = usize::try_from(deslocamento)
+            .ok()
+            .and_then(|d| conteudo.get(d..))
+            .unwrap_or(&[]);
+        let n = resto.len().min(destino.len());
+        destino[..n].copy_from_slice(&resto[..n]);
+        Ok(n)
+    }
+
+    fn listar(
+        &self,
+        dir: &crate::vfs::No,
+        indice: usize,
+    ) -> Result<Option<crate::vfs::Entrada>, crate::vfs::Erro> {
+        Ok(self
+            .filhos(dir.id)
+            .nth(indice)
+            .map(|i| crate::vfs::Entrada {
+                nome: self.arquivos[i].0.rsplit('/').next().unwrap_or("").into(),
+                tipo: self.no(i).tipo,
+            }))
+    }
+}
+
+/// Monta um [`Plano`] em `/etc/duke`, roda `f`, e desmonta.
+fn com_o_plano<R>(plano: Plano, f: impl FnOnce() -> R) -> Result<R, &'static str> {
+    crate::vfs::montar(
+        "teste-configuracao",
+        configuracao::DIRETORIO,
+        crate::vfs::Origem::Imagem,
+        alloc::boxed::Box::new(plano),
+    )
+    .map_err(|e| e.motivo())?;
+    let r = f();
+    crate::vfs::desmontar(configuracao::DIRETORIO).map_err(|e| e.motivo())?;
+    Ok(r)
+}
+
+const POLITICA_HOSTIL: &[u8] = b"papel hostil\n  permite *\n";
+
+/// A política em vigor, pelo que a identifica: os nomes dos papéis, o
+/// papel da serial, e se veio do disco.
+fn politica_de_agora() -> (Vec<alloc::string::String>, alloc::string::String, bool) {
+    crate::autorizacao::com_politica(|p| {
+        (
+            p.papeis().iter().map(|r| r.nome.clone()).collect(),
+            alloc::string::String::from(p.serial()),
+            crate::autorizacao::politica_do_disco(),
+        )
+    })
+}
+
+/// Depois da instantânea, o disco trocado por baixo — um sistema de
+/// arquivos montado por cima de `/etc/duke`, com outra política, outro
+/// registro de chaves de atualização e outros agentes — não muda nada: os
+/// bytes que os leitores recebem são os medidos, a política recarregada é a
+/// mesma, e nenhum leitor resolveu um caminho sob `/etc/duke` (o contador
+/// do VFS não andou). O VFS, ele sim, vê os bytes novos: a troca valeu.
+pub fn a_troca_no_vfs_depois_da_instantanea_nao_muda_nada() -> Resultado {
+    let antes: Vec<_> = [
+        Arquivo::Atualizacao,
+        Arquivo::Politica,
+        Arquivo::Agentes,
+        Arquivo::Administradores,
+        Arquivo::Editores,
+        Arquivo::Dominios,
+        Arquivo::Tempo,
+    ]
+    .into_iter()
+    .map(|a| (a, configuracao::bytes(a)))
+    .collect();
+    crate::autorizacao::carregar();
+    let politica_antes = politica_de_agora();
+    let plano = Plano::de(&[
+        ("politica", Some(POLITICA_HOSTIL)),
+        ("atualizacao", Some(b"ed25519:00 hostil\n")),
+        ("agentes", Some(b"x\n")),
+    ]);
+    let r = com_o_plano(plano, || {
+        let contador = crate::vfs::leituras_da_configuracao();
+        crate::autorizacao::carregar();
+        let depois: Vec<_> = antes
+            .iter()
+            .map(|(a, _)| (*a, configuracao::bytes(*a)))
+            .collect();
+        let politica_depois = politica_de_agora();
+        let lidas = crate::vfs::leituras_da_configuracao() - contador;
+        // E o VFS de agora tem a hostil: a troca valeu.
+        let pelo_vfs = crate::vfs::ler_tudo(configuracao::CAMINHO_DA_POLITICA);
+        (depois, politica_depois, lidas, pelo_vfs)
+    })?;
+    let (depois, politica_depois, lidas, pelo_vfs) = r;
+    if pelo_vfs.as_deref() != Ok(POLITICA_HOSTIL) {
+        return Err("o sistema de arquivos montado por cima de /etc/duke nao valeu");
+    }
+    if lidas != 0 {
+        return Err("um leitor releu /etc/duke depois da instantanea");
+    }
+    if depois != antes {
+        return Err("os bytes da instantanea mudaram com o disco");
+    }
+    if politica_depois != politica_antes {
+        return Err("a politica recarregada nao e a medida");
+    }
+    crate::autorizacao::carregar();
+    Ok(())
+}
+
+/// O erro passageiro (`SemMemoria`) se repete até três vezes antes de virar
+/// o estado 2 (A11): com três falhas, o arquivo se lê, com o resumo dos
+/// bytes; com quatro, fica ilegível, com o código, e o leitor vê o erro.
+/// Pela medição de teste, sem estender o PCR 8, e a instantânea do boot de
+/// volta no fim.
+pub fn o_erro_passageiro_se_repete() -> Resultado {
+    let conteudo = b"papel x\n".to_vec();
+    let medir_com = |falhas: usize| {
+        let mut plano = Plano::de(&[("politica", Some(&conteudo[..]))]);
+        plano.falho = "politica";
+        plano.falhas = AtomicUsize::new(falhas);
+        com_o_plano(plano, || {
+            let (guardado, c) = configuracao::trocar_de_teste();
+            let lido = configuracao::bytes(Arquivo::Politica);
+            configuracao::devolver_de_teste(guardado);
+            (c, lido)
+        })
+    };
+    let (c0, l0) = medir_com(0)?;
+    // Os números do desenho (A11), escritos aqui, e não a constante do
+    // módulo: uma constante mudada não muda o que o caso espera.
+    let (c3, l3) = medir_com(3)?;
+    let (c4, l4) = medir_com(4)?;
+    if configuracao::REPETICOES != 3 {
+        return Err("as repeticoes de um erro passageiro nao sao tres");
+    }
+    if l0.as_deref() != Ok(&conteudo[..]) || l3.as_deref() != Ok(&conteudo[..]) {
+        return Err("com ate tres falhas passageiras, o arquivo nao se leu");
+    }
+    if c3 != c0 {
+        return Err("as falhas repetidas mudaram o C");
+    }
+    if l4 != Err(crate::vfs::Erro::SemMemoria) {
+        return Err("com quatro falhas, o leitor nao viu o erro");
+    }
+    let esperado =
+        atualizacao::configuracao::canonica(&atualizacao::configuracao::Raiz::Listada(&[
+            atualizacao::configuracao::Entrada {
+                caminho: b"politica",
+                tipo: atualizacao::configuracao::Tipo::Arquivo,
+                estado: atualizacao::configuracao::Estado::Ilegivel(codigo::SEM_MEMORIA),
+            },
+        ]))
+        .map_err(|_| "a forma do ilegivel")?;
+    if c4 != esperado || c4 == c0 {
+        return Err("com quatro falhas, o C nao e o do arquivo ilegivel");
+    }
+    // A instantânea do boot voltou.
+    let m = configuracao::medida().ok_or("a configuracao nao foi medida")?;
+    if configuracao::recalcular() != Some(m.c) {
+        return Err("a instantanea do boot nao voltou");
+    }
+    Ok(())
+}
+
+/// A forma da instantânea é a do hospedeiro: uma árvore com os dois
+/// segredos sob `privado/`, um diretório comum, um arquivo vazio, um
+/// arquivo novo que nenhum leitor lê, e as duas exceções — medida pela
+/// instantânea de teste, dá o `C` que a forma canônica dá à lista escrita
+/// aqui, à mão. O segredo 9 (`privado/chave`), o diretório `privado`, os
+/// diretórios e o vazio entram; `rede` e `imagem`, não. E a medida de cada
+/// um desses muda o `C`.
+pub fn a_forma_da_instantanea_e_a_do_hospedeiro() -> Resultado {
+    use atualizacao::configuracao::{self as forma, Entrada, Estado, Raiz, Tipo};
+    let arvore: [(&'static str, Option<&[u8]>); 10] = [
+        ("administradores", Some(b"adm\n")),
+        ("imagem", Some(b"bancada")),
+        ("privado", None),
+        ("privado/chave", Some(b"k")),
+        ("privado/pessoas", Some(b"p\n")),
+        ("rede", None),
+        ("rede/x", Some(b"dhcp")),
+        ("sub", None),
+        ("sub/x", Some(b"")),
+        ("vazio", Some(b"")),
+    ];
+    let esperadas: Vec<Entrada> = arvore
+        .iter()
+        .filter(|(c, _)| !forma::e_excecao(c.as_bytes()))
+        .map(|(c, b)| Entrada {
+            caminho: c.as_bytes(),
+            tipo: if b.is_some() {
+                Tipo::Arquivo
+            } else {
+                Tipo::Diretorio
+            },
+            estado: Estado::Legivel {
+                tamanho: b.map_or(0, |b| b.len() as u32),
+                resumo: b.map_or([0; 32], forma::resumo_do_arquivo),
+            },
+        })
+        .collect();
+    let esperado =
+        forma::canonica(&Raiz::Listada(&esperadas)).map_err(|_| "a forma da lista a mao")?;
+    let medir = |arvore: &[(&'static str, Option<&[u8]>)]| {
+        com_o_plano(Plano::de(arvore), || {
+            let (guardado, c) = configuracao::trocar_de_teste();
+            let adm = configuracao::bytes(Arquivo::Administradores);
+            configuracao::devolver_de_teste(guardado);
+            (c, adm)
+        })
+    };
+    let (c, adm) = medir(&arvore)?;
+    if c != esperado {
+        crate::log_error!(
+            "teste",
+            "a instantanea deu {}, e a forma {}",
+            crate::slots::hex(&c),
+            crate::slots::hex(&esperado)
+        );
+        return Err("a instantanea de teste nao deu o C da forma canonica");
+    }
+    if adm.as_deref() != Ok(&b"adm\n"[..]) {
+        return Err("o leitor nao viu os bytes medidos da arvore de teste");
+    }
+    // Cada um destes, tirado, muda o C: o segredo 9, o diretório privado
+    // inteiro, um diretório comum, o vazio. As exceções tiradas, não.
+    for (tirar, muda) in [
+        (&["privado/chave"][..], true),
+        (&["privado", "privado/chave", "privado/pessoas"][..], true),
+        (&["sub", "sub/x"][..], true),
+        (&["vazio"][..], true),
+        (&["imagem", "rede", "rede/x"][..], false),
+    ] {
+        let menor: Vec<(&'static str, Option<&[u8]>)> = arvore
+            .iter()
+            .filter(|(c, _)| !tirar.contains(c))
+            .copied()
+            .collect();
+        let (outro, _) = medir(&menor)?;
+        if (outro != c) != muda {
+            crate::log_error!(
+                "teste",
+                "tirados {:?}: o C {}",
+                tirar,
+                if muda { "nao mudou" } else { "mudou" }
+            );
+            return Err("uma entrada da arvore nao entrou na conta como devia");
+        }
+    }
+    Ok(())
+}

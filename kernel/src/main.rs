@@ -72,6 +72,7 @@ mod barra;
 mod bloco;
 mod botao;
 mod chaves;
+mod configuracao;
 mod contencao;
 mod contrapressao;
 mod coordenacao;
@@ -458,7 +459,7 @@ pub fn inicio_comum(canal_agente: bool) -> ! {
     // montagem mais longa é o que faz `/bin/exemplo` continuar saindo dos
     // programas embutidos com a raiz montada por cima, e montar nesta ordem é
     // o que exercita essa regra em toda execução.
-    match particoes::varrer() {
+    let raiz_montada = match particoes::varrer() {
         Ok(tabela) => {
             // As janelas de escrita, antes de qualquer outra coisa usar o
             // disco: a partição de estado, para o journal, e a do armazém,
@@ -499,12 +500,23 @@ pub fn inicio_comum(canal_agente: bool) -> ! {
             // boot — ver [`slots`].
             slots::anotar(&tabela);
             montar_a_raiz(&tabela);
-            // A imagem de onde o kernel veio, conferida com o registro de
-            // chaves da raiz que acabou de montar; e o pacote dela, por cima
-            // da raiz.
-            slots::conferir_e_montar();
+            true
         }
-        Err(motivo) => log_warn!("vfs", "a tabela de particoes nao foi lida: {}", motivo),
+        Err(motivo) => {
+            log_warn!("vfs", "a tabela de particoes nao foi lida: {}", motivo);
+            false
+        }
+    };
+    // A configuração de confiança (R13-I4, C-1): `/etc/duke` lido inteiro,
+    // o `C` calculado e estendido no PCR 8 — antes de qualquer leitor dela e
+    // de qualquer selo, e fora do braço da tabela: sem raiz, mede-se a raiz
+    // ilegível, e o evento é um por boot, sempre. Daqui em diante, nenhum
+    // leitor lê o disco: eles leem esta instantânea. Ver [`configuracao`].
+    configuracao::medir();
+    // A imagem de onde o kernel veio, conferida com o registro de chaves
+    // medido; e o pacote dela, por cima da raiz.
+    if raiz_montada {
+        slots::conferir_e_montar();
     }
 
     // A rede sem DHCP, se a imagem a escreve: o `/etc/duke/rede`, do disco

@@ -16,7 +16,8 @@
 //!    controle.
 //! 3. [`conferir_e_montar`]: com a raiz montada, a imagem de onde o kernel
 //!    veio — o cabeçalho do slot, o manifesto, a assinatura com uma chave
-//!    do registro da máquina ([`CAMINHO_DAS_CHAVES`]), a arquitetura, o
+//!    do registro da máquina
+//!    ([`crate::configuracao::CAMINHO_DAS_CHAVES_DE_ATUALIZACAO`]), a arquitetura, o
 //!    formato do estado, e o pacote, lido inteiro para a memória, conferido
 //!    e montado por cima da raiz.
 //! 4. [`reconciliar`]: com a persistência aberta, a decisão do crate,
@@ -70,11 +71,12 @@ use crate::trava::Mutex;
 /// confirmação, ainda lê o que o novo deixou.
 pub const FORMATO_DO_ESTADO: u32 = 1;
 
-/// O registro das chaves de atualização da máquina: as públicas Ed25519
-/// que podem assinar um manifesto, no formato do registro de editores —
-/// `ed25519:<hex> <nome>` por linha. Mora na raiz, com a identidade e a
-/// política: é da máquina, e uma atualização não o troca.
-pub const CAMINHO_DAS_CHAVES: &str = "/etc/duke/atualizacao";
+// O registro das chaves de atualização da máquina
+// (`configuracao::CAMINHO_DAS_CHAVES_DE_ATUALIZACAO`): as públicas Ed25519
+// que podem assinar um manifesto, no formato do registro de editores —
+// `ed25519:<hex> <nome>` por linha. Mora na raiz, com a identidade e a
+// política: é da máquina, e uma atualização não o troca. Lido da
+// instantânea medida (R13-I4), e não do disco.
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) const ARQUITETURA: Arquitetura = Arquitetura::X86_64;
@@ -326,7 +328,9 @@ struct Conferida {
 /// reserva do nome do registro de editores, e o registro inteiro recusado
 /// por uma linha errada antes da chave.
 fn chave_do_registro(publica: &[u8; 32]) -> Result<String, &'static str> {
-    let bytes = crate::vfs::ler_tudo(CAMINHO_DAS_CHAVES)
+    // O registro **medido** (R13-I4, §1.4): o da instantânea do boot, no
+    // boot e na instalação — nunca o disco de agora.
+    let bytes = crate::configuracao::bytes(crate::configuracao::Arquivo::Atualizacao)
         .map_err(|_| "a maquina nao tem o registro de chaves de atualizacao")?;
     let texto = core::str::from_utf8(&bytes).map_err(|_| "o registro de chaves nao e texto")?;
     match sigilo::registro::chave_de_atualizacao(texto, publica) {

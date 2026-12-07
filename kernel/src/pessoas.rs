@@ -89,8 +89,10 @@ use sigilo::pessoas::{Estado, IdPessoa, Pessoa};
 use sigilo::registro::nome_valido;
 
 /// Onde mora o registro de pessoas. No diretório reservado: o verificador
-/// não é a senha, mas quem o tem pode testar palpites fora da máquina.
-pub const CAMINHO_DAS_PESSOAS: &str = "/etc/duke/privado/pessoas";
+/// não é a senha, mas quem o tem pode testar palpites fora da máquina. Na
+/// configuração medida (R13-I4): os bytes vêm da instantânea do boot, uma
+/// vez — ver [`crate::configuracao::tomar_segredo`].
+pub use crate::configuracao::CAMINHO_DAS_PESSOAS;
 
 /// Quantas pessoas o registro guarda. Revogadas contam: elas ficam.
 pub const MAIOR_REGISTRO: usize = 64;
@@ -210,7 +212,21 @@ fn com_tabela<R>(f: impl FnOnce(&mut Tabela) -> R) -> R {
 /// registro de agentes. Um arquivo ausente é um registro vazio: ninguém
 /// entra pelo console, e a serial continua sendo o caminho de controle.
 pub fn carregar() {
-    let pessoas = match crate::vfs::ler_segredo(CAMINHO_DAS_PESSOAS) {
+    let pessoas = ler_o_registro_medido();
+    #[cfg(feature = "modo-teste")]
+    crate::arch::sem_interrupcoes(|| *DA_IMAGEM_DE_TESTE.lock() = Some(pessoas.clone()));
+    carregar_com(pessoas);
+}
+
+/// Só para a suíte: o registro como o boot o leu, para
+/// [`esquecer_registradas`] o devolver. A instantânea da configuração
+/// entrega o arquivo uma vez só ([`crate::configuracao::tomar_segredo`]).
+#[cfg(feature = "modo-teste")]
+static DA_IMAGEM_DE_TESTE: Mutex<Option<Vec<Pessoa>>> = Mutex::new(None);
+
+/// O registro de pessoas da instantânea medida — entregue uma vez.
+fn ler_o_registro_medido() -> Vec<Pessoa> {
+    match crate::configuracao::tomar_segredo(crate::configuracao::Arquivo::Pessoas) {
         Ok(mut bytes) => {
             let pessoas = ler_registro(&bytes);
             sigilo::zeroize::Zeroize::zeroize(&mut bytes);
@@ -225,7 +241,11 @@ pub fn carregar() {
             );
             Vec::new()
         }
-    };
+    }
+}
+
+/// Põe o registro `pessoas` no lugar, sem sessão nenhuma.
+fn carregar_com(pessoas: Vec<Pessoa>) {
     crate::log_info!("pessoas", "{} pessoas no registro", pessoas.len());
     com_tabela(|t| {
         t.pessoas = pessoas;
@@ -1219,7 +1239,9 @@ pub fn sessao_de_teste(console: Console, nome: &str, papel: &str) -> IdSessao {
 /// [`crate::interpretador::pessoa_padrao_para_teste`].
 #[cfg(feature = "modo-teste")]
 pub fn esquecer_registradas() {
-    carregar();
+    let pessoas =
+        crate::arch::sem_interrupcoes(|| DA_IMAGEM_DE_TESTE.lock().clone()).unwrap_or_default();
+    carregar_com(pessoas);
     crate::interpretador::pessoa_padrao_para_teste();
 }
 

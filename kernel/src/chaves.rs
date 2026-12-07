@@ -76,8 +76,9 @@ use sigilo::chaves::{Dominio, Dominios, Privada, TAM_PUBLICA};
 
 use crate::trava::Mutex;
 
-/// Onde está o registro de domínios.
-pub const CAMINHO_DOS_DOMINIOS: &str = "/etc/duke/dominios";
+/// Onde está o registro de domínios: na configuração medida (R13-I4); os
+/// bytes vêm da instantânea do boot — ver [`crate::configuracao`].
+pub use crate::configuracao::CAMINHO_DOS_DOMINIOS;
 
 /// O algoritmo de toda chave desta etapa.
 pub const ALGORITMO: &str = "ed25519";
@@ -327,7 +328,7 @@ pub fn carregar() {
 /// assina, e um registro meio lido seria uma assinatura que ninguém
 /// escreveu. Ausente ou recusado: nenhum domínio, e nenhuma assinatura.
 fn ler_dominios() -> Option<Dominios> {
-    let Ok(bytes) = crate::vfs::ler_tudo(CAMINHO_DOS_DOMINIOS) else {
+    let Ok(bytes) = crate::configuracao::bytes(crate::configuracao::Arquivo::Dominios) else {
         crate::log_info!(
             "chaves",
             "{} nao existe: nenhum dominio, nenhuma assinatura",

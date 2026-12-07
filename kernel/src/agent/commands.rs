@@ -340,7 +340,7 @@ pub static COMANDOS: &[Command] = &[
     },
     Command {
         nome: "time.request",
-        resumo: "Pede ao kernel o pedido do Roughtime (versao 1, 1024 bytes, em base64 em `request`) para uma fonte do registro de fontes de hora (/etc/duke/tempo), e um `id`. O kernel escolhe o nonce - o primeiro do gerador, os seguintes encadeados a ultima resposta aceita da rodada - e liga o pedido a quem pediu (a autoridade decidida, nao o fio), a fonte e a chave fixada dela. Nao escolhe a hora. A rodada comeca pela primeira fonte do registro e segue a ordem dele: a fonte seguinte so depois da entrega da anterior, e pedir de novo a fonte em curso substitui o pedido dela. O transporte ate a fonte e uma associacao UDP de net.connect, decidida a parte. Fonte fora do registro, ou fora da ordem: INVALID_REQUEST.",
+        resumo: "Pede ao kernel o pedido do Roughtime (versao 1, 1024 bytes, em base64 em `request`) para uma fonte do registro de fontes de hora (o arquivo `tempo` da configuracao da maquina), e um `id`. O kernel escolhe o nonce - o primeiro do gerador, os seguintes encadeados a ultima resposta aceita da rodada - e liga o pedido a quem pediu (a autoridade decidida, nao o fio), a fonte e a chave fixada dela. Nao escolhe a hora. A rodada comeca pela primeira fonte do registro e segue a ordem dele: a fonte seguinte so depois da entrega da anterior, e pedir de novo a fonte em curso substitui o pedido dela. O transporte ate a fonte e uma associacao UDP de net.connect, decidida a parte. Fonte fora do registro, ou fora da ordem: INVALID_REQUEST.",
         params: &[ParamSpec {
             nome: "source",
             tipo: TipoParam::Texto,
@@ -2284,7 +2284,7 @@ pub static COMANDOS: &[Command] = &[
     Command {
         nome: "key.create",
         resumo: "Cria uma chave de assinatura Ed25519 da identidade de quem pede - a pessoa, o \
-                 agente -, num dominio do registro de dominios (/etc/duke/dominios) que o papel \
+                 agente -, num dominio do registro de dominios (o arquivo `dominios` da configuracao) que o papel \
                  usa (linha `dominios`). A privada nasce do gerador do kernel e nunca sai \
                  dele: nenhum comando a devolve, nem a recebe. O nome, `chave:<nome>`, e do \
                  espaco da identidade de quem pede; um nome ja usado - por uma chave viva ou \

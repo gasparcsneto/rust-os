@@ -535,14 +535,58 @@ type Montar = fn(&Base) -> Result<Preparado, String>;
 /// medido (R13-BOOT, I3) — ver `kernel/src/registro_tcg.rs`.
 pub(crate) const MARCA_DO_BOOT_MEDIDO: &str = "boot medido: ";
 
-/// O PCR 8 de um boot que mediu o kernel do M `m` e fechou:
-/// `E(E(0, H(ev(M))), H(fecho))`, a conta feita aqui, do M, e não do que o
-/// kernel ou o registro dizem.
-pub(crate) fn pcr8_fechado(arch: Arquitetura, m: &[u8; 32]) -> Vec<u8> {
+/// O PCR 8 de um boot que mediu o kernel do M `m`, a configuração `c` e
+/// fechou: `E(E(E(0, H(ev(M))), H(ev(C))), H(fecho))` (R13-I4, I4.1), a
+/// conta feita aqui, do M e do `C` dos arquivos do disco
+/// ([`c_da_configuracao`]), e não do que o kernel ou o registro dizem.
+pub(crate) fn pcr8_fechado(arch: Arquitetura, m: &[u8; 32], c: &[u8; 32]) -> Vec<u8> {
     let ev = medicao::evento(Origem::Manifesto, arq_do_slot(arch), m);
+    let ev_c =
+        medicao::evento_do_kernel(medicao::OrigemDoKernel::Configuracao, arq_do_slot(arch), c);
     let sha = |partes: &[&[u8]]| reg::resumir(ALG_SHA256, partes).expect("o SHA-256 se calcula");
     let medido = sha(&[&[0u8; 32], &sha(&[ev.bytes()])]);
-    sha(&[&medido, &sha(&[medicao::FECHO])])
+    let com_c = sha(&[&medido, &sha(&[ev_c.bytes()])]);
+    sha(&[&com_c, &sha(&[medicao::FECHO])])
+}
+
+/// O `C` da configuração de um disco que o `xtask` monta, dos `arquivos` da
+/// raiz dele (o caminho relativo à raiz e os bytes): os de `etc/duke/`, com
+/// os diretórios que os caminhos pedem, na forma de
+/// `atualizacao::configuracao` — a mesma função do kernel. Sem arquivo
+/// nenhum lá, a raiz ausente.
+pub(crate) fn c_da_configuracao(arquivos: &[(String, Vec<u8>)]) -> [u8; 32] {
+    use atualizacao::configuracao::{self as forma, Entrada, Estado, Raiz, Tipo};
+    use std::collections::BTreeMap;
+    let mut arvore: BTreeMap<String, Option<&[u8]>> = BTreeMap::new();
+    for (nome, bytes) in arquivos {
+        let Some(relativo) = nome.strip_prefix("etc/duke/") else {
+            continue;
+        };
+        let nomes: Vec<&str> = relativo.split('/').collect();
+        for i in 1..nomes.len() {
+            arvore.entry(nomes[..i].join("/")).or_insert(None);
+        }
+        arvore.insert(relativo.to_string(), Some(bytes));
+    }
+    if arvore.is_empty() {
+        return forma::canonica(&Raiz::Ausente).expect("a raiz ausente tem forma");
+    }
+    let entradas: Vec<Entrada> = arvore
+        .iter()
+        .map(|(caminho, bytes)| Entrada {
+            caminho: caminho.as_bytes(),
+            tipo: if bytes.is_some() {
+                Tipo::Arquivo
+            } else {
+                Tipo::Diretorio
+            },
+            estado: Estado::Legivel {
+                tamanho: bytes.map_or(0, |b| b.len() as u32),
+                resumo: bytes.map_or([0; 32], forma::resumo_do_arquivo),
+            },
+        })
+        .collect();
+    forma::canonica(&Raiz::Listada(&entradas)).expect("os caminhos do disco tem forma")
 }
 
 /// Confere, pela linha do kernel na serial, que ele fez o fecho, conferiu o
@@ -552,6 +596,7 @@ pub(crate) fn conferir_o_boot_medido(
     texto: &str,
     arch: Arquitetura,
     m: &[u8; 32],
+    c: &[u8; 32],
 ) -> Result<String, String> {
     let linha = texto
         .lines()
@@ -574,10 +619,10 @@ pub(crate) fn conferir_o_boot_medido(
             falhas.push(format!("{chave}={:?}, e não {esperado}", valor(chave)));
         }
     }
-    let conta = reg::hex(&pcr8_fechado(arch, m));
+    let conta = reg::hex(&pcr8_fechado(arch, m, c));
     if valor("pcr8_lido") != Some(conta.as_str()) {
         falhas.push(format!(
-            "o PCR 8 lido pelo kernel é {:?}, e E(E(0, ev(M)), fecho) dá {conta}",
+            "o PCR 8 lido pelo kernel é {:?}, e E(E(E(0, ev(M)), ev(C)), fecho) dá {conta}",
             valor("pcr8_lido")
         ));
     }
@@ -585,7 +630,7 @@ pub(crate) fn conferir_o_boot_medido(
         return Err(format!("{} — `{}`", falhas.join("; "), linha.trim()));
     }
     Ok(format!(
-        "o kernel fez o fecho, conferiu o registro contra os PCR, e o PCR 8 lido é E(E(0, ev(M)), fecho) = {}…",
+        "o kernel fez o fecho, conferiu o registro contra os PCR, e o PCR 8 lido é E(E(E(0, ev(M)), ev(C)), fecho) = {}…",
         &conta[..16]
     ))
 }
@@ -878,19 +923,51 @@ mod testes {
     }
 
     /// O vetor do PCR 8 fechado, calculado fora (o `hashlib` do Python): o M
-    /// `00..1f` no x86_64 — o mesmo de `atualizacao::medicao`.
+    /// `00..1f` e o `C` `22..22` no x86_64 — `E(E(E(0, H(ev(M))),
+    /// H(ev(C))), H(fecho))` (R13-I4, I4.1; o `54b25464…` da I3 era sem o
+    /// `ev(C)`).
     #[test]
     fn o_pcr_8_fechado_tem_o_vetor_de_fora() {
         let m: [u8; 32] = core::array::from_fn(|i| i as u8);
         assert_eq!(
-            reg::hex(&pcr8_fechado(Arquitetura::X86_64, &m)),
-            "54b25464bdb85f846085a567b96edf00d71258190b025eb262ac641534c101ba"
+            reg::hex(&pcr8_fechado(Arquitetura::X86_64, &m, &[0x22; 32])),
+            "655f6c762b7f1651e1f5832fe19bb0b13c22714624e96193d7b6812188341f69"
         );
+    }
+
+    /// O `C` de um disco pelos arquivos dele: os diretórios que os caminhos
+    /// pedem, as exceções fora, o que não é de `etc/duke/` fora — o vetor
+    /// típico do `atualizacao::configuracao`, calculado fora.
+    #[test]
+    fn o_c_do_disco_pelos_arquivos() {
+        let a = |n: &str, b: &[u8]| (n.to_string(), b.to_vec());
+        let arquivos = vec![
+            a("etc/duke/privado/pessoas", b"p\n"),
+            a("etc/duke/administradores", b"adm\n"),
+            a("etc/duke/imagem", b"bancada"),
+            a("bin/x", b"elf"),
+            a("etc/duke/politica", b""),
+            a("etc/duke/atualizacao", b"upd\n"),
+            a("etc/duke/rede", b"dhcp"),
+        ];
+        assert_eq!(
+            reg::hex(&c_da_configuracao(&arquivos)),
+            "1ce22f5469df406ef5a6810c5829bab561e8a1de4f2db79cabdabbb02d271157"
+        );
+        assert_eq!(
+            c_da_configuracao(&[a("bin/x", b"")]),
+            atualizacao::configuracao::canonica(&atualizacao::configuracao::Raiz::Ausente).unwrap()
+        );
+        // Um arquivo a mais, ou um byte, muda o C.
+        let mut mais = arquivos.clone();
+        mais.push(a("etc/duke/x", b""));
+        assert_ne!(c_da_configuracao(&mais), c_da_configuracao(&arquivos));
     }
 
     #[test]
     fn a_linha_do_boot_medido_e_conferida() {
-        let bom = reg::hex(&pcr8_fechado(ARQ, &M));
+        const C: [u8; 32] = [0x33; 32];
+        let bom = reg::hex(&pcr8_fechado(ARQ, &M, &C));
         let linha = |fecho: &str, registro: &str, pcr8: &str, lido: &str| {
             format!(
                 "[ 1.0] INFO  medicao: boot medido: fecho={fecho} registro={registro} pcr8={pcr8} \
@@ -898,7 +975,8 @@ mod testes {
             )
         };
         assert!(
-            conferir_o_boot_medido(&linha("done", "verified", "expected", &bom), ARQ, &M).is_ok()
+            conferir_o_boot_medido(&linha("done", "verified", "expected", &bom), ARQ, &M, &C)
+                .is_ok()
         );
         for (f, r, p, l) in [
             ("failed", "verified", "expected", bom.as_str()),
@@ -906,14 +984,25 @@ mod testes {
             ("done", "verified", "unexpected", bom.as_str()),
             ("done", "verified", "expected", &"0".repeat(64)),
         ] {
-            assert!(conferir_o_boot_medido(&linha(f, r, p, l), ARQ, &M).is_err());
+            assert!(conferir_o_boot_medido(&linha(f, r, p, l), ARQ, &M, &C).is_err());
         }
         // O M de outro kernel, ou de outra arquitetura, não confere.
         assert!(
             conferir_o_boot_medido(
                 &linha("done", "verified", "expected", &bom),
                 ARQ,
-                &[0x12; 32]
+                &[0x12; 32],
+                &C
+            )
+            .is_err()
+        );
+        // Outro C — a configuração mexida — também não.
+        assert!(
+            conferir_o_boot_medido(
+                &linha("done", "verified", "expected", &bom),
+                ARQ,
+                &M,
+                &[0x34; 32]
             )
             .is_err()
         );
@@ -921,11 +1010,12 @@ mod testes {
             conferir_o_boot_medido(
                 &linha("done", "verified", "expected", &bom),
                 Arquitetura::Aarch64,
-                &M
+                &M,
+                &C
             )
             .is_err()
         );
-        assert!(conferir_o_boot_medido("nada", ARQ, &M).is_err());
+        assert!(conferir_o_boot_medido("nada", ARQ, &M, &C).is_err());
     }
 
     fn spec_id() -> Vec<u8> {

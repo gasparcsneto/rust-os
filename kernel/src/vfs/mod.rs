@@ -333,6 +333,8 @@ fn resolver_como(caminho: &str, do_kernel: bool) -> Result<Vnode, Erro> {
     if !do_kernel && reservado(&caminho) {
         return Err(Erro::Reservado);
     }
+    #[cfg(feature = "modo-teste")]
+    contar_se_da_configuracao(&caminho);
 
     crate::arch::sem_interrupcoes(|| {
         let montagens = MONTAGENS.lock();
@@ -356,6 +358,52 @@ fn resolver_como(caminho: &str, do_kernel: bool) -> Result<Vnode, Erro> {
             origem: montagens[indice].origem,
         })
     })
+}
+
+/// Só para a suíte: as resoluções de um caminho sob a configuração medida
+/// (`atualizacao::configuracao::DIRETORIO`), fora das exceções, desde que a
+/// instantânea do boot foi tirada ([`contar_leituras_da_configuracao`]).
+/// Nenhum leitor do kernel relê o disco depois dela (R13-I4, §1.4): a suíte
+/// confere zero, antes de qualquer caso que leia por um processo ou pelo
+/// `fs.*`.
+#[cfg(feature = "modo-teste")]
+static LEITURAS_DA_CONFIGURACAO: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+#[cfg(feature = "modo-teste")]
+static CONTANDO: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "modo-teste")]
+fn contar_se_da_configuracao(normalizado: &str) {
+    use core::sync::atomic::Ordering;
+    if !CONTANDO.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(resto) = normalizado.strip_prefix(atualizacao::configuracao::DIRETORIO) else {
+        return;
+    };
+    if !(resto.is_empty() || resto.starts_with('/')) {
+        return;
+    }
+    let relativo = resto.trim_start_matches('/');
+    if !relativo.is_empty() && atualizacao::configuracao::e_excecao(relativo.as_bytes()) {
+        return;
+    }
+    LEITURAS_DA_CONFIGURACAO.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Só para a suíte: liga ou desliga o contador das leituras sob a
+/// configuração — ligado no fim da medição do boot, desligado enquanto a
+/// suíte mede de novo.
+#[cfg(feature = "modo-teste")]
+pub fn contar_leituras_da_configuracao(ligar: bool) {
+    CONTANDO.store(ligar, core::sync::atomic::Ordering::Release);
+}
+
+/// Só para a suíte: quantas resoluções sob a configuração houve desde a
+/// instantânea do boot.
+#[cfg(feature = "modo-teste")]
+pub fn leituras_da_configuracao() -> u64 {
+    LEITURAS_DA_CONFIGURACAO.load(core::sync::atomic::Ordering::Acquire)
 }
 
 /// Lê a partir de um deslocamento, por um vnode já resolvido.
@@ -480,8 +528,22 @@ fn ler_vnode(vnode: Vnode) -> Result<Vec<u8>, Erro> {
 }
 
 /// Chama `f` para cada entrada de um diretório.
-pub fn listar<F: FnMut(&Entrada)>(caminho: &str, mut f: F) -> Result<(), Erro> {
-    let vnode = resolver(caminho)?;
+pub fn listar<F: FnMut(&Entrada)>(caminho: &str, f: F) -> Result<(), Erro> {
+    listar_vnode(resolver(caminho)?, f)
+}
+
+/// Lista um diretório de dentro do [`DIRETORIO_RESERVADO`], como
+/// [`ler_segredo`] lê: só caminhos de lá. É o que a instantânea da
+/// configuração usa para medir os segredos (`crate::configuracao`); o
+/// `cargo xtask invariantes` confere que ninguém mais a chama.
+pub fn listar_segredo<F: FnMut(&Entrada)>(caminho: &str, f: F) -> Result<(), Erro> {
+    if !reservado(&normalizar(caminho)?) {
+        return Err(Erro::CaminhoInvalido);
+    }
+    listar_vnode(resolver_como(caminho, true)?, f)
+}
+
+fn listar_vnode<F: FnMut(&Entrada)>(vnode: Vnode, mut f: F) -> Result<(), Erro> {
     if vnode.no.tipo != Tipo::Diretorio {
         return Err(Erro::NaoEhDiretorio);
     }

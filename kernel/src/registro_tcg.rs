@@ -15,7 +15,10 @@
 //!    dobrar, reproduz os PCR 0–15 do banco SHA-256 e os compara com os que
 //!    o TPM devolve pela leitura autenticada da âncora ([`conferir`]);
 //! 3. calcula, **do M deste boot e não do registro**, o PCR 8 esperado —
-//!    `E(E(0, H(ev(M))), H(fecho))` — e o compara com o lido.
+//!    `E(E(E(0, H(ev(M))), H(ev(C))), H(fecho))`, com o `ev(C)` da
+//!    configuração medida pelo kernel (R13-I4, [`crate::configuracao`]) — e
+//!    o compara com o lido. Pelo `-kernel`, sem entrega nem `ev(M)`:
+//!    `E(E(0, H(ev(C))), H(fecho))`.
 //!
 //! # Por que só depois do fecho
 //!
@@ -107,7 +110,8 @@ pub enum Pcr8 {
     Desconhecido,
     /// O kernel não veio de um slot: não há M a esperar.
     SemExpectativa,
-    /// `E(E(0, H(ev(M))), H(fecho))`.
+    /// `E(E(E(0, H(ev(M))), H(ev(C))), H(fecho))`, ou, pelo `-kernel`,
+    /// `E(E(0, H(ev(C))), H(fecho))`.
     Esperado,
     /// O TPM está aí, e o PCR 8 não tem o evento esperado.
     Diferente,
@@ -187,8 +191,9 @@ pub fn palavra_do_iniciador() -> Option<u8> {
     crate::arch::sem_interrupcoes(|| *ENTREGUE.lock()).map(|e| e.estado)
 }
 
-/// Só para a suíte: se o kernel subiu por uma entrega do iniciador.
-#[cfg(feature = "modo-teste")]
+/// Se o kernel subiu por uma entrega do iniciador. Sem ela — o
+/// `-kernel` —, ninguém mediu antes do kernel, e o PCR 8 esperado é só o
+/// `ev(C)` e o fecho sobre zero.
 pub fn veio_de_uma_entrega() -> bool {
     palavra_do_iniciador().is_some()
 }
@@ -341,19 +346,41 @@ fn conferir_de_fato() -> Resultado {
     };
     r.pcr8_lido = Some(lidos[fecho::PCR as usize]);
 
-    // O PCR 8 esperado, do M deste boot — sem o registro, e sem o byte do
-    // iniciador.
-    let fecho = fecho::resumo();
+    // O PCR 8 esperado, do M deste boot e do `C` medido — sem o registro, e
+    // sem o byte do iniciador. Só dois eventos do kernel no PCR 8, nesta
+    // ordem: o da configuração e o fecho (R13-I4, A16).
     let esperado = evento_esperado();
+    let da_configuracao = crate::configuracao::evento_estendido();
+    let do_kernel = |antes: [u8; 32]| {
+        let depois_de_c = match &da_configuracao {
+            Some(ev) => {
+                ancora::medida::estendido(&antes, &ancora::medida::resumo_do_evento(ev.bytes()))
+            }
+            None => antes,
+        };
+        ancora::medida::estendido(&depois_de_c, &fecho::resumo())
+    };
     match &esperado {
         Some(ev) => {
             let medido =
                 ancora::medida::estendido(&[0; 32], &ancora::medida::resumo_do_evento(ev.bytes()));
-            if lidos[8] == ancora::medida::estendido(&medido, &fecho) {
+            if lidos[8] == do_kernel(medido) {
                 r.pcr8 = Pcr8::Esperado;
             } else {
                 r.pcr8 = Pcr8::Diferente;
-                r.motivo_do_pcr8 = "o TPM esta presente e o PCR 8 nao tem o evento do M deste boot";
+                r.motivo_do_pcr8 =
+                    "o TPM esta presente e o PCR 8 nao tem o evento do M e o do C deste boot";
+            }
+        }
+        // Pelo `-kernel`: ninguém antes do kernel mediu, e o PCR 8 tem só o
+        // `ev(C)` e o fecho. Um kernel que estendesse ali um `ev(M)` — que
+        // "consertasse" o PCR 8 de um iniciador que não mediu — cai aqui.
+        None if !veio_de_uma_entrega() => {
+            if lidos[8] == do_kernel([0; 32]) {
+                r.pcr8 = Pcr8::Esperado;
+            } else {
+                r.pcr8 = Pcr8::Diferente;
+                r.motivo_do_pcr8 = "sem entrega, o PCR 8 nao e so o evento do C e o fecho";
             }
         }
         None => {
@@ -386,7 +413,15 @@ fn conferir_de_fato() -> Resultado {
         };
         return r;
     };
-    match conferir_o_registro(em, eventos, finais, faixas.vivos, &lidos, esperado.as_ref()) {
+    match conferir_o_registro(
+        em,
+        eventos,
+        finais,
+        faixas.vivos,
+        &lidos,
+        esperado.as_ref(),
+        da_configuracao.as_ref(),
+    ) {
         Ok(c) => {
             r.eventos = c.eventos;
             r.finais_somados = c.finais_somados;
@@ -419,7 +454,7 @@ struct Conferencia {
 }
 
 /// Copia, lê, junta e reproduz; compara os 16 PCR com os `lidos` — o 8 com
-/// o fecho por cima.
+/// o evento da configuração, se o kernel o estendeu, e o fecho por cima.
 fn conferir_o_registro(
     em: u64,
     eventos: u64,
@@ -427,6 +462,7 @@ fn conferir_o_registro(
     vivos: Option<(u64, u64)>,
     lidos: &[[u8; 32]; CONFERIDOS],
     esperado: Option<&medicao::Evento>,
+    da_configuracao: Option<&medicao::Evento>,
 ) -> Result<Conferencia, &'static str> {
     let desvio =
         FaixasDoRegistro::desvio_dos_finais(eventos).ok_or("o desvio dos finais estoura")?;
@@ -485,12 +521,20 @@ fn conferir_o_registro(
         diferente: None,
     };
 
-    // O PCR 8 do TPM leva o fecho por cima do que o registro diz; os outros,
+    // O PCR 8 do TPM leva o evento da configuração e o fecho por cima do
+    // que o registro diz — o kernel os estende sem registro —; os outros,
     // nada.
     let fecho = fecho::resumo();
     for (pcr, lido) in lidos.iter().enumerate() {
         let reproduzido = if pcr == fecho::PCR as usize {
-            ancora::medida::estendido(&pcrs[pcr], &fecho)
+            let com_c = match da_configuracao {
+                Some(ev) => ancora::medida::estendido(
+                    &pcrs[pcr],
+                    &ancora::medida::resumo_do_evento(ev.bytes()),
+                ),
+                None => pcrs[pcr],
+            };
+            ancora::medida::estendido(&com_c, &fecho)
         } else {
             pcrs[pcr]
         };
@@ -554,5 +598,7 @@ pub fn relatar(w: &mut crate::agent::json::JsonWriter) -> core::fmt::Result {
             None => w.null_value()?,
         }
     }
+    // A configuração medida (R13-I4): o `C`, o evento e as entradas.
+    crate::configuracao::relatar(w)?;
     w.end_object()
 }
