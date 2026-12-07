@@ -43136,6 +43136,18 @@ static CASOS: &[Caso] = &[
         f: caminho::caminho_a_tecla_no_console_por_cima_passa_com_o_claim_em_laco,
     },
     Caso {
+        nome: "caminho: a sequencia entrega o texto ao fisico por cada teclado",
+        f: caminho::caminho_a_sequencia_entrega_o_texto_ao_fisico_por_cada_teclado,
+    },
+    Caso {
+        nome: "caminho: com o console por cima a tecla nao chega a janela nenhuma",
+        f: caminho::caminho_com_o_console_por_cima_a_tecla_nao_chega_a_janela_nenhuma,
+    },
+    Caso {
+        nome: "caminho: o esc e a sequencia repetida com teclas pendentes",
+        f: caminho::caminho_o_esc_e_a_sequencia_repetida_com_teclas_pendentes,
+    },
+    Caso {
         nome: "rastro: a tecla secreta no fisico nao anda os rastros",
         f: rastro::rastro_a_tecla_secreta_no_fisico,
     },

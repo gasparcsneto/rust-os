@@ -562,8 +562,28 @@ pub fn descartados_de_teste() -> u64 {
     DESCARTADOS.load(Ordering::Relaxed)
 }
 
+/// Só para a suíte: quantos eventos de tecla
+/// ([`TECLA`](protocolo::usuario::evento::tipo::TECLA)) foram oferecidos a
+/// algum canal desde o boot — entrados na fila ou recusados por ela cheia.
+/// É a conta de "chegou uma tecla a um processo", de qualquer canal: a
+/// janela de um Terminal, a de um agente, o servidor de janelas.
+#[cfg(feature = "modo-teste")]
+static TECLAS_OFERECIDAS: AtomicU64 = AtomicU64::new(0);
+
+/// Os eventos de tecla oferecidos a algum canal desde o boot. Para a suíte,
+/// que confere que, com o console por cima, nenhuma tecla da Pessoa chega a
+/// processo nenhum.
+#[cfg(feature = "modo-teste")]
+pub fn teclas_oferecidas_de_teste() -> u64 {
+    TECLAS_OFERECIDAS.load(Ordering::Relaxed)
+}
+
 /// Põe o evento na fila do canal e acorda o ouvinte, ou recusa e conta.
 fn entregar(canal: &mut Canal, evento: Evento) -> Result<(), NaoPublicado> {
+    #[cfg(feature = "modo-teste")]
+    if evento.tipo == protocolo::usuario::evento::tipo::TECLA {
+        TECLAS_OFERECIDAS.fetch_add(1, Ordering::Relaxed);
+    }
     if canal.quantos == CAPACIDADE {
         canal.recusados += 1;
         return Err(NaoPublicado::Cheio);

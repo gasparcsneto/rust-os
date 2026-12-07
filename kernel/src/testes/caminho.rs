@@ -2174,6 +2174,62 @@ fn pelo_ps2(bytes: &[u8]) {
     }
 }
 
+/// A sequência, apertada pelo `ctrl` e pelo `alt` da esquerda do `virtio-input`.
+fn virtio_esquerda() {
+    for (c, v) in [(29, 1), (56, 1), (111, 1), (111, 0), (56, 0), (29, 0)] {
+        pelo_virtio(c, v);
+    }
+}
+
+/// E pelos da direita.
+fn virtio_direita() {
+    for (c, v) in [(97, 1), (100, 1), (111, 1), (111, 0), (100, 0), (97, 0)] {
+        pelo_virtio(c, v);
+    }
+}
+
+/// O `Esc` do `virtio-input`.
+fn virtio_esc() {
+    pelo_virtio(1, 1);
+    pelo_virtio(1, 0);
+}
+
+/// A sequência pelos relatórios de um teclado USB, com o `ctrl` e o `alt`
+/// da esquerda.
+fn usb_esquerda() {
+    pelo_usb(&[(0x01, &[]), (0x05, &[]), (0x05, &[0x4C]), (0, &[])]);
+}
+
+/// E com os da direita.
+fn usb_direita() {
+    pelo_usb(&[(0x50, &[0x4C]), (0, &[])]);
+}
+
+/// O `Esc` de um teclado USB.
+fn usb_esc() {
+    pelo_usb(&[(0, &[0x29]), (0, &[])]);
+}
+
+/// A sequência pelos bytes do 8042, com o `delete` estendido.
+#[cfg(target_arch = "x86_64")]
+fn ps2_esquerda() {
+    pelo_ps2(&[0x1D, 0x38, 0xE0, 0x53, 0xE0, 0xD3, 0xB8, 0x9D]);
+}
+
+/// E com o `ctrl` e o `alt` da direita, também estendidos.
+#[cfg(target_arch = "x86_64")]
+fn ps2_direita() {
+    pelo_ps2(&[
+        0xE0, 0x1D, 0xE0, 0x38, 0xE0, 0x53, 0xE0, 0xD3, 0xE0, 0xB8, 0xE0, 0x9D,
+    ]);
+}
+
+/// O `Esc` do 8042.
+#[cfg(target_arch = "x86_64")]
+fn ps2_esc() {
+    pelo_ps2(&[0x01, 0x81]);
+}
+
 /// Um teclado na suíte: o nome, como ele aperta a sequência e como aperta o
 /// `Esc`.
 type Teclado = (&'static str, fn(), fn());
@@ -2193,29 +2249,6 @@ pub(super) fn caminho_a_sequencia_de_atencao_pelos_tres_teclados() -> Resultado 
     crate::teclado::esvaziar();
     crate::superficies::devolver_foco();
     let r = (|| -> Resultado {
-        fn virtio_esquerda() {
-            for (c, v) in [(29, 1), (56, 1), (111, 1), (111, 0), (56, 0), (29, 0)] {
-                pelo_virtio(c, v);
-            }
-        }
-        fn virtio_direita() {
-            for (c, v) in [(97, 1), (100, 1), (111, 1), (111, 0), (100, 0), (97, 0)] {
-                pelo_virtio(c, v);
-            }
-        }
-        fn virtio_esc() {
-            pelo_virtio(1, 1);
-            pelo_virtio(1, 0);
-        }
-        fn usb_esquerda() {
-            pelo_usb(&[(0x01, &[]), (0x05, &[]), (0x05, &[0x4C]), (0, &[])]);
-        }
-        fn usb_direita() {
-            pelo_usb(&[(0x50, &[0x4C]), (0, &[])]);
-        }
-        fn usb_esc() {
-            pelo_usb(&[(0, &[0x29]), (0, &[])]);
-        }
         let comuns: [Teclado; 5] = [
             ("comum", apertar_a_sequencia, apertar_o_esc),
             ("virtio, da esquerda", virtio_esquerda, virtio_esc),
@@ -2227,17 +2260,6 @@ pub(super) fn caminho_a_sequencia_de_atencao_pelos_tres_teclados() -> Resultado 
         let mut caminhos = Vec::from(comuns);
         #[cfg(target_arch = "x86_64")]
         {
-            fn ps2_esquerda() {
-                pelo_ps2(&[0x1D, 0x38, 0xE0, 0x53, 0xE0, 0xD3, 0xB8, 0x9D]);
-            }
-            fn ps2_direita() {
-                pelo_ps2(&[
-                    0xE0, 0x1D, 0xE0, 0x38, 0xE0, 0x53, 0xE0, 0xD3, 0xE0, 0xB8, 0xE0, 0x9D,
-                ]);
-            }
-            fn ps2_esc() {
-                pelo_ps2(&[0x01, 0x81]);
-            }
             caminhos.push(("ps/2, da esquerda", ps2_esquerda, ps2_esc));
             caminhos.push(("ps/2, da direita", ps2_direita, ps2_esc));
         }
@@ -3298,5 +3320,855 @@ pub(super) fn caminho_a_tecla_no_console_por_cima_passa_com_o_claim_em_laco() ->
     crate::coordenacao::esquecer();
     crate::pessoas::esquecer_registradas();
     crate::teclado::esvaziar();
+    r
+}
+
+// ---------------------------------------------------------------------------
+// A validação comportamental da sequência de atenção (SAS-VAL, a 2(d))
+// ---------------------------------------------------------------------------
+
+/// Uma tecla que os casos da validação digitam: o caractere que ela produz,
+/// o código que o kernel dá a ela — o do `evdev`, que o `virtio-input`
+/// entrega e que o 8042 tem para o bloco principal — e o uso dela no USB.
+struct Tecla {
+    c: char,
+    codigo: u8,
+    usb: u8,
+}
+
+/// As teclas que os casos digitam: as letras de `ajuda` e mais algumas, o
+/// Backspace e o Enter.
+const DIGITAVEIS: [Tecla; 10] = [
+    Tecla {
+        c: 'a',
+        codigo: 30,
+        usb: 0x04,
+    },
+    Tecla {
+        c: 'b',
+        codigo: 48,
+        usb: 0x05,
+    },
+    Tecla {
+        c: 'c',
+        codigo: 46,
+        usb: 0x06,
+    },
+    Tecla {
+        c: 'd',
+        codigo: 32,
+        usb: 0x07,
+    },
+    Tecla {
+        c: 'e',
+        codigo: 18,
+        usb: 0x08,
+    },
+    Tecla {
+        c: 'j',
+        codigo: 36,
+        usb: 0x0D,
+    },
+    Tecla {
+        c: 'u',
+        codigo: 22,
+        usb: 0x18,
+    },
+    Tecla {
+        c: 'x',
+        codigo: 45,
+        usb: 0x1B,
+    },
+    Tecla {
+        c: '\u{8}',
+        codigo: 14,
+        usb: 0x2A,
+    },
+    Tecla {
+        c: '\n',
+        codigo: 28,
+        usb: 0x28,
+    },
+];
+
+/// A tecla que produz `c`.
+fn tecla_de(c: char) -> Result<&'static Tecla, &'static str> {
+    DIGITAVEIS
+        .iter()
+        .find(|t| t.c == c)
+        .ok_or("a suite nao tem esta tecla")
+}
+
+/// Um teclado que a validação aperta: a sequência, o `Esc`, uma tecla — os
+/// três caminhos de driver mais o comum —, e as duas ordens que a
+/// sequência pode ter com o que está apertado em volta dela.
+struct Digitador {
+    nome: &'static str,
+    aperta: fn(),
+    esc: fn(),
+    /// Aperta e solta uma tecla.
+    tecla: fn(&Tecla),
+    /// Aperta a tecla, a sequência inteira — com o `delete` ainda apertado
+    /// quando a tecla e o `ctrl` são soltos, e o `alt` por último —, e nada
+    /// mais: a tecla é solta no meio da sequência.
+    entre: fn(&Tecla),
+    /// Aperta o shift, a sequência, e solta o shift depois dela.
+    shift_entre: fn(),
+}
+
+fn tecla_comum(t: &Tecla) {
+    super::teclar(t.codigo);
+}
+
+fn tecla_virtio(t: &Tecla) {
+    pelo_virtio(u16::from(t.codigo), 1);
+    pelo_virtio(u16::from(t.codigo), 0);
+}
+
+fn tecla_usb(t: &Tecla) {
+    pelo_usb(&[(0, &[t.usb]), (0, &[])]);
+}
+
+#[cfg(target_arch = "x86_64")]
+fn tecla_ps2(t: &Tecla) {
+    pelo_ps2(&[t.codigo, t.codigo | 0x80]);
+}
+
+fn entre_comum(t: &Tecla) {
+    for (codigo, apertada) in [
+        (t.codigo, true),
+        (29, true),
+        (56, true),
+        (111, true),
+        (t.codigo, false),
+        (29, false),
+        (111, false),
+        (56, false),
+    ] {
+        crate::teclado::evento(codigo, apertada);
+    }
+}
+
+fn entre_virtio(t: &Tecla) {
+    for (codigo, valor) in [
+        (u16::from(t.codigo), 1),
+        (29, 1),
+        (56, 1),
+        (111, 1),
+        (u16::from(t.codigo), 0),
+        (29, 0),
+        (111, 0),
+        (56, 0),
+    ] {
+        pelo_virtio(codigo, valor);
+    }
+}
+
+fn entre_usb(t: &Tecla) {
+    pelo_usb(&[
+        (0, &[t.usb]),
+        (0x01, &[t.usb]),
+        (0x05, &[t.usb]),
+        (0x05, &[t.usb, 0x4C]),
+        (0x05, &[0x4C]),
+        (0x04, &[0x4C]),
+        (0x04, &[]),
+        (0, &[]),
+    ]);
+}
+
+#[cfg(target_arch = "x86_64")]
+fn entre_ps2(t: &Tecla) {
+    pelo_ps2(&[
+        t.codigo,
+        0x1D,
+        0x38,
+        0xE0,
+        0x53,
+        t.codigo | 0x80,
+        0x9D,
+        0xE0,
+        0xD3,
+        0xB8,
+    ]);
+}
+
+fn shift_entre_comum() {
+    crate::teclado::evento(42, true);
+    apertar_a_sequencia();
+    crate::teclado::evento(42, false);
+}
+
+fn shift_entre_virtio() {
+    pelo_virtio(42, 1);
+    virtio_esquerda();
+    pelo_virtio(42, 0);
+}
+
+fn shift_entre_usb() {
+    pelo_usb(&[
+        (0x02, &[]),
+        (0x07, &[]),
+        (0x07, &[0x4C]),
+        (0x07, &[]),
+        (0x02, &[]),
+        (0, &[]),
+    ]);
+}
+
+#[cfg(target_arch = "x86_64")]
+fn shift_entre_ps2() {
+    pelo_ps2(&[0x2A]);
+    ps2_esquerda();
+    pelo_ps2(&[0xAA]);
+}
+
+/// Os teclados da validação: o comum, o `virtio-input`, o USB e, no x86, o
+/// 8042 — cada um com a sequência da esquerda e da direita.
+fn digitadores() -> Vec<Digitador> {
+    #[allow(unused_mut)]
+    let mut v = alloc::vec![
+        Digitador {
+            nome: "comum",
+            aperta: apertar_a_sequencia,
+            esc: apertar_o_esc,
+            tecla: tecla_comum,
+            entre: entre_comum,
+            shift_entre: shift_entre_comum,
+        },
+        Digitador {
+            nome: "virtio, da esquerda",
+            aperta: virtio_esquerda,
+            esc: virtio_esc,
+            tecla: tecla_virtio,
+            entre: entre_virtio,
+            shift_entre: shift_entre_virtio,
+        },
+        Digitador {
+            nome: "virtio, da direita",
+            aperta: virtio_direita,
+            esc: virtio_esc,
+            tecla: tecla_virtio,
+            entre: entre_virtio,
+            shift_entre: shift_entre_virtio,
+        },
+        Digitador {
+            nome: "usb, da esquerda",
+            aperta: usb_esquerda,
+            esc: usb_esc,
+            tecla: tecla_usb,
+            entre: entre_usb,
+            shift_entre: shift_entre_usb,
+        },
+        Digitador {
+            nome: "usb, da direita",
+            aperta: usb_direita,
+            esc: usb_esc,
+            tecla: tecla_usb,
+            entre: entre_usb,
+            shift_entre: shift_entre_usb,
+        },
+    ];
+    #[cfg(target_arch = "x86_64")]
+    {
+        v.push(Digitador {
+            nome: "ps/2, da esquerda",
+            aperta: ps2_esquerda,
+            esc: ps2_esc,
+            tecla: tecla_ps2,
+            entre: entre_ps2,
+            shift_entre: shift_entre_ps2,
+        });
+        v.push(Digitador {
+            nome: "ps/2, da direita",
+            aperta: ps2_direita,
+            esc: ps2_esc,
+            tecla: tecla_ps2,
+            entre: entre_ps2,
+            shift_entre: shift_entre_ps2,
+        });
+    }
+    v
+}
+
+/// Digita `texto` pelo teclado `d`, tecla a tecla — as letras de
+/// [`DIGITAVEIS`], o Backspace (`\u{8}`) e o Enter (`\n`).
+fn digitar_por(d: &Digitador, texto: &str) -> Resultado {
+    for c in texto.chars() {
+        (d.tecla)(tecla_de(c)?);
+    }
+    Ok(())
+}
+
+/// Quantas linhas do log, desde `desde`, são exatamente `texto`.
+fn linhas_iguais(desde: u64, texto: &str) -> usize {
+    let mut n = 0;
+    crate::log::ultimos(512, crate::log::Level::Trace, |r| {
+        n += (r.seq >= desde && r.mensagem() == texto) as usize;
+    });
+    n
+}
+
+/// Quantas linhas do log, desde `desde`, começam por `prefixo`.
+fn linhas_que_comecam(desde: u64, prefixo: &str) -> usize {
+    let mut n = 0;
+    crate::log::ultimos(512, crate::log::Level::Trace, |r| {
+        n += (r.seq >= desde && r.mensagem().starts_with(prefixo)) as usize;
+    });
+    n
+}
+
+/// O que o histórico das teclas — o que `keyboard.read` lê — ganhou desde a
+/// última vez que se esvaziou: tira tudo dele.
+fn tirar_o_historico() -> String {
+    let mut lido = String::new();
+    while let Some(c) = crate::teclado::observar() {
+        lido.push(c);
+    }
+    lido
+}
+
+/// A linha que o físico está digitando agora.
+fn linha_do_fisico() -> String {
+    crate::interpretador::com_valor(|v| String::from(v))
+}
+
+/// O que a Pessoa não pode ver chegar a um processo: tudo o que os
+/// contadores do kernel dizem de teclas entregues, no instante em que se
+/// tirou.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Entregas {
+    /// Eventos de tecla oferecidos a algum canal de processo.
+    teclas_nos_canais: u64,
+    /// Bytes que o Terminal escreveu no pseudo-terminal.
+    no_pseudoterminal: u64,
+    /// Teclas que viraram caractere em alguma fila.
+    caracteres: u64,
+}
+
+fn entregas() -> Entregas {
+    Entregas {
+        teclas_nos_canais: crate::eventos::teclas_oferecidas_de_teste(),
+        no_pseudoterminal: crate::pseudoterminal::digitados_de_teste(),
+        caracteres: crate::teclado::pressionadas(),
+    }
+}
+
+/// A linha do Terminal depois de ele receber `n` teclas a mais: espera a
+/// tecla que a Pessoa digitou na janela dele chegar ao console, passando
+/// pela entrega que a tarefa do interpretador faria.
+fn esperar_o_terminal(
+    console: Console,
+    esperada: (crate::interpretador::Modo, usize),
+) -> Resultado {
+    super::esperar_ate(
+        || {
+            super::atender_consoles();
+            crate::interpretador::linha_de_teste(console) == Some(esperada)
+        },
+        600,
+    )
+    .map_err(|_| "a tecla digitada no terminal com o foco nao chegou a linha dele")
+}
+
+/// A entrega da sequência de atenção, por cada teclado (a validação, os
+/// critérios 1 e 2): com o foco no Terminal — uma janela de processo de
+/// verdade, que recebe o que a Pessoa digita nela, o que o primeiro passo
+/// confere —, a sequência é apertada por cada um dos caminhos de driver, e
+/// o que a Pessoa digita **pelo mesmo teclado** — `ajuda`, com uma letra a
+/// mais e o Backspace que a tira, e o Enter —:
+///
+/// - chega à linha do físico, e o comando executa — uma vez, pelo console
+///   do físico, e em nenhum outro —; o que o histórico das teclas leu é
+///   exatamente o que foi digitado, cada tecla uma vez, e a sequência e o
+///   `Esc` não estão nele;
+/// - não chega a processo nenhum: nenhum evento de tecla entra em canal
+///   nenhum, o Terminal não escreve nada no pseudo-terminal dele, e a
+///   linha dele não muda — e o `delete` da sequência, o instante em que o
+///   Terminal ainda tinha o foco, não é um deles;
+/// - depois do `Esc`, até a Pessoa clicar, a tecla continua indo à linha do
+///   físico, e não à janela de antes.
+///
+/// No código de antes, o `ctrl`, o `alt` e o `delete` não faziam nada, e a
+/// tecla seguia para a janela com o foco.
+pub(super) fn caminho_a_sequencia_entrega_o_texto_ao_fisico_por_cada_teclado() -> Resultado {
+    use crate::interpretador::Modo;
+    crate::interpretador::ativar_para_teste();
+    let r = super::pareamento::com_o_terminal_de_verdade(|console, camada_t, _| {
+        let ajuda = format!("executado: ajuda (pessoa) em {}", Console::Fisico.texto());
+        let desde = crate::log::total_emitidos();
+        let mut executados = 0;
+        for d in digitadores() {
+            let nome = d.nome;
+            clicar_na(camada_t)?;
+            if !foco_no_terminal(console) {
+                return Err("o clique nao deu o foco ao terminal");
+            }
+            // O controle: com o foco no Terminal, a tecla chega a ele.
+            let Some((_, n0)) = crate::interpretador::linha_de_teste(console) else {
+                return Err("o console do terminal nao tem linha");
+            };
+            digitar_por(&d, "b")?;
+            esperar_o_terminal(console, (Modo::Comando, n0 + 1))?;
+            let terminal = crate::interpretador::linha_de_teste(console);
+            let fisico = linha_do_fisico();
+            let _ = tirar_o_historico();
+            let (sequencias, saidas) = crate::teclado::sequencias();
+
+            // A sequência.
+            let antes = entregas();
+            (d.aperta)();
+            super::atender_consoles();
+            if !crate::superficies::console_por_cima()
+                || crate::superficies::foco_ativo()
+                || crate::teclado::sequencias() != (sequencias + 1, saidas)
+            {
+                crate::log_error!("teste", "pelo teclado {}: a sequencia", nome);
+                return Err("o teclado nao trouxe o console por cima, sem foco");
+            }
+            if entregas() != antes || !tirar_o_historico().is_empty() {
+                crate::log_error!("teste", "pelo teclado {}: {:?}", nome, entregas());
+                return Err("a sequencia chegou a um processo, a uma fila ou ao historico");
+            }
+
+            // O texto, pelo mesmo teclado.
+            digitar_por(&d, "ajudx\u{8}a\n")?;
+            super::atender_consoles();
+            let lido = tirar_o_historico();
+            let depois = entregas();
+            executados += 1;
+            if linhas_iguais(desde, &ajuda) != executados
+                || linhas_que_comecam(desde, "executado: ajuda") != executados
+                || lido != "ajudx\u{8}a\n"
+                || linha_do_fisico() != fisico
+            {
+                crate::log_error!(
+                    "teste",
+                    "pelo teclado {}: executou {} (esperado {}), historico {:?}, linha {:?}",
+                    nome,
+                    linhas_iguais(desde, &ajuda),
+                    executados,
+                    lido,
+                    linha_do_fisico()
+                );
+                return Err("o texto do teclado nao chegou a linha do fisico, executado");
+            }
+            if depois.teclas_nos_canais != antes.teclas_nos_canais
+                || depois.no_pseudoterminal != antes.no_pseudoterminal
+                || depois.caracteres != antes.caracteres + 8
+                || crate::interpretador::linha_de_teste(console) != terminal
+                || crate::teclado::teclas_para_a_janela()
+                || crate::superficies::foco_ativo()
+            {
+                crate::log_error!("teste", "pelo teclado {}: {:?} {:?}", nome, antes, depois);
+                return Err("com o console por cima, o texto do teclado chegou a uma janela");
+            }
+
+            // O `Esc`, e o texto de depois: ainda o físico, até o clique.
+            (d.esc)();
+            super::atender_consoles();
+            if crate::superficies::console_por_cima()
+                || crate::superficies::foco_ativo()
+                || crate::teclado::sequencias() != (sequencias + 1, saidas + 1)
+                || entregas().teclas_nos_canais != antes.teclas_nos_canais
+                || !tirar_o_historico().is_empty()
+            {
+                crate::log_error!("teste", "pelo teclado {}: o esc", nome);
+                return Err("o esc nao desfez a sequencia sem dar o foco a janela nenhuma");
+            }
+            digitar_por(&d, "ajuda\n")?;
+            super::atender_consoles();
+            let lido = tirar_o_historico();
+            executados += 1;
+            if linhas_iguais(desde, &ajuda) != executados
+                || linhas_que_comecam(desde, "executado: ajuda") != executados
+                || lido != "ajuda\n"
+                || crate::superficies::foco_ativo()
+                || entregas().teclas_nos_canais != antes.teclas_nos_canais
+                || entregas().no_pseudoterminal != antes.no_pseudoterminal
+                || crate::interpretador::linha_de_teste(console) != terminal
+            {
+                crate::log_error!(
+                    "teste",
+                    "pelo teclado {}, depois do esc: historico {:?}, {:?}",
+                    nome,
+                    lido,
+                    entregas()
+                );
+                return Err("depois do esc a tecla nao continuou indo a linha do fisico");
+            }
+        }
+        Ok(())
+    });
+    sair_do_console_por_cima();
+    crate::interpretador::desativar_para_teste();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    let _ = tirar_o_historico();
+    r
+}
+
+/// Com o console por cima, a tecla da Pessoa não chega a janela nenhuma,
+/// nem à que tinha o foco no instante da sequência (a validação, o critério
+/// 2): o `formulario` de um agente — uma janela de um processo que não é o
+/// Terminal, e que escuta o canal dela — com o foco da Pessoa, que digita
+/// nela (o controle: o `formulario` diz o que recebeu); a sequência; e
+/// então as letras, o Backspace, o Enter, o `delete` sozinho e o `Esc` que
+/// desfaz a sequência:
+///
+/// - nenhum evento de tecla entra em canal nenhum — o do formulário, o do
+///   Terminal, o das janelas — e nenhum evento de espécie nenhuma entra no
+///   canal do formulário: nem o `delete` da sequência, que a Pessoa
+///   apertou com o foco nele;
+/// - o Terminal não escreve nada no pseudo-terminal e a linha dele não
+///   muda; o formulário não redesenha;
+/// - o que a Pessoa digita vai à linha do físico; e continua indo, depois
+///   do `Esc`, até ela clicar;
+/// - o clique dela no formulário dá o foco a ele de novo, e a tecla chega
+///   (o controle de que a ausência de antes era da sequência, e não do
+///   formulário).
+///
+/// No código de antes, a tecla da Pessoa com o console "por cima" — uma
+/// janela por cima dele — ia à janela.
+pub(super) fn caminho_com_o_console_por_cima_a_tecla_nao_chega_a_janela_nenhuma() -> Resultado {
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    crate::teclado::esvaziar();
+    let agente = agente_de_teste();
+    crate::interpretador::ativar_para_teste();
+    let r = super::pareamento::com_o_terminal_de_verdade(|console, _, _| {
+        let desde = crate::log::total_emitidos();
+        crate::usuario::lancar_como(Some(&programa("formulario")), agente)?;
+        super::esperar_ate(|| disse(desde, "formulario: pronto"), 600)
+            .map_err(|_| "o formulario do agente nao abriu")?;
+        let w = camada_de("Formulário").ok_or("a janela do formulario nao esta na tela")?;
+        let publicados = || crate::eventos::estado("teste-formulario").map(|e| e.publicados);
+        let agoras = || linhas_que_comecam(desde, "formulario: agora");
+
+        // O controle: com o foco da Pessoa, a tecla chega ao formulário.
+        clicar_na(w)?;
+        if crate::superficies::janela_com_foco().is_none_or(|j| j.camada != w) {
+            return Err("o clique da pessoa nao deu o foco ao formulario");
+        }
+        super::digitar_pelo_teclado("ab")?;
+        super::atender_consoles();
+        super::esperar_ate(|| disse(desde, "formulario: agora [ab] []"), 600)
+            .map_err(|_| "a tecla com o foco no formulario nao chegou a ele")?;
+        let terminal = crate::interpretador::linha_de_teste(console);
+        let fisico = linha_do_fisico();
+        let _ = tirar_o_historico();
+
+        // A sequência, com o foco no formulário.
+        let antes = entregas();
+        let (sequencias, saidas) = crate::teclado::sequencias();
+        apertar_a_sequencia();
+        super::atender_consoles();
+        if !crate::superficies::console_por_cima() || crate::superficies::foco_ativo() {
+            return Err("a sequencia nao trouxe o console com o foco");
+        }
+        let do_formulario = publicados();
+        let agoras_antes = agoras();
+        if entregas() != antes || !tirar_o_historico().is_empty() {
+            crate::log_error!("teste", "{:?} (antes {:?})", entregas(), antes);
+            return Err("o delete da sequencia chegou a janela que tinha o foco");
+        }
+
+        // O que a Pessoa digita, com o console por cima.
+        super::digitar_pelo_teclado("cdx\u{8}")?;
+        crate::teclado::evento(111, true); // o delete sozinho
+        crate::teclado::evento(111, false);
+        super::atender_consoles();
+        if linha_do_fisico() != format!("{fisico}cd") || tirar_o_historico() != "cdx\u{8}" {
+            return Err("o que a pessoa digitou nao foi a linha do fisico");
+        }
+        super::digitar_pelo_teclado("\u{8}\u{8}\n")?;
+        super::atender_consoles();
+        let _ = tirar_o_historico();
+        apertar_o_esc();
+        super::atender_consoles();
+        // E depois do `Esc`, até o clique.
+        super::digitar_pelo_teclado("cd")?;
+        super::atender_consoles();
+        if linha_do_fisico() != format!("{fisico}cd") || crate::superficies::foco_ativo() {
+            return Err("depois do esc a tecla nao foi a linha do fisico");
+        }
+        super::digitar_pelo_teclado("\u{8}\u{8}")?;
+        super::atender_consoles();
+        let depois = entregas();
+        if depois.teclas_nos_canais != antes.teclas_nos_canais
+            || depois.no_pseudoterminal != antes.no_pseudoterminal
+            || publicados() != do_formulario
+            || agoras() != agoras_antes
+            || crate::interpretador::linha_de_teste(console) != terminal
+            || crate::teclado::sequencias() != (sequencias + 1, saidas + 1)
+            || linha_do_fisico() != fisico
+        {
+            crate::log_error!(
+                "teste",
+                "{:?} (antes {:?}); formulario {:?} (antes {:?}), agora {} (antes {})",
+                depois,
+                antes,
+                publicados(),
+                do_formulario,
+                agoras(),
+                agoras_antes
+            );
+            return Err("a tecla com o console por cima chegou a uma janela ou a um processo");
+        }
+
+        // O controle de novo: o clique dá o foco, e a tecla chega.
+        clicar_na(w)?;
+        if crate::superficies::janela_com_foco().is_none_or(|j| j.camada != w) {
+            return Err("o clique da pessoa depois do esc nao deu o foco ao formulario");
+        }
+        super::digitar_pelo_teclado("e")?;
+        super::atender_consoles();
+        super::esperar_ate(|| disse(desde, "formulario: agora [abe] []"), 600)
+            .map_err(|_| "depois do clique a tecla nao chegou ao formulario")?;
+        if crate::interpretador::linha_de_teste(console) != terminal {
+            return Err("a tecla do formulario foi parar no terminal");
+        }
+        Ok(())
+    });
+    sair_do_console_por_cima();
+    let _ = encerrar_o_formulario();
+    crate::interpretador::desativar_para_teste();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    let _ = tirar_o_historico();
+    crate::identidade::esquecer_registrados();
+    r
+}
+
+/// Os eventos pendentes nas duas transições, e a sequência repetida (a
+/// validação, o critério 4; o sub-lote (c) tem a sequência com teclas a
+/// caminho). Com o foco no Terminal:
+///
+/// - **o `Esc` com teclas a caminho**: o que a Pessoa digitou na fila do
+///   físico antes e depois do `Esc` vai à linha do físico, na ordem; a
+///   tecla que ela digitou na janela antes da sequência, com a sequência e
+///   o `Esc` seguidos sem a tarefa do interpretador entre eles, vai à
+///   janela em que foi digitada — e a seguinte, ao físico;
+/// - **a tecla apertada antes da sequência e solta depois dela**, por cada
+///   teclado, com a tecla solta no meio da sequência e o `ctrl` solto antes
+///   do `delete`: a tecla chega à janela uma vez — a do aperto —, o soltar
+///   não entrega nada e não trava modificador nenhum — um `delete` sozinho
+///   depois não é a sequência, e a letra digitada em seguida não sai
+///   maiúscula; e o mesmo com o shift apertado antes da sequência e solto
+///   depois;
+/// - **a sequência duas vezes, e com o console já por cima**: cada
+///   aperto conta uma vez, o passo da tarefa se completa uma vez, e
+///   nenhuma fila e nenhuma linha muda; um `Esc` desfaz, e o segundo não
+///   conta.
+///
+/// No código de antes, a sequência não existia.
+pub(super) fn caminho_o_esc_e_a_sequencia_repetida_com_teclas_pendentes() -> Resultado {
+    use crate::interpretador::Modo;
+    crate::interpretador::ativar_para_teste();
+    let r = super::pareamento::com_o_terminal_de_verdade(|console, camada_t, _| {
+        let linha_t = || crate::interpretador::linha_de_teste(console);
+        let mut n_terminal = linha_t().map_or(0, |(_, n)| n);
+        let fisico = linha_do_fisico();
+        let _ = tirar_o_historico();
+
+        // O `Esc` com teclas na fila do físico, antes e depois dele.
+        clicar_na(camada_t)?;
+        if !foco_no_terminal(console) {
+            return Err("o clique nao deu o foco ao terminal");
+        }
+        let antes = entregas();
+        apertar_a_sequencia();
+        super::atender_consoles();
+        super::digitar_pelo_teclado("bc")?;
+        apertar_o_esc();
+        super::digitar_pelo_teclado("de")?;
+        super::atender_consoles();
+        if crate::superficies::console_por_cima()
+            || crate::superficies::foco_ativo()
+            || linha_do_fisico() != format!("{fisico}bcde")
+            || tirar_o_historico() != "bcde"
+            || entregas().teclas_nos_canais != antes.teclas_nos_canais
+            || linha_t() != Some((Modo::Comando, n_terminal))
+        {
+            crate::log_error!(
+                "teste",
+                "o fisico {:?}, o terminal {:?}",
+                linha_do_fisico(),
+                linha_t()
+            );
+            return Err("o esc com teclas na fila do fisico as levou a outro lugar");
+        }
+        for _ in 0..4 {
+            super::teclar(14);
+        }
+        super::atender_consoles();
+        let _ = tirar_o_historico();
+
+        // A tecla digitada na janela, e a sequência e o `Esc` sem a tarefa
+        // entre eles.
+        clicar_na(camada_t)?;
+        super::digitar_pelo_teclado("b")?;
+        let (sequencias, saidas) = crate::teclado::sequencias();
+        apertar_a_sequencia();
+        apertar_o_esc();
+        super::digitar_pelo_teclado("c")?;
+        n_terminal += 1;
+        esperar_o_terminal(console, (Modo::Comando, n_terminal))?;
+        super::atender_consoles();
+        if crate::superficies::console_por_cima()
+            || linha_do_fisico() != format!("{fisico}c")
+            || crate::teclado::sequencias() != (sequencias + 1, saidas + 1)
+            || crate::teclado::atencao_pendente()
+        {
+            crate::log_error!(
+                "teste",
+                "o fisico {:?}, as sequencias {:?}",
+                linha_do_fisico(),
+                crate::teclado::sequencias()
+            );
+            return Err("a sequencia e o esc seguidos levaram a tecla de um lugar a outro");
+        }
+        super::teclar(14);
+        super::atender_consoles();
+        let _ = tirar_o_historico();
+
+        // A tecla apertada antes da sequência e solta depois, por cada
+        // teclado.
+        for d in digitadores() {
+            if d.nome.contains("direita") {
+                continue;
+            }
+            clicar_na(camada_t)?;
+            let x = tecla_de('x')?;
+            let antes = entregas();
+            let (sequencias, saidas) = crate::teclado::sequencias();
+            (d.entre)(x);
+            n_terminal += 1;
+            esperar_o_terminal(console, (Modo::Comando, n_terminal))?;
+            super::atender_consoles();
+            let depois = entregas();
+            if !crate::superficies::console_por_cima()
+                || crate::teclado::sequencias() != (sequencias + 1, saidas)
+                || depois.teclas_nos_canais != antes.teclas_nos_canais + 1
+                || depois.caracteres != antes.caracteres + 1
+                || crate::teclado::teclas_para_o_console()
+                || crate::teclado::teclas_para_a_janela()
+                || linha_do_fisico() != fisico
+                || crate::teclado::shift_apertado_de_teste()
+                || tirar_o_historico() != "x"
+            {
+                crate::log_error!(
+                    "teste",
+                    "pelo teclado {}: {:?} (antes {:?}), sequencias {:?}",
+                    d.nome,
+                    depois,
+                    antes,
+                    crate::teclado::sequencias()
+                );
+                return Err("a tecla solta depois da sequencia chegou de novo, ou nao chegou");
+            }
+            // Nenhum modificador ficou apertado: o `delete` sozinho não é
+            // a sequência, e a letra digitada em seguida não sai maiúscula.
+            crate::teclado::evento(111, true);
+            crate::teclado::evento(111, false);
+            digitar_por(&d, "x")?;
+            super::atender_consoles();
+            if crate::teclado::sequencias() != (sequencias + 1, saidas)
+                || crate::teclado::atencao_pendente()
+                || tirar_o_historico() != "x"
+                || linha_do_fisico() != format!("{fisico}x")
+            {
+                crate::log_error!("teste", "pelo teclado {}: modificador preso", d.nome);
+                return Err("um modificador ficou apertado depois da sequencia");
+            }
+            super::teclar(14);
+            (d.esc)();
+            super::atender_consoles();
+            let _ = tirar_o_historico();
+
+            // O shift apertado antes da sequência e solto depois.
+            let antes = entregas();
+            (d.shift_entre)();
+            super::atender_consoles();
+            if !crate::superficies::console_por_cima()
+                || crate::teclado::sequencias() != (sequencias + 2, saidas + 1)
+                || crate::teclado::shift_apertado_de_teste()
+                || entregas().teclas_nos_canais != antes.teclas_nos_canais
+            {
+                crate::log_error!("teste", "pelo teclado {}: o shift", d.nome);
+                return Err("o shift apertado antes da sequencia a impediu, ou ficou preso");
+            }
+            digitar_por(&d, "x")?;
+            super::atender_consoles();
+            if tirar_o_historico() != "x" || linha_do_fisico() != format!("{fisico}x") {
+                return Err("o shift solto depois da sequencia ficou apertado");
+            }
+            super::teclar(14);
+            (d.esc)();
+            super::atender_consoles();
+            let _ = tirar_o_historico();
+        }
+
+        // A sequência duas vezes, e com o console já por cima.
+        clicar_na(camada_t)?;
+        let antes = entregas();
+        let terminal = linha_t();
+        let (sequencias, saidas) = crate::teclado::sequencias();
+        apertar_a_sequencia();
+        apertar_a_sequencia();
+        if crate::teclado::sequencias() != (sequencias + 2, saidas) {
+            return Err("a sequencia duas vezes nao contou duas");
+        }
+        super::atender_consoles();
+        if !crate::superficies::console_por_cima()
+            || crate::superficies::foco_ativo()
+            || crate::teclado::atencao_pendente()
+        {
+            return Err("a sequencia duas vezes nao deixou o console por cima, com o foco");
+        }
+        super::digitar_pelo_teclado("bc")?;
+        apertar_a_sequencia();
+        if !crate::superficies::console_por_cima()
+            || crate::superficies::foco_ativo()
+            || crate::teclado::sequencias() != (sequencias + 3, saidas)
+            || !crate::teclado::teclas_para_o_console()
+            || crate::teclado::teclas_para_a_janela()
+        {
+            return Err("a sequencia com o console ja por cima mudou o estado, ou uma fila");
+        }
+        super::atender_consoles();
+        if linha_do_fisico() != format!("{fisico}bc")
+            || tirar_o_historico() != "bc"
+            || linha_t() != terminal
+            || entregas().teclas_nos_canais != antes.teclas_nos_canais
+        {
+            return Err("a sequencia com o console ja por cima mexeu na linha do fisico");
+        }
+        apertar_o_esc();
+        super::atender_consoles();
+        if crate::superficies::console_por_cima()
+            || crate::superficies::foco_ativo()
+            || crate::teclado::sequencias() != (sequencias + 3, saidas + 1)
+        {
+            return Err("um esc nao desfez a sequencia repetida");
+        }
+        apertar_o_esc();
+        super::atender_consoles();
+        if crate::teclado::sequencias() != (sequencias + 3, saidas + 1)
+            || crate::teclado::atencao_pendente()
+        {
+            return Err("o segundo esc contou, ou deixou um passo pendente");
+        }
+        super::teclar(14);
+        super::teclar(14);
+        super::atender_consoles();
+        Ok(())
+    });
+    sair_do_console_por_cima();
+    crate::interpretador::desativar_para_teste();
+    crate::superficies::devolver_foco();
+    crate::teclado::esvaziar();
+    let _ = tirar_o_historico();
     r
 }
