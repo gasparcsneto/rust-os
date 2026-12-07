@@ -159,7 +159,7 @@ cargo xtask selar <privada> <elf> [--saida <arquivo>]  # sela com a chave de um 
 # Uma máquina de verdade — ver docs/OPERACAO.md e docs/ATUALIZACAO.md
 cargo xtask chave agente <arquivo> <nome> <papel>   # a chave de quem a opera; a privada fica com ele
 cargo xtask chave atualizacao <arquivo> <nome>      # a chave de quem publica as versões
-cargo xtask publicar <chave> <versão> <geração>     # a imagem de slot de uma versão, assinada
+cargo xtask publicar <chave> <versão> <geração>     # a imagem de slot de uma versão, assinada; só o kernel de produção, sem os rustflags de fora, com o config do cargo e o ELF conferidos
 cargo xtask provisionar <diretório> --imagem <slot> # a imagem de produção, com a versão no slot A
 cargo xtask operar <host:porta> <método> --chave <arquivo> --duke <pública>
 cargo xtask operar <host:porta> update.stage --imagem <slot> --chave <arquivo> --duke <pública>
@@ -21473,12 +21473,16 @@ COTA-2); a M-EXEC; a DT-1 (o caminho seguro da Pessoa), nos sub-lotes (a),
 os nomes e as linhas de credencial, (b), o controle do foco, (c), a
 sequência de atenção segura (2d), (d), o rastro da tecla (3c e 3d), e (e),
 as contas do teclado retidas e a primeira leitura; da auditoria, a
-AUD-JUNTO, a AUD-ANEL e a AUD-FALHA; e, da R13-BOOT, a I0 a I3 (a medição do
-iniciador, o registro de eventos conferido e o fecho do PCR 8).
+AUD-JUNTO, a AUD-ANEL e a AUD-FALHA; da R13-BOOT, a I0 a I3 (a medição do
+iniciador, o registro de eventos conferido e o fecho do PCR 8). **Das
+decididas em 7/12/2026, feitas:** a AUD-INUNDA (a contrapressão das chamadas
+de sistema), e, da C-1 e da C-2 da R13, a I4.0 e a I4.1 (a compilação de
+produção sem os PCR reiniciáveis, e a configuração de confiança medida no
+PCR 8, ainda sem selo) com o barramento cifrado.
 **Decididas em 7/12/2026, a fazer**
-([as decididas](docs/DECISOES.md#as-decididas-em-7122026)), à frente a
-AUD-INUNDA, a C-1 e a C-2 da R13 (a configuração de confiança medida antes
-de abrir os selos, e o selo em dois estágios), os residuais C1 a C5 da DT-1
+([as decididas](docs/DECISOES.md#as-decididas-em-7122026)), à frente o
+resto da C-1 e da C-2 da R13 (a I4.2, os blocos do selo em dois estágios na
+âncora, e a I4.3, os selos pela configuração medida), os residuais C1 a C5 da DT-1
 e a validação comportamental da sequência de atenção segura (SAS-VAL); e
 depois a C-3 e a C-4 da R13, o aceite do handoff pelo console seguro (a
 DH-4 (b), depois da SAS-VAL) com a HO-A3, a HO-B3, a I-4a, a HO-D1, a

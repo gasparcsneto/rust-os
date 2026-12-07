@@ -1900,6 +1900,69 @@ do adversário do B4 da auditoria.
   não trata a falha depois de medir no iniciador (o adversário, 1(c)): fica
   para a I4.
 
+##### I4.0, I4.1 e o barramento cifrado (feitos, 7/12/2026)
+
+A primeira parte da C-1 (b) e da C-2 (b') fechadas em 7/12/2026 — ver [a
+fechada](#r13-boot-a-c-1-a-c-2-a-c-3-e-a-c-4-fechadas). Nada sela pela
+configuração medida ainda: isso é a I4.2 e a I4.3.
+
+- **O barramento (A1).** O bloco privado de todo selado da âncora anda
+  cifrado pela sessão salgada: o `inPrivate` do `TPM2_Load` e o `outPrivate`
+  do `TPM2_Create` — as sementes do ICP-5, o selado da identidade e o selo
+  medido. O selo e o formato não mudam. O teste de transcrição confere que
+  nenhum quadro traz o bloco em claro.
+- **I4.0.** O `TPM2_PCR_Reset` (`Ancora::reiniciar_pcr`) só existe com a
+  feature `modo-teste` da âncora, que só a `modo-teste` do kernel liga; a
+  suíte simula boots no PCR 23. A seleção dos selos medidos é a constante
+  {0, 2, 4, 7, 8} (`selo::PCRS_DOS_SELOS`), e a âncora recusa selar,
+  conferir e abrir com o PCR 16 ou o 23 fora da `modo-teste`
+  (`Erro::SelecaoReiniciavel`). A compilação de produção é a sem
+  `modo-teste`, `quedas` e `imagem-de-bancada` (feature nova, sem efeito até
+  a I4.3); só ela se publica (`cargo xtask publicar`), sem herdar os
+  `RUSTFLAGS` do ambiente, com o config do cargo conferido antes e o ELF
+  conferido depois — nenhum símbolo `duke::testes::`, `duke::quedas::`,
+  `reiniciar_pcr` nem `trocar_de_teste`. O `cargo xtask invariantes`
+  confere as features da âncora pelo grafo resolvido (`cargo tree` do
+  kernel nos dois alvos), e não pelo texto dos manifestos.
+- **I4.1.** O kernel lê `/etc/duke` uma vez no boot, inteiro menos `rede` e
+  `imagem`, numa instantânea; calcula o `C` na forma da §1.2
+  (`atualizacao::configuracao`, os vetores congelados) e estende o PCR 8 com
+  `Duke configuracao v1 ‖ arquitetura ‖ C` antes de qualquer leitor e de
+  qualquer selo, fora do braço da GPT. A medição é uma por boot: a segunda
+  chamada só avisa. Os leitores — o registro das chaves de atualização, os
+  agentes, os administradores, os editores, os domínios, as fontes de hora,
+  a política, as pessoas e a chave da imagem — leem os bytes medidos pelo
+  `Arquivo`, e os caminhos são privados ao módulo; os dois segredos saem uma
+  vez, e o resumo fica. A raiz que existe e não se lista (um link, um nó de
+  dispositivo) é o estado 2, ilegível, e não ausente. Os limites da
+  instantânea (64 entradas, nível 4, 255 bytes de caminho) são os do
+  hospedeiro, conferidos nas bordas.
+- **O PCR 8 esperado** passa a `E(E(E(0, H(ev(M))), H(ev(C))), H(FECHO))`
+  (com o slot) e `E(E(0, H(ev(C))), H(FECHO))` (pelo `-kernel`, agora
+  `expected`). A fórmula é uma só: o `ev(C)` entra na conta estendido ou
+  não, e um `ev(C)` que o TPM não estendeu dá `Diferente`. Os vetores da I3
+  acima (`54b25464…`, `8448a6bc…`) eram sem o `ev(C)`; o novo vetor do
+  `xtask`, M `00..1f` e C `22..22` no x86_64, é
+  `655f6c762b7f1651e1f5832fe19bb0b13c22714624e96193d7b6812188341f69`. O C do
+  disco de testes da suíte é
+  `280834dc565ca01dce497aa55374c2f310cc291add0a7d77ebe0812f414bb52f` (10
+  entradas). `cargo xtask iniciador` no x86_64: o PCR 8 lido é
+  `E(E(E(0, ev(M)), ev(C)), fecho)`.
+- **`system.info`**: `measured_boot.configuration` com o `C`, o evento, a
+  raiz e as entradas (sob `privado/`, só o caminho e o estado).
+- **A revisão adversarial.** O adversário do lote achou o barramento
+  correto e nenhum símbolo de teste no ELF de produção, e seis baixos (B1 a
+  B6). O B1, o B2, o B3, o B5 e o B6 foram corrigidos, com dez mutações
+  mortas; a linha de rodadas se encerra aqui (6.2), porque só achou o que é
+  baixo. Ficam como requisitos da I4.3:
+  - (B4) a decisão sobre o arquivo da chave vem da lista da instantânea —
+    uma entrada `privado/chave`, ou um ancestral no estado 2, não é
+    "ausente" —, e não do erro do leitor;
+  - (I1) a abertura do selo exige `Evento::Estendido`, e a EK fica fixada
+    antes de `medir()`;
+  - (I3) a precedência de `/etc/duke/privado/chave` sobre o selo vai para
+    baixo da `imagem-de-bancada`.
+
 #### A proposta nova (1/12/2026)
 
 > **Decidida em 7/12/2026** — ver [a fechada](#a-persistência-a-p-historia-e-a-c-compacta-fechadas). O texto
