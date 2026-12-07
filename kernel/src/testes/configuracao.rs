@@ -708,3 +708,117 @@ pub fn a_raiz_que_nao_se_lista_e_ilegivel() -> Resultado {
 /// Uma árvore de um [`Plano`]: cada entrada pelo caminho relativo, `None` um
 /// diretório, `Some` um arquivo com os bytes.
 type Arvore = Vec<(String, Option<Vec<u8>>)>;
+
+/// O `C` que a forma canônica do hospedeiro dá a uma árvore, com cada
+/// entrada legível, na ordem dos bytes do caminho.
+fn c_da_forma(arvore: &[(String, Option<Vec<u8>>)]) -> Result<[u8; 32], &'static str> {
+    use atualizacao::configuracao::{self as forma, Entrada, Estado, Raiz, Tipo};
+    let mut ordenada: Vec<&(String, Option<Vec<u8>>)> = arvore.iter().collect();
+    ordenada.sort_unstable_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    let entradas: Vec<Entrada> = ordenada
+        .iter()
+        .map(|(c, b)| Entrada {
+            caminho: c.as_bytes(),
+            tipo: if b.is_some() {
+                Tipo::Arquivo
+            } else {
+                Tipo::Diretorio
+            },
+            estado: Estado::Legivel {
+                tamanho: b.as_ref().map_or(0, |b| b.len() as u32),
+                resumo: b.as_deref().map_or([0; 32], forma::resumo_do_arquivo),
+            },
+        })
+        .collect();
+    forma::canonica(&Raiz::Listada(&entradas)).map_err(|_| "a forma recusou a arvore")
+}
+
+/// Os limites da instantânea são os da forma do hospedeiro (o B6 do
+/// adversário do lote 1), nas bordas: 64 entradas se listam, 65 não; o
+/// nível 4 se lista, o 5 não; um caminho de 255 bytes se lista, um de 256
+/// não. Em cada árvore, o `C` da instantânea é o que a forma canônica dá à
+/// mesma árvore; nas que passam do limite, ele é o da raiz ilegível com
+/// `DEMAIS`, e o leitor não vê os arquivos — só o erro. A instantânea do
+/// boot volta no fim.
+pub fn os_limites_da_instantanea_sao_os_do_hospedeiro() -> Resultado {
+    use atualizacao::configuracao::{self as forma, Raiz};
+    const ADM: &[u8] = b"adm\n";
+    let demais =
+        forma::canonica(&Raiz::Ilegivel(codigo::DEMAIS)).map_err(|_| "a forma do DEMAIS")?;
+    let com_adm = |resto: Arvore| {
+        let mut a = alloc::vec![(String::from("administradores"), Some(ADM.to_vec()))];
+        a.extend(resto);
+        a
+    };
+    let arquivos = |n: usize| -> Arvore {
+        (0..n)
+            .map(|i| (alloc::format!("f{i:02}"), Some(alloc::vec![i as u8])))
+            .collect()
+    };
+    let nivel = |n: usize| -> Arvore {
+        let nomes = ["a", "b", "c", "d", "e", "f"];
+        (1..=n)
+            .map(|k| {
+                let caminho = nomes[..k].join("/");
+                (caminho, (k == n).then(|| b"fundo".to_vec()))
+            })
+            .collect()
+    };
+    let longo = |tamanho: usize| -> Arvore {
+        let nome = "x".repeat(tamanho - 2);
+        alloc::vec![
+            (String::from("d"), None),
+            (alloc::format!("d/{nome}"), Some(b"longo".to_vec())),
+        ]
+    };
+    let casos: [(&str, Arvore, bool); 6] = [
+        ("64 entradas", com_adm(arquivos(63)), false),
+        ("65 entradas", com_adm(arquivos(64)), true),
+        ("o nivel 4", com_adm(nivel(4)), false),
+        ("o nivel 5", com_adm(nivel(5)), true),
+        ("um caminho de 255 bytes", com_adm(longo(255)), false),
+        ("um caminho de 256 bytes", com_adm(longo(256)), true),
+    ];
+    for (rotulo, arvore, passa_do_limite) in casos {
+        let esperado = c_da_forma(&arvore)?;
+        let (c, adm) = com_o_plano(Plano::de_nomes(arvore), || {
+            let (guardado, c) = configuracao::trocar_de_teste();
+            let adm = configuracao::bytes(Arquivo::Administradores);
+            configuracao::devolver_de_teste(guardado);
+            (c, adm)
+        })?;
+        if c != esperado {
+            crate::log_error!(
+                "teste",
+                "{}: a instantanea deu {}, e a forma {}",
+                rotulo,
+                crate::slots::hex(&c),
+                crate::slots::hex(&esperado)
+            );
+            return Err("a instantanea nao deu o C da forma canonica numa borda dos limites");
+        }
+        if (esperado == demais) != passa_do_limite {
+            crate::log_error!("teste", "{}: o DEMAIS da forma nao e o esperado", rotulo);
+            return Err("a forma do hospedeiro nao poe o limite onde o caso diz");
+        }
+        let leu = adm.as_deref() == Ok(ADM);
+        if passa_do_limite && adm != Err(crate::vfs::Erro::GrandeDemais) {
+            crate::log_error!(
+                "teste",
+                "{}: o leitor viu {:?}",
+                rotulo,
+                adm.map(|b| b.len())
+            );
+            return Err("alem do limite, o leitor nao viu o erro do DEMAIS");
+        }
+        if !passa_do_limite && !leu {
+            crate::log_error!("teste", "{}: o leitor nao viu os bytes", rotulo);
+            return Err("dentro do limite, o leitor nao viu os bytes medidos");
+        }
+    }
+    let m = configuracao::medida().ok_or("a configuracao nao foi medida")?;
+    if configuracao::recalcular() != Some(m.c) {
+        return Err("a instantanea do boot nao voltou");
+    }
+    Ok(())
+}

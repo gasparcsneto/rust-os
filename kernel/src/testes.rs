@@ -43583,6 +43583,10 @@ static CASOS: &[Caso] = &[
         f: configuracao::a_raiz_que_nao_se_lista_e_ilegivel,
     },
     Caso {
+        nome: "configuracao: os limites da instantanea sao os do hospedeiro: 64 e 65 entradas, o nivel 4 e o 5, 255 e 256 bytes",
+        f: configuracao::os_limites_da_instantanea_sao_os_do_hospedeiro,
+    },
+    Caso {
         nome: "identidade: a area do selo, as copias, o reparo e a decisao, sem nascer por cima do journal",
         f: identidade_a_area_do_selo_e_a_decisao,
     },
