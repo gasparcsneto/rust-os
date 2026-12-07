@@ -43527,6 +43527,10 @@ static CASOS: &[Caso] = &[
         nome: "configuracao: o PCR 8 lido e E(E(antes, H(ev(C))), H(fecho)), e o registro o chama de esperado",
         f: configuracao::o_pcr_8_e_a_formula,
     },
+    Caso {
+        nome: "configuracao: a formula do PCR 8 e uma so: com o ev(C) que falhou, o PCR 8 sem ele nao e esperado, e sem medida nada e",
+        f: configuracao::a_formula_do_pcr_8_e_uma_so,
+    },
     // O fecho do PCR 8 e o registro de eventos (R13-BOOT, I3), nesta ordem:
     // o par do selo descartável faz o fecho de um boot de teste, e vem
     // depois dos que leem o PCR 8 que o boot deixou.

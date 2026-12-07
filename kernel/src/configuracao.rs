@@ -509,8 +509,19 @@ pub fn medida() -> Option<Medida> {
     crate::arch::sem_interrupcoes(|| *MEDIDA.lock())
 }
 
-/// O evento que a medição estendeu no PCR 8, se estendeu: o que a
-/// conferência do registro põe entre o `ev(M)` e o fecho.
+/// Só para a suíte: põe `nova` no lugar da medida deste boot — um evento
+/// que falhou com o mesmo `C`, ou nenhuma medida —, para refazer a conta do
+/// PCR 8 (`registro_tcg::classificar_o_pcr8_de_teste`). Devolve a de antes,
+/// que a suíte põe de volta pelo mesmo caminho. Não toca o TPM nem a
+/// instantânea.
+#[cfg(feature = "modo-teste")]
+pub fn trocar_a_medida_de_teste(nova: Option<Medida>) -> Option<Medida> {
+    crate::arch::sem_interrupcoes(|| core::mem::replace(&mut *MEDIDA.lock(), nova))
+}
+
+/// Só para a suíte: o evento que a medição estendeu no PCR 8, se estendeu.
+/// A conferência do registro usa [`evento_medido`].
+#[cfg(feature = "modo-teste")]
 pub fn evento_estendido() -> Option<atualizacao::medicao::Evento> {
     let m = medida()?;
     matches!(m.evento, Evento::Estendido { .. }).then(|| {
@@ -520,6 +531,20 @@ pub fn evento_estendido() -> Option<atualizacao::medicao::Evento> {
             &m.c,
         )
     })
+}
+
+/// O evento da medição deste boot, **estendido ou não**: o que o PCR 8 tem
+/// de ter entre o `ev(M)` e o fecho. A fórmula do PCR 8 é uma só (§1.3,
+/// "um evento por boot, sempre"): um `ev(C)` que não se estendeu deixa o PCR
+/// 8 diferente da conta, e não "esperado" por uma conta sem ele. `None` só
+/// antes de [`medir`].
+pub fn evento_medido() -> Option<atualizacao::medicao::Evento> {
+    let m = medida()?;
+    Some(atualizacao::medicao::evento_do_kernel(
+        atualizacao::medicao::OrigemDoKernel::Configuracao,
+        crate::slots::ARQUITETURA,
+        &m.c,
+    ))
 }
 
 /// O que a instantânea tem de `arquivo`, para `f`: os bytes, ou o erro que

@@ -514,3 +514,95 @@ pub fn a_forma_da_instantanea_e_a_do_hospedeiro() -> Resultado {
     }
     Ok(())
 }
+
+/// O PCR 8 lido agora, pela leitura autenticada.
+fn ler_o_pcr_8() -> Result<[u8; 32], &'static str> {
+    let s = ancora::medida::Selecao::nova(&[8]).ok_or("o PCR 8 nao e selecionavel")?;
+    crate::persistencia::com_uma_ancora(|a, t| {
+        a.ler_pcrs(t, s, &mut crate::persistencia::Sorteio)
+            .map(|m| *m.valor(8).expect("lido na selecao"))
+    })
+    .map_err(|e| e.motivo())
+}
+
+/// A fórmula do PCR 8 é uma só (§1.3; o B2 do adversário do lote 1): a
+/// conferência do registro põe o `ev(C)` do `C` medido entre o `ev(M)` e o
+/// fecho, **estendido ou não**. Com a medida trocada por uma cujo evento
+/// falhou — o mesmo `C` —, o PCR 8 de um TPM que não estendeu o `ev(C)`
+/// (`E(antes, H(fecho))`) é diferente, e não "esperado" por uma conta sem
+/// ele; e o PCR 8 com o `ev(C)` continua esperado. Sem medida, nada é
+/// esperado. A conta é a da conferência do boot, refeita sobre os dois PCR 8
+/// sem ler o TPM; a medida do boot volta no fim.
+pub fn a_formula_do_pcr_8_e_uma_so() -> Resultado {
+    use crate::registro_tcg::{Pcr8, classificar_o_pcr8_de_teste as classificar};
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    let m = configuracao::medida().ok_or("a configuracao nao foi medida")?;
+    let base = match crate::slots::arranque() {
+        Some(a) => ancora::medida::estendido(
+            &[0; 32],
+            &ancora::medida::resumo_do_evento(
+                atualizacao::medicao::evento(
+                    atualizacao::medicao::Origem::Manifesto,
+                    crate::slots::ARQUITETURA,
+                    &a.manifesto,
+                )
+                .bytes(),
+            ),
+        ),
+        None if !crate::registro_tcg::veio_de_uma_entrega() => [0; 32],
+        // Do iniciador, sem slot: a conferência não espera nada.
+        None => return Ok(()),
+    };
+    let ev_c = atualizacao::medicao::evento_do_kernel(
+        atualizacao::medicao::OrigemDoKernel::Configuracao,
+        crate::slots::ARQUITETURA,
+        &m.c,
+    );
+    if configuracao::evento_medido().map(|e| e.bytes().to_vec()) != Some(ev_c.bytes().to_vec()) {
+        return Err("o evento medido nao e o ev(C) do C medido");
+    }
+    let fecho = crate::fecho::resumo();
+    let com_c = ancora::medida::estendido(
+        &ancora::medida::estendido(&base, &ancora::medida::resumo_do_evento(ev_c.bytes())),
+        &fecho,
+    );
+    let sem_c = ancora::medida::estendido(&base, &fecho);
+    if ler_o_pcr_8()? != com_c {
+        return Err("o PCR 8 lido nao e a formula com o ev(C)");
+    }
+    let contra = || (classificar(&com_c), classificar(&sem_c));
+    let estendido = contra();
+    let antiga = configuracao::trocar_a_medida_de_teste(Some(configuracao::Medida {
+        c: m.c,
+        evento: Evento::Falhou("teste: o ev(C) nao se estendeu"),
+    }));
+    let falhou = contra();
+    configuracao::trocar_a_medida_de_teste(None);
+    let sem_medida = contra();
+    configuracao::trocar_a_medida_de_teste(antiga);
+    crate::log_info!(
+        "teste",
+        "o PCR 8 com e sem o ev(C): estendido {:?}, falhou {:?}, sem medida {:?}",
+        estendido,
+        falhou,
+        sem_medida
+    );
+    if estendido != (Pcr8::Esperado, Pcr8::Diferente) {
+        return Err("com o ev(C) estendido, a conta do PCR 8 nao e a do boot");
+    }
+    if falhou != (Pcr8::Esperado, Pcr8::Diferente) {
+        return Err(
+            "com o ev(C) que falhou, o PCR 8 sem ele passou por esperado, ou a conta mudou",
+        );
+    }
+    if sem_medida != (Pcr8::Diferente, Pcr8::Diferente) {
+        return Err("sem a medida da configuracao, um PCR 8 passou por esperado");
+    }
+    let de_volta = configuracao::medida().ok_or("a medida do boot nao voltou")?;
+    if de_volta.c != m.c || de_volta.evento != m.evento {
+        return Err("a medida do boot nao voltou");
+    }
+    Ok(())
+}

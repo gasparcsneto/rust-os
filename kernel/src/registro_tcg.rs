@@ -302,6 +302,75 @@ pub fn conferir() {
     });
 }
 
+/// O `ev(C)` que a conta do PCR 8 põe entre o `ev(M)` e o fecho: o do `C`
+/// medido neste boot, **estendido ou não** (§1.3, "um evento por boot,
+/// sempre"). Um `ev(C)` que o TPM não estendeu deixa o PCR 8 diferente da
+/// conta, e não "esperado" por uma conta sem ele (o B2 do adversário do lote
+/// 1 da R13-I4). `None` só antes da medição.
+fn evento_da_configuracao() -> Option<medicao::Evento> {
+    crate::configuracao::evento_medido()
+}
+
+/// O PCR 8 `lido` contra a fórmula do boot — `E(E(antes, H(ev(C))),
+/// H(fecho))`, com o `antes` do `ev(M)` do slot ou do zero do `-kernel` —,
+/// com o `ev(C)` de [`evento_da_configuracao`]. Devolve a classificação e,
+/// fora do esperado, o motivo. Sem medição, nada é esperado.
+fn classificar_o_pcr8(
+    lido: &[u8; 32],
+    da_configuracao: Option<&medicao::Evento>,
+) -> (Pcr8, Option<&'static str>) {
+    let Some(ev_c) = da_configuracao else {
+        return (
+            Pcr8::Diferente,
+            Some("a configuracao nao foi medida neste boot: sem ev(C), nada e esperado"),
+        );
+    };
+    let do_kernel = |antes: [u8; 32]| {
+        let depois_de_c =
+            ancora::medida::estendido(&antes, &ancora::medida::resumo_do_evento(ev_c.bytes()));
+        ancora::medida::estendido(&depois_de_c, &fecho::resumo())
+    };
+    match evento_esperado() {
+        Some(ev) => {
+            let medido =
+                ancora::medida::estendido(&[0; 32], &ancora::medida::resumo_do_evento(ev.bytes()));
+            if *lido == do_kernel(medido) {
+                (Pcr8::Esperado, None)
+            } else {
+                (
+                    Pcr8::Diferente,
+                    Some("o TPM esta presente e o PCR 8 nao tem o evento do M e o do C deste boot"),
+                )
+            }
+        }
+        // Pelo `-kernel`: ninguém antes do kernel mediu, e o PCR 8 tem só o
+        // `ev(C)` e o fecho. Um kernel que estendesse ali um `ev(M)` — que
+        // "consertasse" o PCR 8 de um iniciador que não mediu — cai aqui.
+        None if !veio_de_uma_entrega() => {
+            if *lido == do_kernel([0; 32]) {
+                (Pcr8::Esperado, None)
+            } else {
+                (
+                    Pcr8::Diferente,
+                    Some("sem entrega, o PCR 8 nao e so o evento do C e o fecho"),
+                )
+            }
+        }
+        None => (
+            Pcr8::SemExpectativa,
+            Some("o kernel nao veio de um slot: nenhum M a esperar"),
+        ),
+    }
+}
+
+/// Só para a suíte: a classificação de um PCR 8 `lido` qualquer, pela mesma
+/// conta da conferência do boot ([`classificar_o_pcr8`] com o `ev(C)` de
+/// [`evento_da_configuracao`]) — sem ler o TPM nem gravar o resultado.
+#[cfg(feature = "modo-teste")]
+pub fn classificar_o_pcr8_de_teste(lido: &[u8; 32]) -> Pcr8 {
+    classificar_o_pcr8(lido, evento_da_configuracao().as_ref()).0
+}
+
 fn conferir_de_fato() -> Resultado {
     let mut r = PENDENTE;
     match fecho::estado() {
@@ -350,43 +419,11 @@ fn conferir_de_fato() -> Resultado {
     // sem o byte do iniciador. Só dois eventos do kernel no PCR 8, nesta
     // ordem: o da configuração e o fecho (R13-I4, A16).
     let esperado = evento_esperado();
-    let da_configuracao = crate::configuracao::evento_estendido();
-    let do_kernel = |antes: [u8; 32]| {
-        let depois_de_c = match &da_configuracao {
-            Some(ev) => {
-                ancora::medida::estendido(&antes, &ancora::medida::resumo_do_evento(ev.bytes()))
-            }
-            None => antes,
-        };
-        ancora::medida::estendido(&depois_de_c, &fecho::resumo())
-    };
-    match &esperado {
-        Some(ev) => {
-            let medido =
-                ancora::medida::estendido(&[0; 32], &ancora::medida::resumo_do_evento(ev.bytes()));
-            if lidos[8] == do_kernel(medido) {
-                r.pcr8 = Pcr8::Esperado;
-            } else {
-                r.pcr8 = Pcr8::Diferente;
-                r.motivo_do_pcr8 =
-                    "o TPM esta presente e o PCR 8 nao tem o evento do M e o do C deste boot";
-            }
-        }
-        // Pelo `-kernel`: ninguém antes do kernel mediu, e o PCR 8 tem só o
-        // `ev(C)` e o fecho. Um kernel que estendesse ali um `ev(M)` — que
-        // "consertasse" o PCR 8 de um iniciador que não mediu — cai aqui.
-        None if !veio_de_uma_entrega() => {
-            if lidos[8] == do_kernel([0; 32]) {
-                r.pcr8 = Pcr8::Esperado;
-            } else {
-                r.pcr8 = Pcr8::Diferente;
-                r.motivo_do_pcr8 = "sem entrega, o PCR 8 nao e so o evento do C e o fecho";
-            }
-        }
-        None => {
-            r.pcr8 = Pcr8::SemExpectativa;
-            r.motivo_do_pcr8 = "o kernel nao veio de um slot: nenhum M a esperar";
-        }
+    let da_configuracao = evento_da_configuracao();
+    let (pcr8, motivo) = classificar_o_pcr8(&lidos[fecho::PCR as usize], da_configuracao.as_ref());
+    r.pcr8 = pcr8;
+    if let Some(m) = motivo {
+        r.motivo_do_pcr8 = m;
     }
 
     // O registro.
