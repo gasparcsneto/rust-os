@@ -1023,20 +1023,29 @@ pub fn trocar_a_propria_senha(
         if let Err((codigo, motivo)) = trocada {
             return (Err((codigo, String::from(motivo))), Ok(()));
         }
-        let decisao = crate::autorizacao::auditar_troca_da_propria_senha(
-            sessao,
-            &recurso,
-            Codigo::Allow,
-            &detalhe,
-        );
-        #[cfg(feature = "quedas")]
-        crate::quedas::aqui(crate::quedas::Ponto::TrocaAutorizada);
+        // A decisão registrada pela gravação, com a ordem na mão e logo
+        // antes dela: a fotografia do que a gravação leva sai do anexo dela
+        // (`persistencia::FotografiaNaExecucao`), e uma enxurrada de
+        // registros no meio não a tira do anel antes do journal — o que
+        // recusaria a gravação e deixaria a persistência indisponível até o
+        // boot (a A3 do adversário da AUD-INUNDA). A queda do ponto
+        // `TrocaAutorizada` continua logo depois dela, com nada no journal.
         let gravado = crate::persistencia::concluir(
             &foto,
             crate::autorizacao::TROCA_DA_PROPRIA_SENHA,
             &recurso,
             true,
-            || decisao,
+            || {
+                let decisao = crate::autorizacao::auditar_troca_da_propria_senha(
+                    sessao,
+                    &recurso,
+                    Codigo::Allow,
+                    &detalhe,
+                );
+                #[cfg(feature = "quedas")]
+                crate::quedas::aqui(crate::quedas::Ponto::TrocaAutorizada);
+                decisao
+            },
         );
         (Ok(()), gravado)
     });

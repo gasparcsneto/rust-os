@@ -1217,14 +1217,26 @@ fn gravar(numero: u64) -> String {
             crate::identidade::impressao(&d.par),
             d.console.texto()
         );
-        let decisao =
-            crate::autorizacao::auditar_pareamento(d.sessao, &recurso, Codigo::Allow, &detalhe);
+        // A decisão registrada pela gravação, com a ordem na mão e logo
+        // antes dela — a fotografia do que a gravação leva sai do anexo dela
+        // (`persistencia::FotografiaNaExecucao`): uma enxurrada no meio não
+        // a tira do anel antes do journal (a A3 do adversário da
+        // AUD-INUNDA).
+        let mut decisao = 0;
         crate::persistencia::concluir(
             &foto,
             crate::autorizacao::PAREAMENTO,
             &recurso,
             true,
-            || decisao,
+            || {
+                decisao = crate::autorizacao::auditar_pareamento(
+                    d.sessao,
+                    &recurso,
+                    Codigo::Allow,
+                    &detalhe,
+                );
+                decisao
+            },
         )
         .map_err(|m| {
             (
@@ -1328,18 +1340,17 @@ fn desfazer(numero: u64) -> String {
     let feito = crate::persistencia::em_ordem(|| -> Result<bool, &'static str> {
         let foto = crate::persistencia::Foto::tirar();
         let (_, ultima) = crate::dispositivos::esquecer(&par, &relacao).map_err(|r| r.motivo())?;
-        let decisao = crate::autorizacao::auditar_esquecimento(
-            sessao,
-            &recurso,
-            Codigo::Allow,
-            &format!("relacao {} desfeita: o outro desistiu", id8(&relacao)),
-        );
+        let detalhe = format!("relacao {} desfeita: o outro desistiu", id8(&relacao));
+        // A execução registrada pela gravação, com a ordem na mão e logo
+        // antes dela: a fotografia do que a gravação leva sai do anexo da
+        // execução (`persistencia::FotografiaNaExecucao`), e uma enxurrada no
+        // meio não leva a desfeita para fora do anel antes do journal.
         crate::persistencia::concluir(
             &foto,
             crate::autorizacao::ESQUECIMENTO,
             &recurso,
             false,
-            || decisao,
+            || crate::autorizacao::auditar_esquecimento(sessao, &recurso, Codigo::Allow, &detalhe),
         )
         .map(|()| ultima)
         .map_err(|_| "a desfeita nao ficou gravada: vale ate o boot")
@@ -2196,17 +2207,18 @@ pub fn esquecer_pelo_comando(alvo: &str) -> Result<Esquecida, (Codigo, &'static 
         let foto = crate::persistencia::Foto::tirar();
         let (_, saiu) =
             crate::dispositivos::esquecer(&chave, &rel.id).map_err(|r| (r.codigo(), r.motivo()))?;
-        let execucao = crate::autorizacao::auditar_execucao(
-            alvo,
-            Codigo::Allow,
-            &format!("relacao {} desfeita: a gravar", id8(&rel.id)),
-        );
+        // A execução registrada pela gravação, com a ordem na mão e logo
+        // antes dela — a fotografia do que a gravação leva sai do anexo da
+        // execução (`persistencia::FotografiaNaExecucao`): a desfeita, uma
+        // revogação, não sai do anel antes do journal com uma enxurrada no
+        // meio.
+        let detalhe = format!("relacao {} desfeita: a gravar", id8(&rel.id));
         let gravada = crate::persistencia::concluir(
             &foto,
             crate::autorizacao::ESQUECIMENTO,
             alvo,
             false,
-            || execucao,
+            || crate::autorizacao::auditar_execucao(alvo, Codigo::Allow, &detalhe),
         )
         .is_ok();
         Ok::<_, (Codigo, &'static str)>((chave, rel.id, saiu, gravada))

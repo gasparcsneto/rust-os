@@ -745,15 +745,64 @@ static ARMAZEM_LIDO: Mutex<Option<crate::volume::Confirmado>> = Mutex::new(None)
 /// persistência indisponível, como qualquer outra; o lote não vale em
 /// memória, e o boot seguinte decide pelo que o disco tem.
 pub fn confirmar_armazem(c: &crate::volume::Confirmado, execucao: u64) -> Result<(), &'static str> {
+    confirmar_o_volume(c, None, execucao)
+}
+
+/// [`confirmar_armazem`] de uma restauração ([`crate::volume::substituir`]):
+/// a execução do comando é registrada **aqui** — `execucao`, que devolve o
+/// número dela —, com a ordem das gravações na mão, depois de a base estar
+/// escrita e descarregada e logo antes do ponto de commit, com a fotografia
+/// do que a gravação leva tirada no anexo dela ([`FotografiaNaExecucao`]).
+///
+/// Registrada antes da base — o que era —, a execução esperava a E/S da
+/// base inteira no anel, e os registros que a auditoria recebesse nesse
+/// meio — os de quem não espera pela vez da contrapressão — a tiravam
+/// dele: a gravação a recusava, e a persistência caía até o boot (a A3 do
+/// adversário da AUD-INUNDA). Nada muda no disco: a base, e depois o
+/// registro do journal de estado com a auditoria até a execução, como
+/// antes.
+///
+/// `execucao` é chamada no máximo uma vez, e só depois de a persistência
+/// estar de pé ([`exigir`]): a recusa antes dela não a chama, e quem
+/// restaura a registra depois, uma vez — ver `copia::restaurar_em_ordem`.
+/// Zero não confirma nada: uma restauração não vai ao journal sem a
+/// execução, e o tipo do registro, que a compactação usa sem ela, não a
+/// exigiria.
+pub fn confirmar_a_restauracao(
+    c: &crate::volume::Confirmado,
+    execucao: &mut dyn FnMut() -> u64,
+) -> Result<(), &'static str> {
+    confirmar_o_volume(c, Some(execucao), 0)
+}
+
+/// [`confirmar_armazem`] e [`confirmar_a_restauracao`]: com a execução
+/// `registrar` a registrar aqui, ou com a `execucao` já registrada.
+fn confirmar_o_volume(
+    c: &crate::volume::Confirmado,
+    registrar: Option<&mut dyn FnMut() -> u64>,
+    execucao: u64,
+) -> Result<(), &'static str> {
     em_ordem(|| {
         exigir()?;
+        let (execucao, fotografia) = match registrar {
+            None => (execucao, None),
+            Some(registrar) => match registrar_com_a_fotografia(registrar) {
+                (0, _) => return Err("uma restauracao sem o registro da auditoria do comando"),
+                registrada => {
+                    #[cfg(feature = "modo-teste")]
+                    rodar_o_gancho_depois_da_execucao();
+                    registrada
+                }
+            },
+        };
         let mut entradas = alloc::vec![entrada_do_armazem(c)?];
         entradas.extend(tirar_pendentes());
         let mut conteudo = estado::campos(&entradas.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
         for e in &mut entradas {
             politica::sigiloso::zerar_bloco(e);
         }
-        let gravado = gravar_com_a_execucao(tipo::ARMAZEM, &conteudo, execucao);
+        let gravado =
+            gravar_com_a_execucao_e_a_fotografia(tipo::ARMAZEM, &conteudo, execucao, fotografia);
         politica::sigiloso::zerar_bloco(&mut conteudo);
         gravado
     })
@@ -1534,7 +1583,7 @@ fn gravar(tipo_do_registro: u16, dados: &[u8]) -> Result<(), &'static str> {
 ///   confirmada, a migração, a limpeza —, do kernel;
 /// - `ARMAZEM`: a criação do volume e a compactação dele são do kernel; o
 ///   lote e a restauração, que são de um comando, recusam zero antes
-///   (`armazem::mudar_em_ordem`, [`crate::volume::substituir`]).
+///   (`armazem::mudar_em_ordem`, [`confirmar_a_restauracao`]).
 ///
 /// A base e o fecho de uma compactação (`BASE`, `BASE_FIM`) não passam por
 /// [`gravar_sozinho`] — o escritor os grava de uma vez — e por isso não
@@ -1736,6 +1785,19 @@ fn fotografar_ate(ate: u64) -> Fotografia {
 /// execução que não registra nada — quem já tinha o número o devolve — ou
 /// que registra outra coisa antes da execução não acha o pedido com a
 /// execução dela, e a gravação fotografa como antes ([`fotografar_ate`]).
+///
+/// # Quem passa por ela
+///
+/// Toda mudança que registra a execução — ou a decisão que é a execução
+/// dela — dentro do fecho de [`concluir`], ou de
+/// [`confirmar_a_restauracao`]: as mortes de chave e as revogações de
+/// identidade, a desfeita de uma relação de dispositivo (`device.forget`, e
+/// a do outro que desistiu), a troca da própria senha, o pareamento e a
+/// restauração de uma cópia (a A3 do adversário da AUD-INUNDA). Quem
+/// devolve um número já registrado antes de a gravação começar — o lote do
+/// armazém, registrado com a ordem logo antes da confirmação, e as
+/// operações que registram fora do fecho — fica com a fotografia da
+/// gravação, e com a janela entre as duas.
 pub struct FotografiaNaExecucao {
     gravada: u64,
     /// O registro em cujo anexo a fotografia foi tirada; zero, ainda não.
@@ -1781,10 +1843,20 @@ static NA_EXECUCAO_DE: AtomicU64 = AtomicU64::new(0);
 /// ([`devolver_a_fotografia`]) depois de soltá-la.
 pub fn fotografia_pedida() -> Option<FotografiaNaExecucao> {
     let de = NA_EXECUCAO_DE.load(Ordering::Acquire);
-    if de == 0 || de != crate::fios::id_atual_sem_trava() + 1 {
+    if de == 0 {
         return None;
     }
-    crate::arch::sem_interrupcoes(|| NA_EXECUCAO.lock().take())
+    // O fio deste núcleo, e o pedido, com as interrupções mascaradas: um fio
+    // do kernel é preemptivo, e a preempção entre a leitura do núcleo e a do
+    // fio dele daria o fio de outro núcleo — o pedido tirado por quem não o
+    // armou, ou não achado pelo que o armou, e a gravação de volta à
+    // fotografia dela.
+    crate::arch::sem_interrupcoes(|| {
+        if de != crate::fios::id_atual_sem_trava() + 1 {
+            return None;
+        }
+        NA_EXECUCAO.lock().take()
+    })
 }
 
 /// Devolve o pedido que [`fotografia_pedida`] tirou.
@@ -1796,18 +1868,31 @@ pub fn devolver_a_fotografia(f: FotografiaNaExecucao) {
 /// no anexo dela — ver [`FotografiaNaExecucao`] —, com a ordem das gravações
 /// na mão. Devolve o número da execução, e a fotografia, se ela foi tirada
 /// no anexo dessa execução.
+///
+/// O lugar da fotografia — o anel inteiro, 8 KiB — é pedido sem abortar: o
+/// heap que não o tem não derruba o kernel com a ordem na mão; a execução é
+/// registrada sem o pedido, e a gravação fotografa como antes
+/// ([`fotografar_ate`]), com a janela de antes (a A7 do adversário da
+/// AUD-INUNDA).
 fn registrar_com_a_fotografia(execucao: impl FnOnce() -> u64) -> (u64, Option<Fotografia>) {
     #[cfg(feature = "modo-teste")]
     assert!(
         ordem_na_mao(),
         "a fotografia na execucao armada sem a ordem das gravacoes"
     );
+    // O anel inteiro: o que falta gravar até a execução nunca passa dele.
+    let mut registros = Vec::new();
+    if registros
+        .try_reserve_exact(crate::autorizacao::CAPACIDADE_DA_AUDITORIA)
+        .is_err()
+    {
+        return (execucao(), None);
+    }
     let pedido = FotografiaNaExecucao {
         gravada: auditoria_gravada(),
         ate: 0,
         lacuna: None,
-        // O anel inteiro: o que falta gravar até a execução nunca passa dele.
-        registros: Vec::with_capacity(crate::autorizacao::CAPACIDADE_DA_AUDITORIA),
+        registros,
     };
     crate::arch::sem_interrupcoes(|| *NA_EXECUCAO.lock() = Some(pedido));
     NA_EXECUCAO_DE.store(crate::fios::id_atual() + 1, Ordering::Release);

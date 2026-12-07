@@ -753,11 +753,14 @@ fn compactar(chave: &[u8; 32]) -> Result<(), &'static str> {
 
 /// Por que uma base é escrita: a compactação do journal dos metadados, ou
 /// a restauração de uma cópia — com o registro da auditoria da execução do
-/// comando, que vai no mesmo registro de estado que a confirma.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Porque {
+/// comando, feito depois de a base estar escrita, logo antes do ponto de
+/// commit, e no mesmo registro de estado que a confirma
+/// ([`crate::persistencia::confirmar_a_restauracao`]).
+enum Porque<'a> {
     Compactacao,
-    Restauracao { execucao: u64 },
+    Restauracao {
+        execucao: &'a mut dyn FnMut() -> u64,
+    },
 }
 
 /// As entradas da base de `a`: os nós em ordem de caminho, e a próxima
@@ -777,7 +780,7 @@ fn entradas_da_base(a: &Armazem) -> Result<Vec<Vec<u8>>, &'static str> {
 fn escrever_base(
     chave: &[u8; 32],
     mut entradas: Vec<Vec<u8>>,
-    porque: Porque,
+    mut porque: Porque<'_>,
 ) -> Result<(), &'static str> {
     // As entradas, em partes que cabem num registro.
     let mut partes: Vec<Vec<u8>> = Vec::new();
@@ -818,7 +821,7 @@ fn escrever_base(
             let pronta = base.parte(chave, nonce()?, 0, crate::persistencia::agora(), p)?;
             r.escrever(pronta.setor, &pronta.bytes)?;
             #[cfg(feature = "quedas")]
-            if i == 0 && porque != Porque::Compactacao {
+            if i == 0 && !matches!(porque, Porque::Compactacao) {
                 crate::quedas::aqui(crate::quedas::Ponto::RestauracaoNaPrimeiraParte);
             }
             #[cfg(not(feature = "quedas"))]
@@ -833,15 +836,20 @@ fn escrever_base(
             ancora: fechada.ancora,
             elo: fechada.elo(),
         };
-        let execucao = match porque {
-            Porque::Compactacao => 0,
+        match &mut porque {
+            Porque::Compactacao => crate::persistencia::confirmar_armazem(&nova, 0)?,
             Porque::Restauracao { execucao } => {
                 #[cfg(feature = "quedas")]
                 crate::quedas::aqui(crate::quedas::Ponto::RestauracaoNaBase);
-                execucao
+                #[cfg(feature = "modo-teste")]
+                if let Some(f) = crate::arch::sem_interrupcoes(|| *DEPOIS_DA_BASE.lock()) {
+                    f();
+                }
+                // A execução do comando, registrada só agora — ver
+                // `persistencia::confirmar_a_restauracao`.
+                crate::persistencia::confirmar_a_restauracao(&nova, *execucao)?
             }
-        };
-        crate::persistencia::confirmar_armazem(&nova, execucao)?;
+        }
         let ancora = fechada.ancora;
         Ok((fechada.confirmar(ancora)?, nova))
     });
@@ -884,21 +892,38 @@ fn escrever_base(
 
 /// Troca o armazém inteiro, no volume, por `novo`: uma base com os nós
 /// dele na outra região do journal dos metadados, confirmada no journal de
-/// estado junto com a auditoria `execucao` — **o ponto de commit** de uma
+/// estado junto com a auditoria da execução — **o ponto de commit** de uma
 /// restauração (ver [`crate::copia`]). Os blocos do conteúdo novo já estão
 /// escritos; nada em memória muda aqui.
+///
+/// `execucao` registra a execução do comando e devolve o número dela: é
+/// chamada aqui, no máximo uma vez, depois de a base estar escrita e
+/// descarregada, com a ordem das gravações na mão, logo antes do ponto de
+/// commit — ver [`crate::persistencia::confirmar_a_restauracao`]. Uma
+/// recusa antes dela não a chama: quem restaura a registra depois.
 ///
 /// Na falha, o volume fica indisponível até o boot, como depois de uma
 /// compactação que falhou: se a confirmação chegou ao disco, o boot acha a
 /// base nova; se não, a de antes — nunca uma mistura.
-pub fn substituir(novo: &Armazem, execucao: u64) -> Result<(), &'static str> {
+pub fn substituir(novo: &Armazem, execucao: &mut dyn FnMut() -> u64) -> Result<(), &'static str> {
     exigir()?;
-    if execucao == 0 {
-        return Err("uma restauracao sem o registro da auditoria do comando");
-    }
     let (chave, _) = chaves().ok_or("sem a chave do Duke")?;
     let entradas = entradas_da_base(novo)?;
     escrever_base(&chave, entradas, Porque::Restauracao { execucao })
+}
+
+/// Só para a suíte: o que roda na restauração com a base inteira escrita e
+/// descarregada, antes da confirmação no journal de estado — o meio da E/S
+/// da base, onde uma enxurrada de registros na auditoria tirava do anel a
+/// execução registrada antes dela (a A3 do adversário da AUD-INUNDA).
+#[cfg(feature = "modo-teste")]
+static DEPOIS_DA_BASE: Mutex<Option<fn()>> = Mutex::new(None);
+
+/// Só para a suíte: põe (ou tira) o que roda depois da base de uma
+/// restauração — ver [`DEPOIS_DA_BASE`].
+#[cfg(feature = "modo-teste")]
+pub fn depois_da_base_de_teste(f: Option<fn()>) {
+    crate::arch::sem_interrupcoes(|| *DEPOIS_DA_BASE.lock() = f);
 }
 
 /// Só na suíte: a próxima escrita de um lote compacta antes o journal dos

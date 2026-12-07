@@ -47376,6 +47376,18 @@ static CASOS: &[Caso] = &[
         f: inunda::a_revogacao_confirmada_nao_volta_no_boot,
     },
     Caso {
+        nome: "inunda: a sessao de pessoa que acaba nao vira outro titular: o processo dela espera pelo titular da pessoa",
+        f: inunda::a_sessao_encerrada_nao_vira_outro_titular,
+    },
+    Caso {
+        nome: "inunda: a desfeita de uma relacao sob enxurrada nao volta no boot: device.forget com um anel de registros depois da execucao",
+        f: inunda::a_desfeita_confirmada_nao_volta_no_boot,
+    },
+    Caso {
+        nome: "inunda: a restauracao de uma copia sob enxurrada fica gravada: um anel de registros no meio da base e outro depois da execucao",
+        f: inunda::a_restauracao_sob_enxurrada_fica_gravada,
+    },
+    Caso {
         nome: "contador: em cada nucleo, o acesso do usuario ao contador esta como o kernel o escreveu",
         f: contador::contador_os_controles_em_cada_nucleo,
     },

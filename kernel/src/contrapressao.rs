@@ -385,8 +385,16 @@ pub fn vez() -> Vez {
         ISENTAS.fetch_add(1, Ordering::Relaxed);
         return Vez::Agora;
     }
-    // Fora da trava: o registro das pessoas tem a dele.
-    let titular = IdentidadeDaCota::de(quem.autoridade);
+    // O titular de um processo é a identidade da cota dele, a do nascimento
+    // (a COTA-SOMA): resolvida pela autoridade de agora, a sessão de pessoa
+    // que acabou viraria outro titular — `IdentidadeDaCota::Autoridade` —, e
+    // cada sessão encerrada daria aos processos que ficaram um balde novo e
+    // mais uma parte do de todos. Um fio do kernel que age como processo — só
+    // a suíte — a resolve pela autoridade, fora da trava: o registro das
+    // pessoas tem a dele.
+    let titular = quem
+        .identidade
+        .unwrap_or_else(|| IdentidadeDaCota::de(quem.autoridade));
     let vez = if crate::oleoduto::no_teto() {
         Vez::Depois {
             ms: ESPERA_NO_TETO_MS,

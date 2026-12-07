@@ -17,7 +17,12 @@
 //! - quem espera não segura trava nenhuma;
 //! - a revogação confirmada sob inundação — a chave destruída e o agente
 //!   revogado —, com um anel inteiro de registros logo depois da execução
-//!   — a janela do I1 —, continua no journal, e o boot não a desfaz.
+//!   — a janela do I1 —, continua no journal, e o boot não a desfaz;
+//! - as correções do adversário da AUD-INUNDA: o processo de uma sessão
+//!   de pessoa que acabou continua no titular da pessoa (A2); a desfeita
+//!   de uma relação de dispositivo (`device.forget`) e a restauração de uma
+//!   cópia, com um anel inteiro de registros depois da execução ou no meio
+//!   da E/S da base, continuam no journal e voltam no boot (A3).
 //!
 //! Os processos são fios do kernel com a autoridade e o programa de um
 //! processo, que pedem a vez pela mesma `contrapressao::vez_da_chamada` da
@@ -828,7 +833,7 @@ fn o_essencial_com(resumo: [u8; 32]) -> Resultado {
 
 /// Um processo de verdade — o `autoridade`, lançado pelo `user.run` de um
 /// agente operador, que abre, bifurca e executa pelas chamadas de sistema
-/// e confere de dentro cada resposta — com o titular dele sem fichas: dois
+/// e confere de dentro cada resposta — com o titular dele sem fichas: quatro
 /// fios do mesmo agente gastam o balde do titular o tempo todo. As
 /// chamadas dele esperam pela vez — o fio dorme pelo prazo do escalonador,
 /// e o backend roda a chamada de novo, no x86 de dentro do despacho e no
@@ -851,8 +856,17 @@ fn processo_de_verdade_por_dentro() -> Resultado {
     let antes = contrapressao::contas();
     let mut lancado = alloc::string::String::new();
     let mut acabou = false;
+    let mut desde = 0;
     let inundacao = inundar_com(
-        &[(titular, comum(0x90)), (titular, comum(0x91))],
+        // Quatro fios: o dobro do ritmo do titular. Com dois, a soma dos
+        // baldes deles é o ritmo do titular, e ele ficava sem fichas só às
+        // vezes — o caso reprovava ao acaso (zero esperas do processo).
+        &[
+            (titular, comum(0x90)),
+            (titular, comum(0x91)),
+            (titular, comum(0x92)),
+            (titular, comum(0x93)),
+        ],
         "teste-inunda",
         4_000,
         || {
@@ -861,29 +875,25 @@ fn processo_de_verdade_por_dentro() -> Resultado {
             while crate::tempo::uptime_ms() < ate {
                 crate::fios::ceder();
             }
-            let desde = crate::log::total_emitidos();
+            desde = crate::log::total_emitidos();
             lancado = super::pela_porta(
                 &mut agente,
                 &mut sessao,
                 "user.run",
                 &alloc::format!(r#"{{"path":"{caminho}"}}"#),
             )?;
-            acabou = esperar_ate(
-                || {
-                    let mut achou = false;
-                    crate::log::ultimos(64, crate::log::Level::Trace, |r| {
-                        achou |= r.seq >= desde
-                            && r.subsistema == "usuario"
-                            && r.mensagem() == "processo encerrou com codigo 72";
-                    });
-                    achou
-                },
-                300,
-            )
-            .is_ok();
+            acabou = esperar_ate(|| encerrou_com_72(desde), 300).is_ok();
             Ok(())
         },
-    )?;
+    );
+    // Quatro fios disputam o titular com ele, e o processo pode não ter
+    // acabado dentro da inundação — mais no ARM —: com o titular de volta
+    // às fichas, acaba. O que o caso confere é que ele esperou e que a
+    // resposta de cada chamada foi a do gate, e não o prazo.
+    if !acabou && !lancado.is_empty() {
+        acabou = esperar_ate(|| encerrou_com_72(desde), 600).is_ok();
+    }
+    let inundacao = inundacao?;
     let depois = contrapressao::contas();
     let esperas = (depois.do_processo + depois.do_titular + depois.do_todo + depois.no_teto)
         - (antes.do_processo + antes.do_titular + antes.do_todo + antes.no_teto);
@@ -907,6 +917,18 @@ fn processo_de_verdade_por_dentro() -> Resultado {
         return Err("o processo de verdade nao esperou pela vez: o caso nao confere a repeticao");
     }
     Ok(())
+}
+
+/// O processo lançado depois do registro `desde` do log encerrou com o
+/// código de quem conferiu tudo, 72.
+fn encerrou_com_72(desde: u64) -> bool {
+    let mut achou = false;
+    crate::log::ultimos(64, crate::log::Level::Trace, |r| {
+        achou |= r.seq >= desde
+            && r.subsistema == "usuario"
+            && r.mensagem() == "processo encerrou com codigo 72";
+    });
+    achou
 }
 
 // ---------------------------------------------------------------------------
@@ -1186,4 +1208,244 @@ fn a_revogacao_por_dentro() -> Resultado {
         fora("depois do boot")?;
         Ok(())
     }
+}
+
+// ---------------------------------------------------------------------------
+// As correções do adversário da AUD-INUNDA
+// ---------------------------------------------------------------------------
+
+/// A sessão que o gancho do nascimento encerra — ver
+/// [`encerrar_no_nascimento`].
+static ENCERRAR_NO_NASCIMENTO: Mutex<Option<crate::pessoas::IdSessao>> = Mutex::new(None);
+
+/// O gancho do meio do nascimento (`fios::no_meio_do_nascimento_de_teste`):
+/// a sessão do processo que nasce acaba depois de a identidade da cota dele
+/// ser resolvida e antes de ele rodar a primeira instrução — sem corrida
+/// com a primeira chamada dele.
+fn encerrar_no_nascimento(_: u64) {
+    if let Some(s) = crate::arch::sem_interrupcoes(|| ENCERRAR_NO_NASCIMENTO.lock().take()) {
+        let _ = crate::pessoas::sair(s);
+    }
+}
+
+/// A sessão de pessoa que acaba não vira outro titular para a vez (a A2 do
+/// adversário da AUD-INUNDA): um processo de verdade da sessão S1 de uma
+/// pessoa — S1 encerrada no meio do nascimento dele —, com o titular da
+/// pessoa sem fichas por quatro fios da sessão S2 dela, viva — o dobro do
+/// ritmo do titular: é ele, e não o balde de cada fio, que os segura —,
+/// espera pela vez: o titular dele é a identidade da cota do nascimento, a da
+/// COTA-SOMA, e não a autoridade de agora — pela qual a sessão encerrada
+/// era outro titular, com um balde cheio e mais uma parte do de todos.
+pub(super) fn a_sessao_encerrada_nao_vira_outro_titular() -> Resultado {
+    com_pessoas(a_sessao_encerrada_por_dentro)
+}
+
+fn a_sessao_encerrada_por_dentro() -> Resultado {
+    let s1 = crate::pessoas::sessao_de_teste(Console::Terminal(172), "inunda-saiu", "operador");
+    let s2 = crate::pessoas::sessao_de_teste(Console::Terminal(173), "inunda-saiu", "operador");
+    let viva = Autoridade::Pessoa { sessao: s2 };
+    let caminho = alloc::format!("{}/autoridade", crate::usuario::DIRETORIO_DOS_COMPILADOS);
+    let antes = contrapressao::contas();
+    let mut processo = None;
+    let mut encerrada = false;
+    let inundacao = inundar_com(
+        &[
+            (viva, comum(0xb0)),
+            (viva, comum(0xb1)),
+            (viva, comum(0xb2)),
+            (viva, comum(0xb3)),
+        ],
+        "teste-inunda",
+        3_000,
+        || {
+            // As rajadas do titular gastas, e então o processo.
+            let ate = crate::tempo::uptime_ms() + 500;
+            while crate::tempo::uptime_ms() < ate {
+                crate::fios::ceder();
+            }
+            crate::arch::sem_interrupcoes(|| *ENCERRAR_NO_NASCIMENTO.lock() = Some(s1));
+            crate::fios::no_meio_do_nascimento_de_teste(Some(encerrar_no_nascimento));
+            let lancado =
+                crate::usuario::lancar_como(Some(&caminho), Autoridade::Pessoa { sessao: s1 });
+            crate::fios::no_meio_do_nascimento_de_teste(None);
+            let sobrou = crate::arch::sem_interrupcoes(|| ENCERRAR_NO_NASCIMENTO.lock().take());
+            processo = Some(lancado?);
+            encerrada = sobrou.is_none() && crate::pessoas::dona_da_sessao(s1).is_none();
+            let id = processo.unwrap_or(0);
+            let _ = esperar_ate(|| !crate::fios::vivo(id), 300);
+            Ok(())
+        },
+    );
+    // Com o titular de volta às fichas, o processo acaba: nenhum fica para
+    // o caso seguinte.
+    let acabou = processo.is_none_or(|id| esperar_ate(|| !crate::fios::vivo(id), 600).is_ok());
+    let inundacao = inundacao?;
+    let depois = contrapressao::contas();
+    let esperas = (depois.do_processo + depois.do_titular + depois.do_todo + depois.no_teto)
+        - (antes.do_processo + antes.do_titular + antes.do_todo + antes.no_teto);
+    let dos_fios: u64 = inundacao.esperas.iter().sum();
+    crate::log_info!(
+        "teste",
+        "inunda: o processo da sessao encerrada com o titular da pessoa sem fichas: {} esperas dele, {} dos fios da sessao viva ({} chamadas); a sessao acabou no nascimento: {}",
+        esperas.saturating_sub(dos_fios),
+        dos_fios,
+        inundacao.passes.iter().sum::<u64>(),
+        encerrada
+    );
+    if !encerrada {
+        return Err("a sessao do processo nao acabou no meio do nascimento dele");
+    }
+    if !acabou {
+        return Err("o processo da sessao encerrada nao acabou");
+    }
+    if esperas <= dos_fios {
+        return Err(
+            "o processo da sessao encerrada nao esperou pelo titular da pessoa: virou outro titular",
+        );
+    }
+    Ok(())
+}
+
+/// A desfeita de uma relação de dispositivo (`device.forget`), uma
+/// revogação, com mais que um anel inteiro de registros logo depois da
+/// execução — a janela do I1 —, continua no journal, e o boot não a desfaz
+/// (a A3 do adversário da AUD-INUNDA): a execução é registrada pelo fecho
+/// da gravação, com a fotografia tirada no anexo dela. Registrada antes da
+/// gravação — o código de antes —, ela saía do anel, a gravação a recusava,
+/// a persistência caía, e a relação voltava no boot.
+pub(super) fn a_desfeita_confirmada_nao_volta_no_boot() -> Resultado {
+    // O boot de teste deixa o registro de identidade, a política e as
+    // pessoas como o journal os diz: o invólucro devolve os da imagem.
+    super::com_o_registro_devolvido(a_desfeita_por_dentro)
+}
+
+fn a_desfeita_por_dentro() -> Resultado {
+    let anterior = crate::persistencia::estado();
+    let mut relacao = None;
+    let r = super::pareamento::com_uma_relacao_pareada(|sessao, r| {
+        relacao = Some(r);
+        crate::persistencia::depois_da_execucao_de_teste(Some(enxurrada_depois_da_execucao));
+        let resposta = super::pareamento::esquecer_a_pareada(sessao);
+        let distancia = crate::persistencia::medida_da_morte_de_teste()[2];
+        crate::persistencia::depois_da_execucao_de_teste(None);
+        crate::log_info!(
+            "teste",
+            "inunda: a desfeita sob enxurrada: a execucao a {} registros da cabeca na gravacao, de {}",
+            distancia,
+            crate::autorizacao::CAPACIDADE_DA_AUDITORIA
+        );
+        if !super::fs_verdade(&resposta, "forgotten") {
+            crate::log_error!("teste", "{}", resposta);
+            return Err("a desfeita sob enxurrada nao foi feita");
+        }
+        if crate::persistencia::estado() != anterior {
+            return Err("a desfeita sob enxurrada deixou a persistencia indisponivel");
+        }
+        if distancia <= crate::autorizacao::CAPACIDADE_DA_AUDITORIA as u64 {
+            return Err("a enxurrada depois da execucao nao passou do anel: a janela nao se abriu");
+        }
+        Ok(())
+    });
+    crate::persistencia::depois_da_execucao_de_teste(None);
+    let r = r.and_then(|()| {
+        let r = relacao.ok_or("a relacao do caso nao nasceu")?;
+        let fora = |etapa: &str| -> Resultado {
+            if crate::dispositivos::relacoes()
+                .iter()
+                .any(|(_, _, x)| x.id == r)
+            {
+                crate::log_error!("teste", "inunda: {}", etapa);
+                return Err("a relacao desfeita sob enxurrada voltou");
+            }
+            Ok(())
+        };
+        fora("antes do boot")?;
+        // O boot: o journal reposto sobre a imagem.
+        super::estado_do_journal()?;
+        fora("depois do boot")
+    });
+    super::persistencia_de_volta(anterior);
+    r
+}
+
+/// Mais que um anel inteiro de registros na auditoria, no meio da E/S da
+/// base de uma restauração e logo depois da execução dela.
+fn enxurrada_na_restauracao() {
+    enxurrada_depois_da_execucao();
+}
+
+/// A restauração de uma cópia com mais que um anel inteiro de registros no
+/// meio da E/S da base — onde a execução, registrada antes dela, saía do
+/// anel — e outro logo depois da execução: feita, a persistência e o volume
+/// de pé, e o boot a repõe (a A3 do adversário da AUD-INUNDA). A execução é
+/// registrada com a base escrita, logo antes do ponto de commit, com a
+/// fotografia tirada no anexo dela.
+pub(super) fn a_restauracao_sob_enxurrada_fica_gravada() -> Resultado {
+    // Como em `a_desfeita_confirmada_nao_volta_no_boot`: o boot de teste
+    // deixa o registro de identidade como o journal o diz.
+    super::com_o_registro_devolvido(a_restauracao_por_dentro)
+}
+
+fn a_restauracao_por_dentro() -> Resultado {
+    let (agente, _) = super::copia_agente(0x7C, "agente-copia-inunda", "operador", 7_400_611);
+    let unico = crate::tempo::uptime_ms();
+    let p = alloc::format!("/armazem/compartilhado/inunda{unico}");
+    let anterior = crate::persistencia::estado();
+    let resultado = (|| -> Resultado {
+        super::copia_arvore(agente, &p, "inunda")?;
+        let original = super::copia_subarvore(&p);
+        let (n, _, bytes) = super::copia_baixada(agente, &p)?;
+        super::copia_exigir(
+            &super::fs_pedir(
+                agente,
+                "fs.backup",
+                &alloc::format!(r#"{{"path":"{p}","copy":{n},"discard":true}}"#),
+            ),
+            "a copia nao foi descartada",
+        )?;
+        let a = alloc::format!("{p}/a.txt");
+        super::copia_exigir(
+            &super::fs_gravar(agente, &a, super::versao_no_armazem(&a), "depois"),
+            "a mudanca nao entrou",
+        )?;
+        crate::armazem::vencer_rascunhos_de_teste();
+        let d = super::copia_enviada(agente, &p, &bytes)?;
+        crate::volume::depois_da_base_de_teste(Some(enxurrada_na_restauracao));
+        crate::persistencia::depois_da_execucao_de_teste(Some(enxurrada_na_restauracao));
+        let r = super::copia_restaurar(agente, &p, d, super::versao_no_armazem(&p));
+        crate::persistencia::depois_da_execucao_de_teste(None);
+        crate::volume::depois_da_base_de_teste(None);
+        let distancia = crate::persistencia::medida_da_morte_de_teste()[2];
+        crate::log_info!(
+            "teste",
+            "inunda: a restauracao sob enxurrada: a execucao a {} registros da cabeca na gravacao, de {}",
+            distancia,
+            crate::autorizacao::CAPACIDADE_DA_AUDITORIA
+        );
+        super::copia_exigir(&r, "a restauracao sob enxurrada foi recusada")?;
+        if crate::persistencia::estado() != anterior {
+            return Err("a restauracao sob enxurrada deixou a persistencia indisponivel");
+        }
+        if crate::volume::estado() != crate::volume::Estado::Disponivel {
+            return Err("a restauracao sob enxurrada deixou o volume indisponivel");
+        }
+        if distancia <= crate::autorizacao::CAPACIDADE_DA_AUDITORIA as u64 {
+            return Err("a enxurrada depois da execucao nao passou do anel: a janela nao se abriu");
+        }
+        if super::copia_subarvore(&p) != original {
+            return Err("a restauracao sob enxurrada nao trouxe a subarvore de volta");
+        }
+        // O boot: o journal de estado reposto sobre a imagem, e o volume
+        // pelo que ele confirma.
+        super::estado_do_journal()?;
+        if super::copia_subarvore(&p) != original {
+            return Err("a restauracao sob enxurrada nao voltou no boot");
+        }
+        Ok(())
+    })();
+    crate::persistencia::depois_da_execucao_de_teste(None);
+    crate::volume::depois_da_base_de_teste(None);
+    super::persistencia_de_volta(anterior);
+    crate::identidade::esquecer_registrados();
+    resultado
 }

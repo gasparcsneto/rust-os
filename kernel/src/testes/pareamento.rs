@@ -3878,6 +3878,28 @@ pub(super) fn pareamento_esquecer_e_parear_de_novo() -> Resultado {
     })
 }
 
+/// Para os casos `inunda:` — `testes::inunda`: dentro da cerimônia, `bia`
+/// pareada pelo nome [`NOME`] e a relação gravada; `f` recebe a sessão
+/// dela e o `R` da relação, e a esquece com [`esquecer_a_pareada`].
+pub(super) fn com_uma_relacao_pareada(
+    f: impl FnOnce(IdSessao, [u8; 16]) -> Resultado,
+) -> Resultado {
+    com_a_cerimonia(|| {
+        let (sessao, bia) = entrar(CONSOLE, "bia")?;
+        let k1 = chave_de_dispositivo(1);
+        let mut ini = Iniciante::novo(VAGA, 2_002_900, 1);
+        let pareada = parear_aceitando(CONSOLE, NOME, &mut ini)?;
+        gravada_como(NOME, bia, &k1, &pareada.r, None)?;
+        f(sessao, pareada.r)
+    })
+}
+
+/// `device.forget` da relação de [`com_uma_relacao_pareada`], como a Pessoa
+/// da sessão: a resposta.
+pub(super) fn esquecer_a_pareada(sessao: IdSessao) -> String {
+    esquecer(sessao, NOME)
+}
+
 // ---------------------------------------------------------------------
 // S29 — a auditoria e a proveniência.
 // ---------------------------------------------------------------------

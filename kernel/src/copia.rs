@@ -48,12 +48,18 @@
 //! 3. o armazém prepara o lote — apagar a subárvore de agora, do mais fundo
 //!    para cima, e criar a da cópia —: versões novas, nunca uma já vista; o
 //!    dono é quem restaura; a cota dele e o teto dos metadados;
-//! 4. a auditoria registra o que vai ser feito, com a decisão do gate;
-//! 5. o armazém resultante vai ao volume como uma **base** na outra região
-//!    do journal dos metadados, e o journal de estado a confirma num
-//!    registro só, com a auditoria — **o ponto de commit**
-//!    ([`crate::volume::substituir`]). Antes dele nada mudou; depois, tudo.
-//!    Uma queda no meio deixa um ou outro, nunca uma mistura;
+//! 4. o armazém resultante vai ao volume como uma **base** na outra região
+//!    do journal dos metadados;
+//! 5. a auditoria registra o que foi feito, com a decisão do gate — com a
+//!    base escrita, e logo antes do ponto de commit, para a enxurrada de
+//!    registros que viesse durante a E/S da base não a tirar do anel antes
+//!    do journal (a A3 do adversário da AUD-INUNDA) —, e o journal de
+//!    estado confirma a base num registro só, com a auditoria — **o ponto
+//!    de commit** ([`crate::volume::substituir`]). Antes dele nada mudou;
+//!    depois, tudo. Uma queda no meio deixa um ou outro, nunca uma mistura.
+//!    Se a restauração para antes de registrar a execução, ela é registrada
+//!    na volta, uma vez: a auditoria diz o que se fez da decisão em todo
+//!    caminho;
 //! 6. só então o lote vale em memória, os blocos do que saiu voltam a ser
 //!    livres, e o rascunho da cópia some.
 
@@ -510,17 +516,26 @@ fn restaurar_em_ordem(
             return Err(f);
         }
     };
-    // O que o comando vai fazer, em nome de quem o gate autorizou: no mesmo
+    // O que o comando fez, em nome de quem o gate autorizou: no mesmo
     // registro do journal de estado que a confirmação. Curto: o detalhe tem
     // teto, e o número da decisão, que vem no fim, tem de caber — com o
     // prefixo do processo que pediu, quando é um.
+    //
+    // Registrada pelo ponto de commit, depois de a base estar escrita — ver
+    // `persistencia::confirmar_a_restauracao` —, e só uma vez: o caminho que
+    // para antes dela a registra na volta.
     let primeira = crate::armazem::com_o_armazem(|a| a.proxima());
-    let execucao = crate::autorizacao::auditar_execucao(
-        normal,
-        Codigo::Allow,
-        &format!("restaurada a copia {}", curto(&lida.id)),
-    );
-    if execucao == 0 {
+    let detalhe = format!("restaurada a copia {}", curto(&lida.id));
+    let mut registrada: Option<u64> = None;
+    let mut execucao = || {
+        *registrada.get_or_insert_with(|| {
+            crate::autorizacao::auditar_execucao(normal, Codigo::Allow, &detalhe)
+        })
+    };
+    // Fora de um comando decidido pelo gate, a execução não se registra:
+    // recusado antes de escrever a base, como quando ela era registrada
+    // aqui.
+    if crate::autorizacao::principal_decidido().is_none() {
         soltar(reservadas);
         return Err(Falha::SemAuditoria);
     }
@@ -528,11 +543,14 @@ fn restaurar_em_ordem(
     // na mão nada mais o muda até o lote valer em memória.
     let mut novo = crate::armazem::com_o_armazem(|a| a.clone());
     if let Err(r) = novo.aplicar(&lote) {
+        execucao();
         soltar(reservadas);
         return Err(Falha::Armazem(r));
     }
     // O ponto de commit.
-    if let Err(m) = crate::volume::substituir(&novo, execucao) {
+    let substituido = crate::volume::substituir(&novo, &mut execucao);
+    if let Err(m) = substituido {
+        execucao();
         // Pode ter chegado ao disco: os blocos ficam reservados até o boot,
         // que decide pelo que o journal de estado tem.
         return Err(Falha::Persistencia(m));

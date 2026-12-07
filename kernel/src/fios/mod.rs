@@ -4110,15 +4110,21 @@ pub fn adormecer_e_reexecutar(ate_ms: u64) {
 }
 
 /// Quem chama, para a contrapressão das chamadas de sistema
-/// ([`crate::contrapressao`]): o fio, a autoridade, o programa, e se ele é
-/// um serviço essencial do sistema reconhecido — ver [`ServicoEssencial`].
-/// Uma tomada só da trava do escalonador.
+/// ([`crate::contrapressao`]): o fio, a autoridade, o programa, se ele é
+/// um serviço essencial do sistema reconhecido — ver [`ServicoEssencial`] —,
+/// e a identidade da cota do processo. Uma tomada só da trava do
+/// escalonador.
 #[derive(Clone, Copy)]
 pub struct QuemChama {
     pub id: u64,
     pub autoridade: crate::autorizacao::Autoridade,
     pub programa: crate::autorizacao::Programa,
     pub essencial: bool,
+    /// A identidade da cota de um processo, a do nascimento — a da
+    /// COTA-SOMA, guardada no fio e herdada na bifurcação: a sessão de
+    /// pessoa que acaba não a muda, e os processos dela continuam no mesmo
+    /// titular. `None` num fio do kernel, que não tem cota.
+    pub identidade: Option<IdentidadeDaCota>,
 }
 
 /// [`QuemChama`] do fio que executa. Fora de um fio, o kernel.
@@ -4129,12 +4135,14 @@ pub fn quem_chama() -> QuemChama {
             autoridade: f.autoridade,
             programa: f.programa,
             essencial: e.e_servico_essencial(f),
+            identidade: (f.nome == NOME_DO_PROCESSO).then_some(f.identidade),
         },
         None => QuemChama {
             id: 0,
             autoridade: crate::autorizacao::Autoridade::Sistema,
             programa: crate::autorizacao::Programa::Kernel,
             essencial: false,
+            identidade: None,
         },
     })
 }
