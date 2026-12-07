@@ -43579,6 +43579,10 @@ static CASOS: &[Caso] = &[
         f: configuracao::a_forma_da_instantanea_e_a_do_hospedeiro,
     },
     Caso {
+        nome: "configuracao: a raiz que existe e nao se lista e ilegivel, e nao ausente; o subdiretorio, so ele",
+        f: configuracao::a_raiz_que_nao_se_lista_e_ilegivel,
+    },
+    Caso {
         nome: "identidade: a area do selo, as copias, o reparo e a decisao, sem nascer por cima do journal",
         f: identidade_a_area_do_selo_e_a_decisao,
     },

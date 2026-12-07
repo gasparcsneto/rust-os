@@ -5,6 +5,7 @@
 //! A ordem importa: o contador do VFS se confere antes de qualquer caso que
 //! leia `/etc/duke` por um processo ou pelo `fs.*`.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -172,23 +173,33 @@ pub fn o_c_recalculado_depois_dos_segredos_e_o_medido() -> Resultado {
 /// Um sistema de arquivos pequeno, em memória, para montar por cima de
 /// `/etc/duke`: cada entrada pelo caminho relativo — `None` um diretório,
 /// `Some` um arquivo com os bytes —, e uma falha passageira (`SemMemoria`)
-/// nas primeiras `falhas` leituras do arquivo `falho`. O nó `0` é a raiz; o
-/// nó `i + 1`, a entrada `i`.
+/// nas primeiras `falhas` leituras do arquivo `falho`; e, com `listagem`,
+/// a listagem do diretório dele que falha naquele índice com aquele erro —
+/// o que o btrfs faz com um link ou um nó de dispositivo. O nó `0` é a
+/// raiz; o nó `i + 1`, a entrada `i`.
 struct Plano {
-    arquivos: Vec<(&'static str, Option<Vec<u8>>)>,
+    arquivos: Arvore,
     falho: &'static str,
     falhas: AtomicUsize,
+    listagem: Option<(&'static str, usize, crate::vfs::Erro)>,
 }
 
 impl Plano {
     fn de(arquivos: &[(&'static str, Option<&[u8]>)]) -> Plano {
-        Plano {
-            arquivos: arquivos
+        Plano::de_nomes(
+            arquivos
                 .iter()
-                .map(|(c, b)| (*c, b.map(|b| b.to_vec())))
+                .map(|(c, b)| (String::from(*c), b.map(|b| b.to_vec())))
                 .collect(),
+        )
+    }
+
+    fn de_nomes(arquivos: Arvore) -> Plano {
+        Plano {
+            arquivos,
             falho: "",
             falhas: AtomicUsize::new(0),
+            listagem: None,
         }
     }
 
@@ -197,7 +208,7 @@ impl Plano {
         if id == 0 {
             ""
         } else {
-            self.arquivos[id as usize - 1].0
+            &self.arquivos[id as usize - 1].0
         }
     }
 
@@ -208,7 +219,7 @@ impl Plano {
             .iter()
             .enumerate()
             .filter_map(move |(i, (c, _))| {
-                let (dir, _) = c.rsplit_once('/').unwrap_or(("", c));
+                let (dir, _) = c.rsplit_once('/').unwrap_or(("", c.as_str()));
                 (dir == pai).then_some(i)
             })
     }
@@ -256,7 +267,7 @@ impl crate::vfs::SistemaDeArquivos for Plano {
     ) -> Result<usize, crate::vfs::Erro> {
         let (nome, conteudo) = &self.arquivos[no.id as usize - 1];
         let conteudo = conteudo.as_deref().ok_or(crate::vfs::Erro::NaoEhArquivo)?;
-        if *nome == self.falho
+        if nome.as_str() == self.falho
             && self
                 .falhas
                 .try_update(Ordering::AcqRel, Ordering::Acquire, |f| f.checked_sub(1))
@@ -278,6 +289,12 @@ impl crate::vfs::SistemaDeArquivos for Plano {
         dir: &crate::vfs::No,
         indice: usize,
     ) -> Result<Option<crate::vfs::Entrada>, crate::vfs::Erro> {
+        if let Some((de, onde, erro)) = self.listagem
+            && self.caminho(dir.id) == de
+            && indice == onde
+        {
+            return Err(erro);
+        }
         Ok(self
             .filhos(dir.id)
             .nth(indice)
@@ -606,3 +623,88 @@ pub fn a_formula_do_pcr_8_e_uma_so() -> Resultado {
     }
     Ok(())
 }
+
+/// A raiz que existe e não se lista é ilegível, e não ausente (o B3 do
+/// adversário do lote 1): o btrfs diz `NaoEncontrado` de uma entrada que
+/// ele não descreve — um link, um nó de dispositivo, um item sem inode —, e
+/// a listagem para ali. Com um [`Plano`] cuja listagem da raiz falha assim
+/// no índice 1, o `C` é o da raiz ilegível com o código `OUTRO`, e não o da
+/// ausente, e o leitor não vê arquivo nenhum. A mesma falha num
+/// subdiretório deixa só ele ilegível. A instantânea do boot volta no fim.
+pub fn a_raiz_que_nao_se_lista_e_ilegivel() -> Resultado {
+    use atualizacao::configuracao::{self as forma, Entrada, Estado, Raiz, Tipo};
+    let arvore: [(&'static str, Option<&[u8]>); 4] = [
+        ("administradores", Some(b"adm\n")),
+        ("x", Some(b"um link")),
+        ("politica", Some(b"papel x\n")),
+        ("sub", None),
+    ];
+    let medir = |listagem: Option<(&'static str, usize, crate::vfs::Erro)>| {
+        let mut plano = Plano::de(&arvore);
+        plano.listagem = listagem;
+        com_o_plano(plano, || {
+            let (guardado, c) = configuracao::trocar_de_teste();
+            let adm = configuracao::bytes(Arquivo::Administradores);
+            configuracao::devolver_de_teste(guardado);
+            (c, adm)
+        })
+    };
+    let ausente = forma::canonica(&Raiz::Ausente).map_err(|_| "a forma da ausente")?;
+    let ilegivel =
+        forma::canonica(&Raiz::Ilegivel(codigo::OUTRO)).map_err(|_| "a forma da ilegivel")?;
+    let (inteira, adm) = medir(None)?;
+    if inteira == ausente || inteira == ilegivel || adm.as_deref() != Ok(&b"adm\n"[..]) {
+        return Err("a arvore sem a falha da listagem nao se mediu inteira");
+    }
+    let (c, adm) = medir(Some(("", 1, crate::vfs::Erro::NaoEncontrado)))?;
+    if c == ausente {
+        return Err("a raiz que existe e nao se lista foi medida como ausente");
+    }
+    if c != ilegivel {
+        return Err("a raiz que nao se lista nao e a ilegivel com o codigo OUTRO");
+    }
+    if adm.is_ok() {
+        return Err("o leitor viu um arquivo da raiz ilegivel");
+    }
+    // Num subdiretório, só ele fica ilegível.
+    let (c, adm) = medir(Some(("sub", 0, crate::vfs::Erro::NaoEncontrado)))?;
+    let resumo = |b: &[u8]| Estado::Legivel {
+        tamanho: b.len() as u32,
+        resumo: forma::resumo_do_arquivo(b),
+    };
+    let esperado = forma::canonica(&Raiz::Listada(&[
+        Entrada {
+            caminho: b"administradores",
+            tipo: Tipo::Arquivo,
+            estado: resumo(b"adm\n"),
+        },
+        Entrada {
+            caminho: b"politica",
+            tipo: Tipo::Arquivo,
+            estado: resumo(b"papel x\n"),
+        },
+        Entrada {
+            caminho: b"sub",
+            tipo: Tipo::Diretorio,
+            estado: Estado::Ilegivel(codigo::OUTRO),
+        },
+        Entrada {
+            caminho: b"x",
+            tipo: Tipo::Arquivo,
+            estado: resumo(b"um link"),
+        },
+    ]))
+    .map_err(|_| "a forma da lista a mao")?;
+    if c != esperado || adm.as_deref() != Ok(&b"adm\n"[..]) {
+        return Err("o subdiretorio que nao se lista nao ficou ilegivel sozinho");
+    }
+    let m = configuracao::medida().ok_or("a configuracao nao foi medida")?;
+    if configuracao::recalcular() != Some(m.c) {
+        return Err("a instantanea do boot nao voltou");
+    }
+    Ok(())
+}
+
+/// Uma árvore de um [`Plano`]: cada entrada pelo caminho relativo, `None` um
+/// diretório, `Some` um arquivo com os bytes.
+type Arvore = Vec<(String, Option<Vec<u8>>)>;

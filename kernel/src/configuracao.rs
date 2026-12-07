@@ -352,7 +352,20 @@ fn ler(relativo: &str) -> Result<Vec<u8>, crate::vfs::Erro> {
 fn ler_a_arvore() -> Instantanea {
     let filhos = match listar("") {
         Ok(f) => f,
-        Err(crate::vfs::Erro::NaoEncontrado) => return Instantanea::Ausente,
+        // Ausente só quando a raiz mesma não existe. O btrfs também diz
+        // `NaoEncontrado` de uma entrada da listagem que ele não descreve —
+        // um link, um nó de dispositivo, um item de diretório sem inode
+        // (`vfs/btrfs/mod.rs`, `no_de`) —, e a listagem inteira para ali:
+        // essa raiz não está ausente, está ilegível (o estado 2, que nada
+        // sela — A11).
+        Err(crate::vfs::Erro::NaoEncontrado)
+            if matches!(
+                crate::vfs::resolver(DIRETORIO),
+                Err(crate::vfs::Erro::NaoEncontrado)
+            ) =>
+        {
+            return Instantanea::Ausente;
+        }
         Err(e) => return Instantanea::Ilegivel(codigo_do(e), e),
     };
     let mut guardadas: Vec<Guardada> = Vec::new();
