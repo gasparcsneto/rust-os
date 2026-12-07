@@ -24,6 +24,16 @@ mTLS, de certificados de longa duração ou de consumidores comerciais
 sensíveis. As outras entradas curtas dos itens 7 a 12 da
 [ordem](#a-ordem-recomendada) seguem abertas, com a recomendação provisória.
 
+**O estado em 7/12/2026.** O dono decidiu, com condições, o que estava
+aberto e maduro: a C-1, a C-2, a C-3 e a C-4 da R13-BOOT; a DH-4, a HO-A3, a
+HO-B3, a I-1, a I-4a (a revisão pontual da DH-3), a HO-D1, a HO-RELOGIO e a
+HO-I1 do handoff; a POL-RAIZ, a COTA-ORFAO, a AUD-INUNDA, a AUD-CAMPO-RESUMO
+e a reserva do `process.fault`; os residuais C1 a C5 da DT-1; a P-HISTORIA e
+a C-COMPACTA; a Root YE (e a REVOGA, ainda provisória); e a direção da
+R13-CONSENT com a ALC-TEMP. Estão nas [decididas em
+7/12/2026](#as-decididas-em-7122026). Seguem abertas, sem decisão pedida
+agora, as do roteiro sem consumidor — o dono pediu que não começassem.
+
 **O que está aberto não está decidido.** Recomendar não é aprovar (1.6):
 cada entrada diz o que este dossiê recomenda, e nenhuma muda de estado sem a
 palavra do dono. Nenhuma se implementa antes da aprovação (5.3). E nenhuma
@@ -83,12 +93,6 @@ continuidade.
 
 | Id | Decisão | Área de 5.3 | Destrava | Exposição de hoje | Fonte |
 |---|---|---|---|---|---|
-| [POL-RAIZ](#pol-raiz) | A política gravada na raiz diante de uma versão que exerce permissões novas — achada no sub-lote (b) da DT-1 (30/11/2026) | Policy (como uma permissão nova chega à política de uma máquina); persistência (a raiz) | o Terminal e as janelas depois de uma atualização A/B numa máquina provisionada antes da DT-1 | média: a regressão é silenciosa e fechada — o Terminal e o servidor ficam sem os nomes e sem o foco; o console físico continua | [DT-1](#dt-1-fechada), o sub-lote (b) |
-| [COTA-ORFAO](#cota-soma-fechada) | O processo da pessoa que saiu: ninguém o encerra, e ele segura a cota dela até sair sozinho ou até o reboot — o M1 do adversário da COTA-SOMA (30/11/2026) | o Gate e a autorização (o alcance do `process.terminate`) | a recuperação sob saturação da COTA-SOMA | média: a cota de uma pessoa fica presa por um processo dela que ninguém alcança | [COTA-SOMA](#cota-soma-fechada) |
-| [AUD-CAMPO-RESUMO](#aud-campo-fechada) | O resumo sem chave dos parâmetros de uma recusa do console, que confirma um palpite por dicionário a quem lê a auditoria — a investigação da AUD-CAMPO (30/11/2026) | a semântica da auditoria; custódia (um resumo com chave) | — | baixa: só quem tem `audit.read` ou o journal decifrado | [AUD-CAMPO](#aud-campo-fechada) |
-| [P-HISTORIA](#p-historia) | A história da autoridade que cresce sem fim — **não aprovada** (30/11/2026); a [proposta nova](#a-proposta-nova-1122026), com as medidas, aguarda o dono (1/12/2026): a investigação, as medições e uma nova proposta [C] estavam autorizadas, comparando manter, aumentar a capacidade, checkpoints verificáveis, histórico segmentado e consolidação com as lápides inteiras; nada muda a semântica da persistência | persistência (o formato da base) | — | baixa: depois de dezenas de milhares de operações, a persistência para, fechada | [PERSISTENCIA](PERSISTENCIA.md#como-ficou-76) |
-| [R13-CONSENT](#r13-consent) | O consentimento — a Pessoa perguntada, e o registro que ela lê | Policy e autorização; quem lê a auditoria | o título da fase 13 | baixa: um agente edita o campo que a Pessoa largou, sem perguntar; ela não lê o registro | [Roteiro](../README.md#roteiro), fase 13 |
-| [ALC-TEMP](#alc-temp) (DX-1) | A expansão temporária de alcance, por titular | Policy; autoridade dada por tempo | parte do consentimento | indireta: o acesso de uma hora vira linha da política até alguém tirá-la | [USABILIDADE](USABILIDADE.md#decisões-novas--para-quem-decide) |
 | [R13-DESFAZER](#r13-desfazer) | O desfazer | persistência e auditoria | fecha a fase 13 | nenhuma nova | [Roteiro](../README.md#roteiro), fase 13 |
 | [R12-SIMD](#r12-simd) | O SIMD nos processos | semântica de operação (o contrato dos registradores) | as otimizações de cifra (fase 12) | nenhuma: o custo da cifra em software | [Roteiro](../README.md#roteiro), fase 12 |
 | [R12-CERT](#r12-cert) | A gestão de certificados: quem admite uma raiz na imagem, e a revogação — a RAIZ está decidida (30/11/2026, na (a), com condições); a REVOGA foi aprovada, na (a), **só provisoriamente**, e se reavalia antes do mTLS, de certificados de longa duração ou de consumidores sensíveis | confiança (uma raiz nova); semântica de segurança nova (a revogação: o estado desconhecido, a lista vencida) | a gestão de certificados do roteiro, antes da R12-mTLS (fase 12) | baixa: ninguém escreve as âncoras em execução, e a produção leva só as duas raízes da Let's Encrypt; sem revogação, um certificado revogado vale até vencer — a folha pública que a fumaça real viu valia 90 dias —, para quem já está no caminho de um destino da política, e a resposta do IC continua provada pela raiz dele | [Roteiro](../README.md#roteiro), fase 12; [ICP](ICP.md#o-tls-público-icp-4a) |
@@ -121,6 +125,13 @@ continuidade.
 | AUD-FALHA | (c), no lugar da (a) recomendada | [AUD-FALHA](#aud-falha-fechada) | [AUD-FALHA](#aud-falha) |
 | AUD-CAMPO | (a), com a investigação do resumo dos parâmetros | [AUD-CAMPO](#aud-campo-fechada) | [AUD-CAMPO](#aud-campo) |
 | R12-CERT-RAIZ | (a), com condições | [R12-CERT-RAIZ](#r12-cert-raiz-fechada) | [R12-CERT](#r12-cert) |
+| R13-BOOT: C-1 a C-4 (7/12) | C-1 (b); C-2 (b') com a (e2); C-3 (p) e o estudo da (j) só no PCR 0; C-4 (a)+(b)+(f1)+(g) | [R13-BOOT: a C-1 a C-4](#r13-boot-a-c-1-a-c-2-a-c-3-e-a-c-4-fechadas) | [As demonstrações e as [C] novas](#as-demonstrações-e-as-c-novas) |
+| R15-HANDOFF: DH-4 e as do aceite (7/12) | DH-4 (b) e a direção da (c); HO-A3 (b); HO-B3 (a); I-1; I-4a (a revisão pontual da DH-3); HO-D1 e HO-RELOGIO (t1)+(r2); HO-I1 (a) | [R15-HANDOFF: a DH-4](#r15-handoff-a-dh-4-e-o-que-se-decide-com-ela-fechadas) | o [HANDOFF](HANDOFF.md) |
+| POL-RAIZ, COTA-ORFAO, AUD-INUNDA, AUD-CAMPO-RESUMO, `process.fault` (7/12) | (1); (1)+(3); (c) com controle hierárquico; R1; (a) | [As exposições](#as-exposições-achadas-no-desenvolvimento-fechadas) | [POL-RAIZ](#pol-raiz), [COTA-SOMA](#cota-soma-fechada), [AUD-CAMPO](#aud-campo-fechada), [AUD-FALHA](#aud-falha-fechada) |
+| DT-1: C1 a C5 (7/12) | C1 (2)+(4); C2 (a); C3 (a)+(b); C4 (a); C5 (b) | [DT-1: os residuais](#dt-1-os-residuais-c1-a-c5-fechados) | [DT-1](#dt-1-fechada) |
+| P-HISTORIA e C-COMPACTA (7/12) | (3), com condições; C-COMPACTA (a) e o estudo da (c) | [A persistência](#a-persistência-a-p-historia-e-a-c-compacta-fechadas) | [A proposta nova](#a-proposta-nova-1122026) |
+| R12-CERT: Root YE e REVOGA (7/12) | (Y1) só para a Root YE; REVOGA (a) provisória | [R12-CERT: a Root YE](#r12-cert-a-root-ye-e-a-revoga) | [R12-CERT](#r12-cert) |
+| R13-CONSENT e ALC-TEMP (7/12) | a direção (b)+(c) e a (b) | [R13-CONSENT e ALC-TEMP](#r13-consent-e-alc-temp-direção-decidida) | [R13-CONSENT](#r13-consent), [ALC-TEMP](#alc-temp) |
 
 ## A ordem recomendada
 
@@ -1175,6 +1186,9 @@ inspecionável: nada de reinício automático quando a medição recusa.
 
 #### As demonstrações e as [C] novas
 
+> **Decididas em 7/12/2026** — ver [a fechada](#r13-boot-a-c-1-a-c-2-a-c-3-e-a-c-4-fechadas).
+> O texto abaixo é o registro das propostas, como estavam antes da decisão.
+>
 > **Pendentes, de 03/12/2026.** As demonstrações que a decisão pede antes de
 > consolidar a implementação mostraram que a direção aprovada não basta
 > sozinha: quatro decisões [C] novas, conferidas por um adversário, que as
@@ -1888,6 +1902,9 @@ do adversário do B4 da auditoria.
 
 #### A proposta nova (1/12/2026)
 
+> **Decidida em 7/12/2026** — ver [a fechada](#a-persistência-a-p-historia-e-a-c-compacta-fechadas). O texto
+> abaixo é o registro da proposta, como estava antes da decisão.
+
 As medidas saem do `cargo xtask historia` (`xtask/src/persistencia/historia.rs`). Ele roda no x86_64, no QEMU, com o
 `swtpm`, e lê a base compactada de verdade no hospedeiro. Cada número diz se foi medido ou se é conta.
 
@@ -2336,6 +2353,9 @@ lote EXECUTADO.
 
 ### POL-RAIZ
 
+> **Decidida em 7/12/2026** — ver [a fechada](#as-exposições-achadas-no-desenvolvimento-fechadas). O texto
+> abaixo é o registro da proposta, como estava antes da decisão.
+
 **A política gravada na raiz diante de uma versão que exerce permissões
 novas.** Achada no sub-lote (b) da [DT-1](#dt-1-fechada), em 30/11/2026 (o
 achado G do adversário do sub-lote (a)); nada implementado além do texto.
@@ -2387,6 +2407,9 @@ achado G do adversário do sub-lote (a)); nada implementado além do texto.
   política certa, arma. A mutação que tira a conferência reprova o caso.
 
 ### R13-CONSENT
+
+> **Decidida em 7/12/2026** — ver [a fechada](#r13-consent-e-alc-temp-direção-decidida). O texto
+> abaixo é o registro da proposta, como estava antes da decisão.
 
 **O consentimento — a Pessoa perguntada, e o registro que ela lê.**
 Decidido com a [ALC-TEMP](#alc-temp) (DX-1).
@@ -2441,6 +2464,9 @@ Decidido com a [ALC-TEMP](#alc-temp) (DX-1).
 - **Destrava.** O título da fase 13; o [R13-DESFAZER](#r13-desfazer).
 
 ### ALC-TEMP
+
+> **Decidida em 7/12/2026** — ver [a fechada](#r13-consent-e-alc-temp-direção-decidida). O texto
+> abaixo é o registro da proposta, como estava antes da decisão.
 
 **A expansão temporária de alcance, por titular** — a **DX-1** do
 relatório da continuidade. Decidida com o [R13-CONSENT](#r13-consent),
@@ -5262,8 +5288,51 @@ teclado.** Decidida em 30/11/2026.
       esc`, no lote CAD-FUMACA; ver o README, em Consoles): o log diz o
       console por cima — o foco é a palavra do kernel no log, não
       provada por uma tecla (ver o README, em Consoles) —, e o clique do
-      mouse não alcança a janela; a suíte
+      mouse não alcança a janela. O lote fechou na CI 617 (`b2be576`):
+      os quatro passos passaram nas oito fumaças — a de depuração, a
+      `--release`, a `--teclado usb` e a `--video virtio`, nas duas
+      arquiteturas. A fumaça prova a sequência no kernel de produção pelo
+      teclado do emulador. Não prova o foco, a entrega das teclas, a
+      síntese por software nem as teclas a caminho: isso é da suíte, que
       a aperta, além disso, pelos eventos de cada driver.
+    - **A validação comportamental (SAS-VAL, 7/12/2026).** A sequência e
+      o `Esc` foram validados por comportamento, e não por um registro
+      declaratório do kernel, em três casos `caminho:` novos. (1) **A
+      entrega:** com o console por cima, o texto que a Pessoa digita pelo
+      **mesmo teclado** que apertou a sequência — o caminho comum, o
+      `virtio-input`, o USB e, no x86, o 8042 — chega à linha do físico e
+      executa; o histórico das teclas tem exatamente o que foi digitado.
+      (2) **A ausência:** nenhum evento de tecla entra em canal nenhum, o
+      pseudo-terminal e a linha do Terminal não mudam, a janela com o foco
+      da Pessoa — o Terminal ou o formulário de um agente — não recebe
+      nada, nem o `delete` da sequência nem o `Esc`; e, depois do `Esc`, até
+      a Pessoa clicar, a tecla continua indo ao console. A conta é do
+      kernel (`eventos::teclas_oferecidas_de_teste`, só em `modo-teste`:
+      todo evento de tecla oferecido a um canal), sem espera de relógio.
+      (3) **A síntese:** só `teclado::evento`, chamada pelos três drivers,
+      aperta a sequência ou o `Esc`; o `ui.act` (`cancel`, `set_value`), o
+      pseudo-terminal, um evento publicado num canal, o caractere de um
+      console e o botão Limpar não o fazem, e nove mutações que os fazem
+      apertá-la reprovam o caso `nao se sintetiza por fora`. (4) **Os
+      pendentes:** a tecla digitada na janela vai a ela e a da fila do
+      físico ao físico, na ordem, na sequência e no `Esc`; soltar depois da
+      sequência uma tecla apertada antes não gera tecla nem prende
+      modificador; a sequência apertada duas vezes, ou com o console já por
+      cima, conta uma vez por aperto e não muda fila nem linha. **As
+      mutações:** 50 reprovadas — as 17 do sub-lote (c), as 4 do
+      adversário, 20 novas por regra e as 9 de síntese —; duas equivalentes
+      sobrevivem, por escrito: o ramo do `delete` e o do `Esc` sem o
+      `return`, que a tabela de caracteres já não traduz em texto. **O que
+      fica:** o hardware real, um *firmware* ou um driver comprometido
+      abaixo de `teclado::evento`, e quem não aperta a sequência; o laço de
+      produção (`Proximo::poll`) não é exercido pela suíte; os canais
+      `fabric.*`, `message.*`, `stream.*`, `net.*`, `fs.*` e `user.run` não
+      levam a sequência pela estrutura — nenhum chama `teclado::evento` —,
+      sem um caso próprio. Observado, sem regra nova: a repetição automática
+      do `delete` do `virtio-input` reaperta a sequência (lido no código,
+      inofensivo: cada aperto só traz o console por cima); o histórico
+      (`keyboard.read`) recebe o que a Pessoa digita no console, por
+      desenho; e uma tecla de função com o console por cima age na barra.
 - **Feito, no sub-lote (d)** — a 3(d) e a 3(c): o rastro da tecla.
   - **A medida, antes do código.** A sonda `rastro:` da suíte lê tudo o que
     um processo de outro principal lê — os relatórios do `system.read` sem
@@ -5947,3 +6016,183 @@ Decidida em 30/11/2026.
   - Toda ampliação efetiva da confiança é [C].
 - **O registro.** A proposta completa, com as evidências, está em
   [R12-CERT](#r12-cert).
+
+### As decididas em 7/12/2026
+
+Em 7 de dezembro de 2026 o dono do projeto aprovou, em duas mensagens, as
+decisões abertas do documento consolidado daquele dia, observadas as
+condições de cada uma. Como em 30/11, **as condições são requisitos de
+aceitação**, e não pedidos de aprovação a cada etapa; só uma decisão
+genuinamente nova [C] interrompe o que depende dela, e as frentes
+independentes continuam. A prioridade é da AUD-INUNDA, da C-1 e da C-2 da
+R13, dos residuais da DT-1 e da validação comportamental da sequência de
+atenção segura (SAS-VAL); as demais avançam por risco, dependência e custo.
+**Não começam agora** as decisões do roteiro sem consumidor (a R13-DESFAZER,
+a R12-SIMD, a R12-mTLS, a R12-PROXY, a R12-QUIC, as R12-IC, as R15 de
+remotos, presença, continuidade e pacotes, e as B5), nem a portabilidade
+para outra placa. Continuam fechadas todas as decisões fechadas, **menos a
+revisão pontual da DH-3** que a I-4a autoriza. Nenhuma autoridade, Gate,
+Policy ou raiz de confiança paralela ou nova sem autorização.
+
+#### R13-BOOT: a C-1, a C-2, a C-3 e a C-4 (fechadas)
+**As limitações da direção (b)+(b1).** Decididas em 7/12/2026; as propostas
+em [As demonstrações e as [C] novas](#as-demonstrações-e-as-c-novas).
+- **C-1 — (b).** Medir a configuração de confiança **efetivamente
+  utilizada** antes da abertura dos selos, com as precedências, os valores
+  padrão e os arquivos relevantes. Preservar o quórum `system.update` e a
+  semântica do R1. Validar: o provisionamento inicial, a substituição
+  concorrente da configuração, as alterações legítimas, a atualização
+  conjunta de kernel e configuração, as falhas de energia e a adulteração
+  do disco.
+- **C-2 — (b'), o selo em dois estágios, com a (e2).** Preservar os
+  atributos e o nome do índice do ICP-5. Validar a atomicidade entre o
+  avanço do contador e o selo pendente, a concorrência, a recuperação, a
+  revogação, a reutilização de selos antigos e a proteção da autorização do
+  índice. A (e2) — reinstalar, não migrar — foi confirmada: não há
+  instalação, identidade ou chave a preservar, e a migração (e1) não se
+  desenvolve agora.
+- **C-3 — (p)**, a previsão das medições do iniciador e do Secure Boot. O
+  **estudo** da (j), só para o PCR 0 e depois da C-2; antes de ativá-la em
+  produção, demonstrar a segurança dela diante de firmware hostil, de
+  interrupções de energia, da reutilização e da manipulação das medições
+  posteriores — se não for possível, ela volta ao dono como exceção de
+  manutenção, com o risco explícito. **Nenhuma janela que tire o PCR 2 ou o
+  PCR 4.**
+- **C-4 — (a)+(b)+(f1)+(g).** As garantias documentadas por classe de
+  plataforma. Nas imagens de produção, nada nasce nem migra como identidade
+  protegida sem boot medido válido. Não confiar só no que o iniciador
+  relata: conferir a cadeia de medições, o registro de eventos, os bancos
+  PCR e as condições da plataforma. A falta da IOMMU e as limitações físicas
+  ficam como riscos explícitos. Nenhuma garantia de hardware físico
+  declarada só pelo QEMU ou pelo `swtpm`.
+
+#### R15-HANDOFF: a DH-4 e o que se decide com ela (fechadas)
+**De onde vem o aceite, e as restrições dele.** Decididas em 7/12/2026; as
+propostas no documento consolidado de 7/12 (ver o [HANDOFF](HANDOFF.md)).
+- **DH-4 — (b)**, no lugar da (a) recomendada: o aceite do primeiro marco
+  pelo **console seguro que já existe**, porque o aceite confiável pelo
+  caminho seguro da Pessoa era uma condição anterior. Concluir a SAS-VAL
+  antes de depender dessa garantia. O procedimento é fixo e verificável, e
+  não ensina a Pessoa a executar comandos que uma janela comum mostre. A
+  **direção** da (c) — uma pergunta do kernel no console — é aprovada como
+  evolução compartilhada com a R13-CONSENT (abaixo).
+- **HO-A3 — (b).** Começar o handoff exige a manifestação legítima da
+  Pessoa; a ação genérica da árvore de interface não basta.
+- **HO-B3 — (a)**, condicionada à identificação **inequívoca** da instância
+  do processo filho: o pid sozinho não basta se puder ser reutilizado.
+  Reutilizar um mecanismo existente, ou um interno equivalente, sem criar
+  uma identidade nova de autoridade.
+- **I-1.** O aceite não pode vir da árvore de acessibilidade nem de ações
+  de agentes não autorizadas.
+- **I-4a — a revisão pontual da DH-3.** O residual não é aceito como
+  solução definitiva. Só para isto: vincular o handoff à identidade
+  criptográfica do dispositivo selecionado e à relação de pareamento
+  dele. O nome continua servindo para a Pessoa escolher, mas não redireciona
+  uma operação pendente para outro dispositivo. Validar a revogação, o novo
+  pareamento com o mesmo nome, as consultas pendentes, a perda de conexão e
+  as respostas de outro dispositivo.
+- **HO-D1 e HO-RELOGIO — (t1)+(r2).** Temporizadores do kernel para os
+  programas, limitados por titular, e uma permissão específica de relógio;
+  o `system.read` sai dos manifestos que não precisam das outras operações
+  dele. Validar os prazos vencidos, o escalonamento, os limites de recursos
+  e os canais laterais.
+- **HO-I1 — (a)**, no lugar da (b) recomendada: separar a permissão de usar
+  o fluxo remoto aceito da de iniciar fluxos remotos novos, preservando a
+  semântica dos fluxos, o Gate, a Policy e o menor privilégio.
+
+#### As exposições achadas no desenvolvimento (fechadas)
+Decididas em 7/12/2026.
+- **[POL-RAIZ](#pol-raiz) — (1).** Conferir a compatibilidade da política
+  efetivamente aplicável antes de armar uma atualização; dizer as
+  permissões que faltam, preservar a versão anterior e não conceder
+  permissão nova automaticamente.
+- **COTA-ORFAO — (1)+(3)** — a (3) só como recurso para **identificar o
+  alvo** quando a Pessoa estiver removida ou revogada. O papel histórico não
+  restaura permissão do processo órfão nem dá autoridade a quem pede; o Gate
+  continua decidindo a contenção.
+- **AUD-INUNDA — (c), com controle hierárquico de carga**: limites por
+  processo, por titular e da capacidade global, sem que vários processos ou
+  sessões os contornem; nenhum fio em espera segurando o que a drenagem da
+  auditoria precisa; o coletor e os serviços essenciais disponíveis. **A
+  revogação confirmada não é revertida pela inundação nem pelo reboot** —
+  demonstrado diretamente, sem presumir que a contrapressão sozinha baste.
+  Uma mudança a mais na semântica da persistência é uma [C] própria.
+- **AUD-CAMPO-RESUMO — R1.** O resumo do vazio nas recusas do console por
+  campo não declarado; o formato, a cadeia, o journal, a C1 da auditoria e
+  o I7 preservados; os registros anteriores não se corrigem, e isso fica
+  escrito.
+- **`process.fault` — (a)**, no lugar da (b) recomendada: reservar os
+  identificadores de evento exclusivos do kernel, para que um pedido
+  inválido não se confunda com um evento interno, preservando a
+  identificação e a auditoria do pedido recusado. O NSF continua
+  observação e resposta, nunca uma segunda autoridade.
+
+#### DT-1: os residuais C1 a C5 (fechados)
+Decididos em 7/12/2026; as propostas nos relatórios dos sub-lotes e na
+[fechada da DT-1](#dt-1-fechada).
+- **C1 — (2)+(4)**: nenhuma camada de outro principal acima da janela com o
+  foco enquanto a linha dela pede uma credencial, e o indicador do dono da
+  janela, **controlado pelo kernel e protegido contra sobreposição e
+  imitação no lugar reservado**. **C2 — (a)**: sem ninguém entrado, a tecla
+  da Pessoa na linha de comando solta o arrendamento de outro. **C3 —
+  (a)+(b)**: o físico engole até o Enter quando o foco cai de um console que
+  pedia uma credencial, e as teclas da fila de uma janela de Terminal morta
+  somem. **C4 — (a)**: com o console por cima, a linha do físico é da
+  Pessoa. **C5 — (b)**: o texto depois de `senha ` e de `login <nome> `
+  não ecoa nem aparece na árvore — e investigar também o histórico, as
+  versões, as revisões, os eventos de edição, o comprimento das credenciais
+  e os demais metadados observáveis.
+- Validar as mudanças de foco, a concorrência, o fim do Terminal, o descarte
+  dos eventos pendentes e a exclusividade da entrada protegida.
+- **A SAS-VAL** se conclui com testes comportamentais reais — a tecla que
+  chega ao console seguro e não chega às aplicações —, sem usar só os
+  registros declaratórios do kernel como prova.
+
+#### A persistência: a P-HISTORIA e a C-COMPACTA (fechadas)
+Decididas em 7/12/2026.
+- **[P-HISTORIA](#a-proposta-nova-1122026) — (3)**, os checkpoints
+  verificáveis, com as quatro condições da proposta e mais estas: distinguir
+  o compromisso criptográfico da recuperação integral da história;
+  preservar os registros que as garantias de auditoria aprovadas pedem;
+  demonstrar a equivalência entre a reconstrução integral e a consolidada;
+  preservar integralmente as lápides e as revogações; medir o crescimento
+  residual das lápides; validar a migração, o rollback A/B, as interrupções
+  de energia e a recuperação sob saturação; reinstalar não é solução
+  definitiva. O formato novo respeita o piso da atualização e as decisões
+  fechadas; uma garantia aprovada que a (3) não consiga preservar volta ao
+  dono antes da consolidação.
+- **C-COMPACTA — (a), temporariamente**, e o **estudo** da (c) junto com a
+  P-HISTORIA — as reservas para as operações críticas e a gravação da
+  auditoria em segmentos —, preservando a AUD-JUNTO. O estudo não autoriza
+  uma ordem nova de persistência sem a validação e a decisão
+  correspondentes.
+
+#### R12-CERT: a Root YE e a REVOGA
+Decididas em 7/12/2026. A [R12-CERT-RAIZ](#r12-cert-raiz-fechada), a regra
+geral, continua fechada como estava.
+- **RAIZ-YE — (Y1), só para a ISRG Root YE**, com a ampliação no tempo
+  aceita — como âncora, ela vale depois de o certificado cruzado pela X2
+  vencer. A admissão segue condicionada à conferência da identidade
+  criptográfica, da impressão, do `pathLen`, das restrições de nome, dos usos
+  e do escopo de confiança; qualquer outra ampliação volta ao dono. **A Root
+  YE não entra antes do tempo**, enquanto a cadeia de hoje funcionar. As
+  âncoras aprovadas passam por uma revisão administrativa periódica.
+- **REVOGA — a (a), ainda provisória**, reavaliada antes do mTLS, de
+  certificados de longa duração ou de aplicações comerciais sensíveis; a
+  ausência de revogação não é uma característica definitiva.
+
+#### R13-CONSENT e ALC-TEMP (direção decidida)
+Decidida em 7/12/2026: a **direção** [R13-CONSENT](#r13-consent) (b)+(c) e
+[ALC-TEMP](#alc-temp) (b).
+- A autoridade temporária tem: escopo explícito; prazo verificável; limite
+  na autoridade de quem concede; revogação efetiva; auditoria da concessão,
+  do uso, da expiração e da revogação; comportamento seguro depois de um
+  reboot; nenhuma delegação implícita; e a reconfirmação pelo Gate quando
+  couber. Ela não vira autorização genérica para qualquer operação
+  sensível.
+- A Pessoa consulta as operações feitas em nome dela, sem obter registros
+  confidenciais de outros titulares.
+- **Uma infraestrutura só** de confirmação segura, compartilhada com a (c)
+  da DH-4.
+- O consentimento específico por operação é uma evolução a especificar à
+  parte.

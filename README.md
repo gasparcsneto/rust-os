@@ -13115,6 +13115,52 @@ sequência para si em nenhum dispositivo. A CI a roda nos jobs da fumaça, sem j
 mutação — o kernel que ignora o `delete` com o Ctrl e o Alt apertados —
 reprova a sonda: `o kernel nao escreveu a sequencia de atencao ... em 8 s`.
 
+**O encerramento do lote, na CI 617** (`b2be576`, 48 de 48 jobs verdes).
+Os quatro passos — as quatro linhas `[atencao] ok` no log da sonda —
+rodaram e passaram em oito fumaças, quatro por arquitetura: a de
+depuração, a `--release` e a `--teclado usb`, nos jobs `Testes (<arch>,
+resto)`, e a `--video virtio`, nos jobs `Tela virtio-gpu (<arch>, 2/2)`. O
+release e o `--video virtio`, que a rodada local deixou para a CI, ficam
+cobertos por ela.
+
+- **O que a fumaça demonstra**, no kernel de produção e pelo teclado que o
+  emulador entrega:
+  - a sequência chega ao kernel, e as três quase-sequências não;
+  - o kernel diz o console por cima uma vez por sequência;
+  - o clique não alcança uma janela enquanto o console está por cima;
+  - o `Esc` traz as janelas de volta.
+- **O que ela não demonstra:**
+  - o foco: é a palavra do kernel no log, e nenhuma tecla da sonda o
+    confere;
+  - que as teclas cheguem ao console de verdade e não às janelas;
+  - que um programa ou um agente não consiga produzir a sequência;
+  - o que acontece com as teclas a caminho nas transições;
+  - um teclado de verdade, ou um *firmware* que tome a sequência para si.
+
+  Isso é da suíte (os casos `caminho:` da 2(d), nos três teclados, pelos
+  eventos de cada driver), e não desta fumaça.
+
+**A suíte o confere por comportamento** (o lote SAS-VAL, 7/12/2026), em
+três casos `caminho:`:
+
+- `a sequencia entrega o texto ao fisico por cada teclado`: com o
+  console por cima, o texto digitado pelo mesmo teclado que apertou a
+  sequência — o comum, o `virtio-input`, o USB e, no x86, o 8042 — chega à
+  linha do físico e executa;
+- `com o console por cima a tecla nao chega a janela nenhuma`: nenhum
+  evento de tecla é oferecido a canal nenhum — a conta é do kernel, só da
+  compilação de teste —, nem o `delete` da sequência nem o `Esc`, com o
+  foco da Pessoa no formulário de um agente;
+- `o esc e a sequencia repetida com teclas pendentes`: as teclas a
+  caminho vão a quem as tinha, na ordem, e soltar uma tecla depois da
+  sequência não gera tecla.
+
+E o caso `nao se sintetiza por fora` reprova as nove mutações que dão a
+sequência ou o `Esc` ao `ui.act`, ao pseudo-terminal, a um evento num
+canal, ao caractere de um console ou ao botão Limpar. Cinquenta mutações
+reprovaram no total; duas equivalentes ficam explicadas no dossiê
+(`docs/DECISOES.md`, DT-1).
+
 **O que fica**, sem alegar mais:
 
 - **quem não aperta a sequência.** A janela que se passa pelo Terminal —
@@ -21415,32 +21461,29 @@ padronizado.
 Os incrementos que pedem uma decisão estão reunidos, com a ordem
 recomendada, em [`docs/DECISOES.md`](docs/DECISOES.md).
 
-**O estado das decisões, em 1/12/2026.** Aprovadas, por risco,
+**O estado das decisões, em 7/12/2026.** Aprovadas, por risco,
 prioridade e dependência. **Feitas:** a AUD-CAMPO; a COTA-SOMA (com o lote
 COTA-2); a M-EXEC; a DT-1 (o caminho seguro da Pessoa), nos sub-lotes (a),
 os nomes e as linhas de credencial, (b), o controle do foco, (c), a
 sequência de atenção segura (2d), (d), o rastro da tecla (3c e 3d), e (e),
-as contas do teclado retidas e a primeira leitura — com os residuais na
-[fechada](docs/DECISOES.md#dt-1-fechada) —; e, da auditoria, a AUD-JUNTO,
-a AUD-ANEL e a AUD-FALHA.
-**A seguir:** da gestão de
-certificados, a regra das raízes (R12-CERT-RAIZ); a cadeia de boot medida
-(R13-BOOT), só depois das demonstrações que o dono exigiu — o Secure Boot
-fica no roteiro como proteção complementar —; e o handoff (R15-HANDOFF),
-que depende da M-EXEC e da DT-1. Abertas: a P-HISTORIA, não aprovada —
-a investigação e as medições estão feitas (`cargo xtask historia`), e a
-[proposta nova](docs/DECISOES.md#a-proposta-nova-1122026) espera o dono —,
-e a revogação de
-certificados, aprovada só provisoriamente e a reavaliar antes do mTLS. Com
-o dono, as [C] que o desenvolvimento descobriu: a
-[POL-RAIZ](docs/DECISOES.md#pol-raiz), a COTA-ORFAO e a AUD-CAMPO-RESUMO;
-e, da DT-1, as regras novas que a fechada deixa como riscos residuais — a
-janela de outro principal que cobre o Terminal sem a sequência, a linha de
-comando do físico sem a sequência, o físico que engole até o Enter na
-queda de uma janela, a linha do físico com o console por cima contra o
-`set_value` do agente, e mascarar a árvore e o eco depois de `senha ` e
-de `login <nome> ` —, todas isoladas, sem parar o resto. Os detalhes estão em
-[`docs/DECISOES.md`](docs/DECISOES.md#as-decididas-em-30112026).
+as contas do teclado retidas e a primeira leitura; da auditoria, a
+AUD-JUNTO, a AUD-ANEL e a AUD-FALHA; e, da R13-BOOT, a I0 a I3 (a medição do
+iniciador, o registro de eventos conferido e o fecho do PCR 8).
+**Decididas em 7/12/2026, a fazer**
+([as decididas](docs/DECISOES.md#as-decididas-em-7122026)), à frente a
+AUD-INUNDA, a C-1 e a C-2 da R13 (a configuração de confiança medida antes
+de abrir os selos, e o selo em dois estágios), os residuais C1 a C5 da DT-1
+e a validação comportamental da sequência de atenção segura (SAS-VAL); e
+depois a C-3 e a C-4 da R13, o aceite do handoff pelo console seguro (a
+DH-4 (b), depois da SAS-VAL) com a HO-A3, a HO-B3, a I-4a, a HO-D1, a
+HO-RELOGIO e a HO-I1, a POL-RAIZ, a COTA-ORFAO, a AUD-CAMPO-RESUMO, a
+reserva do `process.fault`, a P-HISTORIA (os checkpoints verificáveis) com o
+estudo da C-COMPACTA, e a direção da R13-CONSENT com a ALC-TEMP. A Root YE
+entra só quando a cadeia de hoje deixar de funcionar; a revogação de
+certificados continua provisória, a reavaliar antes do mTLS. **Não começam
+agora** as decisões do roteiro sem consumidor (a R13-DESFAZER e as das fases
+12, 14 e 15 abaixo que dependem de um consumidor). Os detalhes estão em
+[`docs/DECISOES.md`](docs/DECISOES.md#as-decididas-em-7122026).
 
 - [x] **Fase 0 — Base.** Boot bare-metal em x86_64 e aarch64, serial,
       logging estruturado, canal do agente, abstração de arquitetura.

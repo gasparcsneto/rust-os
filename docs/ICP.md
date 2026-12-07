@@ -1188,8 +1188,11 @@ relatório.
    o perfil e as âncoras da imagem. Fora do perfil, a fumaça para com
    `TLS_PROFILE_GAP` e diz o que o servidor fecha sem ele; com uma raiz
    que não é âncora, para com `TLS_ANCHOR_GAP`. Nenhum dos dois amplia
-   nada: são o relatório de uma decisão que falta. O pré-voo não
-   verifica; quem verifica é o programa.
+   nada: são o relatório do que a regra das raízes manda decidir — a
+   [R12-CERT-RAIZ](DECISOES.md#r12-cert-raiz-fechada): uma autoridade nova
+   é [C]; a Root YE já foi aprovada (7/12/2026) e entra só quando a cadeia
+   de hoje deixar de fechar. O pré-voo não verifica; quem verifica é o
+   programa.
 2. **A máquina.** O disco de testes — que leva também as âncoras e as
    redes da bancada, que a fumaça não usa; a imagem de produção leva só
    as públicas — com a política padrão e os IPv4 no teto, sobre o estado
@@ -1448,7 +1451,10 @@ nó alterados com ela também, porque já recusava o certificado inteiro.
   `icp-api.io` sobe à X2 (YE2 ← Root YE, cruzada pela X2). Se `icp-api.io`
   mudar de autoridade, o TLS recusa (`TLS_UNTRUSTED`) e o pré-voo diz
   `TLS_ANCHOR_GAP`: falha fechada. Outra âncora é outra configuração da
-  imagem, decidida à parte.
+  imagem, pela regra das raízes
+  ([R12-CERT-RAIZ](DECISOES.md#r12-cert-raiz-fechada)); a Root YE está
+  aprovada, só para quando a cadeia de hoje deixar de fechar
+  ([as decididas em 7/12/2026](DECISOES.md#r12-cert-a-root-ye-e-a-revoga)).
 - **Só IPv4 e HTTP/1.1.** O Duke conecta IPv4; o HTTP/3 está fora, de
   propósito.
 - **A hora sem fontes públicas.** O registro de hora da imagem só tem as
