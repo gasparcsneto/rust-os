@@ -9767,6 +9767,19 @@ fn orcamento(w: &mut JsonWriter) -> fmt::Result {
     w.field_u64("waiting_tasks", r.esperando as u64)?;
     escrever_medida(w, "wait_ms", &m::ESPERA_DA_AUDITORIA_MS, false)?;
     w.end_object()?;
+    // A contrapressão das chamadas de sistema dos processos (a AUD-INUNDA):
+    // as vezes dadas, as dos isentos — o kernel e os serviços essenciais —,
+    // e as esperas, pela camada que segurou. Contas, e não decisões.
+    let c = crate::contrapressao::contas();
+    w.key("syscall_waits")?;
+    w.begin_object()?;
+    w.field_u64("passed", c.passaram)?;
+    w.field_u64("exempt", c.isentas)?;
+    w.field_u64("at_ring_mark", c.no_teto)?;
+    w.field_u64("by_process", c.do_processo)?;
+    w.field_u64("by_holder", c.do_titular)?;
+    w.field_u64("by_all", c.do_todo)?;
+    w.end_object()?;
     // O atraso da auditoria: da cabeça ao que o journal já gravou — `null`
     // sem journal —, e os limiares. O do NSF é o `backlog` da saúde dele.
     w.key("audit_backlog")?;

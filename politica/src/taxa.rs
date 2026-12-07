@@ -51,6 +51,38 @@ impl Balde {
         }
     }
 
+    /// As milifichas em `agora_ms`, sem gastar nenhuma: as de antes e as que
+    /// a taxa deu desde a última conta, até o teto da rajada.
+    fn milifichas_em(&self, agora_ms: u64) -> u64 {
+        let passou = agora_ms.saturating_sub(self.ultimo_ms);
+        self.milifichas
+            .saturating_add(passou.saturating_mul(u64::from(self.taxa.por_segundo)))
+            .min(u64::from(self.taxa.rajada) * 1000)
+    }
+
+    /// As fichas inteiras do balde em `agora_ms`, sem gastar nenhuma.
+    pub fn fichas(&self, agora_ms: u64) -> u64 {
+        self.milifichas_em(agora_ms) / 1000
+    }
+
+    /// O balde está cheio em `agora_ms`: a rajada inteira — o mesmo que um
+    /// balde novo teria. Trocar um balde cheio por um novo não dá nem tira
+    /// ficha de ninguém.
+    pub fn cheio(&self, agora_ms: u64) -> bool {
+        self.milifichas_em(agora_ms) >= u64::from(self.taxa.rajada) * 1000
+    }
+
+    /// Troca a taxa em `agora_ms`, sem dar nem tirar o que o balde tem: as
+    /// fichas até agora contam pela taxa de antes, a nova vale daqui em
+    /// diante, e o que passar do teto da rajada nova sai. Para quem divide
+    /// um ritmo entre quantos o usam, e o muda quando eles mudam.
+    pub fn trocar_taxa(&mut self, taxa: Taxa, agora_ms: u64) {
+        let fichas = self.milifichas_em(agora_ms);
+        self.ultimo_ms = self.ultimo_ms.max(agora_ms);
+        self.taxa = taxa;
+        self.milifichas = fichas.min(u64::from(taxa.rajada) * 1000);
+    }
+
     /// Quanto falta, em milissegundos, para a próxima ficha: zero se já há
     /// uma. É o `retry_after_ms` de uma recusa por taxa — quem esperar isso
     /// acha a ficha; quem repetir antes ouve a mesma recusa.
@@ -159,6 +191,60 @@ mod testes {
             0,
         );
         assert_eq!(parado.espera_ms(0), u64::MAX);
+    }
+
+    #[test]
+    fn cheio_e_a_rajada_inteira() {
+        let taxa = Taxa {
+            por_segundo: 10,
+            rajada: 2,
+        };
+        let mut b = Balde::novo(taxa, 0);
+        assert!(b.cheio(0));
+        assert_eq!(b.fichas(0), 2);
+        assert!(b.tentar(0));
+        assert!(!b.cheio(0));
+        assert_eq!(b.fichas(0), 1);
+        assert_eq!(b.fichas(99), 1, "a fracao nao conta");
+        assert!(!b.cheio(99), "falta um centesimo de ficha");
+        assert!(b.cheio(100));
+    }
+
+    #[test]
+    fn trocar_a_taxa_nao_da_nem_tira_fichas() {
+        let antes = Taxa {
+            por_segundo: 10,
+            rajada: 4,
+        };
+        let mut b = Balde::novo(antes, 0);
+        for _ in 0..4 {
+            assert!(b.tentar(0));
+        }
+        // Até 100 ms, pela taxa de antes: uma ficha. Depois, pela nova.
+        let depois = Taxa {
+            por_segundo: 1,
+            rajada: 4,
+        };
+        b.trocar_taxa(depois, 100);
+        assert!(b.tentar(100), "a ficha que a taxa de antes deu ficou");
+        assert!(!b.tentar(100));
+        assert_eq!(b.espera_ms(100), 1000, "daqui em diante, a nova");
+        // A rajada menor corta o que passa dela.
+        let mut cheio = Balde::novo(antes, 0);
+        cheio.trocar_taxa(
+            Taxa {
+                por_segundo: 10,
+                rajada: 1,
+            },
+            0,
+        );
+        assert!(cheio.tentar(0));
+        assert!(!cheio.tentar(0));
+        // O relógio para trás não enche.
+        let mut b = Balde::novo(antes, 1000);
+        assert!(b.tentar(1000));
+        b.trocar_taxa(antes, 0);
+        assert!(!b.cheio(0));
     }
 
     #[test]

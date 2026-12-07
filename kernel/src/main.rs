@@ -73,6 +73,7 @@ mod bloco;
 mod botao;
 mod chaves;
 mod contencao;
+mod contrapressao;
 mod coordenacao;
 mod copia;
 mod dispositivos;

@@ -590,6 +590,11 @@ fn abrir(ponteiro: u64, tamanho: u64) -> i64 {
         return erro::NAO_ENCONTRADO;
     };
 
+    // A vez, antes de o gate decidir: sem ela, o processo dorme e a chamada
+    // roda de novo — ver `crate::contrapressao`.
+    if !crate::contrapressao::vez_da_chamada() {
+        return 0;
+    }
     // Antes de resolver: um processo que um agente lançou abre o que o papel
     // do agente lê, e nada mais. Decidir antes de olhar o disco também não
     // conta a quem foi recusado se o caminho existe.
@@ -740,7 +745,12 @@ fn escutar(ponteiro: u64, tamanho: u64) -> i64 {
     // `terminal.attach` do pseudo-terminal. Quem o escuta recebe o que a
     // Pessoa pede ao Terminal e ao servidor de janelas (a DT-1, a 1(b)). Os
     // outros nomes continuam do primeiro que os escuta, sem decisão.
-    if let Some(sistema) = crate::eventos::nome_do_sistema(&nome[..tamanho as usize])
+    let sistema = crate::eventos::nome_do_sistema(&nome[..tamanho as usize]);
+    // A vez, antes de o gate decidir — ver `crate::contrapressao`.
+    if sistema.is_some() && !crate::contrapressao::vez_da_chamada() {
+        return 0;
+    }
+    if let Some(sistema) = sistema
         && !crate::autorizacao::autorizar_processo(
             Permissao::SystemListen,
             sistema,
@@ -899,6 +909,11 @@ fn pedir_o_foco(
     chave: crate::superficies::Chave,
     dono: u64,
 ) -> Result<(), crate::superficies::Recusa> {
+    // A vez, antes de o motivo se gastar e de o gate decidir — ver
+    // `crate::contrapressao`. Sem ela, nada mudou, e a chamada roda de novo.
+    if !crate::contrapressao::vez_da_chamada() {
+        return Ok(());
+    }
     let Some(pedido) = crate::superficies::motivo_do_foco(chave, dono)? else {
         return Ok(());
     };
@@ -978,7 +993,11 @@ fn terminal(canal: u64) -> i64 {
     // o interpretador executa como ela. Prender-se a ele é `terminal.attach`,
     // uma permissão que a política enumera — no papel `sistema`, e em nenhum
     // dos agentes: um processo que um agente lançou não o abre, nem quando
-    // ele está livre, com a janela do Terminal fechada.
+    // ele está livre, com a janela do Terminal fechada. A vez antes — ver
+    // `crate::contrapressao`.
+    if !crate::contrapressao::vez_da_chamada() {
+        return 0;
+    }
     if !crate::autorizacao::autorizar_processo(Permissao::TerminalAttach, "", "terminal.attach")
         .permite()
     {
@@ -1308,6 +1327,11 @@ fn esperar(alvo: u64, ponteiro: u64) -> i64 {
 ///
 /// `quadro` precisa ser o quadro de usuário desta chamada.
 unsafe fn bifurcar(quadro: *mut core::ffi::c_void) -> i64 {
+    // A vez, antes de tudo — a cota, que grava a recusa, e o gate: ver
+    // `crate::contrapressao`.
+    if !crate::contrapressao::vez_da_chamada() {
+        return 0;
+    }
     // O filho herda a autoridade, e conta na cota do papel dela.
     let autoridade = crate::fios::autoridade_atual();
     let Ok(cota) = crate::autorizacao::permitir_processo(autoridade, "process.fork") else {
@@ -1547,6 +1571,11 @@ unsafe fn executar(quadro: *mut core::ffi::c_void, ponteiro: u64, tamanho: u64) 
         return adiar_a_troca();
     }
 
+    // A vez, depois da espera pela ordem — que não gasta a ficha a cada
+    // volta — e antes de o gate decidir: ver `crate::contrapressao`.
+    if !crate::contrapressao::vez_da_chamada() {
+        return 0;
+    }
     // A decisão é sobre o caminho já resolvido: um nome sem barra vira o de
     // `/bin`, e é esse que a política confere.
     let decisao = crate::autorizacao::autorizar_processo_com_decisao(

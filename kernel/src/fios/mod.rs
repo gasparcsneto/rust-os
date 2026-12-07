@@ -367,16 +367,19 @@ pub enum Estado {
     /// quem acorda o pai é o mesmo que tem o número que o pai foi esperar —,
     /// ou [`acordar`], chamada por quem publica um evento.
     ///
-    /// E quem **põe** aqui são quatro funções, e nenhuma outra:
+    /// E quem **põe** aqui são cinco funções, e nenhuma outra:
     /// [`colher_filho`] e [`estacionar_atual`], esta chamada só pela leitura
-    /// de um canal de eventos vazio; e [`enfileirar_pedido`] e
-    /// [`retomar_pedido`], de `pedir`. Isso não é arrumação: o backend de
-    /// arquitetura reexecuta a chamada de sistema quando encontra o fio
-    /// neste estado, e reexecutar só é seguro para uma chamada cuja segunda
-    /// vez não repete o efeito da primeira. As duas primeiras conferem que
-    /// não havia o que colher antes de estacionar; `pedir` guarda no fio
-    /// onde o pedido está, e a reexecução continua de lá em vez de pedir de
-    /// novo. Com essas escritas, "quais chamadas podem parar aqui" tem uma
+    /// de um canal de eventos vazio; [`enfileirar_pedido`] e
+    /// [`retomar_pedido`], de `pedir`; e [`adormecer_e_reexecutar`], da
+    /// contrapressão, antes de a chamada decidir — e é a única com prazo: o
+    /// escalonador mesmo a devolve quando ele vence. Isso não é arrumação: o
+    /// backend de arquitetura reexecuta a chamada de sistema quando encontra
+    /// o fio neste estado, e reexecutar só é seguro para uma chamada cuja
+    /// segunda vez não repete o efeito da primeira. As duas primeiras
+    /// conferem que não havia o que colher antes de estacionar; `pedir`
+    /// guarda no fio onde o pedido está, e a reexecução continua de lá em vez
+    /// de pedir de novo; a contrapressão pede a vez antes de tudo o que a
+    /// chamada muda. Com essas escritas, "quais chamadas podem parar aqui" tem uma
     /// resposta que se lê, em vez de uma que se procura.
     ///
     /// # Acordar a mais é inofensivo
@@ -568,6 +571,13 @@ struct Fio {
     /// estacionar, por [`ceder_e_reexecutar`], junto com o pedido de vez: a
     /// chamada que não pôde seguir agora e ainda não mudou nada.
     reexecutar: bool,
+    /// O prazo de quem dorme pela contrapressão das chamadas de sistema —
+    /// ver [`adormecer_e_reexecutar`] e [`crate::contrapressao`]: o instante,
+    /// em milissegundos desde o boot, a partir do qual o fio em
+    /// [`Estado::Esperando`] volta a ser escolhível sem que ninguém o
+    /// acorde. Zero é nenhum prazo: só o [`acordar`] o devolve. Apagado
+    /// quando o fio é escolhido.
+    despertar_ms: u64,
     /// A chamada de sistema em curso pediu a vez para outro fio ao voltar —
     /// ver [`pedir_cessao`]. Posto e tirado pelo próprio fio, dentro da
     /// mesma chamada.
@@ -636,6 +646,12 @@ impl Fio {
             Some(espaco) => espaco.raiz(),
             None => crate::arch::espaco_do_kernel(),
         }
+    }
+
+    /// O fio dorme pela contrapressão e o prazo dele venceu em `agora_ms`:
+    /// escolhível como um pronto — ver [`adormecer_e_reexecutar`].
+    fn prazo_vencido(&self, agora_ms: u64) -> bool {
+        self.estado == Estado::Esperando && self.despertar_ms != 0 && agora_ms >= self.despertar_ms
     }
 }
 
@@ -894,6 +910,7 @@ pub fn init() {
             ocioso: false,
             por_demanda: false,
             reexecutar: false,
+            despertar_ms: 0,
             ceder_ao_voltar: false,
             pedido: EstadoDoPedido::Livre,
             programa: crate::autorizacao::Programa::Kernel,
@@ -1668,6 +1685,7 @@ fn recolher_um() -> Option<(usize, u64)> {
             ocioso: false,
             por_demanda: false,
             reexecutar: false,
+            despertar_ms: 0,
             ceder_ao_voltar: false,
             pedido: EstadoDoPedido::Livre,
             programa: crate::autorizacao::Programa::Kernel,
@@ -2230,6 +2248,14 @@ pub fn tamanhos_de_teste() -> (usize, usize) {
         core::mem::size_of::<Option<Fio>>(),
         core::mem::size_of::<Escalonador>(),
     )
+}
+
+/// Só para a suíte: esquece o resumo guardado do serviço essencial — o
+/// caso que o reconheceu para conferir quem não espera o devolve como
+/// achou.
+#[cfg(feature = "modo-teste")]
+pub fn esquecer_servico_essencial_de_teste(servico: ServicoEssencial) {
+    com_escalonador(|e| e.essenciais[servico as usize] = None);
 }
 
 /// O resumo que o kernel guardou para o serviço essencial, se guardou um.
@@ -2823,6 +2849,7 @@ fn nascer(
             ocioso: false,
             por_demanda: classe == Classe::Kernel && por_demanda,
             reexecutar: false,
+            despertar_ms: 0,
             ceder_ao_voltar: false,
             pedido: EstadoDoPedido::Livre,
             programa,
@@ -2942,6 +2969,7 @@ fn nascer(
             ocioso: false,
             por_demanda,
             reexecutar: false,
+            despertar_ms: 0,
             ceder_ao_voltar: false,
             pedido: EstadoDoPedido::Livre,
             programa,
@@ -3063,6 +3091,7 @@ pub fn preparar_ocioso(cpu: usize) -> Result<(usize, u64), &'static str> {
             ocioso: true,
             por_demanda: false,
             reexecutar: false,
+            despertar_ms: 0,
             ceder_ao_voltar: false,
             pedido: EstadoDoPedido::Livre,
             programa: crate::autorizacao::Programa::Kernel,
@@ -3475,8 +3504,12 @@ impl Escalonador {
     /// núcleo com trabalho gastaria fatias inteiras dormindo.
     fn proximo_pronto(&self, cpu: usize) -> Option<usize> {
         let de = self.atual[cpu].unwrap_or(0);
+        // O relógio, uma vez por escolha: quem dorme pela contrapressão com o
+        // prazo vencido é escolhível como quem está pronto — ver
+        // [`adormecer_e_reexecutar`]. Um contador lido sem trava.
+        let agora = crate::tempo::uptime_ms();
         let elegivel = |f: &Fio| {
-            f.estado == Estado::Pronto
+            (f.estado == Estado::Pronto || f.prazo_vencido(agora))
                 && f.na_cpu.is_none()
                 && f.fixo.is_none_or(|c| c == cpu)
                 && !f.ocioso
@@ -3572,6 +3605,9 @@ pub unsafe fn selecionar() -> Option<Troca> {
     let (para, espaco): (*const Contexto, u64) = {
         let fio = e.fios[proximo].as_mut().expect("vaga conferida acima");
         fio.estado = Estado::Rodando;
+        // O prazo da contrapressão, se ele dormia por um, venceu ou foi
+        // acordado antes: não vale para a espera seguinte.
+        fio.despertar_ms = 0;
         fio.escalonamentos += 1;
         #[cfg(feature = "modo-teste")]
         contar_a_troca_do_par(sai, fio.id.numero());
@@ -3762,12 +3798,13 @@ pub fn id_atual() -> u64 {
 
 /// O identificador do fio atual deste núcleo, como [`id_atual`], sem a
 /// trava do escalonador: para quem não pode tomá-la — a conferência da
-/// ordem das travas, que roda dentro de cada `lock`.
+/// ordem das travas, que roda dentro de cada `lock` — ou não quer pagá-la a
+/// cada registro da auditoria — a pergunta pela fotografia na execução
+/// (`persistencia::fotografia_pedida`).
 ///
 /// O valor é escrito com a trava na mão, nos mesmos pontos em que o
 /// escalonador troca o fio atual do núcleo: lido do próprio núcleo, é o
 /// mesmo que [`id_atual`] daria.
-#[cfg_attr(not(feature = "modo-teste"), allow(dead_code))]
 pub fn id_atual_sem_trava() -> u64 {
     ID_NO_NUCLEO[nucleo()].load(Ordering::Acquire)
 }
@@ -4037,6 +4074,69 @@ pub fn estacionar_atual() {
             fio.reexecutar = true;
         }
     });
+}
+
+/// Tira o fio atual de circulação até o instante `ate_ms` — em
+/// milissegundos desde o boot —, e a chamada de sistema em curso roda de
+/// novo quando ele voltar: a espera da contrapressão das chamadas de sistema
+/// ([`crate::contrapressao`]), para a chamada que ainda não decidiu nem
+/// mudou nada.
+///
+/// # Quem o devolve
+///
+/// O próprio escalonador: com o prazo vencido, o fio em
+/// [`Estado::Esperando`] é escolhível como um pronto (`proximo_pronto`), sem
+/// ninguém o acordar — o tique de qualquer núcleo, que pergunta de novo a
+/// cada cem avos de segundo, o acha. Um [`acordar`] antes do prazo — o
+/// término pedido, a saída de um filho — o devolve mais cedo, e a chamada
+/// reexecutada pergunta a vez de novo: acordar a mais é inofensivo, como
+/// em toda espera.
+///
+/// # Sem trava nenhuma
+///
+/// Quem dorme aqui não segura nada: a chamada pede a vez antes de decidir,
+/// e a volta da chamada de sistema — onde o backend o tira de circulação —
+/// não tem trava do kernel na mão (ver [`terminar_se_pedido`], os pontos
+/// seguros). Na suíte, [`crate::contrapressao`] o confere a cada espera.
+pub fn adormecer_e_reexecutar(ate_ms: u64) {
+    com_escalonador(|e| {
+        if let Some(fio) = e.fio_atual_mut() {
+            fio.estado = Estado::Esperando;
+            fio.reexecutar = true;
+            // Zero é nenhum prazo; o instante zero já venceu.
+            fio.despertar_ms = ate_ms.max(1);
+        }
+    });
+}
+
+/// Quem chama, para a contrapressão das chamadas de sistema
+/// ([`crate::contrapressao`]): o fio, a autoridade, o programa, e se ele é
+/// um serviço essencial do sistema reconhecido — ver [`ServicoEssencial`].
+/// Uma tomada só da trava do escalonador.
+#[derive(Clone, Copy)]
+pub struct QuemChama {
+    pub id: u64,
+    pub autoridade: crate::autorizacao::Autoridade,
+    pub programa: crate::autorizacao::Programa,
+    pub essencial: bool,
+}
+
+/// [`QuemChama`] do fio que executa. Fora de um fio, o kernel.
+pub fn quem_chama() -> QuemChama {
+    com_escalonador(|e| match e.fio_atual() {
+        Some(f) => QuemChama {
+            id: f.id.numero(),
+            autoridade: f.autoridade,
+            programa: f.programa,
+            essencial: e.e_servico_essencial(f),
+        },
+        None => QuemChama {
+            id: 0,
+            autoridade: crate::autorizacao::Autoridade::Sistema,
+            programa: crate::autorizacao::Programa::Kernel,
+            essencial: false,
+        },
+    })
 }
 
 /// O que `pedir` encontra no fio atual — ver [`crate::nativo`].

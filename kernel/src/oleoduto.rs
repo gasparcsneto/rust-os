@@ -290,6 +290,16 @@ pub fn tem_lugar(p: Principal) -> bool {
     })
 }
 
+/// O atraso do caminho chegou ao [`TETO`]? A marca do anel para as chamadas
+/// de sistema dos processos ([`crate::contrapressao`]): daqui para cima,
+/// elas esperam como os pedidos de dados com `wait`, e a quarta parte do
+/// anel acima do teto fica para o que não espera. Sem journal, nunca — não
+/// há o que proteger, como no cabeçalho. Sem trava: a cabeça e o consumo
+/// são lidos como em [`tem_lugar`], e a resposta vale para o instante.
+pub fn no_teto() -> bool {
+    atraso_de(crate::autorizacao::ultimo_registro(), consumo()) >= TETO
+}
+
 /// O gate adiou um pedido de dados de `p`: a conta da justiça.
 pub fn adiou(p: Principal) {
     crate::arch::sem_interrupcoes(|| {

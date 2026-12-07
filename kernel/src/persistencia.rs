@@ -1569,7 +1569,19 @@ fn gravar_com_a_execucao(
     dados: &[u8],
     execucao: u64,
 ) -> Result<(), &'static str> {
-    let resultado = em_ordem(|| gravar_sozinho(tipo_do_registro, dados, execucao));
+    gravar_com_a_execucao_e_a_fotografia(tipo_do_registro, dados, execucao, None)
+}
+
+/// [`gravar_com_a_execucao`], com a fotografia já tirada no anexo da
+/// execução ([`registrar_com_a_fotografia`]), se há uma; sem ela, a gravação
+/// fotografa ([`fotografar_ate`]).
+fn gravar_com_a_execucao_e_a_fotografia(
+    tipo_do_registro: u16,
+    dados: &[u8],
+    execucao: u64,
+    fotografia: Option<Fotografia>,
+) -> Result<(), &'static str> {
+    let resultado = em_ordem(|| gravar_sozinho(tipo_do_registro, dados, execucao, fotografia));
     if let Err(motivo) = resultado {
         rebaixar_a_indisponivel("uma gravacao no journal falhou");
         crate::log_error!("persistencia", "a gravacao falhou: {}", motivo);
@@ -1678,6 +1690,139 @@ fn fotografar_ate(ate: u64) -> Fotografia {
     })
     .flatten();
     Fotografia { lacuna, registros }
+}
+
+/// A fotografia de [`fotografar_ate`] tirada **na mesma tomada** da trava da
+/// auditoria em que a execução de uma mudança entra no anel — o fecho do I1
+/// do adversário da AUD-JUNTO-2.
+///
+/// # A janela que fecha
+///
+/// Entre o registro da execução — uma tomada da trava — e a fotografia que
+/// a gravação tira dela — outra tomada — não há E/S, mas os fios do kernel
+/// são preemptivos: o fio com a ordem que perde a vez logo depois de
+/// registrar deixa os outros núcleos porem um anel inteiro de registros
+/// nesse meio. A execução saía do anel antes da fotografia, a gravação a
+/// recusava — consistente: nada calado —, a persistência caía, e a morte
+/// valia só até o boot: a chave anulada voltava nele. A contrapressão das
+/// chamadas de sistema ([`crate::contrapressao`]) estreita a fonte, mas não
+/// fecha a janela: o kernel também registra, e a preempção não tem teto.
+///
+/// Com a fotografia tirada no anexo da execução, não há janela: o que a
+/// gravação leva — a lacuna, se o anel perdeu registros depois da gravada,
+/// os registros seguintes e a execução — sai da mesma tomada em que a
+/// execução passou a existir. O que o anel descartar depois continua inteiro
+/// para quem segura os ponteiros, como em toda cópia (ver "A cópia", em
+/// [`auditoria_que_cabe`]).
+///
+/// # Por que a persistência não muda
+///
+/// A auditoria gravada é a mesma que [`fotografar_ate`] daria se nada
+/// tivesse entrado no anel entre a execução e ela: os mesmos registros, na
+/// mesma ordem, a mesma lacuna, a execução no registro da mudança, e as
+/// mesmas recusas de [`gravar_sozinho`]. Nenhum formato, nenhuma ordem de
+/// gravação e nenhuma regra mudam: só o instante da fotografia, que passa
+/// a ser o do anexo.
+///
+/// # Como
+///
+/// Quem tem a ordem arma o pedido ([`registrar_com_a_fotografia`]) — o lugar
+/// do anel inteiro reservado antes, e a gravada, que só quem tem a ordem
+/// anda — e registra a execução. O anexo da auditoria
+/// (`autorizacao::auditar`) tira o pedido antes de tomar a trava, se ele é
+/// deste fio ([`fotografia_pedida`]), copia os ponteiros com ela na mão —
+/// [`FotografiaNaExecucao::tirar`]: só ponteiros, nada pedido nem
+/// devolvido ao alocador — e devolve o pedido depois de soltá-la. Uma
+/// execução que não registra nada — quem já tinha o número o devolve — ou
+/// que registra outra coisa antes da execução não acha o pedido com a
+/// execução dela, e a gravação fotografa como antes ([`fotografar_ate`]).
+pub struct FotografiaNaExecucao {
+    gravada: u64,
+    /// O registro em cujo anexo a fotografia foi tirada; zero, ainda não.
+    ate: u64,
+    lacuna: Option<politica::auditoria::Lacuna>,
+    registros: Vec<DoAnel>,
+}
+
+impl FotografiaNaExecucao {
+    /// Com a trava da auditoria na mão, logo depois de `seq` entrar no anel
+    /// de `c`: a lacuna depois da gravada e os ponteiros dos registros
+    /// seguintes até `seq`, inclusive, no lugar reservado. Uma vez só: o
+    /// primeiro registro do fio com o pedido armado é o que ela leva.
+    pub fn tirar(&mut self, c: &Cadeia, seq: u64) {
+        if self.ate != 0 {
+            return;
+        }
+        for r in c.compartilhados_depois_de(self.gravada) {
+            // O lugar não cresce com a trava na mão.
+            if r.seq > seq || self.registros.len() == self.registros.capacity() {
+                break;
+            }
+            self.registros.push(Arc::clone(r));
+        }
+        self.lacuna = c.lacuna_depois_de(self.gravada);
+        self.ate = seq;
+    }
+}
+
+/// O pedido da fotografia na execução, armado por quem tem a ordem das
+/// gravações — ver [`FotografiaNaExecucao`]. Uma trava só dele, nunca
+/// tomada com a da auditoria na mão: o anexo o tira antes e o devolve
+/// depois.
+static NA_EXECUCAO: Mutex<Option<FotografiaNaExecucao>> = Mutex::new(None);
+
+/// O fio, como `id + 1`, que armou o pedido; zero, nenhum. Lido sem trava
+/// por todo anexo da auditoria: quase sempre zero.
+static NA_EXECUCAO_DE: AtomicU64 = AtomicU64::new(0);
+
+/// O pedido da fotografia na execução, se o fio que anexa é o que o armou —
+/// ver [`FotografiaNaExecucao`]. Chamada pelo anexo da auditoria antes de
+/// tomar a trava dela; quem recebe o pedido o devolve
+/// ([`devolver_a_fotografia`]) depois de soltá-la.
+pub fn fotografia_pedida() -> Option<FotografiaNaExecucao> {
+    let de = NA_EXECUCAO_DE.load(Ordering::Acquire);
+    if de == 0 || de != crate::fios::id_atual_sem_trava() + 1 {
+        return None;
+    }
+    crate::arch::sem_interrupcoes(|| NA_EXECUCAO.lock().take())
+}
+
+/// Devolve o pedido que [`fotografia_pedida`] tirou.
+pub fn devolver_a_fotografia(f: FotografiaNaExecucao) {
+    crate::arch::sem_interrupcoes(|| *NA_EXECUCAO.lock() = Some(f));
+}
+
+/// Registra a execução de uma mudança (`execucao`) com a fotografia tirada
+/// no anexo dela — ver [`FotografiaNaExecucao`] —, com a ordem das gravações
+/// na mão. Devolve o número da execução, e a fotografia, se ela foi tirada
+/// no anexo dessa execução.
+fn registrar_com_a_fotografia(execucao: impl FnOnce() -> u64) -> (u64, Option<Fotografia>) {
+    #[cfg(feature = "modo-teste")]
+    assert!(
+        ordem_na_mao(),
+        "a fotografia na execucao armada sem a ordem das gravacoes"
+    );
+    let pedido = FotografiaNaExecucao {
+        gravada: auditoria_gravada(),
+        ate: 0,
+        lacuna: None,
+        // O anel inteiro: o que falta gravar até a execução nunca passa dele.
+        registros: Vec::with_capacity(crate::autorizacao::CAPACIDADE_DA_AUDITORIA),
+    };
+    crate::arch::sem_interrupcoes(|| *NA_EXECUCAO.lock() = Some(pedido));
+    NA_EXECUCAO_DE.store(crate::fios::id_atual() + 1, Ordering::Release);
+    let seq = execucao();
+    NA_EXECUCAO_DE.store(0, Ordering::Release);
+    let pedido = crate::arch::sem_interrupcoes(|| NA_EXECUCAO.lock().take());
+    // Os ponteiros do pedido que não serve são soltos aqui, fora de toda
+    // trava.
+    let foto = pedido
+        .filter(|p| seq != 0 && p.ate == seq)
+        .map(|p| Fotografia {
+            lacuna: p.lacuna,
+            registros: p.registros,
+        });
+    (seq, foto)
 }
 
 /// O que [`auditoria_que_cabe`] copia: a lacuna, e os ponteiros dos
@@ -2099,7 +2244,12 @@ pub const MAIOR_AUDITORIA_POR_REGISTRO: usize = 16 * 1024;
 ///
 /// A assinatura e o reinício pedem o registro deles no disco por aqui
 /// também ([`gravar_auditoria_ate`]), e só quando ele ainda não está lá.
-fn gravar_sozinho(tipo_do_registro: u16, dados: &[u8], execucao: u64) -> Result<(), &'static str> {
+fn gravar_sozinho(
+    tipo_do_registro: u16,
+    dados: &[u8],
+    execucao: u64,
+    tirada: Option<Fotografia>,
+) -> Result<(), &'static str> {
     if execucao == 0 && exige_a_execucao(tipo_do_registro) {
         return Err("a mudanca nao tem a execucao que cita a decisao");
     }
@@ -2125,9 +2275,10 @@ fn gravar_sozinho(tipo_do_registro: u16, dados: &[u8], execucao: u64) -> Result<
     };
     // Com a execução: a fotografia de tudo o que falta gravar até ela,
     // tirada antes de tudo, de onde saem todas as cópias desta gravação —
-    // ver [`fotografar_ate`]. O que outros registraram depois dela fica para
-    // o registro seguinte.
-    let fotografia = (execucao != 0).then(|| fotografar_ate(execucao));
+    // ver [`fotografar_ate`] —, ou já tirada no anexo da execução, sem
+    // janela nenhuma entre as duas ([`FotografiaNaExecucao`]). O que outros
+    // registraram depois dela fica para o registro seguinte.
+    let fotografia = (execucao != 0).then(|| tirada.unwrap_or_else(|| fotografar_ate(execucao)));
     #[cfg(feature = "modo-teste")]
     if execucao != 0 {
         let cabeca = crate::autorizacao::com_auditoria(|c| c.ultima_seq()).unwrap_or(0);
@@ -4322,7 +4473,14 @@ fn gravar_com_as_mortes(
             return Err(m);
         }
     };
-    let resultado = gravar_com_a_execucao(tipo::OPERACAO, &conteudo, execucao());
+    // A execução, com a fotografia tirada no anexo dela: nenhuma janela
+    // entre o registro e o que a gravação leva — ver
+    // [`FotografiaNaExecucao`].
+    let (execucao, fotografia) = registrar_com_a_fotografia(execucao);
+    #[cfg(feature = "modo-teste")]
+    rodar_o_gancho_depois_da_execucao();
+    let resultado =
+        gravar_com_a_execucao_e_a_fotografia(tipo::OPERACAO, &conteudo, execucao, fotografia);
     politica::sigiloso::zerar_bloco(&mut conteudo);
     for e in entradas.iter_mut() {
         politica::sigiloso::zerar_bloco(e);
@@ -5504,6 +5662,29 @@ pub fn medida_da_morte_de_teste() -> [u64; 3] {
         .map(|a| a.load(Ordering::Acquire))
 }
 
+/// Só na suíte: o que roda logo depois de a execução de uma operação ser
+/// registrada, antes de a gravação copiar o anel — a janela do I1 do
+/// adversário da AUD-JUNTO-2, que a fotografia no anexo fecha (ver
+/// [`FotografiaNaExecucao`]): uma enxurrada aqui é a preempção do fio com a
+/// ordem, feita de propósito.
+#[cfg(feature = "modo-teste")]
+static DEPOIS_DA_EXECUCAO: Mutex<Option<fn()>> = Mutex::new(None);
+
+/// Só para a suíte: põe (ou tira) o que roda logo depois da execução — ver
+/// [`DEPOIS_DA_EXECUCAO`].
+#[cfg(feature = "modo-teste")]
+pub fn depois_da_execucao_de_teste(f: Option<fn()>) {
+    crate::arch::sem_interrupcoes(|| *DEPOIS_DA_EXECUCAO.lock() = f);
+}
+
+/// Roda o que a suíte pôs logo depois da execução.
+#[cfg(feature = "modo-teste")]
+fn rodar_o_gancho_depois_da_execucao() {
+    if let Some(f) = crate::arch::sem_interrupcoes(|| *DEPOIS_DA_EXECUCAO.lock()) {
+        f();
+    }
+}
+
 /// Só para a suíte: põe (ou tira) o que roda no fim da selagem — ver
 /// [`NO_FIM_DA_SELAGEM`].
 #[cfg(feature = "modo-teste")]
@@ -5674,6 +5855,8 @@ pub unsafe fn destravar() {
         ELO_GRAVADO.force_unlock();
         ARMAZEM_LIDO.force_unlock();
         SELAGEM_LIDA.force_unlock();
+        NA_EXECUCAO.force_unlock();
     }
+    NA_EXECUCAO_DE.store(0, Ordering::Release);
     DONO_DA_ORDEM.store(0, Ordering::Release);
 }

@@ -1098,10 +1098,24 @@ fn auditar(
     // conta do elo — ver "O anel e a trava de quem o guarda", em
     // `politica::auditoria`.
     let preparado = politica::auditoria::Preparado::novo(evento);
+    // A fotografia que a gravação de quem tem a ordem pediu para o anexo da
+    // execução dela, se é deste fio — tirada antes da trava e devolvida
+    // depois; com a trava, só os ponteiros. Ver
+    // `crate::persistencia::FotografiaNaExecucao`.
+    let mut na_execucao = crate::persistencia::fotografia_pedida();
     let anexado = crate::arch::sem_interrupcoes(|| match AUDITORIA.lock().as_mut() {
-        Some(c) => Ok(c.anexar_preparado(preparado)),
+        Some(c) => {
+            let anexado = c.anexar_preparado(preparado);
+            if let Some(f) = na_execucao.as_mut() {
+                f.tirar(c, anexado.0);
+            }
+            Ok(anexado)
+        }
         None => Err(preparado),
     });
+    if let Some(f) = na_execucao {
+        crate::persistencia::devolver_a_fotografia(f);
+    }
     let (seq, soltar) = match anexado {
         Ok((seq, saiu)) => (seq, (saiu, None)),
         Err(preparado) => (0, (None, Some(preparado))),

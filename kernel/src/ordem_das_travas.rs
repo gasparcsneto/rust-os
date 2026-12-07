@@ -414,6 +414,21 @@ pub fn ao_soltar(guardada: &AtomicU16) {
     });
 }
 
+/// O fio deste núcleo não tem nada na mão: nenhuma trava do kernel, nem a
+/// ordem das gravações, nem a vez da hora. A pergunta de quem vai dormir
+/// sem poder segurar nada — a contrapressão das chamadas de sistema
+/// ([`crate::contrapressao`]). Com a conferência desligada pelo caminho
+/// fatal, ela não sabe quem tem o quê, e não acusa ninguém.
+pub fn nada_na_mao() -> bool {
+    if DESLIGADA.load(Ordering::Acquire) {
+        return true;
+    }
+    let travas = mascarado(|| ALTURA[crate::nucleos::atual()].load(Ordering::Relaxed));
+    travas == 0
+        && !crate::persistencia::ordem_na_mao_sem_trava()
+        && !crate::hora::vez_na_mao_sem_trava()
+}
+
 /// A ordem das gravações vai ser pedida por quem não a tem.
 #[track_caller]
 pub fn ao_pedir_a_ordem() {

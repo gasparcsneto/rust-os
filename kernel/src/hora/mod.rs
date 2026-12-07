@@ -195,6 +195,14 @@ fn entre_as_leituras_de_teste() {
     }
 }
 
+/// Só para a suíte: roda `f` com a vez da hora na mão — para o caso que
+/// confere que quem vai dormir pela contrapressão a vê
+/// (`ordem_das_travas::nada_na_mao`).
+#[cfg(feature = "modo-teste")]
+pub fn com_a_vez_de_teste<R>(f: impl FnOnce() -> R) -> R {
+    VEZ.com(|_| f())
+}
+
 /// Se o fio deste núcleo tem a vez da hora, sem tomar trava nenhuma: a
 /// conferência da ordem das travas pergunta de dentro de cada `lock`.
 #[cfg(feature = "modo-teste")]

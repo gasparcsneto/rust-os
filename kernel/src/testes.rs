@@ -40,6 +40,7 @@ mod fecho;
 mod fluxo;
 mod handoff;
 mod handoff_origem;
+mod inunda;
 mod morte;
 mod nascimento;
 mod orcamento;
@@ -47339,6 +47340,40 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "morte: a morte gravada depois de a pessoa sair diz a pessoa que lancou o processo, com a sessao",
         f: morte::a_morte_gravada_depois_da_saida_diz_a_pessoa,
+    },
+    // A contrapressão das chamadas de sistema (a AUD-INUNDA) e o fecho do
+    // I1 do adversário da AUD-JUNTO-2.
+    Caso {
+        nome: "inunda: quem espera pela contrapressao nao segura trava nenhuma",
+        f: inunda::quem_espera_nao_segura_nada,
+    },
+    Caso {
+        nome: "inunda: a marca do anel segura a chamada de um processo e a solta quando o journal anda",
+        f: inunda::a_marca_do_anel,
+    },
+    Caso {
+        nome: "inunda: um processo inunda e outro principal decide: nada do outro se perde, so quem inunda espera, o anel nao transborda",
+        f: inunda::um_processo_inunda_e_outro_decide,
+    },
+    Caso {
+        nome: "inunda: as camadas pela conta: o processo, o titular, a parte de cada titular, os sem vaga e todos",
+        f: inunda::as_camadas_pela_conta,
+    },
+    Caso {
+        nome: "inunda: as tres camadas: o processo, o titular em varias sessoes e todos os titulares",
+        f: inunda::as_tres_camadas,
+    },
+    Caso {
+        nome: "inunda: um processo de verdade espera pela vez e roda a chamada de novo, com a resposta do gate",
+        f: inunda::um_processo_de_verdade_espera_e_roda_a_chamada_de_novo,
+    },
+    Caso {
+        nome: "inunda: o coletor e um servico essencial seguem durante a inundacao, e outro programa do sistema espera",
+        f: inunda::o_coletor_e_o_essencial_seguem,
+    },
+    Caso {
+        nome: "inunda: a revogacao confirmada sob inundacao nao volta no boot: a chave destruida e o agente revogado",
+        f: inunda::a_revogacao_confirmada_nao_volta_no_boot,
     },
     Caso {
         nome: "contador: em cada nucleo, o acesso do usuario ao contador esta como o kernel o escreveu",
