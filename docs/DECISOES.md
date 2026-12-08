@@ -1975,6 +1975,17 @@ configuração medida ainda: isso é a I4.2 e a I4.3.
     repetição armada não acontecia. A âncora nunca aceitou uma repetição;
     o injetor tem agora 32 vagas, sai a usada há mais tempo, e a repetição
     sem resposta anterior é um erro, nunca a resposta boa.
+- **A CI 623 (8/12/2026).** Um job reprovou no `5b27600`: o caso "a janela
+  de outro principal não cobre o terminal da senha" (`Tela virtio-gpu
+  (aarch64, 2/2)`) leu o pixel "de antes" no meio do redesenho do Terminal.
+  A janela se redesenha inteira a cada linha nova — a moldura pinta tudo na
+  cor da borda e só depois o título —, sem quadro duplo, e a proteção que
+  sobe a janela compunha o título pela metade. Era o teste, não a proteção:
+  o caso agora espera a descrição do Terminal terminar no pedido da senha
+  (o último passo do desenho, depois do dano) antes de ler o pixel, e
+  registra os dois pixels se reprovar. Uma sonda local, com o redesenho
+  atrasado de propósito, reprovou o caso antigo em 2 de 3 rodadas e passou
+  o novo nas 3.
 
 ##### I4.2, os blocos do selo em dois estágios (feitos, 8/12/2026)
 
@@ -2047,6 +2058,31 @@ estavam, até a I4.3.
   EK se unem); o `TPM2_Load` sem a cifra e o `TPM2_Create` dos estágios sem
   a cifra (a transcrição); e a ordem parando no primeiro S1 e no primeiro S2
   que falham (a forjada na frente esconde a verdadeira).
+- **A revisão adversarial** (8/12/2026). Nenhuma falha no código; um achado
+  médio de teste e dois baixos, os casos em `ancora/tests/adv_i42.rs`:
+  - (M1) a segunda conferência — `Geracao::tem_a_senha(HKDF(I'))` — não
+    tinha caso: em todos, a pública da área era a da identidade verdadeira,
+    e `tem_a_senha` sempre dava `true`. Contra o swtpm, quem escreve no
+    disco e tem o dono com a senha vazia sela `S2'(μ, k; I')` sem `P` e
+    troca a pública da área nas duas cópias; o S1 verdadeiro dá a `P` que
+    abre `S2'`. Só com a pública, o boot abre com a identidade do atacante —
+    a pública da área não é autenticada; a derivação pega. Dois casos novos
+    matam as duas mutações que viviam: `tem_a_senha` → `true`, e
+    `tem_a_senha` comparando só os 16 primeiros bytes;
+  - (B1) `s2_descartados` contava tentativas: com duas cópias, cada uma com
+    o seu S1 da mesma medição, o mesmo S2 se tentava de novo, e a conta da
+    auditoria chegava a 16 × 16. Cada S2 agora se tenta uma vez só, pelo
+    primeiro S1 que lê a geração — todo S1 que lê o índice dá a mesma senha
+    e a mesma geração —, e a conta é de candidatas;
+  - (I1) o `Debug` de `Aberta` mostrava a identidade; agora mostra só as
+    contas.
+
+  O resto resistiu: o índice pela senha (`NV_Write` 0x82; os outros 0x282),
+  pelo dono (0x149) e pela semente do journal (0x9A2, o bloqueio parado);
+  `ler` com 40 000 cópias hostis, sem pânico, e as aceitas canônicas; a
+  ordem em 5 000 uniões sorteadas, contra uma referência escrita a partir
+  da §2.3. A linha de rodadas se encerra aqui (6.2): depois da correção, só
+  ficam os baixos abaixo, para a I4.3.
 - **O que fica para a I4.3**, sobre estes blocos:
   - o boot lê as duas cópias de 16 setores, `decidir` v2, a EK da `Uniao`
     na conexão, e chama `abrir_pelas_candidatas` com o TPM nas tentativas:
@@ -2060,7 +2096,16 @@ estavam, até a I4.3.
   - a área v1 no disco é recusa (`Recusa::SemMedicao`): o nascimento e a
     abertura v1 saem do boot junto com `selo.rs`;
   - o S2 de `k+1` se sela antes do avanço, e a área com os dois se grava
-    antes dele (a ordem da §2.4 do desenho).
+    antes dele (a ordem da §2.4 do desenho);
+  - (B2 da revisão) só a recusa que é da candidata a descarta — `BAD_AUTH`,
+    `POLICY`, `VALUE`, `INTEGRITY`, o selado estranho e as duas
+    conferências. O índice apagado, `TPM_RC_RETRY`, a memória do TPM e o
+    transporte interrompem a ordem com o erro deles (as tentativas passam a
+    `Result<Option<_>, Erro>`), e não viram "a versão ou a configuração não
+    são as aprovadas";
+  - o caso de boot tem a pública da área trocada, para chegar à segunda
+    conferência;
+  - a mutação de `tem_a_senha` entra na lista das mutações do boot.
 
 #### A proposta nova (1/12/2026)
 
