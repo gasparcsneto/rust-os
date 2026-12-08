@@ -1976,6 +1976,92 @@ configuração medida ainda: isso é a I4.2 e a I4.3.
     o injetor tem agora 32 vagas, sai a usada há mais tempo, e a repetição
     sem resposta anterior é um erro, nunca a resposta boa.
 
+##### I4.2, os blocos do selo em dois estágios (feitos, 8/12/2026)
+
+A segunda parte da C-2 (b') fechada em 7/12/2026, com a (e2) — ver [a
+fechada](#r13-boot-a-c-1-a-c-2-a-c-3-e-a-c-4-fechadas). São blocos da âncora:
+o kernel ainda não os usa, e `selo.rs`, o boot e o nascimento ficam como
+estavam, até a I4.3.
+
+- **As políticas** (`ancora::estagios`). Uma lista de passos faz a conta e
+  manda os comandos: o S1 é `[Pcr, SoUnseal]`, a política da I1 sem mudança,
+  e guarda a senha `P` do índice de geração; o S2 é `[Pcr, Nv, SoUnseal]`, a
+  identidade presa à medição e ao `PolicyNV` **igual** à geração, autorizado
+  por `P` pela sessão salgada da âncora. O índice é o do ICP-5, com o mesmo
+  nome, os mesmos atributos e a mesma senha: nada migra. Os passos são os da
+  I1 e o do cofre, as mesmas fórmulas (`medida::passo_pcr`,
+  `cofre::passo_nv`); a conta do S2 confere com a feita à mão, com as
+  constantes da especificação.
+- **Selar e abrir.** `selar_s1` sela a senha de um `Geracao`; `abrir_s1`
+  devolve o índice com a senha que saiu, ainda **não** conferida — a leitura
+  autenticada do índice com ela é a conferência (`TPM_RC_BAD_AUTH`, sem
+  bloqueio). `selar_s2` não pede `P`, nem que o índice esteja na geração: o
+  S2 de `k+1` se sela antes do avanço. `abrir_s2` prova os três passos numa
+  sessão de política salgada nova. O caminho do TPM é o de todo selado da
+  âncora — o `TPM2_Create` e o `TPM2_Load` passam por um só lugar
+  (`Ancora::selar_pela_politica`, `Ancora::carregar`), com o segredo e o
+  bloco privado cifrados; o barramento não foi refeito. `Geracao::tem_a_senha`
+  compara a senha em tempo constante, sem expô-la: é a segunda conferência
+  do boot (a identidade dá a `P` do S1 que abriu).
+- **A área v2** (`ancora::area`). Duas cópias de 16 setores; o tamanho da
+  entrada sai da versão do cabeçalho (`area::tamanho_da_entrada`), e não de
+  uma constante no meio do código — o ponto de extensão, se a C-ORIGEM
+  pedir um campo novo antes de o lote I4.3–I5.2 ir à linha. Uma versão
+  desconhecida é cópia estragada. `ler` recusa o reservado, o tipo, a
+  geração num S1, os tamanhos e todo byte fora dos campos; `DUKEIDT1` num
+  dos dois setores da v1 é `Leitura::SemMedicao`.
+- **A decisão v2** (`area::decidir`). A v1 recusa antes de tudo
+  (`Recusa::SemMedicao`, "reinstale"); duas cópias inteiras com a EK ou a
+  pública diferentes recusam; entradas e sequência diferentes não. O resto
+  é a tabela da v1. `Decisao::Abrir` não escolhe cópia: as duas se **unem**
+  (`area::unir`), as da primeira na ordem e as da segunda que faltam, as
+  iguais uma vez só, até 32.
+- **As candidatas** (`area::abrir_pelas_candidatas`, A12), função pura sobre
+  o resultado de cada tentativa: cada S1 com o `d₂` de agora, na ordem da
+  união; para o que abre e lê o índice, cada S2 da geração lida com o `d₃`
+  dela. Uma tentativa que falha descarta só aquela candidata, a senha do S1
+  sai de uso antes do seguinte, e a recusa vem só depois de todas —
+  "nenhum S1" (a versão ou a configuração não são as aprovadas) ou "nenhum
+  S2" (nenhum selo da identidade confere) —, com as contas para a auditoria.
+- **Os casos** (`ancora/tests/estagios.rs`, contra o `swtpm`; `tests/area.rs`,
+  sem TPM). O S1 abre só na medição, também depois do avanço do índice; o
+  S2 recusa com o índice avançado (`TPM_RC_POLICY`), com outro `k` escrito ao
+  lado (antes do TPM, ou `TPM_RC_INTEGRITY` com a política refeita), com
+  outra medição (`TPM_RC_VALUE` no `PolicyPCR`) e com outra `P`
+  (`TPM_RC_BAD_AUTH`, o contador do bloqueio parado); o `TPM2_NV_ChangeAuth`
+  do índice é recusado pela política e pela senha, e a senha continua a de
+  antes; a transcrição não traz `P`, a identidade, a semente nem o bloco
+  privado do S1, do S2 e de uma semente, em `selar` e em `abrir`; o bloco de
+  uma semente abre com `P` fora da medição (o resíduo da §8.2: o que guarda
+  as sementes é o bloco não vazar); a forjada na frente não esconde a
+  verdadeira; as cópias unidas abrem no meio da gravação; e, no avanço do
+  índice, com `S2(k)` e `S2(k+1)` lado a lado, abre exatamente um em cada
+  geração.
+- **As mutações**, uma de cada vez, restauradas e conferidas pelo SHA-256 —
+  as dez mortas, cada uma por um caso que confere o efeito: o S2 sem o
+  `PolicyPCR` (a outra medição abre); o S2 sem o `PolicyNV` (o índice
+  avançado, outro `k` ao lado, a `P` errada e o avanço abrem); `EQ` →
+  `UNSIGNED_GE` (o S2 de `k` abre depois do avanço); o S1 com o `PolicyNV`
+  (o S1 não se faz, e nada abre); a união trocada pela primeira cópia (o S2
+  de `k+1`, só na cópia nova, some); a EK não comparada (as cópias de outra
+  EK se unem); o `TPM2_Load` sem a cifra e o `TPM2_Create` dos estágios sem
+  a cifra (a transcrição); e a ordem parando no primeiro S1 e no primeiro S2
+  que falham (a forjada na frente esconde a verdadeira).
+- **O que fica para a I4.3**, sobre estes blocos:
+  - o boot lê as duas cópias de 16 setores, `decidir` v2, a EK da `Uniao`
+    na conexão, e chama `abrir_pelas_candidatas` com o TPM nas tentativas:
+    no S1, `abrir_s1` e a leitura autenticada do índice com a senha; no S2,
+    `abrir_s2` e as duas conferências — a pública da área e
+    `Geracao::tem_a_senha(HKDF(I'))`;
+  - a `Geracao` de cada tentativa sai de uso dentro da tentativa ou no fim
+    da ordem, e apaga a senha ao sair; nenhuma cópia dela fica fora;
+  - as contas de `Aberta` e de `RecusaDasCandidatas` vão para a auditoria,
+    depois do `policy.load` do boot;
+  - a área v1 no disco é recusa (`Recusa::SemMedicao`): o nascimento e a
+    abertura v1 saem do boot junto com `selo.rs`;
+  - o S2 de `k+1` se sela antes do avanço, e a área com os dois se grava
+    antes dele (a ordem da §2.4 do desenho).
+
 #### A proposta nova (1/12/2026)
 
 > **Decidida em 7/12/2026** — ver [a fechada](#a-persistência-a-p-historia-e-a-c-compacta-fechadas). O texto

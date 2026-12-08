@@ -21517,11 +21517,12 @@ iniciador, o registro de eventos conferido e o fecho do PCR 8). **Das
 decididas em 7/12/2026, feitas:** a AUD-INUNDA (a contrapressão das chamadas
 de sistema), e, da C-1 e da C-2 da R13, a I4.0 e a I4.1 (a compilação de
 produção sem os PCR reiniciáveis, e a configuração de confiança medida no
-PCR 8, ainda sem selo) com o barramento cifrado.
+PCR 8, ainda sem selo) com o barramento cifrado, e a I4.2 (os blocos do
+selo em dois estágios na âncora, ainda sem uso no kernel).
 **Decididas em 7/12/2026, a fazer**
 ([as decididas](docs/DECISOES.md#as-decididas-em-7122026)), à frente o
-resto da C-1 e da C-2 da R13 (a I4.2, os blocos do selo em dois estágios na
-âncora, e a I4.3, os selos pela configuração medida), os residuais C1 a C5 da DT-1
+resto da C-1 e da C-2 da R13 (a I4.3, os selos pela configuração medida),
+os residuais C1 a C5 da DT-1
 e a validação comportamental da sequência de atenção segura (SAS-VAL); e
 depois a C-3 e a C-4 da R13, o aceite do handoff pelo console seguro (a
 DH-4 (b), depois da SAS-VAL) com a HO-A3, a HO-B3, a I-4a, a HO-D1, a
