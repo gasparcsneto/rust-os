@@ -12978,12 +12978,18 @@ digitada junto do comando, por engano — `senha segredo` numa linha de
 comando, que o console recusa no Enter —: enquanto a linha começa por
 `senha ` (a palavra e o espaço, conferidos no consumo de cada tecla), o que
 vem depois não entra no histórico, no físico e num Terminal; o `senha `
-entra (a DT-1, o sub-lote (d)). Só o histórico: essa senha continua no eco do console, no valor da linha
-de comando que a árvore mostra (o `ui.read`, que o papel `observador`
-tem) e na versão dela, que sobe tecla a tecla; a digitada depois de
-`login <nome> ` não tem nem a regra do histórico, e entra em tudo;
-mascarar a árvore e o eco de uma linha de comando é uma decisão levada ao
-dono. Um agente não edita — nem
+entra (a DT-1, o sub-lote (d)). Desde a C5 (b) dos residuais da DT-1, a
+mesma regra estreita vale também para `login <nome> ` (a palavra, o nome e
+um espaço), e não só para o histórico: o que vem depois do prefixo não
+ecoa — nem na tela, nem no pseudo-terminal de um Terminal, e o
+`video.sample` não o vê —, não aparece no valor da linha que a árvore
+mostra (o `ui.read`, que o papel `observador` tem), e a linha que o leva é
+da Pessoa como uma linha de credencial: a tecla não arrenda a linha nem
+sobe a versão ou o `revision`, os contadores do `system.read` ficam
+retidos, a árvore não a edita, o foco não sai dela por pedido e nenhuma
+janela de outro principal a cobre (a C1). O Enter recusa `senha <algo>` e
+`login <nome> <algo>` — o nome não tem espaço —, sem guardar o resto. Um
+agente não edita — nem
 para esvaziar — nem confirma a linha que pede nome ou senha, e não
 confirma `login` nem `logout`: o login é de quem está no teclado. Vale
 para a linha do console físico e para a de cada Terminal, que a árvore
@@ -13175,7 +13181,16 @@ reprovaram no total; duas equivalentes ficam explicadas no dossiê
   `OPACIDADE` não passam pelo gate, e o clique vai à camada de cima com
   opacidade maior que zero — ganha o foco pelo clique, e o que a Pessoa
   digita nela; e o que ela digita antes de a linha pedir a credencial vai a
-  quem tem o foco.
+  quem tem o foco. Desde a C1 dos residuais, isso fica só **antes** de a
+  linha pedir a credencial: com o foco num Terminal cuja linha pede o nome,
+  uma senha ou um passo da cerimônia, nenhuma janela de outro principal
+  fica acima dele — ele sobe quando a linha passa a pedir, e acima de cada
+  janela que outro principal abre; a `FRENTE` e o `MOVER` do outro são
+  `OCUPADO`; e o `press` de um agente no "Sobre" e no "Terminal" da barra,
+  que traria uma janela do servidor por cima, é recusado e gravado. E a
+  barra diz de quem é a janela com o foco, pelo registro do
+  kernel (`foco: sistema`, `foco: agente:<nome>`): a imitação de antes da
+  credencial se vê, mas não se impede.
 - **o `press` de um agente que abre uma janela**, sem o console por cima: o
   "Sobre", ou o Terminal novo que o botão faz o servidor lançar, ganham o
   foco na abertura, pela permissão do sistema, a menos que uma linha de
@@ -13189,13 +13204,19 @@ reprovaram no total; duas equivalentes ficam explicadas no dossiê
   fila das janelas e entrar no canal do Terminal — microssegundos com um
   pedido só, alargados por uma corrida de muitos fios —, não seguram o
   foco.
-- **a queda no meio da senha.** O Terminal que cai no meio de uma senha
-  devolve o foco ao físico, e o resto dela vai à linha de comando dele, ao
-  histórico e à árvore (o A4). Quem apertou a sequência antes já digita no
-  físico e não perde nada na queda; quem não apertou, perde.
-- **a linha do físico com o console por cima.** A tecla da Pessoa solta o
-  arrendamento de um agente, mas a edição dele pela árvore — o
-  `set_value` — continua possível entre as teclas dela, e se vê no console.
+- **a queda no meio da senha.** Fechada pela C3 dos residuais: o Terminal
+  que sai no meio de uma credencial — cai, é encerrado ou fecha — com o
+  foco na janela dele devolve o foco ao físico, e o físico **engole** até o
+  Enter, dizendo isso na tela: o resto da senha não ecoa, não entra na
+  linha, na árvore nem no histórico, e o Enter não executa nada. E o que a
+  Pessoa digitou na janela dele e ainda estava na fila das janelas some, em
+  vez de ir ao físico.
+- **a linha do físico com o console por cima.** Desde a C4 dos residuais,
+  ela é da Pessoa para a árvore, como uma linha de credencial: o
+  `ui.claim`, o `set_value`, o `cancel` e o `confirm` de um agente são
+  recusados (`o console esta por cima; ...`), também o `confirm` que passou
+  pela conferência antes da sequência. A tecla da Pessoa continua soltando
+  o arrendamento que um agente tinha antes.
 - **o que aparece no console por cima.** Só o que o kernel escreve: as
   linhas dele continuam ecoadas, e o eco não filtra caracteres de controle
   — uma linha do kernel que um dia carregar um texto de processo sem o
@@ -13845,8 +13866,13 @@ gravado em nome dele (`lease.invalidate`, "arrendamento solto: a sequencia
 de atencao leva a pessoa ao console"); e, enquanto o console está por cima,
 a tecla da Pessoa nessa linha o solta de novo, como numa linha de
 credencial. Sem isso, o `ui.claim` de um agente na linha sem ninguém,
-renovado, deixava cada tecla do `login` em `CONFLICT`. Sem a sequência, a
-linha de comando sem ninguém fica sob a regra de sempre. Na janela
+renovado, deixava cada tecla do `login` em `CONFLICT`. Sem a sequência,
+desde a C2 dos residuais da DT-1, a linha de comando de um console **sem
+ninguém entrado** também é da Pessoa no teclado: a tecla dela solta o
+arrendamento de outro, gravado (`lease.invalidate`, "arrendamento solto:
+sem ninguem entrado, a linha de comando e da pessoa no teclado") — no
+físico e num Terminal; com alguém entrado, a regra de sempre. E com o
+console por cima, a árvore não edita a linha do físico (a C4). Na janela
 de um Terminal, a tecla é coordenada onde o console dele a consome, e não
 quando chega à janela — como a do físico: só ali se sabe o que a linha
 pede. Ela vem antes das edições da árvore que ainda estão a caminho do
@@ -18266,6 +18292,16 @@ privado do Unicode, os mesmos que o macOS usa para elas (`NSF1FunctionKey` é
 U+F704), e não entram no histórico que `keyboard.read` devolve, que é o que
 foi digitado. Pela fila, e não dentro da interrupção: limpar a tela inteira
 não é trabalho para um handler.
+
+**O dono do foco** (a DT-1, a C1 (4)). Logo depois dos botões, `foco:
+console` com o foco no kernel, ou o principal dono da janela com o foco,
+como o kernel o conhece pelo registro de quando ela nasceu — `foco:
+sistema`, `foco: agente:<nome>`, `foco: pessoa:<nome>` —, e nunca o título
+nem nada que a janela diga de si. O kernel o redesenha a cada mudança do
+foco, na faixa da barra que nenhuma janela alcança nem cobre, e a árvore o
+publica (`"label":"dono do foco"`). Ele mostra; quem impede a janela de
+outro principal de cobrir o Terminal que pede uma credencial é a
+composição.
 
 **O relógio.** Uma tarefa do executor redesenha o tempo ligado a cada
 segundo. Não é hora do dia — o kernel ainda não lê o relógio de parede. A

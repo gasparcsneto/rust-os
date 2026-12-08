@@ -6280,6 +6280,218 @@ Decididos em 7/12/2026; as propostas nos relatórios dos sub-lotes e na
 - **A SAS-VAL** se conclui com testes comportamentais reais — a tecla que
   chega ao console seguro e não chega às aplicações —, sem usar só os
   registros declaratórios do kernel como prova.
+- **Feito** (o lote DT1-R, 7/12/2026) — cada parte prova pelo efeito: o
+  que chegou a quem, o que a tela e a árvore mostram, o que o histórico
+  tem, o que executou.
+  - **C1 (2), a composição.** A janela com o foco é **protegida** enquanto
+    a linha do console dela pede uma credencial — o nome, uma senha, um
+    passo da cerimônia, o resto de uma senha que ele engole, ou a senha
+    junto do comando (a C5) — e o console não está por cima
+    (`superficies::reavaliar_a_protecao`, conferida depois de toda mudança
+    do foco e de toda tecla, Enter ou aviso que muda uma linha). Nenhuma
+    camada de outro principal fica acima dela: ela sobe ao topo das camadas
+    de processo quando a proteção começa, e de novo acima de cada janela que
+    outro principal cria enquanto ela dura (na mesma seção da tabela que
+    guarda a vaga); a `FRENTE` e o `MOVER` de outro principal são
+    `OCUPADO`, como o foco pedido na 2(b) — na mesma seção da tabela em que
+    a proteção sobe a janela, e a recusa e a subida não se cruzam. O
+    principal de cada janela é a autoridade do processo que a criou, guardada
+    na vaga (`Autoridade::mesmo_principal`: o mesmo agente pela chave, a
+    mesma sessão de pessoa, ou a mesma autoridade). A `OPACIDADE` não é
+    recusada: abaixo da protegida, ela não põe nada por cima. O toolkit
+    (`programas::janela::Janela::com_interface`) abre a janela onde ela
+    nasceu quando o `MOVER` inicial é `OCUPADO`, como abre sem o foco
+    quando o kernel o recusa. Nada passa pelo gate: não há permissão nova
+    (a C1 (3) não foi escolhida), nem piso de opacidade (a C1 (1)).
+  - **C1 (4), o dono do foco.** Logo depois dos botões da barra, `foco:
+    console`, ou o principal dono da janela com o foco
+    (`Autoridade::rotulo_do_principal`: `sistema`, `agente:<nome>`,
+    `pessoa:<nome>`, `servico:<nome>`, `serial`, `remoto`), pelo registro de
+    quando a janela nasceu — nunca o título nem nada que ela diga de si.
+    O kernel o redesenha a cada mudança do foco, também na interrupção do
+    ponteiro e do teclado (`barra::atualizar_o_dono_do_foco`), na faixa da
+    barra que nenhuma superfície de processo alcança nem cobre, e a árvore o
+    publica (`"label":"dono do foco"`, o id 11).
+  - **C2 (a).** Sem ninguém entrado no console, a tecla da Pessoa na linha
+    de comando solta o arrendamento de outro, na mesma seção da tabela da
+    edição, gravado em nome dele (`lease.invalidate`,
+    `coordenacao::SOLTO_SEM_NINGUEM`) — no físico e num Terminal; o Enter da
+    linha vazia também (`coordenacao::soltar_sem_ninguem`). A tecla que
+    chegou antes de uma edição da árvore a caminho continua passando como
+    antes, sem soltar nada. Com alguém entrado, a regra de sempre.
+  - **C3 (a)+(b).** O foco que cai de um console que pedia uma credencial —
+    a janela do Terminal fecha, ou o dono dela morre, com o foco nela — põe
+    o físico a engolir até o Enter, dizendo isso na tela
+    (`interpretador::AVISO_DA_QUEDA`): o mesmo engolir da cerimônia que
+    acaba no meio da senha — sem eco, fora da linha, da árvore e do
+    histórico, sem coordenação, e o Enter não executa nada. As duas ordens
+    da saída: o pseudo-terminal que fecha com o foco ainda na janela
+    (`interpretador::fechar_console`) e a janela que sai antes
+    (`interpretador::o_foco_caiu_do_terminal`, chamada por `superficies`
+    fora da tranca). A vaga sabe se a janela é de um Terminal (o
+    pseudo-terminal do dono quando ela nasceu), e as gerações das últimas
+    janelas de Terminal que fecharam ficam num anel: a tecla da fila das
+    janelas para uma delas some, e também a da janela de um Terminal cujo
+    pseudo-terminal fechou, ou sem quem escute nela
+    (`interpretador::tratar_tecla_de_janela`).
+  - **C4 (a).** Com o console por cima, a linha do físico é da Pessoa para a
+    árvore: o `ui.claim` (`interpretador::ARRENDAR_O_CONSOLE_POR_CIMA`,
+    gravado pela coordenação com `CONFLICT`), o `set_value` e o `cancel`
+    (de qualquer origem, como numa linha de credencial) e o `confirm` de um
+    agente (`interpretador::LINHA_DO_CONSOLE_POR_CIMA`) são recusados,
+    quando a ação entra e de novo na seção que edita; e o `confirm` de um
+    agente que passou pela conferência antes da sequência não executa a
+    linha. A tecla da Pessoa segue a regra da sequência (a 2(d)).
+  - **C5 (b).** O que vem depois de `senha ` e de `login <nome> ` numa linha
+    de comando (`protocolo::usuario::terminal::inicio_da_credencial`, com os
+    testes do hospedeiro): não ecoa — na tela do físico nem no
+    pseudo-terminal de um Terminal, e o apagar não apaga o que se vê —, não
+    aparece no valor da linha que a árvore mostra, e a linha que o leva é
+    uma linha de credencial (`interpretador::pede_a_pessoa_em`): a tecla não
+    arrenda a linha nem sobe a versão, o prazo ou o `revision`, só solta o
+    arrendamento de outro, e o Enter anda a versão uma vez
+    (`coordenacao::confirmar_a_credencial`, a 3(d)); a árvore não a edita
+    nem um agente a confirma; o foco não sai dela por pedido (a 2(b)); a
+    janela dela é protegida (a C1). A investigação dos outros metadados: o
+    histórico já deixava o resto de fora, e agora também o resto depois de
+    `login <nome> `; o bit que retém os contadores do `system.read` (a 3(c))
+    fica ligado enquanto a linha leva a credencial, e o comprimento dela não
+    anda tecla a tecla neles nem no `keyboard.read`; os eventos de edição
+    (o `ui.claim` implícito, a versão) não andam; o `revision` não anda. O
+    Enter recusa `senha <algo>` — como antes — e `login <nome> <algo>`, sem
+    guardar o resto como parte do nome; a cópia da linha confirmada é
+    apagada depois de executar.
+  - **Os testes.** Sete casos `caminho:` novos (`kernel/src/testes/residuais.rs`)
+    — a janela de outro principal que não cobre o Terminal da senha; a
+    `FRENTE` em laço noutro núcleo contra a linha que passa a pedir a senha;
+    o dono do foco na barra, que uma janela não cobre, não imita nem troca;
+    a tecla sem ninguém que solta o `ui.claim`, no físico e num Terminal; o
+    Terminal que cai ou sai no meio da senha, com as teclas da fila — e com
+    os coletores segurados, a janela do morto ainda na tela —; a árvore que
+    não edita a linha do físico com o console por cima, e o `confirm` na
+    corrida; e a senha junto do comando, com um leitor da árvore em laço
+    noutro núcleo —, o caso `caminho: a sequencia solta o ui.claim da linha
+    do fisico` invertido nas duas partes que a C2 e a C4 mudam, e o teste do
+    hospedeiro do prefixo.
+  - **As mutações e a validação.** Vinte e seis mutações, uma de cada vez,
+    no x86_64, com a suíte filtrada aos casos novos e ao do histórico; a
+    última rodada de cada uma: vinte e cinco reprovadas — a guarda de cada
+    parte tirada morre num caso que confere o efeito. A da ordem da saída do
+    Terminal (o pseudo-terminal que fecha antes da janela) e a da edição
+    conferida de novo na seção, e a do apagar que apagava o que se vê,
+    sobreviviam na primeira série e reprovam depois de os casos ganharem a
+    rodada com os coletores segurados, a edição que chega com o console por
+    cima e a tela depois do apagar. Uma equivalente, por escrito: tirar a
+    conferência do prefixo do histórico tecla a tecla
+    (`interpretador::leva_a_senha_na_linha`) não muda nada, porque o bit da
+    linha (`pedindo_senha`) já fica ligado desde o espaço que completa o
+    prefixo, e com ele nada entra no histórico; a conferência fica, como a
+    regra da 3(d). A suíte filtrada aos casos que tocam o mesmo código
+    (`caminho:`, `rastro:`, `consoles:`, `coordenacao:`, `pareamento:`,
+    `terminal:`, `barra:`, e afins): 182 de 182 no x86_64 e 181 de 181 no
+    aarch64; os casos novos e os da coordenação, de novo, duas vezes em
+    cada arquitetura, sem falha; a ordem das travas sem inversão. Um caso
+    de antes mudou com a C2 — `coordenacao: pessoa e agente simetricos`, a
+    tecla sem ninguém na linha de um agente, que era `CONFLICT` e agora o
+    solta —, e o da sequência que solta o `ui.claim`, nas duas partes que a
+    C2 e a C4 mudam. O compilador: `nightly-2026-11-15`, `rustc
+    1.102.0-nightly (5f4effd57 2026-11-13)`.
+  - **O adversário dos residuais** (quatro achados baixos, corrigidos):
+    - **A1, a barra do agente.** O `press` de um agente no "Sobre" ou no
+      "Terminal" da barra punha uma janela do servidor de janelas — do
+      mesmo principal que o Terminal, o `sistema` — por cima do Terminal
+      protegido. Agora, com uma janela protegida, esse `press` é recusado
+      (`CONFLICT`, `ui::BARRA_COM_A_JANELA_PROTEGIDA`) e gravado pela
+      coordenação (`coordenacao::recusar_pela_linha_da_pessoa`); o da
+      Pessoa — o clique, a F2, a F3 — continua.
+    - **A2, a queda contra o coletor.** O `fechar_console` do Terminal que
+      cai e o coletor que tira a janela dele correm em fios diferentes — o
+      Terminal novo que reaproveita a vaga do pseudo-terminal fecha o
+      console do anterior noutro fio —, e uma ordem deixava nenhum dos dois
+      pôr o físico a engolir. Agora cada metade marca o console antes de
+      olhar a outra (`interpretador::QUEDA`, `SeqCst` nos dois lados, a
+      ordem de Dekker): o `fechar_console` marca que fechou pedindo e lê o
+      foco; o coletor marca que o foco caiu **antes** de escrever o foco a
+      zero, na seção da versão do foco (`superficies::soltar_o_foco`), e lê
+      o console. Numa ordem só dos `fetch_or`, a que vem por último vê a
+      outra; e o `fechar_console` que lê o foco ainda na janela engole por
+      si. Uma marca a mais faz uma só delas engolir, e o `abrir_console`
+      zera as marcas do anterior.
+    - **A3, o aviso do pareamento.** O aviso escrevia o bit do histórico e
+      da retenção sem a senha junto do comando, e soltava a retenção dos
+      contadores no meio dela; agora escreve o bit da linha
+      (`bit_da_linha`), como os outros caminhos do pareamento.
+    - **A4, o `confirm` na corrida com a sequência.** A conferência do
+      console por cima é repetida na seção que copia a linha: a sequência
+      entre a conferência e a seção não deixa o `confirm` do agente
+      executar.
+    - **Os casos.** `caminho: com a janela protegida a barra do agente e
+      recusada` (a camada no cruzamento do Terminal com o "Sobre" continua
+      a do Terminal, e nenhuma camada nova); `caminho: a queda do terminal
+      contra o coletor nas duas ordens` (com os coletores segurados, a suíte
+      põe cada metade no meio da outra, por ganchos de teste, e o físico
+      engole nas duas); no caso da C3, as rodadas com o coletor de cada
+      lado segurado — o físico engole pela metade que vê a queda primeiro;
+      o aviso no meio de `senha qz` no caso da C5 (o
+      `irq.stats` continua `held`); e a sequência no meio do `confirm` no da
+      C4. As mutações das guardas novas, uma de cada vez: ver o relatório.
+  - **Os riscos que ficam** — escritos, sem alegar mais:
+    - **Antes da credencial.** A janela que imita o Terminal, ou que o cobre
+      quase invisível, antes de a linha pedir a credencial, recebe o clique
+      e o que a Pessoa digita nela; a proteção começa com a linha da
+      credencial, e o dono do foco na barra só mostra. A sequência de
+      atenção continua sendo o caminho que fecha isso.
+    - **O mesmo principal.** A janela de um processo do mesmo principal do
+      Terminal — o `sistema`, como o servidor de janelas e o "Sobre" — pode
+      ficar acima dele; e um programa que declare `system.listen` e que o
+      `sistema` lance (o residual da 1(b)) aparece na barra como `sistema`.
+    - **O console físico.** A proteção é da janela com o foco: com o foco no
+      kernel — o físico pedindo uma credencial —, as janelas ficam acima
+      dele como sempre; a tecla vai ao físico sem clique, e o clique numa
+      janela é da Pessoa.
+    - **O rótulo é de quando a janela nasceu.** O agente revogado depois
+      continua com o nome; a sessão de pessoa que acaba, também.
+    - **A queda com o `login` a caminho.** O físico só engole se a linha do
+      Terminal já pedia a credencial: o `login` e o nome que a Pessoa
+      digitou e que ainda estavam no pseudo-terminal quando ele caiu se
+      perdem com ele, e o que ela digitar depois — a senha que viria —
+      vai ao físico, com eco.
+    - **A linha do nome.** O nome ecoa, e a regra estreita não cobre a
+      senha digitada depois de um espaço na linha que pede o nome (`nome:
+      bia segredo`); o nome não tem espaço, e o login recusa, mas o eco e a
+      árvore já a mostraram.
+    - **O falso positivo.** `senha` seguida de outra coisa, e `login`
+      seguido de duas palavras, também se escondem — inofensivo: o Enter as
+      recusa.
+    - **A janela do Terminal morto com o foco.** Até o coletor tirá-la, a
+      tecla que a Pessoa digita nela some, em vez de ir ao físico.
+    - **A marca da queda que sobra** (A2). O coletor que marca a queda da
+      janela do Terminal anterior depois de o Terminal novo abrir na mesma
+      vaga deixa a marca no console novo; se ele fechar mais tarde pedindo
+      uma credencial, sem o foco, o físico engole até o Enter, com o aviso.
+      Inofensivo: só descarta, e diz.
+    - **A barra recusada na corrida** (A1). O `press` do agente conferido
+      antes de a proteção começar, e atendido pelo servidor depois, ainda
+      abre ou traz a janela: a borda de microssegundos entre a conferência
+      e a linha que passa a pedir a credencial.
+    - **I1, a linha que o agente preencheu antes da sequência** (o
+      adversário). A sequência guarda a linha que estava sendo digitada —
+      a 2(d) —, e ela pode ser um `set_value` do agente: aparece inteira na
+      tela, e a Pessoa a confirma com a autoridade dela. Apagá-la na
+      sequência muda a 2(d), fechada: é [C], não feita.
+    - **I2, o agente que torna a linha da Pessoa.** O `set_value` de `senha
+      x` ou de `login bia x` passa — a linha ainda não leva a credencial —
+      e então a linha esconde o `x`, a árvore não a edita, a 2(b) segura o
+      foco e a C1 protege o Terminal: uma negação curta contra as janelas
+      de outro principal, até o Enter ou o apagar, que recusam o resto.
+    - **I3, o anel das janelas de Terminal fechadas.** Oito entradas: um
+      agente que abrisse e fechasse oito Terminais pela barra enquanto a
+      fila de um morto ainda tem teclas faria a tecla do primeiro ir ao
+      físico. Não é praticável: a tarefa do interpretador esvazia a fila
+      muito antes.
+    - **`SENHA` em maiúsculas.** A regra estreita é `senha ` e `login <nome>
+      `, em minúsculas, como os comandos: `SENHA x` não se esconde (e o
+      console não a conhece como comando).
 
 #### A persistência: a P-HISTORIA e a C-COMPACTA (fechadas)
 Decididas em 7/12/2026.
