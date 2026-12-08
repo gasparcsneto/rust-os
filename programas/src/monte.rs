@@ -12,7 +12,9 @@
 //! # De onde as páginas vêm
 //!
 //! De `mapear`, a partir do começo de [`protocolo::usuario::MAPEAVEL`] e
-//! sempre para cima, de [`CRESCIMENTO`] em [`CRESCIMENTO`]. Quem guarda onde
+//! sempre para cima, de [`CRESCIMENTO`] em [`CRESCIMENTO`]. O bloco livre do
+//! fim, quando há um, entra na conta: o monte pede só o que falta a ele para
+//! servir o pedido, e as páginas novas se fundem com ele. Quem guarda onde
 //! o monte termina é este módulo, numa variável do processo: um `fork` a
 //! copia junto com o resto da memória, e o filho continua do mesmo ponto; um
 //! `exec` a joga fora junto com a imagem. O kernel não precisa saber.
@@ -195,12 +197,47 @@ impl Estado {
         ptr::null_mut()
     }
 
+    /// O tamanho do último bloco livre, se ele termina onde o monte termina;
+    /// zero se não.
+    ///
+    /// # Safety
+    ///
+    /// A lista precisa estar íntegra.
+    unsafe fn cauda(&self) -> usize {
+        let mut atual = self.primeiro;
+        let mut ultimo: *mut Livre = ptr::null_mut();
+        while !atual.is_null() {
+            ultimo = atual;
+            // SAFETY: todo bloco da lista é um `Livre` válido.
+            atual = unsafe { (*atual).proximo };
+        }
+        if ultimo.is_null() {
+            return 0;
+        }
+        // SAFETY: `ultimo` é bloco da lista.
+        let tamanho = unsafe { (*ultimo).tamanho };
+        if (ultimo as usize + tamanho) as u64 == self.fim {
+            tamanho
+        } else {
+            0
+        }
+    }
+
     /// Pede ao kernel páginas para um pedido de `tamanho` alinhado a
     /// `alinhamento`, e as põe na lista. Falso se o kernel recusou ou se o
     /// monte chegou ao fim.
     unsafe fn crescer(&mut self, tamanho: usize, alinhamento: usize) -> bool {
-        let pedido = (tamanho + alinhamento) as u64;
-        let bytes = pedido.div_ceil(CRESCIMENTO) * CRESCIMENTO;
+        // O bloco livre que termina onde o monte termina já é parte do
+        // pedido: as páginas novas se fundem com ele em `devolver`. Pede-se
+        // só o que falta — sem isso, um vetor que dobra no fim do monte
+        // mapeia a nova reserva inteira ao lado de uma cauda livre que já
+        // servia, e o monte fica maior que o pico do que estava em uso.
+        // O bloco fundido tem pelo menos `tamanho + alinhamento` bytes, e
+        // um pedaço alinhado de `tamanho` cabe nele — `tirar` o acha.
+        // SAFETY: a lista só guarda blocos livres válidos.
+        let cauda = unsafe { self.cauda() } as u64;
+        let pedido = ((tamanho + alinhamento) as u64).saturating_sub(cauda);
+        let bytes = (pedido.div_ceil(CRESCIMENTO) * CRESCIMENTO).max(CRESCIMENTO);
         if self.fim + bytes > FIM_DO_MONTE {
             return false;
         }

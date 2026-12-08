@@ -174,6 +174,24 @@ fn principal() -> i64 {
         return 14;
     }
 
+    // A cauda: o bloco livre que termina onde o monte termina entra no
+    // pedido que o faz crescer, e o kernel dá só o que falta. O bloco de
+    // 256 KiB devolvido acima é essa cauda; um pedido de 1 MiB, maior que
+    // tudo que está livre, faz o monte crescer — e menos de 1 MiB. Sem a
+    // conta da cauda, ele mapearia o pedido inteiro ao lado dela.
+    let sem_a_cauda = monte::mapeados();
+    let maior = alloc::vec![7u8; 1024 * 1024];
+    let cresceu = monte::mapeados() - sem_a_cauda;
+    let conferiu = maior.iter().all(|&b| b == 7);
+    drop(maior);
+    if cresceu == 0 || cresceu >= 1024 * 1024 || !conferiu {
+        escreverln!(
+            "um pedido de 1 MiB com a cauda livre fez o monte crescer {} bytes",
+            cresceu
+        );
+        return 16;
+    }
+
     // Tudo ou nada: pedidos de 16 MiB até a memória acabar. O pedido que
     // falha por falta de memória falha no meio — já tinha mapeado páginas
     // quando o alocador de frames secou —, e o kernel precisa desfazê-las.
