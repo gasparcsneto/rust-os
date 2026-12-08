@@ -478,15 +478,27 @@ pub fn unir(copias: &[Leitura; 2]) -> Option<Uniao<'_>> {
 
 /// A identidade aberta, e quantas candidatas ficaram pelo caminho — para a
 /// auditoria do boot (o tipo e o número).
-#[derive(Debug)]
+///
+/// O `Debug` mostra só as contas: a identidade não sai num `{:?}` nem num
+/// `unwrap_err`.
 pub struct Aberta<I> {
     pub identidade: I,
     /// Os S1 da medição de agora que não abriram, ou cuja senha não leu o
     /// índice.
     pub s1_descartados: usize,
     /// Os S2 da geração e da medição de agora que não abriram, ou cuja
-    /// identidade não conferiu.
+    /// identidade não conferiu — cada candidata uma vez, por mais S1 que
+    /// abram.
     pub s2_descartados: usize,
+}
+
+impl<I> core::fmt::Debug for Aberta<I> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Aberta")
+            .field("s1_descartados", &self.s1_descartados)
+            .field("s2_descartados", &self.s2_descartados)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Por que nenhuma candidata abriu — só depois de todas.
@@ -525,6 +537,12 @@ impl RecusaDasCandidatas {
 ///   do S1 seguinte.
 /// - `tentar_s2`: abre um S2 com a `P'` e confere a identidade — a pública
 ///   da área e a derivação de `P'` —, ou `None`.
+///
+/// Cada S2 se tenta uma vez só, pelo primeiro S1 que abre e lê a geração
+/// dele. Todo S1 que lê o índice dá a mesma senha — a do índice —, e a
+/// mesma geração — o valor dele —, e um S2 que não abriu com elas não abre
+/// de novo: tentar outra vez só gastaria o TPM e contaria a mesma candidata
+/// duas vezes na auditoria.
 pub fn abrir_pelas_candidatas<G, I>(
     uniao: &Uniao,
     politica_s1: &[u8; TAM],
@@ -535,6 +553,9 @@ pub fn abrir_pelas_candidatas<G, I>(
     let mut s1_descartados = 0;
     let mut s1_abertos = 0;
     let mut s2_descartados = 0;
+    // As posições dos S2 já tentados, um bit por candidata da união.
+    let mut tentados: u64 = 0;
+    const _: () = assert!(MAIOR_CANDIDATAS <= 64);
     for s1 in uniao.entradas() {
         if s1.tipo != Tipo::S1 || s1.selado.politica() != politica_s1 {
             continue;
@@ -547,10 +568,14 @@ pub fn abrir_pelas_candidatas<G, I>(
         let Some(d3) = politica_s2(g) else {
             continue;
         };
-        for s2 in uniao.entradas() {
+        for (posicao, s2) in uniao.entradas().enumerate() {
             if s2.tipo != Tipo::S2 || s2.geracao != g || s2.selado.politica() != &d3 {
                 continue;
             }
+            if tentados & (1 << posicao) != 0 {
+                continue;
+            }
+            tentados |= 1 << posicao;
             match tentar_s2(s2, &mut senha) {
                 Some(identidade) => {
                     return Ok(Aberta {

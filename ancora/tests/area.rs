@@ -506,14 +506,23 @@ fn a_recusa_so_depois_de_todas() {
         r.err(),
         Some(RecusaDasCandidatas::NenhumS2 {
             s1_abertos: 8,
-            s2_descartados: 8 * 16
+            s2_descartados: 16
         })
     );
-    assert_eq!(tentativas.len(), 16 + 8 * 16);
+    // Cada S2 uma vez: o primeiro S1 que abre tenta os 16, e os outros sete
+    // não repetem nenhum.
+    assert_eq!(tentativas.len(), 16 + 16);
     assert_eq!(soltas.len(), 8);
     // A última de todas abre.
     let (r, _, _) = rodar(&copias, |m| (m == 107).then_some(7), |s2, _| s2 == 157);
-    assert_eq!(r.unwrap().identidade, 157);
+    let aberta = r.unwrap();
+    assert_eq!(aberta.identidade, 157);
+    // O `Debug` de `Aberta` mostra as contas e não a identidade.
+    let texto = format!("{aberta:?}");
+    assert!(
+        texto.contains("s2_descartados") && !texto.contains("157"),
+        "{texto}"
+    );
     for r in [
         RecusaDasCandidatas::NenhumS1 { s1_descartados: 0 },
         RecusaDasCandidatas::NenhumS2 {
