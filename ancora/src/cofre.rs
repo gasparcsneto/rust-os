@@ -107,7 +107,7 @@ use crate::{
 /// `TPM_ALG_KEYEDHASH`: o tipo do objeto selado.
 const KEYEDHASH: u16 = 0x0008;
 /// `TPM_EO_EQ`: a comparação do `TPM2_PolicyNV` — igual.
-const IGUAL: u16 = 0x0000;
+pub(crate) const IGUAL: u16 = 0x0000;
 
 /// Os bits de `TPMA_OBJECT` que o cofre usa (parte 2, 8.3).
 pub mod objeto {
@@ -209,6 +209,18 @@ impl Geracao {
     /// O índice de NV.
     pub fn indice(&self) -> u32 {
         self.indice
+    }
+
+    /// Se a senha do índice é `senha`, sem a expor: a conferência do boot
+    /// em dois estágios, de que a identidade aberta dá a senha do S1 que
+    /// abriu ([`crate::area::abrir_pelas_candidatas`]). Em tempo constante.
+    pub fn tem_a_senha(&self, senha: &[u8; 32]) -> bool {
+        cripto::iguais(&self.senha, senha)
+    }
+
+    /// A senha do índice: o que o S1 sela ([`crate::estagios`]).
+    pub(crate) fn senha(&self) -> &[u8; 32] {
+        &self.senha
     }
 }
 
@@ -320,18 +332,21 @@ impl SeladoDaIdentidade {
 /// `H(0…0 ‖ TPM_CC_PolicyNV ‖ H(geracao ‖ deslocamento ‖ EQ) ‖ nome)`, com
 /// o nome do índice já escrito, que é como ele está quando se sela.
 pub fn politica_da_geracao(indice: u32, geracao: u64) -> [u8; TAM] {
+    passo_nv(&[0u8; TAM], indice, geracao, IGUAL)
+}
+
+/// O resumo de política depois do `TPM2_PolicyNV` sobre `d` (parte 3,
+/// 23.9): `H(d ‖ TPM_CC_PolicyNV ‖ H(valor ‖ 0u16 ‖ operacao) ‖ nome)`, com
+/// o nome do índice `indice` já escrito. O passo das sementes
+/// ([`politica_da_geracao`]) e o do S2 ([`crate::estagios`]).
+pub(crate) fn passo_nv(d: &[u8; TAM], indice: u32, valor: u64, operacao: u16) -> [u8; TAM] {
     let nome = nome_do_indice(indice, atributo::DA_ANCORA | atributo::ESCRITO);
     let argumentos = cripto::resumo(&[
-        &geracao.to_be_bytes(),
+        &valor.to_be_bytes(),
         &0u16.to_be_bytes(),
-        &IGUAL.to_be_bytes(),
+        &operacao.to_be_bytes(),
     ]);
-    cripto::resumo(&[
-        &[0u8; TAM],
-        &comando::POLICY_NV.to_be_bytes(),
-        &argumentos,
-        &nome,
-    ])
+    cripto::resumo(&[d, &comando::POLICY_NV.to_be_bytes(), &argumentos, &nome])
 }
 
 /// O nome de um objeto (parte 1, 16): o algoritmo e o SHA-256 da parte
@@ -740,44 +755,8 @@ impl Ancora {
         valor: u64,
         sorteio: &mut dyn Sorteio,
     ) -> Result<Semente, Erro> {
-        // O índice autoriza com a senha dele, pela sessão salgada da
-        // âncora; a sessão de política entra só como handle — e com o
-        // handle como nome, no `cpHash`.
-        let atributos = self.atributos_da_geracao(tpm, geracao)?;
-        let nome_do_indice = nome_do_indice(geracao.indice, atributos);
-        let nome_da_sessao = politica.handle.to_be_bytes();
-        let entidades = [
-            Entidade {
-                handle: geracao.indice,
-                nome: &nome_do_indice,
-            },
-            Entidade {
-                handle: geracao.indice,
-                nome: &nome_do_indice,
-            },
-            Entidade {
-                handle: politica.handle,
-                nome: &nome_da_sessao,
-            },
-        ];
-        // operandB (o valor, oito bytes), o deslocamento zero e a operação.
-        let mut parametros = [0u8; 2 + 8 + 2 + 2];
-        parametros[..2].copy_from_slice(&8u16.to_be_bytes());
-        parametros[2..10].copy_from_slice(&valor.to_be_bytes());
-        parametros[12..].copy_from_slice(&IGUAL.to_be_bytes());
+        self.provar_nv(tpm, politica.handle, geracao, valor, IGUAL, sorteio)?;
         let mut saida = [0; MAIOR_QUADRO];
-        let n = self.comando(
-            tpm,
-            sorteio,
-            comando::POLICY_NV,
-            &entidades,
-            &geracao.senha,
-            &mut parametros,
-            &mut saida,
-        )?;
-        if n != 0 {
-            return Err(Erro::RespostaMalformada("o comando nao devolve parametros"));
-        }
         let entidades = [Entidade { handle: alca, nome }];
         let r = pela_sessao(
             tpm,
@@ -808,6 +787,59 @@ impl Ancora {
         // A semente esteve aqui, decifrada.
         saida.zeroize();
         r
+    }
+
+    /// O `TPM2_PolicyNV` na sessão de política `sessao`: o índice de geração
+    /// comparado com `valor` pela `operacao`. O índice autoriza com a senha
+    /// dele, pela sessão salgada da âncora; a sessão de política entra só
+    /// como handle — e com o handle como nome, no `cpHash`. Uma senha errada
+    /// é `TPM_RC_BAD_AUTH`, sem contar para o bloqueio: o índice é
+    /// [`atributo::SEM_BLOQUEIO`].
+    pub(crate) fn provar_nv<T: Tpm>(
+        &mut self,
+        tpm: &mut T,
+        sessao: u32,
+        geracao: &mut Geracao,
+        valor: u64,
+        operacao: u16,
+        sorteio: &mut dyn Sorteio,
+    ) -> Result<(), Erro> {
+        let atributos = self.atributos_da_geracao(tpm, geracao)?;
+        let nome_do_indice = nome_do_indice(geracao.indice, atributos);
+        let nome_da_sessao = sessao.to_be_bytes();
+        let entidades = [
+            Entidade {
+                handle: geracao.indice,
+                nome: &nome_do_indice,
+            },
+            Entidade {
+                handle: geracao.indice,
+                nome: &nome_do_indice,
+            },
+            Entidade {
+                handle: sessao,
+                nome: &nome_da_sessao,
+            },
+        ];
+        // operandB (o valor, oito bytes), o deslocamento zero e a operação.
+        let mut parametros = [0u8; 2 + 8 + 2 + 2];
+        parametros[..2].copy_from_slice(&8u16.to_be_bytes());
+        parametros[2..10].copy_from_slice(&valor.to_be_bytes());
+        parametros[12..].copy_from_slice(&operacao.to_be_bytes());
+        let mut saida = [0; MAIOR_QUADRO];
+        let n = self.comando(
+            tpm,
+            sorteio,
+            comando::POLICY_NV,
+            &entidades,
+            &geracao.senha,
+            &mut parametros,
+            &mut saida,
+        )?;
+        if n != 0 {
+            return Err(Erro::RespostaMalformada("o comando nao devolve parametros"));
+        }
+        Ok(())
     }
 
     /// Se o índice de geração existe. Um índice que existe e não é

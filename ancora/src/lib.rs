@@ -100,6 +100,12 @@
 //! Os blocos das políticas medidas — estender e ler os PCR, a política
 //! calculada em software, o selado preso a ela — moram em [`medida`]. São
 //! blocos: o kernel não os usa, e nenhum selo de hoje muda por eles.
+//!
+//! Os selos em dois estágios da C-2 (b') — o S1, a senha do índice de
+//! geração presa à medição, e o S2, a identidade presa à medição e à
+//! geração — moram em [`estagios`], e a área v2 que os guarda, a decisão v2
+//! e a ordem das candidatas, em [`area`]. Também são blocos: o kernel ainda
+//! não os usa (a I4.3).
 
 //! # A identidade
 //!
@@ -113,8 +119,10 @@
 
 use zeroize::Zeroize;
 
+pub mod area;
 pub mod cofre;
 mod cripto;
+pub mod estagios;
 pub mod identidade;
 pub mod medida;
 
