@@ -96,8 +96,9 @@ pub fn erro_ppm() -> u64 {
     ERRO_PPM.load(Ordering::Acquire)
 }
 
-/// Mede a régua. No boot, uma vez, antes do civil — e com um núcleo só:
-/// no x86 a medida usa o PIT, que é um.
+/// Mede a régua. No boot, uma vez, antes do evento da configuração no PCR 8
+/// e do civil — e com um núcleo só: no x86 a medida usa o PIT, que é um.
+/// Ver [`super::iniciar_a_regua`].
 pub fn iniciar() {
     let origem = match crate::arch::frequencia_dos_ciclos() {
         Some((hz, erro)) => {

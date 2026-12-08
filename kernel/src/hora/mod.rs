@@ -321,12 +321,20 @@ fn parametros_da_regua(registro: Option<&Registro>) -> Parametros {
     }
 }
 
-/// Liga a régua e o civil, com os tetos do registro de fontes: no boot,
-/// depois do registro e antes da política e da persistência — o tempo
-/// lógico lê o civil desde o primeiro registro da auditoria. Sem registro
-/// de fontes, o civil fica no RTC: o comportamento de antes.
-pub fn iniciar_civil() {
+/// Mede a régua — o contador de ciclos e a frequência dele. No boot, uma
+/// vez, com um núcleo só, antes do primeiro comando ao TPM que precisa do
+/// prazo em milissegundos (o evento da configuração no PCR 8) e antes do
+/// civil, que a lê. Ver [`contador::iniciar`].
+pub fn iniciar_a_regua() {
     contador::iniciar();
+}
+
+/// Liga o civil sobre a régua já medida ([`iniciar_a_regua`]), com os tetos
+/// do registro de fontes: no boot, depois do registro e antes da política e
+/// da persistência — o tempo lógico lê o civil desde o primeiro registro da
+/// auditoria. Sem registro de fontes, o civil fica no RTC: o comportamento
+/// de antes.
+pub fn iniciar_civil() {
     let registro = crate::identidade::fontes_de_hora();
     civil::iniciar(parametros_da_regua(registro.as_deref()));
 }

@@ -512,6 +512,13 @@ pub fn inicio_comum(canal_agente: bool) -> ! {
     // de qualquer selo, e fora do braço da tabela: sem raiz, mede-se a raiz
     // ilegível, e o evento é um por boot, sempre. Daqui em diante, nenhum
     // leitor lê o disco: eles leem esta instantânea. Ver [`configuracao`].
+    //
+    // A régua antes dela: o evento no PCR 8 é um comando ao TPM, e a espera
+    // por ele vale o prazo de [`tpm`] em milissegundos só com a frequência
+    // do contador conhecida — sem ela, o teto em voltas, curto demais para
+    // um TPM que demora. Ainda com um núcleo só, como a medida pede (no x86,
+    // contra o PIT). Ver [`hora::iniciar_a_regua`].
+    hora::iniciar_a_regua();
     configuracao::medir();
     // A imagem de onde o kernel veio, conferida com o registro de chaves
     // medido; e o pacote dela, por cima da raiz.
@@ -534,8 +541,8 @@ pub fn inicio_comum(canal_agente: bool) -> ! {
     // [`chaves`].
     chaves::carregar();
     // O relógio civil, com os tetos do registro de fontes de hora que veio
-    // junto: a régua (o contador do hardware, medido no x86 contra o PIT) e
-    // o RTC. Antes da política e do journal — o tempo lógico de todo
+    // junto: a régua, já medida antes do PCR 8, e o RTC. Antes da política
+    // e do journal — o tempo lógico de todo
     // registro da auditoria, daqui em diante, é o civil com o piso. Ver
     // [`hora`].
     hora::iniciar_civil();
