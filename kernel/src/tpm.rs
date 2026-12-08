@@ -514,12 +514,23 @@ pub mod falhas {
 
     /// A falha armada: o código do comando, o que fazer, e quantas vezes.
     static PLANO: Mutex<Option<(u32, Falha, u32)>> = Mutex::new(None);
-    /// A última resposta de cada código de comando, para repetir: uma vaga
-    /// para cada código que o kernel manda — a conexão da identidade, do
-    /// `TPM2_Startup` ao `TPM2_Unseal`, passa por sete deles, e com quatro
-    /// vagas a resposta do `TPM2_Unseal` saía antes de ser repetida.
-    static ANTERIORES: Mutex<[(u32, [u8; MAIOR_QUADRO], usize); 16]> =
-        Mutex::new([(0, [0; MAIOR_QUADRO], 0); 16]);
+    /// A última resposta de cada código de comando, para repetir, com a
+    /// volta em que ela foi guardada: uma vaga para cada código que o kernel
+    /// manda — a conexão da identidade, do `TPM2_Startup` ao `TPM2_Unseal`,
+    /// passa por sete deles, e com quatro vagas a resposta do `TPM2_Unseal`
+    /// saía antes de ser repetida. Cheia, sai a vaga usada há mais tempo,
+    /// nunca a de um código recente: com dezesseis vagas e a vaga zero como
+    /// a de todo código que não cabia, a R13-I4 passou de dezesseis códigos,
+    /// e na CI 621 a resposta do `TPM2_Unseal` saiu da vaga zero antes de ser
+    /// repetida — a falha não aconteceu, e o caso viu a abertura dar certo.
+    static ANTERIORES: Mutex<[Vaga; VAGAS]> = Mutex::new([(0, [0; MAIOR_QUADRO], 0, 0); VAGAS]);
+    /// Uma vaga: o código, a resposta, o tamanho dela e a volta em que ela
+    /// foi guardada.
+    type Vaga = (u32, [u8; MAIOR_QUADRO], usize, u64);
+    /// Quantas vagas: mais do que os códigos que o kernel manda.
+    const VAGAS: usize = 32;
+    /// O relógio das vagas: cresce a cada resposta guardada.
+    static VOLTA: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
     /// Arma a falha para os próximos `vezes` comandos de código `codigo`.
     pub fn armar(codigo: u32, falha: Falha, vezes: u32) {
@@ -588,14 +599,22 @@ pub mod falhas {
         let n = i.trocar_de_fato(&copia[..comando.len()], resposta)?;
         procurar(&resposta[..n]);
         let anterior = {
+            let volta = VOLTA.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
             let mut anteriores = ANTERIORES.lock();
             let vaga = anteriores
                 .iter()
                 .position(|a| a.0 == codigo)
                 .or_else(|| anteriores.iter().position(|a| a.0 == 0))
+                .or_else(|| {
+                    anteriores
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, a)| a.3)
+                        .map(|(i, _)| i)
+                })
                 .unwrap_or(0);
             let antes = anteriores[vaga];
-            anteriores[vaga] = (codigo, *resposta, n);
+            anteriores[vaga] = (codigo, *resposta, n, volta);
             antes
         };
         match falha {
@@ -607,6 +626,12 @@ pub mod falhas {
                 *resposta = anterior.1;
                 Ok(anterior.2)
             }
+            // Sem a resposta anterior, a falha armada não acontece — e o caso
+            // que a armou não pode ver a resposta boa como se ela tivesse
+            // acontecido e sido aceita.
+            Some(Falha::RespostaRepetida) => Err(Erro::Transporte(
+                "o injetor nao tinha a resposta anterior deste comando para repetir",
+            )),
             Some(Falha::RespostaPerdida) => Err(Erro::Transporte("a resposta do TPM se perdeu")),
             _ => Ok(n),
         }
