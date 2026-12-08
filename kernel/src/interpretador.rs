@@ -825,6 +825,10 @@ pub fn abrir_console(console: Console) {
         e.enter_na_janela = false;
         e.press_pela_arvore = None;
         e.largar_edicoes();
+        // As marcas da queda do anterior não são deste: ver [`QUEDA`].
+        if let Some(q) = indice(console) {
+            QUEDA[q].store(0, core::sync::atomic::Ordering::SeqCst);
+        }
         saidaln!(
             console,
             "Duke, {}. Ninguem entrou: `login` para entrar, `ajuda` para saber mais.",
@@ -948,6 +952,7 @@ fn largar_suspenso(console: Console) {
 pub fn fechar_console(console: Console, motivo: &str) {
     // A linha pedia uma credencial quando o console fechou (a C3 (a)).
     let mut pedia = false;
+    let quedas = indice(console);
     let Some(sessao) = com_estado(console, |e| {
         pedia = e.aberto && pede_a_pessoa_em(e);
         let sessao = e.sessao.take();
@@ -974,23 +979,66 @@ pub fn fechar_console(console: Console, motivo: &str) {
     }) else {
         return;
     };
+    // O Terminal que fecha no meio de uma credencial: o físico engole até
+    // o Enter (a C3 (a)) se o foco estava na janela dele — ainda está, e
+    // vai cair quando ela sair, ou já caiu dela. As duas metades correm em
+    // fios diferentes — este, e o coletor que tira a janela —, e cada uma
+    // marca o console antes de olhar a outra: ver [`QUEDA`].
+    if let (Console::Terminal(i), Some(q), true) = (console, quedas, pedia) {
+        let antes = QUEDA[q].fetch_or(FECHOU_PEDINDO, core::sync::atomic::Ordering::SeqCst);
+        #[cfg(feature = "modo-teste")]
+        no_meio(NoMeio::DoFechar);
+        if antes & CAIU_O_FOCO != 0 || crate::superficies::foco_no_terminal(i) {
+            engolir_uma_vez(q);
+        }
+    }
     largar_suspenso(console);
     crate::pareamento::console_mudou(console);
     if let Some(id) = sessao {
         crate::pessoas::encerrar_pelo_console(id, motivo);
     }
-    // O Terminal que fecha no meio de uma credencial com o foco na janela
-    // dele: o foco vai cair no físico — a janela fecha ou o dono morre em
-    // seguida, e o que a Pessoa digitar até lá já vai ao físico —, e o
-    // físico engole até o Enter (a C3 (a)). Na outra ordem — a janela sai
-    // antes —, quem vê é [`o_foco_caiu_do_terminal`].
-    if let Console::Terminal(i) = console
-        && pedia
-        && crate::superficies::foco_no_terminal(i)
-    {
+    crate::superficies::reavaliar_a_protecao();
+}
+
+/// A queda de cada console de Terminal no meio de uma credencial (a DT-1,
+/// a C3 (a); o A2 do adversário dos residuais): o que cada uma das duas
+/// metades já viu, para que a que vem por último veja a outra.
+///
+/// - [`fechar_console`] liga [`FECHOU_PEDINDO`] — o console fechou com a
+///   linha pedindo uma credencial — e então olha o foco;
+/// - o coletor, ao tirar o foco da janela do Terminal
+///   (`superficies::soltar_o_foco`), liga [`CAIU_O_FOCO`] **antes** de
+///   escrever o foco, na seção da versão do foco, e então olha o console
+///   ([`o_foco_caiu_do_terminal`]).
+///
+/// As marcas e o foco são `SeqCst`: numa ordem só, ou o `fetch_or` do
+/// coletor vem antes do de [`fechar_console`] — que o vê —, ou depois — e o
+/// coletor vê o [`FECHOU_PEDINDO`]; e [`fechar_console`] que leu o foco ainda
+/// na janela engole por si. [`ENGOLIU`] faz uma só delas engolir. O
+/// [`abrir_console`] zera as marcas: o Terminal novo na mesma vaga começa
+/// sem elas — e ele só abre depois de o [`fechar_console`] do anterior
+/// voltar.
+static QUEDA: [core::sync::atomic::AtomicU8; CONSOLES] =
+    [const { core::sync::atomic::AtomicU8::new(0) }; CONSOLES];
+const FECHOU_PEDINDO: u8 = 1;
+const CAIU_O_FOCO: u8 = 2;
+const ENGOLIU: u8 = 4;
+
+/// O foco caiu da janela de um Terminal do console de índice `i`: a marca
+/// [`CAIU_O_FOCO`], e o que ela achou antes. Chamada pelas superfícies na
+/// seção que escreve o foco — só atômicos, nenhuma trava.
+pub fn marcar_a_queda(i: u16) -> u8 {
+    indice(Console::Terminal(i)).map_or(0, |q| {
+        QUEDA[q].fetch_or(CAIU_O_FOCO, core::sync::atomic::Ordering::SeqCst)
+    })
+}
+
+/// O físico engole, se nenhuma das duas metades da queda do console `q`
+/// já o pôs a engolir — ver [`QUEDA`].
+fn engolir_uma_vez(q: usize) {
+    if QUEDA[q].fetch_or(ENGOLIU, core::sync::atomic::Ordering::SeqCst) & ENGOLIU == 0 {
         engolir_no_fisico();
     }
-    crate::superficies::reavaliar_a_protecao();
 }
 
 /// O foco caiu da janela do Terminal do console `Terminal(i)` — ela fechou,
@@ -1000,11 +1048,18 @@ pub fn fechar_console(console: Console, motivo: &str) {
 /// junto do comando —, o físico engole até o Enter, e o resto do que a
 /// Pessoa digita não ecoa nem aparece na árvore, no histórico ou na linha
 /// de comando dele. Chamada por `superficies` fora da tranca dela.
-pub fn o_foco_caiu_do_terminal(i: u16) {
-    let pedia =
-        com_estado(Console::Terminal(i), |e| e.aberto && pede_a_pessoa_em(e)).unwrap_or(false);
+///
+/// `antes` é o que [`marcar_a_queda`] achou: o console que já fechou
+/// pedindo a credencial ([`FECHOU_PEDINDO`]) conta como o que ainda pede —
+/// ver [`QUEDA`].
+pub fn o_foco_caiu_do_terminal(i: u16, antes: u8) {
+    let Some(q) = indice(Console::Terminal(i)) else {
+        return;
+    };
+    let pedia = antes & FECHOU_PEDINDO != 0
+        || com_estado(Console::Terminal(i), |e| e.aberto && pede_a_pessoa_em(e)).unwrap_or(false);
     if pedia {
-        engolir_no_fisico();
+        engolir_uma_vez(q);
     }
 }
 
@@ -2956,7 +3011,20 @@ fn confirmar_a_linha(console: Console, origem: Origem) -> alloc::string::String 
     // O campo deixa de existir enquanto o comando roda, e volta com o prompt
     // seguinte. É o que diz a [`por_cima`] que a linha na tela já não está em
     // edição — a saída do comando vem depois dela, e não por cima.
+    #[cfg(feature = "modo-teste")]
+    no_meio(NoMeio::DoConfirmar);
     let Some(tam) = com_estado(console, |e| {
+        // De novo, na seção que copia a linha (a C4 (a); o A4 do adversário
+        // dos residuais): a sequência entre a conferência de cima e esta
+        // seção põe o console por cima, e o `confirm` do agente não executa
+        // a linha. O `limpar` da sequência toma esta trava logo depois de
+        // ligar a bandeira: ou a cópia vem antes dele, ou vê a bandeira.
+        if let Origem::Agente(_) = origem
+            && console == Console::Fisico
+            && crate::superficies::console_por_cima()
+        {
+            return None;
+        }
         let tam = e.tam;
         copia[..tam].copy_from_slice(&e.bytes[..tam]);
         e.zerar();
@@ -2966,8 +3034,9 @@ fn confirmar_a_linha(console: Console, origem: Origem) -> alloc::string::String 
         e.inicio = None;
         e.executando = true;
         saidaln!(console);
-        tam
-    }) else {
+        Some(tam)
+    })
+    .flatten() else {
         return alloc::string::String::new();
     };
     let r = confirmar_a_copia(console, &copia[..tam], origem);
@@ -3608,9 +3677,9 @@ fn trocar_passo(console: Console) {
 /// [`crate::pareamento`]. Sem ninguém entrado, nada: recusado e gravado.
 /// Aberta, a linha passa a pedir o que a cerimônia pede.
 fn comecar_pareamento(console: Console, aceitar: bool, params: &str) {
-    let Some(i) = indice(console) else {
+    if indice(console).is_none() {
         return;
-    };
+    }
     let Some(sessao) = sessao_valida(console) else {
         autorizacao::recusar_sem_login(console, autorizacao::PAREAMENTO);
         saidaln!(
@@ -3634,7 +3703,7 @@ fn comecar_pareamento(console: Console, aceitar: bool, params: &str) {
     no_meio(NoMeio::DoPassoLido);
     com_estado(console, |e| {
         seguir_a_cerimonia(e, lida, true);
-        crate::teclado::pedindo_senha(i, e.modo.secreto());
+        bit_da_linha(console, e);
     });
 }
 
@@ -3706,7 +3775,7 @@ fn parear_passo(console: Console, modo: Modo) {
     let tomada = com_estado(console, |e| {
         if e.engolindo {
             e.parar_de_engolir();
-            crate::teclado::pedindo_senha(i, e.modo.secreto());
+            bit_da_linha(console, e);
             return None;
         }
         let tam = e.tam;
@@ -3740,7 +3809,7 @@ fn parear_passo(console: Console, modo: Modo) {
     com_estado(console, |e| {
         seguir_a_cerimonia(e, lida, false);
         e.executando = false;
-        crate::teclado::pedindo_senha(i, e.modo.secreto());
+        bit_da_linha(console, e);
     });
     mostrar_prompt(console);
 }
@@ -3812,9 +3881,9 @@ pub fn aviso_do_pareamento(console: Console, abertura: u64, cerimonia: u64, text
     };
     #[cfg(feature = "modo-teste")]
     no_meio(NoMeio::DoAvisoLido);
-    let Some(i) = indice(console) else {
+    if indice(console).is_none() {
         return;
-    };
+    }
     let feito = com_estado(console, |e| {
         if !e.aberto || e.abertura != abertura {
             return None;
@@ -3892,7 +3961,11 @@ pub fn aviso_do_pareamento(console: Console, abertura: u64, cerimonia: u64, text
         // apagaria o bit que o Enter da Pessoa ligou nesse meio-tempo, e a
         // senha dela iria ao histórico (o achado 3 do adversário do passo
         // 1c).
-        crate::teclado::pedindo_senha(i, e.modo.secreto() || e.engolindo);
+        // Pelo bit da linha: também a linha de comando que leva a senha
+        // junto do comando (a C5 (b)) — um aviso no meio dela não solta a
+        // retenção dos contadores, que mostraria o comprimento parcial (o
+        // A3 do adversário dos residuais).
+        bit_da_linha(console, e);
         let virou = !pedia_a_pessoa && pede_a_pessoa_em(e);
         Some((comecou, virou))
     })
@@ -3948,9 +4021,7 @@ fn engolir(console: Console, c: char) -> bool {
                 e.parar_de_engolir();
                 // O bit do histórico conforme a linha, na seção que parou de
                 // engolir: ver [`crate::teclado::pedindo_senha`].
-                if let Some(i) = indice(console) {
-                    crate::teclado::pedindo_senha(i, e.modo.secreto());
-                }
+                bit_da_linha(console, e);
             }
             !e.engolindo
         })
@@ -4020,6 +4091,14 @@ pub enum NoMeio {
     /// pode levar a linha adiante nesse meio-tempo, e nada do aviso escreve
     /// o bit depois dele.
     DoAvisoEscrito,
+    /// Em [`fechar_console`], entre a marca da queda ([`QUEDA`]) e a leitura
+    /// do foco: o coletor, noutro núcleo, pode tirar a janela do Terminal
+    /// nesse meio-tempo (o A2 do adversário dos residuais).
+    DoFechar,
+    /// Em [`confirmar_a_linha`], entre a conferência do console por cima e a
+    /// seção que copia a linha: a sequência de atenção pode chegar nesse
+    /// meio-tempo (o A4 do adversário dos residuais).
+    DoConfirmar,
 }
 
 /// Só para a suíte: o ponto, e o que roda nele.

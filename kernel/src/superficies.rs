@@ -619,6 +619,19 @@ pub fn protegida_de_teste() -> u64 {
     PROTEGIDA.load(Ordering::Relaxed)
 }
 
+/// Há uma janela protegida agora — ver [`PROTEGIDA`]: o `press` de um
+/// agente nos botões da barra que abrem ou trazem uma janela é recusado (o
+/// A1 do adversário dos residuais; ver `ui::agir`).
+pub fn ha_janela_protegida() -> bool {
+    PROTEGIDA.load(Ordering::SeqCst) != 0
+}
+
+/// Só para a suíte: o que roda, uma vez, entre o foco cair da janela que
+/// fechou e a conferência do console dela ([`depois_de_fechar`]) — como o
+/// fio de outro núcleo o poria ali (o A2 do adversário dos residuais).
+#[cfg(feature = "modo-teste")]
+static NO_MEIO_DA_QUEDA: Mutex<Option<fn()>> = Mutex::new(None);
+
 /// Quantas `FRENTE` e `MOVER` a proteção recusou. Para a suíte.
 #[cfg(feature = "modo-teste")]
 pub fn protecoes_recusadas() -> u64 {
@@ -649,7 +662,9 @@ pub fn dono_do_foco() -> alloc::string::String {
 /// dono que tinha esse pseudo-terminal quando ela nasceu. Para o console
 /// que fecha (a C3 (a)): ver `interpretador::fechar_console`.
 pub fn foco_no_terminal(i: u16) -> bool {
-    let foco = FOCO.load(Ordering::Relaxed);
+    // `SeqCst`: a outra metade da queda (`soltar_o_foco`) — ver
+    // `interpretador::QUEDA`.
+    let foco = FOCO.load(Ordering::SeqCst);
     foco != 0
         && com_vagas(|vagas| {
             vagas
@@ -1383,8 +1398,8 @@ pub fn largar(chave: Chave, dono: u64) {
         return;
     };
     OCUPADAS.fetch_sub(1, Ordering::Relaxed);
-    let caiu = soltar_o_foco(v.geracao);
-    depois_de_fechar(v.terminal, caiu);
+    let (caiu, antes) = soltar_o_foco(v.geracao, v.terminal);
+    depois_de_fechar(v.terminal, caiu, antes);
     // O mapeamento do processo sai antes da camada, e só onde ele ainda é
     // o da camada: depois de um `exec`, o mesmo endereço pode ser memória
     // do programa novo, e `desfazer_espelho` confere frame a frame.
@@ -1407,7 +1422,7 @@ pub fn recolher_orfas() -> usize {
         return 0;
     }
     let mut orfas: [Option<Vaga>; MAX] = [const { None }; MAX];
-    let mut caidas = [(None::<u16>, false); MAX];
+    let mut caidas = [(None::<u16>, false, 0u8); MAX];
     let quantas = com_vagas(|vagas| {
         let mut n = 0;
         for v in vagas.iter_mut() {
@@ -1416,7 +1431,8 @@ pub fn recolher_orfas() -> usize {
                     if v.terminal.is_some() {
                         lembrar_o_terminal_fechado(v.geracao);
                     }
-                    caidas[n] = (v.terminal, soltar_o_foco(v.geracao));
+                    let (caiu, antes) = soltar_o_foco(v.geracao, v.terminal);
+                    caidas[n] = (v.terminal, caiu, antes);
                 }
                 orfas[n] = v.take();
                 n += 1;
@@ -1425,8 +1441,8 @@ pub fn recolher_orfas() -> usize {
         n
     });
     // Fora da tranca: o console do Terminal que caiu é do interpretador.
-    for &(terminal, caiu) in &caidas[..quantas] {
-        depois_de_fechar(terminal, caiu);
+    for &(terminal, caiu, antes) in &caidas[..quantas] {
+        depois_de_fechar(terminal, caiu, antes);
     }
     // As contas antes da tela, como em `largar`: quem vê a camada sair — a
     // suíte, o `process_surfaces` do agente — já vê a conta fechada. Na
@@ -1440,19 +1456,25 @@ pub fn recolher_orfas() -> usize {
     quantas
 }
 
-/// Tira o foco da superfície `geracao`, se for dela. Devolve se era.
+/// Tira o foco da superfície `geracao`, se for dela. Devolve se era, e —
+/// a janela de um Terminal (`terminal`) — o que a marca da queda achou no
+/// console dele ([`crate::interpretador::marcar_a_queda`]).
 ///
 /// Com a versão na mão, como toda escrita do foco ([`TROCA`]) — também
-/// chamada com [`VAGAS`] na mão, pelo coletor: é a ordem das duas.
-fn soltar_o_foco(geracao: u64) -> bool {
+/// chamada com [`VAGAS`] na mão, pelo coletor: é a ordem das duas. A marca
+/// vem **antes** de o foco ir a zero, e as duas em `SeqCst`: quem lê o foco
+/// já fora da janela vê a marca — ver `interpretador::QUEDA` (o A2 do
+/// adversário dos residuais). Toda escrita do foco é com a versão na mão,
+/// então ler e escrever aqui não perde outra.
+fn soltar_o_foco(geracao: u64, terminal: Option<u16>) -> (bool, u8) {
     com_a_troca(|versao| {
-        let era = FOCO
-            .compare_exchange(geracao, 0, Ordering::Relaxed, Ordering::Relaxed)
-            .is_ok();
-        if era {
-            *versao += 1;
+        if FOCO.load(Ordering::SeqCst) != geracao {
+            return (false, 0);
         }
-        era
+        let antes = terminal.map_or(0, crate::interpretador::marcar_a_queda);
+        FOCO.store(0, Ordering::SeqCst);
+        *versao += 1;
+        (true, antes)
     })
 }
 
@@ -1461,9 +1483,13 @@ fn soltar_o_foco(geracao: u64) -> bool {
 /// o foco caiu dela (`caiu`) com a linha do console dela (`terminal`)
 /// pedindo uma credencial, o físico engole até o Enter (a C3 (a)); e a
 /// proteção e o dono do foco, conferidos de novo.
-fn depois_de_fechar(terminal: Option<u16>, caiu: bool) {
+fn depois_de_fechar(terminal: Option<u16>, caiu: bool, antes: u8) {
+    #[cfg(feature = "modo-teste")]
+    if caiu && let Some(f) = crate::arch::sem_interrupcoes(|| NO_MEIO_DA_QUEDA.lock().take()) {
+        f();
+    }
     if let (Some(i), true) = (terminal, caiu) {
-        crate::interpretador::o_foco_caiu_do_terminal(i);
+        crate::interpretador::o_foco_caiu_do_terminal(i, antes);
     }
     if caiu {
         reavaliar_a_protecao();

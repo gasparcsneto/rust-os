@@ -298,6 +298,20 @@ pub fn recusar_na_credencial(
     Codigo::Conflict
 }
 
+/// Uma ação de `titular` — de ninguém, se `None` — recusada porque a vez é
+/// da Pessoa no teclado: gravada como as recusas da coordenação, com
+/// `CONFLICT` e o `detalhe`. O `press` de um agente na barra com uma janela
+/// protegida (`ui::BARRA_COM_A_JANELA_PROTEGIDA`).
+pub fn recusar_pela_linha_da_pessoa(
+    recurso: &str,
+    titular: Option<Titular>,
+    metodo: &str,
+    detalhe: &'static str,
+) -> Codigo {
+    gravar(titular.as_ref(), metodo, recurso, Codigo::Conflict, detalhe);
+    Codigo::Conflict
+}
+
 /// A tecla da Pessoa numa linha de credencial — a dela, `titular`, ou de
 /// ninguém, sem login —: solta o arrendamento que outro titular tem no
 /// recurso, e o grava em nome dele, como o kernel grava o que sai sem

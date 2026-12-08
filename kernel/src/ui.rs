@@ -379,6 +379,13 @@ pub fn e_janela(c: &crate::grafico::compositor::InfoCamada) -> bool {
         && c.opacidade > 0
 }
 
+/// A recusa do `press` de um agente no "Sobre" ou no "Terminal" da barra com
+/// uma janela protegida — ver [`agir`]. Gravada pela coordenação, com
+/// `CONFLICT`.
+pub const BARRA_COM_A_JANELA_PROTEGIDA: &str =
+    "uma janela pede uma credencial da pessoa; so ela abre ou traz janelas pela barra agora";
+const _: () = assert!(BARRA_COM_A_JANELA_PROTEGIDA.len() <= politica::auditoria::MAIOR_DETALHE);
+
 /// Uma ação recusada: o motivo e, quando a recusa é da coordenação, o
 /// código — `CONFLICT` ou `DENY_LEASE` —, que o agente precisa distinguir
 /// de um pedido mal feito.
@@ -731,6 +738,29 @@ fn executar(
         // sem ele (a DT-1, a 2(f)).
         Acao::Pressionar => {
             let pela_pessoa = origem == Origem::Pessoa;
+            // Com uma janela protegida — a que tem o foco e pede uma
+            // credencial (a DT-1, a C1 (2)) —, o agente não abre nem traz
+            // para a frente uma janela pela barra: o servidor de janelas é do
+            // mesmo principal que o Terminal, e a janela dele subiria por
+            // cima da que pede a credencial (o A1 do adversário dos
+            // residuais). Recusado e gravado pela coordenação, como as
+            // ações na linha da Pessoa. A Pessoa — o clique, a F2, a F3 —
+            // continua.
+            if !pela_pessoa
+                && (id == ID_DO_BOTAO_SOBRE || id == ID_DO_BOTAO_TERMINAL)
+                && crate::superficies::ha_janela_protegida()
+            {
+                let codigo = crate::coordenacao::recusar_pela_linha_da_pessoa(
+                    &recurso,
+                    titular,
+                    "ui.act",
+                    BARRA_COM_A_JANELA_PROTEGIDA,
+                );
+                return Err(Recusada {
+                    motivo: BARRA_COM_A_JANELA_PROTEGIDA,
+                    codigo: Some(codigo),
+                });
+            }
             if id == ID_DO_BOTAO_SOBRE {
                 crate::barra::pressionar_sobre_por(pela_pessoa)?;
             } else if id == ID_DO_BOTAO_TERMINAL {
