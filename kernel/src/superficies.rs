@@ -632,6 +632,12 @@ pub fn ha_janela_protegida() -> bool {
 #[cfg(feature = "modo-teste")]
 static NO_MEIO_DA_QUEDA: Mutex<Option<fn()>> = Mutex::new(None);
 
+/// Só para a suíte: põe (ou tira) o que roda no meio da queda.
+#[cfg(feature = "modo-teste")]
+pub fn no_meio_da_queda_de_teste(gancho: Option<fn()>) {
+    crate::arch::sem_interrupcoes(|| *NO_MEIO_DA_QUEDA.lock() = gancho);
+}
+
 /// Quantas `FRENTE` e `MOVER` a proteção recusou. Para a suíte.
 #[cfg(feature = "modo-teste")]
 pub fn protecoes_recusadas() -> u64 {

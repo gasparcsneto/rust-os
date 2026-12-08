@@ -792,6 +792,49 @@ pub(super) fn caminho_o_terminal_que_cai_no_meio_da_senha() -> Resultado {
             }
             Ok(())
         })?;
+        // (a), na ordem da queda: o pseudo-terminal segurado — o coletor dele
+        // pausado —, a janela sai e o foco cai antes de o console fechar, e
+        // o físico já engole, pelo coletor das superfícies.
+        super::pareamento::com_o_terminal_de_verdade(|console, _, _| {
+            let desde = crate::log::total_emitidos();
+            let terminal = o_terminal()?;
+            super::digitar_no_console(console, "login\nbia\n");
+            if !foco_no_terminal(console) {
+                return Err("o terminal sem o foco");
+            }
+            crate::pseudoterminal::pausar_o_coletor_de_teste(true);
+            let r = (|| -> Resultado {
+                crate::contencao::encerrar_processo(terminal)?;
+                super::esperar_ate(|| !crate::fios::vivo(terminal), 600)
+                    .map_err(|_| "o terminal nao morreu")?;
+                super::esperar_ate(|| !crate::superficies::foco_ativo(), 600)
+                    .map_err(|_| "o foco ficou na janela do terminal morto")?;
+                let engole = super::esperar_ate(
+                    || crate::interpretador::engolindo_de_teste(Console::Fisico),
+                    600,
+                )
+                .is_ok();
+                if crate::pseudoterminal::console_do_dono(terminal).is_none() {
+                    return Err("o pseudo-terminal do morto fechou antes da hora");
+                }
+                if !engole {
+                    return Err("o foco que caiu da janela da senha nao pos o fisico a engolir");
+                }
+                Ok(())
+            })();
+            crate::pseudoterminal::pausar_o_coletor_de_teste(false);
+            r?;
+            let _ = tirar_o_historico();
+            super::digitar_pelo_teclado("gredo\n")?;
+            super::atender_consoles();
+            nada_de("gredo", &tirar_o_historico())?;
+            if crate::interpretador::engolindo_de_teste(Console::Fisico)
+                || executou_no_fisico(desde)
+            {
+                return Err("o enter nao acabou o engolir, ou executou o resto da senha");
+            }
+            Ok(())
+        })?;
         // (b): a linha de comando, e as teclas da fila.
         let desde = crate::log::total_emitidos();
         let _ = tirar_o_historico();
@@ -972,6 +1015,27 @@ pub(super) fn caminho_com_o_console_por_cima_a_arvore_nao_edita_a_linha_do_fisic
             crate::log_error!("teste", "set_value depois do esc: {}", resposta);
             return Err("depois do esc, o set_value do agente nao valeu");
         }
+        // O `confirm` do agente que passou pela conferência, e a sequência
+        // antes da seção que copia a linha (o A4 do adversário dos
+        // residuais): não executa, e a linha fica.
+        fn a_sequencia_no_meio() {
+            crate::superficies::trazer_o_console();
+            crate::interpretador::limpar();
+        }
+        let desde = crate::log::total_emitidos();
+        crate::interpretador::no_meio_de_teste(Some((
+            crate::interpretador::NoMeio::DoConfirmar,
+            a_sequencia_no_meio,
+        )));
+        let executado = crate::interpretador::confirmar(crate::ui::Origem::Agente(1));
+        crate::interpretador::no_meio_de_teste(None);
+        if !crate::superficies::console_por_cima() {
+            return Err("a sequencia no meio do confirm nao pos o console por cima");
+        }
+        if !executado.is_empty() || executou_no_fisico(desde) || linha_do_fisico() != "ajuda" {
+            return Err("o confirm do agente executou depois da sequencia");
+        }
+        sair_do_console_por_cima();
         Ok(())
     });
     sair_do_console_por_cima();
@@ -1145,6 +1209,33 @@ pub(super) fn caminho_a_senha_junto_do_comando_nao_ecoa_nem_aparece() -> Resulta
                 return Err("o enter de senha com algo nao foi recusado");
             }
             no_fisico("login bia ")?;
+            // Um aviso do pareamento no meio da senha junto do comando (o A3
+            // do adversário dos residuais): os contadores continuam retidos,
+            // e a linha continua mostrando só o comando.
+            super::digitar_pelo_teclado("senha qz")?;
+            super::atender_consoles();
+            if !retidos()? {
+                return Err("a senha junto do comando nao reteve os contadores");
+            }
+            crate::interpretador::aviso_do_pareamento(
+                Console::Fisico,
+                crate::interpretador::abertura_de_teste(Console::Fisico),
+                // Uma cerimônia que não é a do console: o aviso só escreve
+                // o texto — e o bit —, e não marca cerimônia nenhuma como
+                // acabada.
+                0,
+                "um aviso de pareamento de outra cerimonia",
+            );
+            if !retidos()? || linha_do_fisico() != "senha " {
+                return Err("um aviso do pareamento soltou a retencao da senha junto do comando");
+            }
+            for _ in 0.."senha qz".len() {
+                super::teclar(14);
+            }
+            super::atender_consoles();
+            if !linha_do_fisico().is_empty() || retidos()? {
+                return Err("o apagar nao esvaziou a linha");
+            }
             if crate::interpretador::modo() != Modo::Comando
                 || !linhas_do_console()
                     .iter()
@@ -1207,6 +1298,220 @@ pub(super) fn caminho_a_senha_junto_do_comando_nao_ecoa_nem_aparece() -> Resulta
     let _ = leitor::parar();
     crate::interpretador::desativar_para_teste();
     crate::coordenacao::esquecer();
+    crate::teclado::esvaziar();
+    r
+}
+
+// ---------------------------------------------------------------------------
+// O adversário dos residuais: A1 (a barra com a janela protegida) e A2 (a
+// queda contra o coletor)
+// ---------------------------------------------------------------------------
+
+/// O retângulo em que as camadas `a` e `b` se cruzam na tela, e o ponto do
+/// meio dele.
+fn no_cruzamento(a: u32, b: u32) -> Option<(u32, u32)> {
+    let (xa, ya, la, aa) = onde_esta(a)?;
+    let (xb, yb, lb, ab) = onde_esta(b)?;
+    let (x0, y0) = (xa.max(xb), ya.max(yb));
+    let (x1, y1) = (
+        (xa + la as i32).min(xb + lb as i32),
+        (ya + aa as i32).min(yb + ab as i32),
+    );
+    (x1 > x0 && y1 > y0 && x0 >= 0 && y0 >= 0)
+        .then_some((((x0 + x1) / 2) as u32, ((y0 + y1) / 2) as u32))
+}
+
+/// Quantas camadas há agora.
+fn camadas() -> usize {
+    let mut n = 0;
+    crate::grafico::camadas(|_| n += 1);
+    n
+}
+
+/// O `press` de um agente no "Sobre" e no "Terminal" da barra com uma janela
+/// protegida (o A1 do adversário dos residuais):
+///
+/// - o controle: com o Terminal na linha de comando, o `press` do agente no
+///   "Sobre" o abre;
+/// - com o Terminal na linha da senha, focado pelo clique da Pessoa, o
+///   Terminal sobe acima do "Sobre" — a C1 (2) —, e o `press` do agente no
+///   "Sobre" e no "Terminal" é recusado (`CONFLICT`, com o motivo), gravado
+///   pela coordenação; nenhuma camada nova aparece, e no cruzamento do
+///   Terminal com o "Sobre" a camada de cima continua a do Terminal.
+///
+/// No código de antes, o servidor de janelas — do mesmo principal que o
+/// Terminal — trazia o "Sobre" por cima do Terminal da senha.
+pub(super) fn caminho_com_a_janela_protegida_a_barra_do_agente_e_recusada() -> Resultado {
+    use crate::ui::{
+        Acao, BARRA_COM_A_JANELA_PROTEGIDA, ID_DO_BOTAO_SOBRE, ID_DO_BOTAO_TERMINAL, Origem,
+    };
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    crate::teclado::esvaziar();
+    super::pareamento::com_o_terminal_de_verdade(|console, camada_t, _| {
+        crate::ui::agir(ID_DO_BOTAO_SOBRE, Acao::Pressionar, None, Origem::Agente(0))?;
+        super::esperar_ate(|| camada_de("Sobre o Duke").is_some(), 600)
+            .map_err(|_| "com a linha de comando, o press do agente nao abriu o sobre")?;
+        let sobre = camada_de("Sobre o Duke").ok_or("o sobre sumiu")?;
+        clicar_na(camada_t)?;
+        if !foco_no_terminal(console) {
+            return Err("o clique no terminal nao lhe deu o foco");
+        }
+        super::digitar_no_console(console, "login\nbia\n");
+        if crate::interpretador::linha_de_teste(console) != Some((Modo::Senha, 0))
+            || !crate::superficies::ha_janela_protegida()
+        {
+            return Err("o terminal nao pediu a senha com o foco");
+        }
+        let (x, y) = no_cruzamento(camada_t, sobre).ok_or("o sobre nao cruza o terminal")?;
+        let de_cima = || crate::grafico::camada_em(x, y).map(|c| c.id);
+        if de_cima() != Some(camada_t) {
+            return Err("com a linha da senha, o sobre ficou por cima do terminal");
+        }
+        let antes = camadas();
+        let seq = super::seq_da_auditoria();
+        for id in [ID_DO_BOTAO_SOBRE, ID_DO_BOTAO_TERMINAL] {
+            match crate::ui::agir(id, Acao::Pressionar, None, Origem::Agente(0)) {
+                Err(r)
+                    if r.motivo == BARRA_COM_A_JANELA_PROTEGIDA
+                        && r.codigo == Some(politica::Codigo::Conflict) => {}
+                outro => {
+                    crate::log_error!("teste", "press {}: {:?}", id, outro.map(|_| ()));
+                    return Err("com a janela protegida, o press do agente na barra passou");
+                }
+            }
+        }
+        let gravadas = super::registros_depois(seq, |e| {
+            e.metodo == "ui.act"
+                && e.codigo == politica::Codigo::Conflict
+                && e.detalhe == BARRA_COM_A_JANELA_PROTEGIDA
+        })
+        .len();
+        if gravadas != 2 {
+            return Err("as recusas do press na barra nao foram gravadas");
+        }
+        // O servidor teria atendido nesse meio-tempo.
+        let _ = super::esperar_ate(|| de_cima() != Some(camada_t) || camadas() != antes, 100);
+        if de_cima() != Some(camada_t) || camadas() != antes {
+            return Err("o press recusado trouxe uma janela por cima do terminal da senha");
+        }
+        Ok(())
+    })
+}
+
+/// O console do Terminal que cai, para o gancho de
+/// [`caminho_a_queda_do_terminal_contra_o_coletor_nas_duas_ordens`].
+static CONSOLE_QUE_CAI: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(0);
+
+/// O gancho de uma ordem: o coletor tira a janela do Terminal morto no meio
+/// do `fechar_console`.
+fn o_coletor_tira_a_janela() {
+    let _ = crate::superficies::recolher_orfas();
+}
+
+/// O gancho da outra: o console do Terminal fecha entre o foco cair da
+/// janela e a conferência do console dela.
+fn o_console_fecha() {
+    let i = CONSOLE_QUE_CAI.load(core::sync::atomic::Ordering::SeqCst);
+    crate::interpretador::fechar_console(Console::Terminal(i), "o terminal anterior morreu");
+}
+
+/// A queda do Terminal no meio da senha contra o coletor, nas duas ordens
+/// (o A2 do adversário dos residuais): o `fechar_console` do pseudo-terminal
+/// e o `recolher_orfas` que tira a janela correm em fios diferentes, e cada
+/// metade marca o console antes de olhar a outra (`interpretador::QUEDA`).
+/// Com os coletores segurados, a suíte põe uma no meio da outra:
+///
+/// - o coletor tira a janela depois de o console marcar que fechou pedindo,
+///   e antes de ele ler o foco — quem engole é o coletor, pela marca;
+/// - o console fecha depois de o foco cair da janela e antes de o coletor
+///   conferir o console — quem engole é o `fechar_console`, pela marca do
+///   coletor.
+///
+/// Nas duas, o físico engole, e o Enter acaba sem executar nada. No código
+/// de antes, nenhuma das duas metades engolia: o `fechar_console` achava o
+/// foco já fora da janela, e o coletor, o console já fechado.
+pub(super) fn caminho_a_queda_do_terminal_contra_o_coletor_nas_duas_ordens() -> Resultado {
+    use crate::interpretador::NoMeio;
+    if crate::tela::tela_fisica().is_none() {
+        return super::sem_framebuffer();
+    }
+    crate::teclado::esvaziar();
+    crate::interpretador::ativar_para_teste();
+    let r = (|| -> Resultado {
+        for ordem in 0..2 {
+            let desde = crate::log::total_emitidos();
+            super::pareamento::com_o_terminal_de_verdade(|console, _, _| {
+                let Console::Terminal(i) = console else {
+                    return Err("o terminal sem console de terminal");
+                };
+                CONSOLE_QUE_CAI.store(i, core::sync::atomic::Ordering::SeqCst);
+                let terminal = o_terminal()?;
+                super::digitar_no_console(console, "login\nbia\n");
+                if !foco_no_terminal(console)
+                    || crate::interpretador::linha_de_teste(console) != Some((Modo::Senha, 0))
+                {
+                    return Err("o terminal sem o foco na linha da senha");
+                }
+                crate::fios::segurar_o_coletor_de_teste();
+                crate::pseudoterminal::pausar_o_coletor_de_teste(true);
+                let r = (|| -> Resultado {
+                    crate::contencao::encerrar_processo(terminal)?;
+                    super::esperar_ate(|| !crate::fios::vivo(terminal), 600)
+                        .map_err(|_| "o terminal nao morreu")?;
+                    if ordem == 0 {
+                        // O pseudo-terminal fecha pelo coletor dele, e o das
+                        // superfícies tira a janela no meio.
+                        crate::interpretador::no_meio_de_teste(Some((
+                            NoMeio::DoFechar,
+                            o_coletor_tira_a_janela,
+                        )));
+                        crate::pseudoterminal::pausar_o_coletor_de_teste(false);
+                    } else {
+                        // A janela sai, e o console fecha no meio.
+                        crate::superficies::no_meio_da_queda_de_teste(Some(o_console_fecha));
+                        let _ = crate::superficies::recolher_orfas();
+                    }
+                    let engole = super::esperar_ate(
+                        || crate::interpretador::engolindo_de_teste(Console::Fisico),
+                        600,
+                    )
+                    .is_ok();
+                    if crate::superficies::foco_ativo() {
+                        return Err("a janela do terminal morto ficou com o foco");
+                    }
+                    if !engole {
+                        crate::log_error!("teste", "a ordem {} da queda nao engoliu", ordem);
+                        return Err("a queda contra o coletor nao pos o fisico a engolir");
+                    }
+                    Ok(())
+                })();
+                crate::interpretador::no_meio_de_teste(None);
+                crate::superficies::no_meio_da_queda_de_teste(None);
+                crate::pseudoterminal::pausar_o_coletor_de_teste(false);
+                crate::fios::soltar_o_coletor_de_teste();
+                r?;
+                let _ = tirar_o_historico();
+                super::digitar_pelo_teclado("gredo\n")?;
+                super::atender_consoles();
+                nada_de("gredo", &tirar_o_historico())?;
+                if crate::interpretador::engolindo_de_teste(Console::Fisico)
+                    || executou_no_fisico(desde)
+                {
+                    return Err("o enter nao acabou o engolir, ou executou o resto da senha");
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })();
+    crate::interpretador::no_meio_de_teste(None);
+    crate::superficies::no_meio_da_queda_de_teste(None);
+    crate::pseudoterminal::pausar_o_coletor_de_teste(false);
+    crate::fios::soltar_o_coletor_de_teste();
+    crate::interpretador::desativar_para_teste();
+    crate::superficies::devolver_foco();
     crate::teclado::esvaziar();
     r
 }

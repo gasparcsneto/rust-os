@@ -43195,6 +43195,14 @@ static CASOS: &[Caso] = &[
         f: residuais::caminho_a_senha_junto_do_comando_nao_ecoa_nem_aparece,
     },
     Caso {
+        nome: "caminho: com a janela protegida a barra do agente e recusada",
+        f: residuais::caminho_com_a_janela_protegida_a_barra_do_agente_e_recusada,
+    },
+    Caso {
+        nome: "caminho: a queda do terminal contra o coletor nas duas ordens",
+        f: residuais::caminho_a_queda_do_terminal_contra_o_coletor_nas_duas_ordens,
+    },
+    Caso {
         nome: "rastro: a tecla secreta no fisico nao anda os rastros",
         f: rastro::rastro_a_tecla_secreta_no_fisico,
     },
