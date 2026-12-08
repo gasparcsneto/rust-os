@@ -1962,6 +1962,19 @@ configuração medida ainda: isso é a I4.2 e a I4.3.
     antes de `medir()`;
   - (I3) a precedência de `/etc/duke/privado/chave` sobre o selo vai para
     baixo da `imagem-de-bancada`.
+- **A CI 621 (8/12/2026).** Três jobs reprovaram no `0e91697`, por duas
+  causas, as duas reproduzidas na máquina local antes da correção:
+  - o cenário da persistência "o TPM que demora a responder", pela CRB: o
+    `medir()` vinha antes da régua do civil, e sem a frequência do contador
+    a espera do evento no PCR 8 era o teto em voltas, não os 30 s — o TPM
+    parado venceu o teto e o PCR 8 saiu fora do esperado. A régua passou a
+    ser medida logo antes (`hora::iniciar_a_regua`);
+  - o caso "o unseal que mente no barramento", na suíte 3/3 das duas
+    arquiteturas: o injetor de falhas perdia a resposta anterior do
+    `TPM2_Unseal` (dezesseis vagas para mais de dezesseis códigos), e a
+    repetição armada não acontecia. A âncora nunca aceitou uma repetição;
+    o injetor tem agora 32 vagas, sai a usada há mais tempo, e a repetição
+    sem resposta anterior é um erro, nunca a resposta boa.
 
 #### A proposta nova (1/12/2026)
 
