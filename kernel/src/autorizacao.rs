@@ -400,6 +400,52 @@ impl Autoridade {
         sessao: u8::MAX,
         chave: None,
     };
+
+    /// O mesmo principal que `outra`, para a composição das janelas (a
+    /// DT-1, a C1 (2)): dois agentes pela mesma chave — em portas
+    /// diferentes —, a mesma sessão de pessoa, ou a mesma autoridade. Do
+    /// lado seguro: o que não se iguala por isso é outro principal. Não
+    /// decide nada que o gate decide: só quem pode mover uma janela por
+    /// cima da que pede uma credencial.
+    pub fn mesmo_principal(&self, outra: &Autoridade) -> bool {
+        match (self, outra) {
+            (
+                Autoridade::Sessao { chave: Some(a), .. },
+                Autoridade::Sessao { chave: Some(b), .. },
+            ) => a == b,
+            (a, b) => a == b,
+        }
+    }
+
+    /// Como a barra escreve o dono de uma janela (a DT-1, a C1 (4)): o
+    /// principal, pelo registro de agora — `sistema`, o nome do agente,
+    /// `pessoa:<nome>`, `servico:<nome>`, `serial`, `remoto` —, e nunca um
+    /// texto que a janela fornece. O de um agente vai com `agente:` na
+    /// frente: o nome dele não tem `:` (a regra do registro), mas o registro
+    /// aceita um agente chamado `sistema`, e a barra não o confunde com o
+    /// sistema.
+    pub fn rotulo_do_principal(&self) -> String {
+        match *self {
+            Autoridade::Sistema => "sistema".to_string(),
+            Autoridade::Sessao {
+                sessao: crate::agent::sessao::SERIAL,
+                chave: None,
+            } => "serial".to_string(),
+            Autoridade::Sessao { chave: Some(k), .. } => alloc::format!(
+                "agente:{}",
+                crate::identidade::agente(&k).unwrap_or_else(|| "(revogado)".to_string())
+            ),
+            Autoridade::Sessao { chave: None, .. } => "anonimo".to_string(),
+            Autoridade::Pessoa { sessao } => match crate::pessoas::sessao(sessao) {
+                crate::pessoas::EstadoDaSessao::Ativa { nome, .. } => {
+                    alloc::format!("pessoa:{nome}")
+                }
+                _ => "pessoa:(saiu)".to_string(),
+            },
+            Autoridade::Servico(s) => alloc::format!("servico:{}", s.nome()),
+            Autoridade::Remoto { .. } => "remoto".to_string(),
+        }
+    }
 }
 
 /// O comando em execução num fio: com que autoridade, por que canal foi

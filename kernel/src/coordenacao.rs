@@ -45,8 +45,14 @@
 //! ([`recusar_na_credencial`]); e a tecla do console solta antes o
 //! arrendamento de qualquer outro titular que esteja nela — o que um
 //! `ui.claim` tomou com a linha ainda pedindo um comando —, gravado como
-//! `lease.invalidate` ([`soltar_pela_credencial`]). Só nessas linhas a
-//! Pessoa tem prioridade; no resto, a regra fica.
+//! `lease.invalidate` ([`soltar_pela_credencial`]). Linha de credencial
+//! também é a linha de comando que leva a senha digitada junto do comando,
+//! depois de `senha ` ou de `login <nome> ` (a C5 (b)). E a Pessoa tem a
+//! mesma prioridade em mais duas: a linha do físico com o console por cima
+//! depois da sequência de atenção ([`soltar_pela_atencao`]; a 2(d) — e,
+//! nela, a árvore também não a edita, a C4 (a)), e a linha de comando de
+//! um console sem ninguém entrado ([`SOLTO_SEM_NINGUEM`]; a C2 (a)). No
+//! resto, a regra fica.
 //!
 //! E nelas a tecla da Pessoa não arrenda a linha nem sobe a versão: a
 //! versão e o prazo só andam no Enter, uma vez ([`confirmar_a_credencial`];
@@ -269,20 +275,26 @@ pub const SOLTO_PELA_ATENCAO: &str =
     "arrendamento solto: a sequencia de atencao leva a pessoa ao console";
 const _: () = assert!(SOLTO_PELA_ATENCAO.len() <= politica::auditoria::MAIOR_DETALHE);
 
+/// O detalhe do arrendamento que a tecla da Pessoa solta na linha de
+/// comando de um console sem ninguém entrado (a DT-1, a C2 (a)) — ver
+/// [`soltar_sem_ninguem`].
+pub const SOLTO_SEM_NINGUEM: &str =
+    "arrendamento solto: sem ninguem entrado, a linha de comando e da pessoa no teclado";
+const _: () = assert!(SOLTO_SEM_NINGUEM.len() <= politica::auditoria::MAIOR_DETALHE);
+
 /// O `ui.claim` de `titular` numa linha de credencial: recusado, sem tocar
 /// na tabela, e gravado como a recusa de tomar — `CONFLICT`, com o motivo
 /// (`interpretador::ARRENDAR_A_LINHA_DA_PESSOA`). Quem decide que a linha
 /// é de credencial é quem chama, pelo console dela; a tecla da Pessoa
 /// cobre a corrida com a linha que passa a pedir a credencial logo depois
 /// da conferência — ver [`soltar_pela_credencial`].
-pub fn recusar_na_credencial(recurso: &str, titular: Titular, metodo: &str) -> Codigo {
-    gravar(
-        Some(&titular),
-        metodo,
-        recurso,
-        Codigo::Conflict,
-        crate::interpretador::ARRENDAR_A_LINHA_DA_PESSOA,
-    );
+pub fn recusar_na_credencial(
+    recurso: &str,
+    titular: Titular,
+    metodo: &str,
+    detalhe: &'static str,
+) -> Codigo {
+    gravar(Some(&titular), metodo, recurso, Codigo::Conflict, detalhe);
     Codigo::Conflict
 }
 
@@ -345,6 +357,16 @@ pub fn confirmar_a_credencial(recurso: &str, titular: Option<Titular>, mudou: bo
 /// Pessoa fica. Devolve se soltou.
 pub fn soltar_pela_atencao(recurso: &str, titular: Option<Titular>) -> bool {
     soltar_pela_pessoa(recurso, titular, SOLTO_PELA_ATENCAO)
+}
+
+/// A tecla da Pessoa na linha de comando de um console sem ninguém entrado
+/// (a DT-1, a C2 (a)) que não a edita — o Enter da linha vazia —: solta o
+/// arrendamento de outro titular, gravado em nome dele — `lease.invalidate`,
+/// com [`SOLTO_SEM_NINGUEM`]. A tecla que edita ou confirma a solta na mesma
+/// seção da edição ([`editar_pela_pessoa`], [`confirmar_pela_pessoa`]).
+/// Devolve se soltou.
+pub fn soltar_sem_ninguem(recurso: &str) -> bool {
+    soltar_pela_pessoa(recurso, None, SOLTO_SEM_NINGUEM)
 }
 
 /// Solta o arrendamento de outro que não `titular` em `recurso`, gravado

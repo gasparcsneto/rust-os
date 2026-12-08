@@ -46,6 +46,20 @@
 //! clique na faixa é sempre da barra — ver
 //! `protocolo::usuario::superficie::PRIMEIRA_LINHA`.
 //!
+//! # De quem é a janela com o foco
+//!
+//! Logo depois dos botões, o dono do foco: `foco: console` com o foco no
+//! kernel — o console físico —, ou o principal do processo dono da janela
+//! com o foco, como o kernel o conhece pelo registro — `foco: sistema`,
+//! `foco: agente:teste-1`, `foco: pessoa:ana` (a DT-1, a C1 (4)). Não é o
+//! título da janela nem nada que ela diga de si: uma janela que imita o
+//! Terminal mostra aqui o agente que a abriu. O kernel o desenha e o
+//! redesenha a cada mudança do foco ([`atualizar_o_dono_do_foco`]), na
+//! faixa que nenhuma janela alcança nem cobre — a mesma regra do indicador
+//! de quem age —, e a árvore publica o que está desenhado. Ele mostra, e
+//! não impede: quem impede a janela de cobrir o Terminal que pede uma
+//! credencial é a composição (`superficies::reavaliar_a_protecao`).
+//!
 //! # O relógio
 //!
 //! O tempo desde o boot, à direita, redesenhado a cada segundo por uma
@@ -118,6 +132,15 @@ static PRESSIONADO: AtomicU64 = AtomicU64::new(0);
 /// publica. Vazio antes do primeiro desenho.
 static INDICADOR: Mutex<alloc::string::String> = Mutex::new(alloc::string::String::new());
 
+/// O texto do dono do foco que está desenhado agora — ver
+/// [`atualizar_o_dono_do_foco`]. Vazio antes do primeiro desenho.
+static DONO_DO_FOCO: Mutex<alloc::string::String> = Mutex::new(alloc::string::String::new());
+
+/// Quantos caracteres o dono do foco ocupa, no máximo: `foco: ` e o rótulo
+/// — o maior nome de agente, com `agente:`, passa disto, e é cortado com
+/// reticências.
+const CARACTERES_DO_DONO: u32 = 30;
+
 fn com_barra<R>(f: impl FnOnce(&Option<Camada>) -> R) -> R {
     crate::arch::sem_interrupcoes(|| f(&BARRA.lock()))
 }
@@ -156,6 +179,7 @@ pub fn iniciar() {
     }
     SEGUNDO_DESENHADO.store(segundo, Ordering::Relaxed);
     crate::arch::sem_interrupcoes(|| *BARRA.lock() = Some(camada));
+    atualizar_o_dono_do_foco();
     atualizar_indicador();
     crate::ui::mudou();
     crate::log_info!(
@@ -238,6 +262,83 @@ pub fn atualizar_indicador() -> bool {
     })
 }
 
+/// Redesenha o dono do foco, se o texto mudou (a DT-1, a C1 (4)). Devolve
+/// se redesenhou.
+///
+/// Quem muda o foco chama — ver `superficies::reavaliar_a_protecao`, que
+/// toda escrita do foco chama —, também na interrupção do ponteiro e do
+/// teclado; e a tarefa do relógio, a cada segundo, como rede. O texto vem
+/// do kernel ([`crate::superficies::dono_do_foco`]), e é calculado e
+/// desenhado com a barra na mão, de uma vez, como o indicador: duas
+/// chamadas seguidas não desenham na ordem trocada.
+pub fn atualizar_o_dono_do_foco() -> bool {
+    crate::arch::sem_interrupcoes(|| {
+        let barra = BARRA.lock();
+        let Some(camada) = barra.as_ref() else {
+            return false;
+        };
+        let Some(tela) = crate::tela::tela_fisica() else {
+            return false;
+        };
+        let (_, livre) = posicao_do_dono(tela.largura);
+        let texto = caber(texto_do_dono(&crate::superficies::dono_do_foco()), livre);
+        let mut desenhado = DONO_DO_FOCO.lock();
+        if *desenhado == texto {
+            return false;
+        }
+        if camada
+            .pintar(|pixels, largura, _| desenhar_o_dono(pixels, largura, &texto))
+            .is_err()
+        {
+            return false;
+        }
+        *desenhado = texto;
+        crate::ui::mudou();
+        true
+    })
+}
+
+/// O texto inteiro do dono do foco, antes de [`caber`].
+pub fn texto_do_dono(rotulo: &str) -> alloc::string::String {
+    alloc::format!("foco: {rotulo}")
+}
+
+/// A moldura do dono do foco, e o texto desenhado nela, se a barra existe.
+pub fn dono_do_foco_na_tela() -> Option<(Moldura, alloc::string::String)> {
+    let tela = crate::tela::tela_fisica()?;
+    if !ativa() {
+        return None;
+    }
+    let texto = crate::arch::sem_interrupcoes(|| DONO_DO_FOCO.lock().clone());
+    let (x, livre) = posicao_do_dono(tela.largura);
+    Some((
+        Moldura {
+            x,
+            y: TEXTO_Y,
+            largura: largura_do_texto(&texto, ESTILO).min(livre),
+            altura: ESTILO.altura(),
+        },
+        texto,
+    ))
+}
+
+/// A faixa inteira reservada ao dono do foco na barra — onde nada mais se
+/// desenha —, se a barra existe. Para a suíte, que confere que nenhuma
+/// janela a cobre nem a imita.
+#[cfg(feature = "modo-teste")]
+pub fn faixa_do_dono() -> Option<Moldura> {
+    let tela = crate::tela::tela_fisica()?;
+    ativa().then(|| {
+        let (x, livre) = posicao_do_dono(tela.largura);
+        Moldura {
+            x,
+            y: 0,
+            largura: livre,
+            altura: ALTURA_DA_BARRA - ALTURA_DO_ACENTO,
+        }
+    })
+}
+
 /// A moldura do indicador, e o texto desenhado nela, se a barra existe.
 pub fn indicador_na_tela() -> Option<(Moldura, alloc::string::String)> {
     let tela = crate::tela::tela_fisica()?;
@@ -291,6 +392,7 @@ pub fn caber(texto: alloc::string::String, largura: u32) -> alloc::string::Strin
 pub async fn relogio() {
     loop {
         atualizar_relogio();
+        atualizar_o_dono_do_foco();
         atualizar_indicador();
         crate::tarefas::relogio::por_ms(1000).await;
     }
@@ -528,13 +630,44 @@ fn posicao_do_terminal() -> (u32, u32) {
     )
 }
 
-/// Onde o indicador começa, e quanto ele pode ocupar: do fim do último
-/// botão até a faixa reservada ao relógio, com uma margem de cada lado.
-fn posicao_do_indicador(largura_da_tela: u32) -> (u32, u32) {
+/// Onde o dono do foco começa, e quanto ele pode ocupar: logo depois do
+/// último botão, [`CARACTERES_DO_DONO`] caracteres — ou metade do que sobra
+/// até o relógio, numa tela estreita: o indicador de quem age fica com o
+/// resto.
+fn posicao_do_dono(largura_da_tela: u32) -> (u32, u32) {
     let (x, largura) = posicao_do_terminal();
     let inicio = x + largura + 2 * MARGEM;
     let fim = largura_da_tela.saturating_sub(MARGEM + largura_do_relogio_reservada() + MARGEM);
+    let livre = fim.saturating_sub(inicio);
+    let maximo = CARACTERES_DO_DONO * ESTILO.largura();
+    (inicio, maximo.min(livre / 2))
+}
+
+/// Onde o indicador começa, e quanto ele pode ocupar: do fim do dono do
+/// foco até a faixa reservada ao relógio, com uma margem de cada lado.
+fn posicao_do_indicador(largura_da_tela: u32) -> (u32, u32) {
+    let (x, largura) = posicao_do_dono(largura_da_tela);
+    let inicio = x + largura + 2 * MARGEM;
+    let fim = largura_da_tela.saturating_sub(MARGEM + largura_do_relogio_reservada() + MARGEM);
     (inicio, fim.saturating_sub(inicio))
+}
+
+/// Redesenha o dono do foco sobre o anterior, limpando antes a faixa
+/// inteira dele.
+fn desenhar_o_dono(pixels: &mut [u32], largura: u32, texto: &str) {
+    let (x, livre) = posicao_do_dono(largura);
+    pintar_retangulo(
+        pixels,
+        largura,
+        Moldura {
+            x,
+            y: 0,
+            largura: livre,
+            altura: ALTURA_DA_BARRA - ALTURA_DO_ACENTO,
+        },
+        FUNDO,
+    );
+    desenhar_texto_em(pixels, largura, (x, TEXTO_Y), texto, ESTILO, (TEXTO, FUNDO));
 }
 
 /// A largura que o relógio pode ocupar: a do maior texto que ele escreve.
@@ -662,5 +795,6 @@ pub unsafe fn destravar() {
     unsafe {
         BARRA.force_unlock();
         INDICADOR.force_unlock();
+        DONO_DO_FOCO.force_unlock();
     }
 }

@@ -122,7 +122,15 @@ impl Janela {
         // A posição que o kernel vai dar, e não a pedida: é por ela que o
         // ponteiro, em coordenadas da tela, cai no lugar certo da janela.
         let (x, y) = posicao_permitida(x, y);
-        superficie.mover(x, y)?;
+        // `OCUPADO`: a janela com o foco é de outro principal e pede uma
+        // credencial — o Terminal com a linha da senha (a DT-1, a C1 (2)) —,
+        // e esta não se move por cima dela. A janela abre onde nasceu, como
+        // abre sem o foco quando o kernel o recusa.
+        let (x, y) = match superficie.mover(x, y) {
+            Ok(()) => (x, y),
+            Err(protocolo::usuario::erro::OCUPADO) => posicao_permitida(0, 0),
+            Err(e) => return Err(e),
+        };
         let mut janela = Janela {
             superficie,
             titulo,

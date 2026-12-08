@@ -171,6 +171,8 @@ pub const ID_DO_BOTAO_SOBRE: u32 = 8;
 pub const ID_DO_BOTAO_TERMINAL: u32 = 9;
 /// Quantos agentes estão conectados e quem agiu por último.
 pub const ID_DO_INDICADOR: u32 = 10;
+/// O dono da janela com o foco, como o kernel o conhece (a DT-1, a C1 (4)).
+pub const ID_DO_DONO_DO_FOCO: u32 = 11;
 pub const ID_DAS_CAMADAS: u32 = 1000;
 
 /// O identificador na árvore de uma camada do compositor.
@@ -340,7 +342,9 @@ pub fn existe(id: u32) -> bool {
             crate::tela::tela().is_some() && crate::interpretador::inicio_do_campo().is_some()
         }
         ID_DA_BARRA | ID_DO_BOTAO_LIMPAR | ID_DO_BOTAO_SOBRE | ID_DO_BOTAO_TERMINAL
-        | ID_DO_NOME | ID_DO_RELOGIO | ID_DO_INDICADOR => crate::barra::ativa(),
+        | ID_DO_NOME | ID_DO_RELOGIO | ID_DO_INDICADOR | ID_DO_DONO_DO_FOCO => {
+            crate::barra::ativa()
+        }
         // Antes das camadas: os identificadores de elemento também são
         // maiores que o delas.
         // E só os de uma janela que está na árvore.
@@ -693,7 +697,9 @@ fn executar(
                 crate::coordenacao::soltar_o_da_edicao_recusada(
                     &recurso,
                     &rastro,
-                    if motivo == crate::interpretador::LINHA_DA_PESSOA {
+                    if motivo == crate::interpretador::LINHA_DA_PESSOA
+                        || motivo == crate::interpretador::LINHA_DO_CONSOLE_POR_CIMA
+                    {
                         crate::coordenacao::PorQueSolta::LinhaDaPessoa
                     } else {
                         crate::coordenacao::PorQueSolta::NaoChegou

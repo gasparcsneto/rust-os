@@ -49,6 +49,7 @@ mod orcamento;
 mod pareamento;
 mod rastro;
 mod recolhimento;
+mod residuais;
 mod sdk;
 mod trava_da_auditoria;
 mod vagas;
@@ -21087,7 +21088,9 @@ fn coordenacao_concorrencia_entre_agentes() -> Resultado {
 ///   muda nada;
 /// - duas pessoas — duas sessões — na mesma linha: CONFLICT;
 /// - o `logout` solta; o `lease.revoke` de um administrador, com a prova,
-///   tira de qualquer um, e vai para a auditoria.
+///   tira de qualquer um, e vai para a auditoria;
+/// - sem ninguém entrado, a tecla não arrenda a linha, e solta a de um
+///   agente, gravado (a C2 (a) dos residuais da DT-1).
 fn coordenacao_pessoa_e_agente_simetricos() -> Resultado {
     use crate::pessoas::Console;
     use politica::Codigo;
@@ -21230,8 +21233,10 @@ fn coordenacao_pessoa_e_agente_simetricos() -> Resultado {
         }
 
         // Sem ninguém entrado — a pessoa digitando o `login` —, a tecla
-        // passa só na linha livre, e não a arrenda: na linha de um agente,
-        // é `CONFLICT`, gravada sem titular.
+        // não arrenda a linha; e, desde a C2 (a) dos residuais da DT-1, na
+        // linha de um agente ela solta o arrendamento dele, gravado em nome
+        // dele (`lease.invalidate`, com o motivo), e edita — antes, era
+        // `CONFLICT`, gravada sem titular, e a Pessoa não chegava ao nome.
         crate::coordenacao::esquecer();
         crate::interpretador::abrir_console(Console::Fisico);
         if crate::interpretador::sessao_do_console(Console::Fisico).is_some() {
@@ -21239,13 +21244,17 @@ fn coordenacao_pessoa_e_agente_simetricos() -> Resultado {
         }
         na_linha(&mut a, &mut sa, "ui.claim", "")?;
         digitar_no_console(Console::Fisico, "l");
-        if crate::interpretador::com_valor(|v| !v.is_empty())
-            || !recusa_gravada("keyboard", Codigo::Conflict)
-            || ultimo_registro()
-                .is_none_or(|r| r.evento.titular != politica::auditoria::Titular::Anonimo)
-        {
-            return Err("a tecla sem login editou a linha arrendada por um agente");
+        let solto = ultimo_registro().is_some_and(|r| {
+            r.evento.metodo == "lease.invalidate"
+                && r.evento.detalhe == crate::coordenacao::SOLTO_SEM_NINGUEM
+                && r.evento.titular == politica::auditoria::Titular::Agente
+                && r.evento.recurso
+                    == crate::coordenacao::recurso(crate::ui::ID_DA_LINHA_DE_COMANDO)
+        });
+        if crate::interpretador::com_valor(|v| v != "l") || dono_da_linha().is_some() || !solto {
+            return Err("a tecla sem login nao soltou o arrendamento do agente na linha");
         }
+        digitar_no_console(Console::Fisico, "\u{8}");
         na_linha(&mut a, &mut sa, "ui.release", "")?;
         digitar_no_console(Console::Fisico, "l");
         if crate::interpretador::com_valor(|v| v != "l") || dono_da_linha().is_some() {
@@ -43156,6 +43165,34 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "caminho: o esc e a sequencia repetida com teclas pendentes",
         f: caminho::caminho_o_esc_e_a_sequencia_repetida_com_teclas_pendentes,
+    },
+    Caso {
+        nome: "caminho: a janela de outro principal nao cobre o terminal da senha",
+        f: residuais::caminho_a_janela_de_outro_principal_nao_cobre_o_terminal_da_senha,
+    },
+    Caso {
+        nome: "caminho: a frente em laco contra a linha que passa a pedir a senha",
+        f: residuais::caminho_a_frente_em_laco_contra_a_linha_que_passa_a_pedir_a_senha,
+    },
+    Caso {
+        nome: "caminho: o dono do foco na barra e do kernel",
+        f: residuais::caminho_o_dono_do_foco_na_barra_e_do_kernel,
+    },
+    Caso {
+        nome: "caminho: sem ninguem a tecla solta o ui.claim da linha de comando",
+        f: residuais::caminho_sem_ninguem_a_tecla_solta_o_ui_claim_da_linha_de_comando,
+    },
+    Caso {
+        nome: "caminho: o terminal que cai no meio da senha",
+        f: residuais::caminho_o_terminal_que_cai_no_meio_da_senha,
+    },
+    Caso {
+        nome: "caminho: com o console por cima a arvore nao edita a linha do fisico",
+        f: residuais::caminho_com_o_console_por_cima_a_arvore_nao_edita_a_linha_do_fisico,
+    },
+    Caso {
+        nome: "caminho: a senha junto do comando nao ecoa nem aparece",
+        f: residuais::caminho_a_senha_junto_do_comando_nao_ecoa_nem_aparece,
     },
     Caso {
         nome: "rastro: a tecla secreta no fisico nao anda os rastros",

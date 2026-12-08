@@ -139,6 +139,17 @@ pub use protocolo::usuario::descricao::{Descricao, Elemento, Tipo};
 struct Vaga {
     /// O fio que criou a superfície.
     dono: u64,
+    /// A autoridade do processo que a criou: o principal dela, para a
+    /// composição sobre a janela que pede uma credencial (a DT-1, a C1 (2)).
+    autoridade: crate::autorizacao::Autoridade,
+    /// O dono, como a barra o escreve — pelo registro, quando ela nasceu, e
+    /// nunca pelo que a janela diz de si (a C1 (4)); ver
+    /// [`crate::autorizacao::Autoridade::rotulo_do_principal`].
+    rotulo: alloc::string::String,
+    /// O console do pseudo-terminal do dono quando ela nasceu — a janela de
+    /// um Terminal —, pelo índice: a queda dele no meio de uma credencial
+    /// (a C3) se reconhece mesmo depois de o pseudo-terminal fechar.
+    terminal: Option<u16>,
     geracao: u64,
     /// O canal de entrada, se o processo escolheu um — ver [`Destino`].
     entrada: Option<crate::eventos::Chave>,
@@ -200,6 +211,34 @@ static CONSOLE_POR_CIMA: core::sync::atomic::AtomicBool =
 /// Quantos pedidos de foco foram recusados — sem motivo, pela linha de
 /// credencial ou pelo gate. Para a suíte e o relatório.
 static FOCOS_RECUSADOS: AtomicU64 = AtomicU64::new(0);
+
+/// A geração da janela protegida (a DT-1, a C1 (2)): a que tem o foco
+/// enquanto a linha do console dela pede uma credencial; zero sem nenhuma.
+/// Nenhuma camada de outro principal fica acima dela: ela sobe quando a
+/// proteção começa, e sobe de novo acima de cada janela que outro
+/// principal cria; a `FRENTE` e o `MOVER` de outro principal são
+/// `OCUPADO`. Escrita só com [`VAGAS`] na mão, e lida com ela pelo
+/// `controlar` e pelo `criar`: a subida e a recusa não se cruzam. Ver
+/// [`reavaliar_a_protecao`].
+static PROTEGIDA: AtomicU64 = AtomicU64::new(0);
+
+/// A vez de reavaliar a proteção — ver [`reavaliar_a_protecao`]: duas
+/// reavaliações não se cruzam, e a última a escrever é a que leu por
+/// último. Tomada sempre por `sem_interrupcoes`, e nunca com outra tranca
+/// na mão: com ela, as das superfícies, dos pseudo-terminais, dos consoles
+/// e do compositor.
+static REAVALIACAO: Mutex<()> = Mutex::new(());
+
+/// As gerações das últimas janelas de Terminal que fecharam, ou cujo dono
+/// morreu (a DT-1, a C3 (b)): as teclas que a Pessoa digitou nelas e que
+/// ainda estavam na fila das janelas somem, em vez de irem ao console
+/// físico — ver [`era_de_um_terminal`]. Um anel: a tarefa do interpretador
+/// esvazia a fila muito antes de oito Terminais fecharem. Tomada por
+/// `sem_interrupcoes`, também com [`VAGAS`] na mão, e nunca antes de outra
+/// tranca.
+const TERMINAIS_LEMBRADOS: usize = 8;
+static TERMINAIS_FECHADOS: Mutex<([u64; TERMINAIS_LEMBRADOS], usize)> =
+    Mutex::new(([0; TERMINAIS_LEMBRADOS], 0));
 
 /// A licença que a barra dá ao serviço que a Pessoa chamou: o fio que ouvia
 /// o canal do pedido, e o clique de quando ela apertou — ver
@@ -345,8 +384,19 @@ pub fn bytes_de(largura: u32, altura: u32) -> Option<u64> {
 /// Quem chama já conferiu que a faixa é do processo e está livre; aqui
 /// mora o que só existe com a camada: os frames dela. Tudo ou nada — no
 /// erro, nem camada nem página.
-pub fn criar(dono: u64, largura: u32, altura: u32, endereco: u64) -> Result<Chave, Recusa> {
+pub fn criar(
+    dono: u64,
+    autoridade: crate::autorizacao::Autoridade,
+    largura: u32,
+    altura: u32,
+    endereco: u64,
+) -> Result<Chave, Recusa> {
     bytes_de(largura, altura).ok_or(Recusa::Tamanho)?;
+    let rotulo = autoridade.rotulo_do_principal();
+    let terminal = match crate::pseudoterminal::console_do_dono(dono) {
+        Some(crate::pessoas::Console::Terminal(i)) => Some(i),
+        _ => None,
+    };
     // Nasce abaixo da barra, e não na origem: invisível ou não, uma camada
     // de processo não fica, nem por um instante, na faixa da barra — a
     // opacidade é do processo, e ele a mostraria ali sem mover.
@@ -370,6 +420,9 @@ pub fn criar(dono: u64, largura: u32, altura: u32, endereco: u64) -> Result<Chav
     let geracao = PROXIMA_GERACAO.fetch_add(1, Ordering::Relaxed);
     let vaga = Vaga {
         dono,
+        autoridade,
+        rotulo,
+        terminal,
         geracao,
         entrada: None,
         valores: alloc::collections::VecDeque::new(),
@@ -383,6 +436,11 @@ pub fn criar(dono: u64, largura: u32, altura: u32, endereco: u64) -> Result<Chav
     };
     let guardada = com_vagas(|vagas| {
         let i = vagas.iter().position(Option::is_none)?;
+        // A camada nasceu no topo, invisível: com uma janela protegida de
+        // outro principal (a C1 (2)), ela sobe acima da nova — na mesma
+        // seção que guarda a vaga, e que a reavaliação usa para subir e o
+        // `controlar` para recusar.
+        subir_a_protegida_acima_de(vagas, &vaga.autoridade);
         vagas[i] = Some(vaga);
         Some(i)
     });
@@ -424,6 +482,15 @@ pub fn controlar(chave: Chave, dono: u64, op: u64, argumento: u64) -> Result<(),
         if !confere(v, chave, dono) {
             return Err(Recusa::NaoEhSua);
         }
+        // A janela protegida de outro principal (a DT-1, a C1 (2)): a
+        // `FRENTE` e o `MOVER` desta não passam por cima dela — `OCUPADO`,
+        // como o foco pedido na 2(b).
+        if matches!(op, operacao::MOVER | operacao::FRENTE)
+            && de_outro_principal_que_a_protegida(vagas, v)
+        {
+            PROTECOES_RECUSADAS.fetch_add(1, Ordering::Relaxed);
+            return Err(Recusa::Segurado);
+        }
         let camada = &v.camada;
         // Uma camada que o compositor recusou mexer não é erro do processo:
         // a operação foi aceita, e o que não pôde ser composto agora fica
@@ -464,6 +531,150 @@ pub fn controlar(chave: Chave, dono: u64, op: u64, argumento: u64) -> Result<(),
         };
         Ok(())
     })
+}
+
+/// Quantas `FRENTE` e `MOVER` a proteção recusou (a C1 (2)). Para a suíte.
+static PROTECOES_RECUSADAS: AtomicU64 = AtomicU64::new(0);
+
+/// A vaga `v` é de outro principal que a janela protegida — ver
+/// [`PROTEGIDA`] —, e não é ela. Com a tabela na mão.
+fn de_outro_principal_que_a_protegida(vagas: &[Option<Vaga>; MAX], v: &Vaga) -> bool {
+    let protegida = PROTEGIDA.load(Ordering::Relaxed);
+    if protegida == 0 || v.geracao == protegida {
+        return false;
+    }
+    vagas
+        .iter()
+        .flatten()
+        .find(|p| p.geracao == protegida)
+        .is_some_and(|p| !p.autoridade.mesmo_principal(&v.autoridade))
+}
+
+/// Sobe a janela protegida, se há uma e é de outro principal que
+/// `autoridade`, ao topo das camadas de processo. Com a tabela na mão: as
+/// superfícies, e então o compositor — a ordem das duas.
+fn subir_a_protegida_acima_de(
+    vagas: &[Option<Vaga>; MAX],
+    autoridade: &crate::autorizacao::Autoridade,
+) {
+    let protegida = PROTEGIDA.load(Ordering::Relaxed);
+    if protegida == 0 {
+        return;
+    }
+    if let Some(p) = vagas.iter().flatten().find(|p| p.geracao == protegida)
+        && !p.autoridade.mesmo_principal(autoridade)
+    {
+        let _ = p.camada.trazer_para_frente();
+    }
+}
+
+/// A proteção da janela com o foco (a DT-1, a C1 (2)), conferida de novo:
+/// a janela com o foco é de um Terminal cuja linha pede uma credencial — o
+/// nome, uma senha, um passo da cerimônia, o resto de uma senha que ele
+/// engole, ou a credencial digitada junto do comando
+/// ([`crate::interpretador::linha_de_credencial`]) —, e o console não está
+/// por cima (ali nenhuma janela se compõe, a 2(d)). A proteção que começa
+/// sobe a janela ao topo das camadas de processo: o que outro principal pôs
+/// por cima dela antes — quase invisível, ou imitando-a — fica embaixo, e
+/// o clique da Pessoa no que ela vê do Terminal vai ao Terminal.
+///
+/// Chamada depois de toda mudança do foco e de toda tecla, Enter ou aviso
+/// que muda a linha de um console; e redesenha o dono do foco na barra (a
+/// C1 (4)). A linha que vira sem quem chame — nenhuma, hoje — é conferida
+/// na seguinte. Só a linha: o que a Pessoa digitou a caminho não protege
+/// (a 2(b) o confere no foco pedido), senão cada tecla subiria a janela.
+pub fn reavaliar_a_protecao() {
+    crate::arch::sem_interrupcoes(|| {
+        let _vez = REAVALIACAO.lock();
+        let foco = FOCO.load(Ordering::Relaxed);
+        let alvo = if foco == 0 || CONSOLE_POR_CIMA.load(Ordering::Relaxed) {
+            0
+        } else {
+            match console_do_foco(foco) {
+                Some((console @ crate::pessoas::Console::Terminal(_), _))
+                    if crate::interpretador::linha_de_credencial(console) =>
+                {
+                    foco
+                }
+                _ => 0,
+            }
+        };
+        com_vagas(|vagas| {
+            let antes = PROTEGIDA.swap(alvo, Ordering::Relaxed);
+            if alvo != 0
+                && antes != alvo
+                && let Some(p) = vagas.iter().flatten().find(|p| p.geracao == alvo)
+            {
+                let _ = p.camada.trazer_para_frente();
+            }
+        });
+    });
+    crate::barra::atualizar_o_dono_do_foco();
+}
+
+/// A geração da janela protegida, ou zero — ver [`PROTEGIDA`]. Para a
+/// suíte.
+#[cfg(feature = "modo-teste")]
+pub fn protegida_de_teste() -> u64 {
+    PROTEGIDA.load(Ordering::Relaxed)
+}
+
+/// Quantas `FRENTE` e `MOVER` a proteção recusou. Para a suíte.
+#[cfg(feature = "modo-teste")]
+pub fn protecoes_recusadas() -> u64 {
+    PROTECOES_RECUSADAS.load(Ordering::Relaxed)
+}
+
+/// O dono da janela com o foco, como a barra o escreve (a DT-1, a C1 (4)):
+/// `console` com o foco no kernel — o console físico —, ou o principal do
+/// processo dono da janela, pelo registro de quando ela nasceu
+/// ([`Vaga::rotulo`]). Nunca o título nem a descrição da janela: o que ela
+/// diz de si não chega aqui.
+pub fn dono_do_foco() -> alloc::string::String {
+    let foco = FOCO.load(Ordering::Relaxed);
+    if foco == 0 {
+        return alloc::string::String::from("console");
+    }
+    com_vagas(|vagas| {
+        vagas
+            .iter()
+            .flatten()
+            .find(|v| v.geracao == foco)
+            .map(|v| v.rotulo.clone())
+    })
+    .unwrap_or_else(|| alloc::string::String::from("console"))
+}
+
+/// O foco está na janela de um Terminal do console de índice `i` — a de um
+/// dono que tinha esse pseudo-terminal quando ela nasceu. Para o console
+/// que fecha (a C3 (a)): ver `interpretador::fechar_console`.
+pub fn foco_no_terminal(i: u16) -> bool {
+    let foco = FOCO.load(Ordering::Relaxed);
+    foco != 0
+        && com_vagas(|vagas| {
+            vagas
+                .iter()
+                .flatten()
+                .any(|v| v.geracao == foco && v.terminal == Some(i))
+        })
+}
+
+/// A janela de geração `geracao` era de um Terminal, e fechou — ou o dono
+/// dela morreu — há pouco (a DT-1, a C3 (b)): as teclas que a Pessoa digitou
+/// nela, e que ainda estavam na fila das janelas, somem.
+pub fn era_de_um_terminal(geracao: u64) -> bool {
+    geracao != 0 && crate::arch::sem_interrupcoes(|| TERMINAIS_FECHADOS.lock().0.contains(&geracao))
+}
+
+/// Lembra que a janela de Terminal de geração `geracao` fechou — ver
+/// [`TERMINAIS_FECHADOS`].
+fn lembrar_o_terminal_fechado(geracao: u64) {
+    crate::arch::sem_interrupcoes(|| {
+        let mut anel = TERMINAIS_FECHADOS.lock();
+        let i = anel.1 % TERMINAIS_LEMBRADOS;
+        anel.0[i] = geracao;
+        anel.1 = anel.1.wrapping_add(1);
+    });
 }
 
 /// Leva a camada `camada` de um processo a `(x, y)` **sem** o limite da
@@ -683,6 +894,8 @@ pub struct JanelaComFoco {
     pub destino: Destino,
     pub dono: u64,
     pub camada: u32,
+    /// A janela é de um Terminal — ver [`Vaga::terminal`].
+    pub terminal: bool,
     pub campo: Option<(usize, alloc::string::String)>,
 }
 
@@ -717,6 +930,7 @@ pub fn janela_da_geracao(geracao: u64) -> Option<JanelaComFoco> {
             destino: v.destino(),
             dono: v.dono,
             camada: v.camada.id(),
+            terminal: v.terminal.is_some(),
             campo,
         })
     })
@@ -778,7 +992,9 @@ fn focar(destino: Destino) -> bool {
     let Some(anterior) = anterior else {
         return false;
     };
-    avisar_perda(destino_da_geracao(anterior), Some(destino))
+    let trocou = avisar_perda(destino_da_geracao(anterior), Some(destino));
+    reavaliar_a_protecao();
+    trocou
 }
 
 /// A Pessoa apertou o botão do ponteiro: o que nasceu antes deste clique
@@ -992,6 +1208,7 @@ pub fn pedir_o_foco(chave: Chave, dono: u64, pedido: PedidoDeFoco) -> Result<(),
         });
         if trocou {
             avisar_perda(anterior, Some(destino));
+            reavaliar_a_protecao();
             return Ok(());
         }
     }
@@ -1027,6 +1244,7 @@ pub fn soltar_o_foco_pedido(chave: Chave, dono: u64) -> Result<(), Recusa> {
             true
         });
         if soltou {
+            reavaliar_a_protecao();
             return Ok(());
         }
     }
@@ -1048,7 +1266,9 @@ pub fn focos_recusados() -> u64 {
 /// superfície o tinha.
 pub fn devolver_foco() -> bool {
     let anterior = escrever_o_foco(0).unwrap_or(0);
-    avisar_perda(destino_da_geracao(anterior), None)
+    let trocou = avisar_perda(destino_da_geracao(anterior), None);
+    reavaliar_a_protecao();
+    trocou
 }
 
 /// A sequência de atenção (a 2(d)): o console físico por cima das janelas,
@@ -1064,6 +1284,7 @@ pub fn trazer_o_console() {
         FOCO.swap(0, Ordering::Relaxed)
     });
     avisar_perda(destino_da_geracao(anterior), None);
+    reavaliar_a_protecao();
 }
 
 /// O `Esc` depois da sequência: as janelas voltam, e o foco fica com o
@@ -1077,6 +1298,7 @@ pub fn soltar_o_console() {
         CONSOLE_POR_CIMA.store(false, Ordering::Relaxed);
         CLIQUES.fetch_add(1, Ordering::Relaxed);
     });
+    reavaliar_a_protecao();
 }
 
 /// O console físico está por cima das janelas — ver [`trazer_o_console`].
@@ -1148,6 +1370,11 @@ pub fn largar(chave: Chave, dono: u64) {
     let Some(v) = com_vagas(|vagas| {
         let v = vagas.get_mut(chave.vaga)?;
         if v.as_ref().is_some_and(|v| confere(v, chave, dono)) {
+            // Lembrada na seção que a tira: a tecla da fila que não acha
+            // mais a janela já a acha no anel (a C3 (b)).
+            if let Some(v) = v.as_ref().filter(|v| v.terminal.is_some()) {
+                lembrar_o_terminal_fechado(v.geracao);
+            }
             v.take()
         } else {
             None
@@ -1156,7 +1383,8 @@ pub fn largar(chave: Chave, dono: u64) {
         return;
     };
     OCUPADAS.fetch_sub(1, Ordering::Relaxed);
-    soltar_o_foco(v.geracao);
+    let caiu = soltar_o_foco(v.geracao);
+    depois_de_fechar(v.terminal, caiu);
     // O mapeamento do processo sai antes da camada, e só onde ele ainda é
     // o da camada: depois de um `exec`, o mesmo endereço pode ser memória
     // do programa novo, e `desfazer_espelho` confere frame a frame.
@@ -1179,12 +1407,16 @@ pub fn recolher_orfas() -> usize {
         return 0;
     }
     let mut orfas: [Option<Vaga>; MAX] = [const { None }; MAX];
+    let mut caidas = [(None::<u16>, false); MAX];
     let quantas = com_vagas(|vagas| {
         let mut n = 0;
         for v in vagas.iter_mut() {
             if v.as_ref().is_some_and(|v| !crate::fios::vivo(v.dono)) {
                 if let Some(v) = v.as_ref() {
-                    soltar_o_foco(v.geracao);
+                    if v.terminal.is_some() {
+                        lembrar_o_terminal_fechado(v.geracao);
+                    }
+                    caidas[n] = (v.terminal, soltar_o_foco(v.geracao));
                 }
                 orfas[n] = v.take();
                 n += 1;
@@ -1192,6 +1424,10 @@ pub fn recolher_orfas() -> usize {
         }
         n
     });
+    // Fora da tranca: o console do Terminal que caiu é do interpretador.
+    for &(terminal, caiu) in &caidas[..quantas] {
+        depois_de_fechar(terminal, caiu);
+    }
     // As contas antes da tela, como em `largar`: quem vê a camada sair — a
     // suíte, o `process_surfaces` do agente — já vê a conta fechada. Na
     // ordem inversa, um fio em outro núcleo via a camada fora da tela e a
@@ -1204,19 +1440,34 @@ pub fn recolher_orfas() -> usize {
     quantas
 }
 
-/// Tira o foco da superfície `geracao`, se for dela.
+/// Tira o foco da superfície `geracao`, se for dela. Devolve se era.
 ///
 /// Com a versão na mão, como toda escrita do foco ([`TROCA`]) — também
 /// chamada com [`VAGAS`] na mão, pelo coletor: é a ordem das duas.
-fn soltar_o_foco(geracao: u64) {
+fn soltar_o_foco(geracao: u64) -> bool {
     com_a_troca(|versao| {
-        if FOCO
+        let era = FOCO
             .compare_exchange(geracao, 0, Ordering::Relaxed, Ordering::Relaxed)
-            .is_ok()
-        {
+            .is_ok();
+        if era {
             *versao += 1;
         }
-    });
+        era
+    })
+}
+
+/// O que segue a janela que fechou, ou cujo dono morreu, fora da tranca —
+/// a de um Terminal já ficou lembrada ([`lembrar_o_terminal_fechado`]): se
+/// o foco caiu dela (`caiu`) com a linha do console dela (`terminal`)
+/// pedindo uma credencial, o físico engole até o Enter (a C3 (a)); e a
+/// proteção e o dono do foco, conferidos de novo.
+fn depois_de_fechar(terminal: Option<u16>, caiu: bool) {
+    if let (Some(i), true) = (terminal, caiu) {
+        crate::interpretador::o_foco_caiu_do_terminal(i);
+    }
+    if caiu {
+        reavaliar_a_protecao();
+    }
 }
 
 /// Alguma superfície tem o foco do teclado? Para a suíte: o tratador do
@@ -1310,5 +1561,7 @@ pub unsafe fn destravar() {
         VAGAS.force_unlock();
         LICENCA.force_unlock();
         TROCA.force_unlock();
+        REAVALIACAO.force_unlock();
+        TERMINAIS_FECHADOS.force_unlock();
     }
 }

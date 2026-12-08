@@ -753,6 +753,37 @@ pub mod terminal {
         }
     }
 
+    /// Onde começa a credencial digitada junto do comando numa linha de
+    /// comando — a DT-1, a C5 (b) —, se a linha a leva: `senha ` (a palavra
+    /// e um espaço, depois dos espaços do começo) ou `login <nome> ` (a
+    /// palavra, os espaços, o nome e um espaço). O que vem desde esse ponto
+    /// é a senha digitada por engano junto do comando: não ecoa, não
+    /// aparece na árvore, não entra no histórico do teclado, e a linha é da
+    /// Pessoa enquanto a leva. `None` enquanto o prefixo não está completo:
+    /// `senha` sem o espaço, `login bia` sem o espaço depois do nome.
+    ///
+    /// Estreita de propósito: outra palavra que começa por `senha` ou
+    /// `login` (`senhas`, `logins`) não muda nada. O falso positivo
+    /// conhecido — `senha` seguida de outra coisa — é inofensivo: o
+    /// interpretador recusa `senha <algo>` e `login <nome> <algo>` no Enter.
+    ///
+    /// O nome não tem espaço (`sigilo::registro::nome_valido`): o que vem
+    /// depois dele e de um espaço não é parte do nome.
+    pub fn inicio_da_credencial(linha: &[u8]) -> Option<usize> {
+        let comeco = linha.iter().position(|&b| b != b' ')?;
+        let resto = &linha[comeco..];
+        if resto.starts_with(b"senha ") {
+            return Some(comeco + b"senha ".len());
+        }
+        if !resto.starts_with(b"login ") {
+            return None;
+        }
+        let depois = comeco + b"login".len();
+        let nome = depois + linha[depois..].iter().position(|&b| b != b' ')?;
+        let fim_do_nome = nome + linha[nome..].iter().position(|&b| b == b' ')?;
+        Some(fim_do_nome + 1)
+    }
+
     /// O caractere que `c` traz, se `c` é um caractere marcado da árvore —
     /// o inverso de [`da_arvore`].
     pub const fn veio_da_arvore(c: char) -> Option<char> {
@@ -1084,6 +1115,41 @@ pub mod descricao {
 
 #[cfg(all(test, feature = "alloc"))]
 mod testes {
+    #[test]
+    fn a_credencial_junto_do_comando_comeca_depois_do_prefixo() {
+        use super::terminal::inicio_da_credencial as inicio;
+        // Os dois prefixos, e onde começa o que não se mostra.
+        assert_eq!(inicio(b"senha "), Some(6));
+        assert_eq!(inicio(b"senha qz"), Some(6));
+        assert_eq!(inicio(b"  senha qz"), Some(8));
+        assert_eq!(inicio(b"login bia "), Some(10));
+        assert_eq!(inicio(b"login bia segredo"), Some(10));
+        assert_eq!(inicio(b"  login   bia  x"), Some(14));
+        // O prefixo incompleto não esconde nada.
+        for linha in [
+            &b""[..],
+            b"   ",
+            b"senha",
+            b"  senha",
+            b"login",
+            b"login ",
+            b"login   ",
+            b"login bia",
+            b"senhas x",
+            b"logins bia x",
+            b"ajuda senha x",
+            b"xsenha x",
+        ] {
+            assert_eq!(inicio(linha), None, "{:?}", core::str::from_utf8(linha));
+        }
+        // O que se esconde não volta a aparecer com mais texto: o ponto é o
+        // mesmo para todo prefixo que já o tem.
+        let linha = b"login bia a b c";
+        for tam in 10..=linha.len() {
+            assert_eq!(inicio(&linha[..tam]), Some(10));
+        }
+    }
+
     #[test]
     fn o_enter_de_cada_agente_diz_qual() {
         use super::terminal::{agente_que_confirmou, confirmar_pelo_agente};

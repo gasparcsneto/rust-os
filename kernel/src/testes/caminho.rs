@@ -69,7 +69,7 @@ const CAPTUROU: i64 = 102;
 const LINHAS: usize = 128;
 
 /// A linha `procurada` do subsistema `usuario` saiu no log desde `desde`.
-fn disse(desde: u64, procurada: &str) -> bool {
+pub(super) fn disse(desde: u64, procurada: &str) -> bool {
     vezes(desde, procurada) > 0
 }
 
@@ -84,13 +84,13 @@ fn vezes(desde: u64, procurada: &str) -> usize {
 }
 
 /// O caminho de um programa da imagem.
-fn programa(nome: &str) -> String {
+pub(super) fn programa(nome: &str) -> String {
     format!("{}/{nome}", crate::usuario::DIRETORIO_DOS_COMPILADOS)
 }
 
 /// O agente de teste da porta 1, com o papel `operador`, registrado — e a
 /// autoridade de um processo que ele lança.
-fn agente_de_teste() -> Autoridade {
+pub(super) fn agente_de_teste() -> Autoridade {
     let chave = sigilo::publica_de(&super::chave_de_teste(1));
     crate::identidade::registrar_agente_de_teste(chave, &super::nome_de_teste(1), "operador");
     Autoridade::Sessao {
@@ -1137,7 +1137,7 @@ fn focos_depois(seq: u64) -> Vec<(String, Codigo, politica::auditoria::Titular)>
 }
 
 /// O foco está na janela do Terminal do console `console`.
-fn foco_no_terminal(console: Console) -> bool {
+pub(super) fn foco_no_terminal(console: Console) -> bool {
     crate::superficies::janela_com_foco()
         .and_then(|j| crate::pseudoterminal::console_do_dono(j.dono))
         == Some(console)
@@ -1146,7 +1146,7 @@ fn foco_no_terminal(console: Console) -> bool {
 /// O clique da Pessoa fora de toda janela, pelo ponteiro: o clique conta, e
 /// o foco volta ao kernel. O clique que o ponteiro põe na fila do
 /// interpretador sai dela: aqui ninguém o atende.
-fn clicar_fora() -> Resultado {
+pub(super) fn clicar_fora() -> Resultado {
     let tela = crate::tela::tela_fisica().ok_or("sem tela")?;
     crate::ponteiro::absoluto(1, tela.altura - 2, tela.largura - 1, tela.altura - 1);
     crate::ponteiro::sincronizar();
@@ -1158,7 +1158,7 @@ fn clicar_fora() -> Resultado {
 
 /// O clique da Pessoa na camada `camada`, pelo ponteiro — a borda de cima
 /// dela, a barra de título —: o foco vai à janela.
-fn clicar_na(camada: u32) -> Resultado {
+pub(super) fn clicar_na(camada: u32) -> Resultado {
     let tela = crate::tela::tela_fisica().ok_or("sem tela")?;
     let mut onde = None;
     crate::grafico::camadas(|c| {
@@ -1176,7 +1176,7 @@ fn clicar_na(camada: u32) -> Resultado {
 }
 
 /// A camada da janela de título `titulo`, se ela está na tela.
-fn camada_de(titulo: &str) -> Option<u32> {
+pub(super) fn camada_de(titulo: &str) -> Option<u32> {
     let mut camada = None;
     crate::grafico::camadas(|c| {
         if c.nome == crate::superficies::NOME_DA_CAMADA
@@ -1189,7 +1189,7 @@ fn camada_de(titulo: &str) -> Option<u32> {
 }
 
 /// O fio do Terminal no ar: o dono vivo de um pseudo-terminal.
-fn o_terminal() -> Result<u64, &'static str> {
+pub(super) fn o_terminal() -> Result<u64, &'static str> {
     crate::pseudoterminal::donos()
         .into_iter()
         .flatten()
@@ -1574,7 +1574,7 @@ pub(super) fn caminho_o_foco_nao_fica_preso_num_servico_que_cai() -> Resultado {
 
 /// O clique da Pessoa em `(x, y)`, pelo ponteiro. O clique que o ponteiro
 /// põe na fila do interpretador sai dela: aqui ninguém o atende.
-fn clicar_em(x: u32, y: u32) -> Resultado {
+pub(super) fn clicar_em(x: u32, y: u32) -> Resultado {
     let tela = crate::tela::tela_fisica().ok_or("sem tela")?;
     crate::ponteiro::absoluto(x, y, tela.largura - 1, tela.altura - 1);
     crate::ponteiro::sincronizar();
@@ -1765,7 +1765,7 @@ pub(super) fn caminho_o_foco_nao_sai_com_a_tecla_na_mao_do_terminal() -> Resulta
 }
 
 /// Encerra o `formulario` da suíte, e espera ele sair.
-fn encerrar_o_formulario() -> Resultado {
+pub(super) fn encerrar_o_formulario() -> Resultado {
     let _ = crate::eventos::publicar(
         "teste-formulario",
         Evento {
@@ -2116,7 +2116,7 @@ pub(super) fn caminho_o_foco_pedido_em_varios_nucleos() -> Resultado {
 /// Ctrl+Alt+Del, pelo caminho comum dos três teclados — [`crate::teclado::evento`],
 /// que o PS/2, o `virtio-input` e o USB chamam —: o `ctrl` e o `alt` da
 /// esquerda, apertados, o `delete`, e os três soltos.
-fn apertar_a_sequencia() {
+pub(super) fn apertar_a_sequencia() {
     for (codigo, apertada) in [
         (29, true),
         (56, true),
@@ -2130,14 +2130,14 @@ fn apertar_a_sequencia() {
 }
 
 /// O `Esc` de um teclado.
-fn apertar_o_esc() {
+pub(super) fn apertar_o_esc() {
     crate::teclado::evento(1, true);
     crate::teclado::evento(1, false);
 }
 
 /// Desfaz a sequência, se o caso a deixou, e completa o passo dela — como a
 /// tarefa do interpretador.
-fn sair_do_console_por_cima() {
+pub(super) fn sair_do_console_por_cima() {
     if crate::superficies::console_por_cima() {
         apertar_o_esc();
     }
@@ -2461,7 +2461,7 @@ pub(super) fn caminho_a_sequencia_nao_se_sintetiza_por_fora() -> Resultado {
 }
 
 /// Onde a camada `camada` está: x, y, largura, altura.
-fn onde_esta(camada: u32) -> Option<(i32, i32, u32, u32)> {
+pub(super) fn onde_esta(camada: u32) -> Option<(i32, i32, u32, u32)> {
     let mut onde = None;
     crate::grafico::camadas(|c| {
         if c.id == camada {
@@ -2474,9 +2474,12 @@ fn onde_esta(camada: u32) -> Option<(i32, i32, u32, u32)> {
 /// A sobreposição (o achado A do adversário do sub-lote (b)): o
 /// `formulario` de um agente, posto pelas chamadas sem gate — MOVER, FRENTE,
 /// OPACIDADE 1 — por cima do Terminal cuja linha pede a senha. Sem a
-/// sequência, o clique da Pessoa no título do Terminal vai à janela de cima
-/// — medido, e dito no log: é o resíduo de quem não a aperta. Depois da
-/// sequência, o console de verdade fica por cima de tudo:
+/// sequência, era o resíduo de quem não a aperta; desde a C1 (2) dos
+/// residuais, a FRENTE e o MOVER dele são `OCUPADO` com o foco no Terminal
+/// que pede a senha — ver `residuais`, onde o caso o confere —, e aqui o
+/// que se mede antes da sequência só vai ao log. Depois da sequência, o
+/// console de verdade fica por cima de tudo — a FRENTE e o MOVER do agente
+/// voltam a passar, porque o foco não está mais no Terminal —:
 ///
 /// - nada o cobre: onde estavam o Terminal e a janela quase invisível, a
 ///   tela mostra o console — e continua mostrando depois de o agente trazer
@@ -2798,16 +2801,17 @@ pub(super) fn caminho_a_sequencia_contra_o_foco_pedido_em_varios_nucleos() -> Re
 }
 
 /// O `ui.claim` de um agente na linha de comando do físico sem ninguém não
-/// impede o login de quem aperta a sequência (o achado B do adversário do
-/// sub-lote (a), a alternativa (b) dele):
+/// impede o login (o achado B do adversário do sub-lote (a)):
 ///
-/// - sem a sequência, como antes: a tecla da Pessoa é `CONFLICT`, e o
-///   `login` não chega à linha do nome — a linha de comando sem ninguém não
-///   é da Pessoa sem a sequência (a alternativa (a), não adotada);
-/// - a sequência solta o arrendamento do agente, gravado em nome dele
-///   (`lease.invalidate`, com o motivo dela);
-/// - o agente o toma de novo, e, com o console por cima, a tecla da Pessoa
-///   o solta outra vez, gravado: o `login` chega à linha do nome.
+/// - sem a sequência, desde a C2 (a) dos residuais: a tecla da Pessoa solta
+///   o arrendamento do agente, gravado em nome dele (`lease.invalidate`,
+///   com o motivo da linha sem ninguém), e o `login` chega à linha do nome
+///   — antes dela, a tecla era `CONFLICT`;
+/// - o agente a arrenda de novo, e a sequência a solta, gravado (o motivo
+///   dela);
+/// - o agente insiste, e, com o console por cima, o `ui.claim` dele é
+///   recusado e gravado (a C4 (a)) — antes dela, ele a tomava, e a tecla da
+///   Pessoa a soltava outra vez —: o `login` chega à linha do nome.
 pub(super) fn caminho_a_sequencia_solta_o_ui_claim_da_linha_do_fisico() -> Resultado {
     use crate::interpretador::Modo;
     crate::pessoas::esquecer_registradas();
@@ -2840,13 +2844,27 @@ pub(super) fn caminho_a_sequencia_solta_o_ui_claim_da_linha_do_fisico() -> Resul
             })
             .len()
         };
-        // Sem a sequência.
+        // Sem a sequência: a linha sem ninguém é da Pessoa (a C2 (a)).
+        let seq = super::seq_da_auditoria();
         super::digitar_pelo_teclado("login\n")?;
         super::atender_consoles();
-        if crate::interpretador::modo() != Modo::Comando
-            || crate::coordenacao::estado(&recurso).arrendamento.is_none()
+        let sem_ninguem = super::registros_depois(seq, |e| {
+            e.metodo == "lease.invalidate"
+                && e.recurso == recurso
+                && e.detalhe == crate::coordenacao::SOLTO_SEM_NINGUEM
+                && e.titular == politica::auditoria::Titular::Agente
+        })
+        .len();
+        if crate::interpretador::modo() != Modo::Nome
+            || crate::coordenacao::estado(&recurso).arrendamento.is_some()
+            || sem_ninguem != 1
         {
-            return Err("sem a sequencia, a tecla da pessoa soltou o arrendamento do agente");
+            return Err("sem a sequencia, a tecla da pessoa nao soltou o arrendamento do agente");
+        }
+        super::digitar_pelo_teclado("\n")?;
+        super::atender_consoles();
+        if !tomar()?.contains(r#""ok":true"#) {
+            return Err("o agente nao arrendou de novo a linha de comando");
         }
         // A sequência.
         let seq = super::seq_da_auditoria();
@@ -2855,14 +2873,27 @@ pub(super) fn caminho_a_sequencia_solta_o_ui_claim_da_linha_do_fisico() -> Resul
         if soltos(seq) != 1 || crate::coordenacao::estado(&recurso).arrendamento.is_some() {
             return Err("a sequencia nao soltou o arrendamento do agente, gravado");
         }
-        // O agente insiste.
-        if !tomar()?.contains(r#""ok":true"#) {
-            return Err("o agente nao arrendou de novo a linha");
+        // O agente insiste: com o console por cima, a linha do físico é da
+        // Pessoa (a C4 (a)), e o `ui.claim` é recusado e gravado.
+        let seq = super::seq_da_auditoria();
+        let resposta = tomar()?;
+        let recusado = super::registros_depois(seq, |e| {
+            e.metodo == "ui.claim"
+                && e.recurso == recurso
+                && e.codigo == Codigo::Conflict
+                && e.detalhe == crate::interpretador::ARRENDAR_O_CONSOLE_POR_CIMA
+        })
+        .len();
+        if !resposta.contains(r#""ok":false"#)
+            || recusado != 1
+            || crate::coordenacao::estado(&recurso).arrendamento.is_some()
+        {
+            return Err("com o console por cima, o ui.claim do agente nao foi recusado");
         }
         let seq = super::seq_da_auditoria();
         super::digitar_pelo_teclado("login\n")?;
         super::atender_consoles();
-        if crate::interpretador::modo() != Modo::Nome || soltos(seq) != 1 {
+        if crate::interpretador::modo() != Modo::Nome || soltos(seq) != 0 {
             crate::log_error!(
                 "teste",
                 "o modo {:?}, soltos {}",
@@ -2997,7 +3028,7 @@ pub(super) fn caminho_o_console_por_cima_quando_os_servicos_caem() -> Resultado 
 
 /// O que o console físico mostra, linha a linha, pela grade da tela — o que
 /// a Pessoa lê nele.
-fn linhas_do_console() -> Vec<String> {
+pub(super) fn linhas_do_console() -> Vec<String> {
     let Some(g) = crate::tela::console::geometria() else {
         return Vec::new();
     };
@@ -3620,7 +3651,7 @@ fn linhas_que_comecam(desde: u64, prefixo: &str) -> usize {
 
 /// O que o histórico das teclas — o que `keyboard.read` lê — ganhou desde a
 /// última vez que se esvaziou: tira tudo dele.
-fn tirar_o_historico() -> String {
+pub(super) fn tirar_o_historico() -> String {
     let mut lido = String::new();
     while let Some(c) = crate::teclado::observar() {
         lido.push(c);
@@ -3629,7 +3660,7 @@ fn tirar_o_historico() -> String {
 }
 
 /// A linha que o físico está digitando agora.
-fn linha_do_fisico() -> String {
+pub(super) fn linha_do_fisico() -> String {
     crate::interpretador::com_valor(|v| String::from(v))
 }
 

@@ -815,7 +815,11 @@ fn superficie(tamanho: u64, endereco: u64) -> i64 {
     }
 
     let dono = crate::fios::id_atual();
-    let chave = match crate::superficies::criar(dono, largura, altura, endereco) {
+    // A autoridade do processo é o principal da janela: quem ela não deixa
+    // cobrir a que pede uma credencial, e o dono que a barra mostra (a DT-1,
+    // a C1).
+    let autoridade = crate::fios::autoridade_atual();
+    let chave = match crate::superficies::criar(dono, autoridade, largura, altura, endereco) {
         Ok(chave) => chave,
         Err(crate::superficies::Recusa::SemTela) => return erro::SEM_TELA,
         Err(crate::superficies::Recusa::Tamanho) => return erro::TAMANHO_INVALIDO,

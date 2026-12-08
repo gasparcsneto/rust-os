@@ -6657,6 +6657,16 @@ fn escrever_barra(w: &mut JsonWriter, moldura: crate::ui::Moldura) -> fmt::Resul
         crate::barra::moldura_do_terminal(),
         None,
     )?;
+    if let Some((m, texto)) = crate::barra::dono_do_foco_na_tela() {
+        folha(
+            w,
+            ui::ID_DO_DONO_DO_FOCO,
+            ui::Papel::Texto,
+            "dono do foco",
+            Some(m),
+            Some(&texto),
+        )?;
+    }
     if let Some((m, texto)) = crate::barra::indicador_na_tela() {
         folha(
             w,
@@ -7995,9 +8005,13 @@ fn ui_claim(params: Json, w: &mut JsonWriter) -> fmt::Result {
     // A linha de credencial de um console — o nome, uma senha, um passo da
     // cerimônia — é da Pessoa no teclado dele: ninguém a arrenda pela
     // árvore. Recusada e gravada pela coordenação (a DT-1, a 3(a)).
-    if crate::ui::console_da_linha(id).is_some_and(crate::interpretador::linha_de_credencial) {
-        let codigo = crate::coordenacao::recusar_na_credencial(&recurso, titular, "ui.claim");
-        let motivo = crate::interpretador::ARRENDAR_A_LINHA_DA_PESSOA;
+    // E a do físico com o console por cima, depois da sequência de atenção
+    // (a C4 (a)).
+    if let Some(motivo) =
+        crate::ui::console_da_linha(id).and_then(crate::interpretador::claim_recusado)
+    {
+        let codigo =
+            crate::coordenacao::recusar_na_credencial(&recurso, titular, "ui.claim", motivo);
         w.field_bool("ok", false)?;
         w.field_str("code", codigo.nome())?;
         w.field_str("error", motivo)?;

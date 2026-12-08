@@ -4729,6 +4729,18 @@ pub(super) fn com_o_terminal_de_verdade(
             super::campo_do_terminal().ok_or("o terminal nao descreveu a linha de comando")?;
         f(console, camada, &crate::coordenacao::recurso(campo))
     })();
+    // O Terminal que sai com a linha pedindo uma credencial e o foco nele
+    // põe o físico aberto a engolir até o Enter (a C3 (a) dos residuais da
+    // DT-1) — na saída dele, às vezes noutro núcleo, depois de o foco cair:
+    // espera-se o engolir que vem, e o Enter aqui devolve o físico como o
+    // caso seguinte o espera — um físico que engole segura o foco contra o
+    // pedido de abertura (a 2(b)).
+    let vai_engolir = super::console_do_terminal().is_some_and(|c| {
+        crate::interpretador::linha_de_credencial(c)
+            && crate::superficies::janela_com_foco()
+                .and_then(|j| crate::pseudoterminal::console_do_dono(j.dono))
+                == Some(c)
+    }) && crate::interpretador::console_aberto(Console::Fisico);
     let encerrar = Evento {
         tipo: tipo::ENCERRAR,
         ..Default::default()
@@ -4736,6 +4748,15 @@ pub(super) fn com_o_terminal_de_verdade(
     let _ = crate::eventos::publicar(CANAL_DO_TERMINAL, encerrar);
     let _ = crate::eventos::publicar(CANAL_DAS_JANELAS, encerrar);
     let _ = super::esperar_ate(|| !crate::superficies::foco_ativo(), 200);
+    if vai_engolir {
+        let _ = super::esperar_ate(
+            || crate::interpretador::engolindo_de_teste(Console::Fisico),
+            200,
+        );
+    }
+    if crate::interpretador::engolindo_de_teste(Console::Fisico) {
+        crate::interpretador::tratar(Console::Fisico, '\n');
+    }
     crate::superficies::devolver_foco();
     crate::teclado::esvaziar();
     crate::coordenacao::esquecer();

@@ -88,6 +88,25 @@
 //! confere a regra contra a linha de agora — ver [`pela_arvore`]. Um Enter
 //! de agente, o console reconhece pelo caractere, e só vale o que a árvore
 //! pediu ([`pedir_enter_do_agente`]).
+//!
+//! # Os residuais da DT-1 (C2 a C5)
+//!
+//! - **A linha sem ninguém (C2).** Sem ninguém entrado no console, a tecla
+//!   da Pessoa na linha de comando solta o arrendamento de outro
+//!   ([`crate::coordenacao::SOLTO_SEM_NINGUEM`]): o `ui.claim` renovado de
+//!   um agente não deixa o `login` em `CONFLICT`.
+//! - **A queda (C3).** O foco que cai de um console que pedia uma credencial
+//!   — a janela do Terminal fecha, ou o dono dela morre — leva o físico a
+//!   engolir até o Enter ([`o_foco_caiu_do_terminal`], [`AVISO_DA_QUEDA`]);
+//!   e a tecla que estava na fila da janela de um Terminal que saiu some
+//!   ([`tratar_tecla_de_janela`]).
+//! - **O console por cima (C4).** A linha do físico, com o console por cima
+//!   depois da sequência de atenção, é da Pessoa para a árvore, como uma
+//!   linha de credencial ([`LINHA_DO_CONSOLE_POR_CIMA`]).
+//! - **A senha junto do comando (C5).** O que vem depois de `senha ` e de
+//!   `login <nome> ` numa linha de comando não ecoa, não aparece na árvore,
+//!   não entra no histórico, e a linha é da Pessoa enquanto o leva
+//!   ([`credencial_em`]).
 
 // Em `modo-teste` o laço do agente é trocado pelo executor da suíte, e o
 // interpretador — que é uma tarefa desse laço — não é lançado. O resto do
@@ -825,6 +844,7 @@ pub fn abrir_console(console: Console) {
     if console == Console::Fisico {
         crate::ui::mudou();
     }
+    crate::superficies::reavaliar_a_protecao();
 }
 
 /// O que [`press_pela_arvore`] devolve, para [`desfazer_press_pela_arvore`]:
@@ -926,7 +946,10 @@ fn largar_suspenso(console: Console) {
 /// ou o processo dele morre. O `motivo` vai ao registro do `logout`: quem
 /// fechou — ver [`quem_fechou`] —, ou a queda.
 pub fn fechar_console(console: Console, motivo: &str) {
+    // A linha pedia uma credencial quando o console fechou (a C3 (a)).
+    let mut pedia = false;
     let Some(sessao) = com_estado(console, |e| {
+        pedia = e.aberto && pede_a_pessoa_em(e);
         let sessao = e.sessao.take();
         e.zerar();
         e.largar_troca();
@@ -955,6 +978,78 @@ pub fn fechar_console(console: Console, motivo: &str) {
     crate::pareamento::console_mudou(console);
     if let Some(id) = sessao {
         crate::pessoas::encerrar_pelo_console(id, motivo);
+    }
+    // O Terminal que fecha no meio de uma credencial com o foco na janela
+    // dele: o foco vai cair no físico — a janela fecha ou o dono morre em
+    // seguida, e o que a Pessoa digitar até lá já vai ao físico —, e o
+    // físico engole até o Enter (a C3 (a)). Na outra ordem — a janela sai
+    // antes —, quem vê é [`o_foco_caiu_do_terminal`].
+    if let Console::Terminal(i) = console
+        && pedia
+        && crate::superficies::foco_no_terminal(i)
+    {
+        engolir_no_fisico();
+    }
+    crate::superficies::reavaliar_a_protecao();
+}
+
+/// O foco caiu da janela do Terminal do console `Terminal(i)` — ela fechou,
+/// ou o dono dela morreu —, e não pelo clique da Pessoa (a DT-1, a C3 (a)):
+/// se a linha do console dele pedia uma credencial — o nome, uma senha, um
+/// passo da cerimônia, o resto de uma senha que ele engolia, ou a credencial
+/// junto do comando —, o físico engole até o Enter, e o resto do que a
+/// Pessoa digita não ecoa nem aparece na árvore, no histórico ou na linha
+/// de comando dele. Chamada por `superficies` fora da tranca dela.
+pub fn o_foco_caiu_do_terminal(i: u16) {
+    let pedia =
+        com_estado(Console::Terminal(i), |e| e.aberto && pede_a_pessoa_em(e)).unwrap_or(false);
+    if pedia {
+        engolir_no_fisico();
+    }
+}
+
+/// O que o físico diz quando passa a engolir porque o foco caiu de um
+/// console que pedia uma credencial — ver [`engolir_no_fisico`].
+pub const AVISO_DA_QUEDA: &str =
+    "(o terminal saiu no meio de uma credencial; o que se digitar ate o Enter e descartado)";
+
+/// O físico passa a engolir o resto de uma credencial (a DT-1, a C3 (a)):
+/// o foco caiu nele de um console que a pedia. O mesmo engolir do fim da
+/// cerimônia no meio da senha ([`engolir`]): sem eco, fora da linha, da
+/// árvore e do histórico — o bit fica ligado —, sem passar pela coordenação,
+/// até o Enter seguinte da Pessoa, que devolve o prompt sem executar nada.
+/// A linha que o físico tinha sai, como na cerimônia: o Enter a apagaria de
+/// qualquer jeito. Uma vez: o físico que já engole, ou fechado, fica como
+/// está.
+fn engolir_no_fisico() {
+    let comecou = com_fisico(|e| {
+        if !e.aberto || e.engolindo {
+            return false;
+        }
+        if !e.executando {
+            if e.inicio.is_some() {
+                let prompt = e.modo.prompt().len();
+                for _ in 0..prompt + visiveis(e) {
+                    saida!(Console::Fisico, "\u{8} \u{8}");
+                }
+            } else {
+                saidaln!(Console::Fisico);
+            }
+        }
+        saidaln!(Console::Fisico, "{}", AVISO_DA_QUEDA);
+        e.zerar();
+        e.engolindo = true;
+        e.enter_na_janela = false;
+        e.inicio = None;
+        bit_da_linha(Console::Fisico, e);
+        true
+    });
+    if comecou {
+        crate::log_info!(
+            "console",
+            "fisico: engole ate o Enter; o foco caiu de um console que pedia uma credencial"
+        );
+        crate::ui::mudou();
     }
 }
 
@@ -987,28 +1082,80 @@ fn consumir_do_teclado(c: char) {
     tratar(Console::Fisico, c);
 }
 
-/// A linha de comando do `console` começa por `senha ` — o comando e o
-/// espaço —: o que vier depois é a senha digitada junto do comando, por
-/// engano, e não entra no histórico do teclado, como a tecla de uma linha
-/// secreta. O console recusa a linha no Enter (`senha` não recebe nada na
-/// linha), mas o histórico a gravava antes, tecla a tecla. Conferido no
-/// consumo de cada tecla, com a linha como está: o `senha ` entra; o resto,
-/// o Enter e o apagar, não. A DT-1, a captura de credenciais.
+/// A linha de comando do `console` leva a credencial digitada junto do
+/// comando — começa por `senha ` ou por `login <nome> `; ver
+/// [`credencial_em`] —: o que vier depois é a senha digitada por engano, e
+/// não entra no histórico do teclado, como a tecla de uma linha secreta. O
+/// console recusa a linha no Enter (`senha` não recebe nada na linha, e
+/// `login` recebe só o nome), mas o histórico a gravava antes, tecla a
+/// tecla. Conferido no consumo de cada tecla, com a linha como está: o
+/// `senha ` e o `login <nome> ` entram; o resto, o Enter e o apagar, não. A
+/// DT-1, a captura de credenciais, e a C5 (b).
 fn leva_a_senha_na_linha(console: Console) -> bool {
-    com_estado(console, |e| {
-        e.modo == Modo::Comando && comeca_pela_senha(&e.bytes[..e.tam.min(LINHA_MAX)])
-    })
-    .unwrap_or(false)
+    com_estado(console, |e| credencial_em(e).is_some()).unwrap_or(false)
 }
 
-/// A linha começa, depois dos espaços, pela palavra `senha` e um espaço.
-fn comeca_pela_senha(linha: &[u8]) -> bool {
-    let inicio = linha.iter().position(|&b| b != b' ').unwrap_or(linha.len());
-    linha[inicio..].starts_with(b"senha ")
+/// Onde começa a credencial digitada junto do comando na linha de comando
+/// de `e` — `senha ` ou `login <nome> ` completos; ver
+/// [`protocolo::usuario::terminal::inicio_da_credencial`] —, se ela a leva
+/// (a DT-1, a C5 (b)). Desde esse ponto, nada da linha ecoa, nem aparece
+/// na árvore ([`com_valor`]), nem entra no histórico do teclado
+/// ([`leva_a_senha_na_linha`]); e a linha é da Pessoa enquanto a leva
+/// ([`pede_a_pessoa_em`]): a tecla não arrenda a linha nem sobe a versão ou
+/// o `revision` (a 3(d)), a árvore não a edita, e o foco não sai dela por
+/// pedido (a 2(b)). Só numa linha de comando: as outras já são da Pessoa,
+/// ou não são de comando.
+fn credencial_em(e: &Estado) -> Option<usize> {
+    if e.modo != Modo::Comando {
+        return None;
+    }
+    protocolo::usuario::terminal::inicio_da_credencial(&e.bytes[..e.tam.min(LINHA_MAX)])
+}
+
+/// Quantos caracteres da linha de `e` se mostram — na tela e na árvore:
+/// nenhum numa linha secreta; até o começo da credencial numa linha de
+/// comando que a leva ([`credencial_em`]); todos no resto.
+fn visiveis(e: &Estado) -> usize {
+    if e.modo.secreto() {
+        return 0;
+    }
+    credencial_em(e).map_or(e.tam, |n| n.min(e.tam))
+}
+
+/// O bit do histórico e da retenção dos contadores do console de `e`
+/// ([`crate::teclado::pedindo_senha`]) conforme a linha: ligado numa linha
+/// secreta, enquanto o console engole o resto de uma senha, e enquanto a
+/// linha de comando leva uma credencial (a C5 (b): o comprimento dela não
+/// anda nos contadores do `system.read`). Com o estado na mão, na seção que
+/// mudou a linha, como toda escrita do bit.
+fn bit_da_linha(console: Console, e: &Estado) {
+    if let Some(i) = indice(console) {
+        crate::teclado::pedindo_senha(
+            i,
+            e.modo.secreto() || e.engolindo || credencial_em(e).is_some(),
+        );
+    }
 }
 
 /// O que um caractere faz num console.
+///
+/// E, depois dele, o que a linha virou: a tecla que completa `senha ` ou
+/// `login <nome> ` faz a linha de comando levar uma credencial (a C5 (b)),
+/// e as edições da árvore a caminho são recusadas, como no Enter que faz a
+/// linha pedir a Pessoa ([`confirmar_em`]); e a proteção da janela com o
+/// foco (a C1 (2)) é conferida de novo — ver
+/// [`crate::superficies::reavaliar_a_protecao`].
 pub fn tratar(console: Console, c: char) {
+    let antes = pede_a_pessoa(console);
+    tratar_a_tecla(console, c);
+    if c != '\n' && !antes && pede_a_pessoa(console) {
+        recusar_as_edicoes_a_caminho(console);
+    }
+    crate::superficies::reavaliar_a_protecao();
+}
+
+/// O corpo de [`tratar`].
+fn tratar_a_tecla(console: Console, c: char) {
     use protocolo::usuario::terminal::{APAGAR_A_LINHA, agente_que_confirmou, veio_da_arvore};
     // O Enter da Pessoa segura o foco enquanto o console o trata (a 2(b)):
     // a coordenação dele, gravada, e a execução do `login` levam tempo, e a
@@ -1149,6 +1296,7 @@ pub fn tratar(console: Console, c: char) {
                     saidaln!(console);
                     saidaln!(console, "linha longa demais; ate {} caracteres", LINHA_MAX);
                     e.zerar();
+                    bit_da_linha(console, e);
                     prompt_em(console, e);
                 });
             }
@@ -1189,12 +1337,24 @@ pub fn tratar(console: Console, c: char) {
 ///   coletor ainda não passou —, a tecla vai para o console físico, em vez
 ///   de sumir. A que o console do Terminal engolia, não: é o resto de uma
 ///   senha, e some.
+/// - Nem a de uma janela de Terminal (a DT-1, a C3 (b)): a que fechou, ou
+///   cujo dono morreu ou fechou o pseudo-terminal, ou sem quem escute nela.
+///   O que a Pessoa digitou no Terminal podia ser uma senha — a linha dele
+///   pedia uma, ou ia pedir —, e no físico ecoaria, entraria na linha de
+///   comando, na árvore e no histórico: some.
 pub fn tratar_tecla_de_janela(c: char, geracao: u64) {
     let Some(janela) = crate::superficies::janela_da_geracao(geracao) else {
-        consumir_do_teclado(c);
+        if !crate::superficies::era_de_um_terminal(geracao) {
+            consumir_do_teclado(c);
+        }
         return;
     };
     let terminal = crate::pseudoterminal::console_do_dono(janela.dono);
+    // A janela de um Terminal cujo pseudo-terminal já fechou: o console
+    // dele não existe mais (a C3 (b)).
+    if janela.terminal && terminal.is_none() {
+        return;
+    }
     // A tecla de uma janela que não é de Terminal entra no histórico aqui,
     // quando o kernel a decide; a de um Terminal, onde o console dele a
     // consome — ver [`tratar`].
@@ -1239,12 +1399,10 @@ pub fn tratar_tecla_de_janela(c: char, geracao: u64) {
         b: 0,
         c: 0,
     };
-    if !crate::superficies::entregar(janela.destino, evento) && !engolida {
-        if terminal.is_some() {
-            consumir_do_teclado(c);
-        } else {
-            tratar(Console::Fisico, c);
-        }
+    // Sem quem escute: a de uma janela que não é de Terminal vai ao
+    // físico; a de um Terminal some (a C3 (b)).
+    if !crate::superficies::entregar(janela.destino, evento) && !engolida && terminal.is_none() {
+        tratar(Console::Fisico, c);
     }
 }
 
@@ -1343,6 +1501,14 @@ fn tecla_coordenada(console: Console, c: char) -> bool {
         && a_tecla_vem_antes(console, &recurso, titular()) == Some(true)
     {
         return true;
+    } else if titular().is_none() {
+        // Sem ninguém entrado no console, a linha de comando é da Pessoa no
+        // teclado (a C2 (a)): a tecla dela solta o arrendamento de outro —
+        // o `ui.claim` de um agente renovado na linha sem ninguém não deixa
+        // cada tecla do `login` em `CONFLICT`. No físico e num Terminal; e
+        // depois da tecla que chegou antes de uma edição a caminho, que
+        // passa como antes (acima).
+        Some(crate::coordenacao::SOLTO_SEM_NINGUEM)
     } else {
         None
     };
@@ -1350,7 +1516,13 @@ fn tecla_coordenada(console: Console, c: char) -> bool {
         ('\n', _) => {
             let (modo, vazia) =
                 com_estado(console, |e| (e.modo, e.tam == 0)).unwrap_or((Modo::Comando, true));
-            if modo != Modo::Comando || vazia {
+            // A linha de comando que leva a senha junto do comando (a C5
+            // (b)) confirma como uma linha de credencial: a tecla dela não
+            // arrendou nem renovou nada, e o Enter anda a versão uma vez.
+            if modo != Modo::Comando
+                || vazia
+                || preempcao == Some(crate::coordenacao::SOLTO_PELA_CREDENCIAL)
+            {
                 // O Enter que não confirma nada solta o de outro como as
                 // outras teclas da linha. Numa linha de credencial, é nele
                 // — e só nele — que a versão e o prazo andam, uma vez, se a
@@ -1358,6 +1530,9 @@ fn tecla_coordenada(console: Console, c: char) -> bool {
                 match preempcao {
                     Some(crate::coordenacao::SOLTO_PELA_CREDENCIAL) => {
                         crate::coordenacao::confirmar_a_credencial(&recurso, titular(), !vazia);
+                    }
+                    Some(crate::coordenacao::SOLTO_SEM_NINGUEM) => {
+                        crate::coordenacao::soltar_sem_ninguem(&recurso);
                     }
                     Some(_) => {
                         crate::coordenacao::soltar_pela_atencao(&recurso, titular());
@@ -1452,11 +1627,16 @@ fn digitar_em(console: Console, e: &mut Estado, c: char) -> bool {
     if e.tam >= LINHA_MAX {
         return false;
     }
+    // Escondido: numa linha secreta, e depois do começo da credencial numa
+    // linha de comando que a leva (a C5 (b)) — conferido com a linha de
+    // antes do caractere, que é o que diz se ele já cai depois dele.
+    let escondido = e.modo.secreto() || credencial_em(e).is_some();
     e.bytes[e.tam] = c as u8;
     e.tam += 1;
-    if !e.modo.secreto() {
+    if !escondido {
         saida!(console, "{c}");
     }
+    bit_da_linha(console, e);
     true
 }
 
@@ -1472,10 +1652,15 @@ fn digitar_em(console: Console, e: &mut Estado, c: char) -> bool {
 fn apagar_em(console: Console, e: &mut Estado) {
     if e.tam > 0 {
         e.tam -= 1;
+        // O caractere que sai se mostrava se a linha antes dele não levava a
+        // credencial (a C5 (b)): o escondido não está na tela, e apagá-lo lá
+        // apagaria o que se vê.
+        let escondido = e.modo.secreto() || credencial_em(e).is_some();
         e.bytes[e.tam] = 0;
-        if !e.modo.secreto() {
+        if !escondido {
             saida!(console, "\u{8} \u{8}");
         }
+        bit_da_linha(console, e);
     }
 }
 
@@ -1505,7 +1690,7 @@ pub fn limpar() {
 /// Desenha de novo o que está digitado no físico — nada, se é a senha.
 fn redesenhar(e: &Estado) {
     if !e.modo.secreto() {
-        crate::serial_print!("{}", e.texto());
+        crate::serial_print!("{}", &e.texto()[..visiveis(e)]);
     }
 }
 
@@ -1523,15 +1708,10 @@ pub fn inicio_do_campo() -> Option<(u32, u32)> {
 }
 
 /// O que está digitado agora no físico. Para a árvore semântica — que não
-/// vê a senha: no lugar dela, nada.
+/// vê a senha: no lugar dela, nada; e, numa linha de comando que leva a
+/// credencial digitada junto do comando, só o que vem antes dela (a C5 (b)).
 pub fn com_valor<R>(f: impl FnOnce(&str) -> R) -> R {
-    com_fisico(|e| {
-        if e.modo.secreto() {
-            f("")
-        } else {
-            f(e.texto())
-        }
-    })
+    com_fisico(|e| f(&e.texto()[..visiveis(e)]))
 }
 
 /// O que a linha do físico está pedindo.
@@ -1612,6 +1792,9 @@ fn definir_pela_arvore_em(console: Console, valor: &str) -> Result<(), &'static 
         if pede_a_pessoa_em(e) {
             return Err(LINHA_DA_PESSOA);
         }
+        if do_console_por_cima(console) {
+            return Err(LINHA_DO_CONSOLE_POR_CIMA);
+        }
         while e.tam > 0 {
             apagar_em(console, e);
         }
@@ -1657,6 +1840,41 @@ pub const FECHAR_O_TERMINAL_DA_PESSOA: &str =
 /// decide o arrendamento dela: o `ui.claim` e a tecla do console.
 pub fn linha_de_credencial(console: Console) -> bool {
     pede_a_pessoa(console)
+}
+
+/// A recusa de quem edita pela árvore a linha do físico com o console por
+/// cima: depois da sequência de atenção, ela é da Pessoa no teclado, como
+/// uma linha de credencial (a DT-1, a C4 (a)), até o `Esc`.
+pub const LINHA_DO_CONSOLE_POR_CIMA: &str =
+    "o console esta por cima; a linha do fisico e da pessoa no teclado ate o Esc";
+
+/// A recusa do `ui.claim` na linha do físico com o console por cima — ver
+/// [`LINHA_DO_CONSOLE_POR_CIMA`]. Gravada pela coordenação, com `CONFLICT`.
+pub const ARRENDAR_O_CONSOLE_POR_CIMA: &str =
+    "o console esta por cima; so o teclado arrenda a linha do fisico ate o Esc";
+const _: () = assert!(ARRENDAR_O_CONSOLE_POR_CIMA.len() <= politica::auditoria::MAIOR_DETALHE);
+
+/// A linha do físico com o console por cima (a DT-1, a C4 (a)): da Pessoa,
+/// para a árvore, como uma linha de credencial — o `ui.claim`, o
+/// `set_value`, o `cancel` e o `confirm` de um agente são recusados. A
+/// tecla da Pessoa continua soltando o arrendamento de outro pela regra da
+/// sequência ([`crate::coordenacao::SOLTO_PELA_ATENCAO`]), e edita a linha
+/// como antes: só a árvore muda.
+fn do_console_por_cima(console: Console) -> bool {
+    console == Console::Fisico && crate::superficies::console_por_cima()
+}
+
+/// Por que o `ui.claim` na linha de `console` é recusado, se é: a linha de
+/// credencial ([`ARRENDAR_A_LINHA_DA_PESSOA`]; a 3(a)), ou a do físico com
+/// o console por cima ([`ARRENDAR_O_CONSOLE_POR_CIMA`]; a C4 (a)).
+pub fn claim_recusado(console: Console) -> Option<&'static str> {
+    if pede_a_pessoa(console) {
+        Some(ARRENDAR_A_LINHA_DA_PESSOA)
+    } else if do_console_por_cima(console) {
+        Some(ARRENDAR_O_CONSOLE_POR_CIMA)
+    } else {
+        None
+    }
 }
 
 /// O console `console`, que tem o foco, o segura contra o pedido de um
@@ -1842,7 +2060,10 @@ pub const CONSOLE_OCUPADO: &str = "o console espera um comando que ainda nao res
 /// uma senha, um passo da cerimônia de pareamento —, e não um comando? Ou
 /// ainda engole o resto de uma senha (ver [`engolir`]): a linha não deixou
 /// de ser a da senha até o Enter da Pessoa, e a árvore não a edita nem a
-/// confirma por um agente nesse meio-tempo.
+/// confirma por um agente nesse meio-tempo. Ou é a linha de comando que leva
+/// a senha digitada junto do comando ([`credencial_em`]; a C5 (b)): da
+/// Pessoa como uma linha de credencial, até o Enter ou o apagar que a tira
+/// dela.
 fn pede_a_pessoa(console: Console) -> bool {
     com_estado(console, |e| pede_a_pessoa_em(e)).unwrap_or(false)
 }
@@ -1850,7 +2071,7 @@ fn pede_a_pessoa(console: Console) -> bool {
 /// [`pede_a_pessoa`], com o estado na mão: a mesma regra, para quem a
 /// confere na seção que edita a linha — ver [`pela_arvore`].
 fn pede_a_pessoa_em(e: &Estado) -> bool {
-    e.modo != Modo::Comando || e.engolindo
+    e.modo != Modo::Comando || e.engolindo || credencial_em(e).is_some()
 }
 
 /// A regra da linha da pessoa, para quem a **edita** pela árvore semântica
@@ -1871,6 +2092,9 @@ pub fn pode_editar_pela_arvore(console: Console) -> Result<(), &'static str> {
     if pede_a_pessoa(console) {
         return Err(LINHA_DA_PESSOA);
     }
+    if do_console_por_cima(console) {
+        return Err(LINHA_DO_CONSOLE_POR_CIMA);
+    }
     Ok(())
 }
 
@@ -1879,10 +2103,13 @@ pub fn pode_editar_pela_arvore(console: Console) -> Result<(), &'static str> {
 /// pessoa, pela árvore, confirma como no Enter. A mesma para o físico, por
 /// [`pode_confirmar`], e para cada Terminal — ver [`pode_editar_pela_arvore`].
 pub fn pode_confirmar_pela_arvore(console: Console, origem: Origem) -> Result<(), &'static str> {
-    if let Origem::Agente(_) = origem
-        && pede_a_pessoa(console)
-    {
-        return Err(CONFIRMAR_A_LINHA_DA_PESSOA);
+    if let Origem::Agente(_) = origem {
+        if pede_a_pessoa(console) {
+            return Err(CONFIRMAR_A_LINHA_DA_PESSOA);
+        }
+        if do_console_por_cima(console) {
+            return Err(LINHA_DO_CONSOLE_POR_CIMA);
+        }
     }
     Ok(())
 }
@@ -2673,6 +2900,7 @@ fn confirmar_em(console: Console, origem: Origem) -> alloc::string::String {
     if !antes && pede_a_pessoa(console) {
         recusar_as_edicoes_a_caminho(console);
     }
+    crate::superficies::reavaliar_a_protecao();
     nome
 }
 
@@ -2700,6 +2928,15 @@ fn confirmar_a_linha(console: Console, origem: Origem) -> alloc::string::String 
         );
         return alloc::string::String::new();
     }
+    // Com o console por cima, a linha do físico é da Pessoa (a C4 (a)): o
+    // `confirm` de um agente que passou pela conferência antes da sequência
+    // não a executa.
+    if let Origem::Agente(_) = origem
+        && console == Console::Fisico
+        && crate::superficies::console_por_cima()
+    {
+        return alloc::string::String::new();
+    }
     if modo != Modo::Comando {
         if let Origem::Agente(_) = origem {
             return alloc::string::String::new();
@@ -2723,6 +2960,9 @@ fn confirmar_a_linha(console: Console, origem: Origem) -> alloc::string::String 
         let tam = e.tam;
         copia[..tam].copy_from_slice(&e.bytes[..tam]);
         e.zerar();
+        // A linha que levava a credencial junto do comando deixa de levar:
+        // o bit volta conforme ela (a C5 (b)).
+        bit_da_linha(console, e);
         e.inicio = None;
         e.executando = true;
         saidaln!(console);
@@ -2730,7 +2970,16 @@ fn confirmar_a_linha(console: Console, origem: Origem) -> alloc::string::String 
     }) else {
         return alloc::string::String::new();
     };
-    let linha = core::str::from_utf8(&copia[..tam]).unwrap_or("");
+    let r = confirmar_a_copia(console, &copia[..tam], origem);
+    // A cópia pode ter levado a senha digitada junto do comando.
+    sigilo::zeroize::Zeroize::zeroize(&mut copia);
+    r
+}
+
+/// Executa a `copia` da linha confirmada de `console` — ver
+/// [`confirmar_a_linha`].
+fn confirmar_a_copia(console: Console, copia: &[u8], origem: Origem) -> alloc::string::String {
+    let linha = core::str::from_utf8(copia).unwrap_or("");
     let r = match executar(console, linha, origem, true) {
         // O comando suspendeu: o console espera por ele, sem prompt, e o
         // interpretador o executa de novo quando a espera acabar.
@@ -2947,7 +3196,7 @@ fn escrever_por_cima(e: &mut Estado, escrever_o_registro: impl FnOnce()) {
         return;
     }
     let prompt = e.modo.prompt().len();
-    let digitado = if e.modo.secreto() { 0 } else { e.tam };
+    let digitado = visiveis(e);
     for _ in 0..prompt + digitado {
         crate::serial_print!("\u{8} \u{8}");
     }
@@ -3166,6 +3415,16 @@ fn comecar_login(console: Console, params: &str) {
         return;
     };
     let nome = if params == "{}" { "" } else { params };
+    // O nome não tem espaço: o que vem depois dele é a senha digitada junto
+    // do comando, por engano (a C5 (b)), e não é usado — nem como parte do
+    // nome, que ficaria guardado com a senha dentro até o fim do login.
+    if nome.contains(' ') {
+        saidaln!(
+            console,
+            "`login` recebe so o nome: a senha se digita depois, sem eco"
+        );
+        return;
+    }
     com_estado(console, |e| {
         if nome.is_empty() || nome.len() > NOME_MAX {
             e.modo = Modo::Nome;
@@ -3566,7 +3825,7 @@ pub fn aviso_do_pareamento(console: Console, abertura: u64, cerimonia: u64, text
             match console {
                 Console::Fisico if e.inicio.is_some() => {
                     let prompt = e.modo.prompt().len();
-                    let digitado = if e.modo.secreto() { 0 } else { e.tam };
+                    let digitado = visiveis(e);
                     for _ in 0..prompt + digitado {
                         saida!(console, "\u{8} \u{8}");
                     }
@@ -3662,6 +3921,7 @@ pub fn aviso_do_pareamento(console: Console, abertura: u64, cerimonia: u64, text
     if console == Console::Fisico {
         crate::ui::mudou();
     }
+    crate::superficies::reavaliar_a_protecao();
 }
 
 /// Se o console engole o resto de uma senha — ver [`aviso_do_pareamento`]
@@ -3798,8 +4058,8 @@ fn no_meio(ponto: NoMeio) {
 
 /// Desenha de novo o que está digitado num console — nada, se é uma senha.
 fn redesenhar_em(console: Console, e: &Estado) {
-    if !e.modo.secreto() && e.tam > 0 {
-        saida!(console, "{}", e.texto());
+    if visiveis(e) > 0 {
+        saida!(console, "{}", &e.texto()[..visiveis(e)]);
     }
 }
 
