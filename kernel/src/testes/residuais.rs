@@ -96,6 +96,36 @@ impl Formulario {
     }
 }
 
+/// Espera o Terminal da `camada` terminar de desenhar o que o console
+/// escreveu até o pedido da senha: a grade dele, na árvore, termina no
+/// prompt.
+///
+/// A janela se redesenha inteira a cada linha nova da grade — a moldura
+/// pinta a janela toda na cor da borda e só depois o título —, no núcleo do
+/// processo, sem quadro duplo; e o que outro caminho compuser no meio disso
+/// (a proteção que sobe a janela, a camada do formulário) leva o título pela
+/// metade à tela, até o dano do próprio Terminal recompô-lo. A descrição é o
+/// último passo do desenho, depois do dano: com o prompt nela, o desenho que
+/// o mostrou já foi composto. Sem esperar, o pixel "de antes" podia ser o do
+/// título pela metade (a CI 623, `Tela virtio-gpu (aarch64, 2/2)`).
+fn esperar_o_terminal_desenhar_o_prompt(camada: u32) -> Resultado {
+    let prompt = crate::interpretador::PROMPT_DA_SENHA.trim_end();
+    super::esperar_ate(
+        || {
+            crate::superficies::com_descricao(camada, |d| {
+                d.elementos.iter().any(|e| {
+                    e.valor
+                        .as_deref()
+                        .is_some_and(|v| v.trim_end().ends_with(prompt))
+                })
+            })
+            .unwrap_or(false)
+        },
+        600,
+    )
+    .map_err(|_| "o terminal nao desenhou o pedido da senha")
+}
+
 /// O pixel que o monitor mostra em `(x, y)`.
 fn pixel(x: u32, y: u32) -> Result<crate::tela::Cor, &'static str> {
     crate::grafico::apresentar_pendente();
@@ -142,6 +172,7 @@ pub(super) fn caminho_a_janela_de_outro_principal_nao_cobre_o_terminal_da_senha(
         if crate::superficies::protegida_de_teste() == 0 {
             return Err("a linha da senha com o foco nao protegeu a janela do terminal");
         }
+        esperar_o_terminal_desenhar_o_prompt(camada_t)?;
         let (xt, yt, _, _) = onde_esta(camada_t).ok_or("o terminal nao esta na tela")?;
         let (px, py) = ((xt + 8) as u32, (yt + 4) as u32);
         let antes_do_formulario = pixel(px, py)?;
@@ -181,7 +212,19 @@ pub(super) fn caminho_a_janela_de_outro_principal_nao_cobre_o_terminal_da_senha(
             return Err("a frente e o mover do agente nao foram recusados com a linha da senha");
         }
         let _ = f.controlar(operacao::OPACIDADE, 255);
-        if de_cima(px, py) != Some(camada_t) || pixel(px, py)? != antes_do_formulario {
+        let depois = pixel(px, py)?;
+        if de_cima(px, py) != Some(camada_t) || depois != antes_do_formulario {
+            crate::log_error!(
+                "teste",
+                "em ({}, {}): por cima {:?}, o terminal {} e o formulario {}; antes {:?}, depois {:?}",
+                px,
+                py,
+                de_cima(px, py),
+                camada_t,
+                f.camada,
+                antes_do_formulario,
+                depois
+            );
             return Err("o formulario opaco aparece por cima do titulo do terminal");
         }
         // O clique da Pessoa no título que ela vê, e a senha.
