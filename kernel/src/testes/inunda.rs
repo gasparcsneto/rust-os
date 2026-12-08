@@ -1230,78 +1230,82 @@ fn encerrar_no_nascimento(_: u64) {
 
 /// A sessão de pessoa que acaba não vira outro titular para a vez (a A2 do
 /// adversário da AUD-INUNDA): um processo de verdade da sessão S1 de uma
-/// pessoa — S1 encerrada no meio do nascimento dele —, com o titular da
-/// pessoa sem fichas por quatro fios da sessão S2 dela, viva — o dobro do
-/// ritmo do titular: é ele, e não o balde de cada fio, que os segura —,
-/// espera pela vez: o titular dele é a identidade da cota do nascimento, a da
-/// COTA-SOMA, e não a autoridade de agora — pela qual a sessão encerrada
-/// era outro titular, com um balde cheio e mais uma parte do de todos.
+/// pessoa — S1 encerrada no meio do nascimento dele —, com o balde do
+/// titular da pessoa seco, espera pela vez: o titular dele é a identidade da
+/// cota do nascimento, a da COTA-SOMA, e não a autoridade de agora — pela
+/// qual a sessão encerrada era outro titular, com um balde cheio e mais uma
+/// parte do de todos.
+///
+/// O balde seco é o da suíte ([`contrapressao::secar_de_teste`]), e não o
+/// de fios que o esvaziam: o processo faz só duas chamadas que o gate decide
+/// — a abertura recusada e a bifurcação, que o gate recusa à sessão que
+/// acabou —, e, com fios gastando ao mesmo tempo, as duas podiam achar a
+/// ficha que o balde acabou de ganhar e passar sem esperar (a CI 622, no
+/// x86_64 e no aarch64). Seco, ele não ganha ficha nenhuma enquanto o caso
+/// não o solta: o processo espera se, e só se, o titular dele é o da pessoa.
 pub(super) fn a_sessao_encerrada_nao_vira_outro_titular() -> Resultado {
     com_pessoas(a_sessao_encerrada_por_dentro)
 }
 
 fn a_sessao_encerrada_por_dentro() -> Resultado {
+    use crate::fios::IdentidadeDaCota;
     let s1 = crate::pessoas::sessao_de_teste(Console::Terminal(172), "inunda-saiu", "operador");
     let s2 = crate::pessoas::sessao_de_teste(Console::Terminal(173), "inunda-saiu", "operador");
-    let viva = Autoridade::Pessoa { sessao: s2 };
+    let da_pessoa = IdentidadeDaCota::de(Autoridade::Pessoa { sessao: s2 });
+    // O controle: antes de acabar, as duas sessões são do mesmo titular.
+    if IdentidadeDaCota::de(Autoridade::Pessoa { sessao: s1 }) != da_pessoa {
+        return Err("as duas sessoes da pessoa nao tem o mesmo titular");
+    }
     let caminho = alloc::format!("{}/autoridade", crate::usuario::DIRETORIO_DOS_COMPILADOS);
-    let antes = contrapressao::contas();
+    let secas = contrapressao::secas_de_teste();
     let mut processo = None;
     let mut encerrada = false;
-    let inundacao = inundar_com(
-        &[
-            (viva, comum(0xb0)),
-            (viva, comum(0xb1)),
-            (viva, comum(0xb2)),
-            (viva, comum(0xb3)),
-        ],
-        "teste-inunda",
-        3_000,
-        || {
-            // As rajadas do titular gastas, e então o processo.
-            let ate = crate::tempo::uptime_ms() + 500;
-            while crate::tempo::uptime_ms() < ate {
-                crate::fios::ceder();
-            }
-            crate::arch::sem_interrupcoes(|| *ENCERRAR_NO_NASCIMENTO.lock() = Some(s1));
-            crate::fios::no_meio_do_nascimento_de_teste(Some(encerrar_no_nascimento));
-            let lancado =
-                crate::usuario::lancar_como(Some(&caminho), Autoridade::Pessoa { sessao: s1 });
-            crate::fios::no_meio_do_nascimento_de_teste(None);
-            let sobrou = crate::arch::sem_interrupcoes(|| ENCERRAR_NO_NASCIMENTO.lock().take());
-            processo = Some(lancado?);
-            encerrada = sobrou.is_none() && crate::pessoas::dona_da_sessao(s1).is_none();
-            let id = processo.unwrap_or(0);
-            let _ = esperar_ate(|| !crate::fios::vivo(id), 300);
-            Ok(())
-        },
-    );
-    // Com o titular de volta às fichas, o processo acaba: nenhum fica para
-    // o caso seguinte.
+    crate::arch::sem_interrupcoes(|| *ENCERRAR_NO_NASCIMENTO.lock() = Some(s1));
+    crate::fios::no_meio_do_nascimento_de_teste(Some(encerrar_no_nascimento));
+    contrapressao::secar_de_teste(Some(da_pessoa));
+    let r = (|| -> Resultado {
+        let lancado =
+            crate::usuario::lancar_como(Some(&caminho), Autoridade::Pessoa { sessao: s1 });
+        crate::fios::no_meio_do_nascimento_de_teste(None);
+        let sobrou = crate::arch::sem_interrupcoes(|| ENCERRAR_NO_NASCIMENTO.lock().take());
+        let id = lancado?;
+        processo = Some(id);
+        encerrada = sobrou.is_none() && crate::pessoas::dona_da_sessao(s1).is_none();
+        if !encerrada {
+            return Err("a sessao do processo nao acabou no meio do nascimento dele");
+        }
+        // O controle do outro lado: acabada, a sessão, pela autoridade de
+        // agora, seria outro titular — o que o processo não pode virar.
+        if IdentidadeDaCota::de(Autoridade::Pessoa { sessao: s1 }) == da_pessoa {
+            return Err("a sessao encerrada continua com o titular da pessoa pela autoridade");
+        }
+        // Ou ele espera pelo titular seco, ou acaba sem ter esperado.
+        esperar_ate(
+            || contrapressao::secas_de_teste() > secas || !crate::fios::vivo(id),
+            600,
+        )
+        .map_err(|_| "o processo da sessao encerrada nem esperou nem acabou")
+    })();
+    // Solto o balde, o processo acaba: nenhum fica para o caso seguinte.
+    contrapressao::secar_de_teste(None);
+    crate::fios::no_meio_do_nascimento_de_teste(None);
+    crate::arch::sem_interrupcoes(|| ENCERRAR_NO_NASCIMENTO.lock().take());
+    let esperas = contrapressao::secas_de_teste() - secas;
     let acabou = processo.is_none_or(|id| esperar_ate(|| !crate::fios::vivo(id), 600).is_ok());
-    let inundacao = inundacao?;
-    let depois = contrapressao::contas();
-    let esperas = (depois.do_processo + depois.do_titular + depois.do_todo + depois.no_teto)
-        - (antes.do_processo + antes.do_titular + antes.do_todo + antes.no_teto);
-    let dos_fios: u64 = inundacao.esperas.iter().sum();
     crate::log_info!(
         "teste",
-        "inunda: o processo da sessao encerrada com o titular da pessoa sem fichas: {} esperas dele, {} dos fios da sessao viva ({} chamadas); a sessao acabou no nascimento: {}",
-        esperas.saturating_sub(dos_fios),
-        dos_fios,
-        inundacao.passes.iter().sum::<u64>(),
+        "inunda: o processo da sessao encerrada com o balde do titular da pessoa seco: {} esperas por ele; a sessao acabou no nascimento: {}",
+        esperas,
         encerrada
     );
-    if !encerrada {
-        return Err("a sessao do processo nao acabou no meio do nascimento dele");
-    }
-    if !acabou {
-        return Err("o processo da sessao encerrada nao acabou");
-    }
-    if esperas <= dos_fios {
+    r?;
+    if esperas == 0 {
         return Err(
             "o processo da sessao encerrada nao esperou pelo titular da pessoa: virou outro titular",
         );
+    }
+    if !acabou {
+        return Err("o processo da sessao encerrada nao acabou");
     }
     Ok(())
 }

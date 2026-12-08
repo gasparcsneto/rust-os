@@ -400,6 +400,11 @@ pub fn vez() -> Vez {
             ms: ESPERA_NO_TETO_MS,
             camada: Camada::Teto,
         }
+    } else if let Some(ms) = seco(titular) {
+        Vez::Depois {
+            ms,
+            camada: Camada::Titular,
+        }
     } else {
         let agora = crate::tempo::uptime_ms();
         crate::arch::sem_interrupcoes(|| ESTADO.lock().tentar(quem.id, titular, agora))
@@ -409,6 +414,51 @@ pub fn vez() -> Vez {
         Vez::Depois { camada, .. } => ESPERAS[camada.indice()].fetch_add(1, Ordering::Relaxed),
     };
     vez
+}
+
+/// Só na suíte: o titular cujo balde está seco — ver [`secar_de_teste`].
+#[cfg(feature = "modo-teste")]
+static SECO: Mutex<Option<IdentidadeDaCota>> = Mutex::new(None);
+
+/// Só na suíte: quantas vezes um fio do titular seco esperou por ele.
+#[cfg(feature = "modo-teste")]
+static SECAS: AtomicU64 = AtomicU64::new(0);
+
+/// Só na suíte: a espera de quem pede a vez com o balde do titular seco.
+#[cfg(feature = "modo-teste")]
+const ESPERA_SECA_MS: u64 = 10;
+
+/// A espera pelo titular seco, se `titular` é ele — ver [`secar_de_teste`].
+#[cfg(feature = "modo-teste")]
+fn seco(titular: IdentidadeDaCota) -> Option<u64> {
+    let seco = crate::arch::sem_interrupcoes(|| *SECO.lock());
+    (seco == Some(titular)).then(|| {
+        SECAS.fetch_add(1, Ordering::SeqCst);
+        ESPERA_SECA_MS
+    })
+}
+
+/// Fora da suíte, nenhum titular é seco.
+#[cfg(not(feature = "modo-teste"))]
+#[inline(always)]
+fn seco(_: IdentidadeDaCota) -> Option<u64> {
+    None
+}
+
+/// Só na suíte: o balde de `titular` seco até a suíte o soltar (`None`) —
+/// todo fio dele que pede a vez espera pelo titular, [`ESPERA_SECA_MS`] de
+/// cada vez, pelo mesmo caminho de [`vez_da_chamada`], e conta em
+/// [`secas_de_teste`]. É o titular sem fichas sem corrida com o relógio: a
+/// suíte confere **quem** espera por ele, e não quanto.
+#[cfg(feature = "modo-teste")]
+pub fn secar_de_teste(titular: Option<IdentidadeDaCota>) {
+    crate::arch::sem_interrupcoes(|| *SECO.lock() = titular);
+}
+
+/// Só na suíte: as esperas pelo titular seco, desde o boot.
+#[cfg(feature = "modo-teste")]
+pub fn secas_de_teste() -> u64 {
+    SECAS.load(Ordering::SeqCst)
 }
 
 /// A vez da chamada de sistema em curso: `true`, ela segue e o gate decide;
@@ -483,6 +533,7 @@ pub fn contas() -> Contas {
 #[cfg(feature = "modo-teste")]
 pub fn esquecer_de_teste() {
     crate::arch::sem_interrupcoes(|| *ESTADO.lock() = Estado::novo());
+    secar_de_teste(None);
 }
 
 /// Só na suíte: as três camadas fora da trava e do relógio — um estado
