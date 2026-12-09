@@ -784,6 +784,22 @@ pub fn contagem_de_teste() -> (usize, usize) {
     })
 }
 
+/// Só para a suíte: as vivas seladas no cofre, e quantas delas o cofre
+/// abriu neste boot — as que têm a privada em memória.
+#[cfg(feature = "modo-teste")]
+pub fn seladas_e_abertas_de_teste() -> (usize, usize) {
+    com(|c| {
+        let seladas = c
+            .tabela
+            .iter()
+            .filter(|k| k.estado == Estado::Ativa && k.selado.is_some());
+        (
+            seladas.clone().count(),
+            seladas.filter(|k| k.privada.is_some()).count(),
+        )
+    })
+}
+
 /// Só para a suíte: a tabela vazia, e o journal esquecido junto — por uma
 /// compactação, cuja base sai da memória: a região nova não tem as chaves
 /// esquecidas, e a velha não se repõe mais. Sem isso, a memória e o journal

@@ -43399,6 +43399,30 @@ static CASOS: &[Caso] = &[
         f: geracao_da_identidade::o_gatilho_pelo_registro,
     },
     Caso {
+        nome: "versao: a confirmacao e a volta avancam a geracao com o controle de boot antes do indice (A1-A6), e o boot seguinte abre na geracao nova",
+        f: geracao_da_identidade::a_confirmacao_e_a_volta_avancam_com_o_controle_antes,
+    },
+    Caso {
+        nome: "versao: o cancelamento com a vez do slot antes da ordem; a vez dentro dela e uma inversao, e sem ela o A3 recusa e o passo R completa",
+        f: geracao_da_identidade::o_cancelamento_com_a_vez_antes_da_ordem,
+    },
+    Caso {
+        nome: "versao: a instalacao sela a candidata na geracao de agora pelo estado do registro, e a area cortada o passo R refaz",
+        f: geracao_da_identidade::a_instalacao_sela_a_candidata_na_geracao_de_agora,
+    },
+    Caso {
+        nome: "versao: a copia da area de antes da confirmacao nao abre: o S1 velho da so P, e nenhum S2",
+        f: geracao_da_identidade::a_copia_de_antes_da_confirmacao_nao_abre,
+    },
+    Caso {
+        nome: "versao: a revogacao no corte: o boot fora do conjunto vivo completa o avanco sem abrir as sementes, e a versao cancelada nao abre mais",
+        f: geracao_da_identidade::o_boot_fora_do_conjunto_vivo_completa_sem_as_sementes,
+    },
+    Caso {
+        nome: "versao: o cancel na versao do boot completa o avanco e forca o reinicio, sem a identidade dela no ar",
+        f: geracao_da_identidade::o_cancel_na_versao_do_boot_forca_o_reinicio,
+    },
+    Caso {
         nome: "compactacao: a regiao nova repoe o mesmo estado, e a velha nao confere mais",
         f: compactacao_preserva_o_estado,
     },

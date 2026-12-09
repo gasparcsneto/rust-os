@@ -334,6 +334,18 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
         nome: "a imagem de producao cuja versao nova entra em panico na tentativa volta para a velha com a identidade nascida no primeiro boot",
         rodar: a_producao_desfeita_com_a_identidade,
     },
+    Cenario {
+        nome: "a imagem de producao com a identidade e a energia caindo em cada passo da instalacao (G1-G3) e da confirmacao (A1-A6): a maquina termina na versao 2, com a mesma identidade",
+        rodar: a_producao_com_a_energia_caindo,
+    },
+    Cenario {
+        nome: "a revogacao no corte: o cancelamento cortado antes do avanco, e o boot na versao cancelada completa o avanco sem abrir as sementes e volta para a ativa, sem laco; a copia da area de antes nao abre",
+        rodar: a_revogacao_no_corte,
+    },
+    Cenario {
+        nome: "a copia da area de antes da confirmacao, na versao superada: o S1 velho abre e da so P, e nenhum S2 abre",
+        rodar: a_copia_na_versao_superada,
+    },
 ];
 
 /// `cargo xtask atualizacao`: roda os cenários e diz quais passaram.
@@ -1721,21 +1733,8 @@ impl Producao {
         arch: Arquitetura,
         m: &mut Ligada,
     ) -> Result<([u8; 32], u64), String> {
-        let s = situacao(m)?;
-        s.na_versao("a imagem de producao", "a", 1)?;
-        s.exigir("a versao publicada", s.versao == "producao-1")?;
-        let publica = p::identidade_com_origem(m, "born")?;
-        let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &self.sistema, &publica)?;
-        producao::encenar(&mut agente, &self.v2.bytes)?;
-        let r = super::quorum_pelo_operador(
-            &mut agente,
-            "system.update",
-            &parametros("install", &self.v2.resumo),
-            &self.administradores[..2],
-        )?;
-        if !p::executou(&r) {
-            return Err(format!("o quorum do operador nao instalou\n  {r}"));
-        }
+        let (publica, mut agente) = self.escrever_a_versao_2(arch, m)?;
+        self.pelo_quorum(&mut agente, "install")?;
         let antes = p::persistencia_de(m)?.boots;
         let r = agente.pedir("system.reboot", "{}")?;
         if !r.contains(r#""state":"rebooting""#) {
@@ -1744,11 +1743,105 @@ impl Producao {
         Ok((publica, antes))
     }
 
+    /// O primeiro boot, com a identidade nascida e mostrada, e a versão 2
+    /// escrita pelo agente do operador, que fixa a pública mostrada.
+    /// Devolve a pública e o agente.
+    fn escrever_a_versao_2(
+        &self,
+        arch: Arquitetura,
+        m: &mut Ligada,
+    ) -> Result<([u8; 32], AgenteNaPorta), String> {
+        let s = situacao(m)?;
+        s.na_versao("a imagem de producao", "a", 1)?;
+        s.exigir("a versao publicada", s.versao == "producao-1")?;
+        let publica = p::identidade_com_origem(m, "born")?;
+        let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &self.sistema, &publica)?;
+        producao::encenar(&mut agente, &self.v2.bytes)?;
+        Ok((publica, agente))
+    }
+
+    /// `system.update` com a `acao` da versão 2, pelo quórum dos
+    /// administradores do operador.
+    fn pelo_quorum(&self, agente: &mut AgenteNaPorta, acao: &str) -> Result<(), String> {
+        let r = super::quorum_pelo_operador(
+            agente,
+            "system.update",
+            &parametros(acao, &self.v2.resumo),
+            &self.administradores[..2],
+        )?;
+        if !p::executou(&r) {
+            return Err(format!("o quorum do operador nao fez `{acao}`\n  {r}"));
+        }
+        Ok(())
+    }
+
+    /// A versão 2 instalada e a energia cortada, sem o reinício: a máquina
+    /// nova, a identidade nascida, a versão escrita e o quórum. Devolve a
+    /// pública.
+    fn instalada_sem_reiniciar(&self, arch: Arquitetura) -> Result<[u8; 32], String> {
+        let mut m = self.subir(arch)?;
+        let r = self
+            .escrever_a_versao_2(arch, &mut m)
+            .and_then(|(publica, mut agente)| {
+                self.pelo_quorum(&mut agente, "install")?;
+                Ok(publica)
+            });
+        m.cortar_a_energia()?;
+        r
+    }
+
+    /// As duas cópias da área do selo, cruas, como estão no disco.
+    fn area_crua(&self) -> Result<Vec<u8>, String> {
+        let estado = super::ler_o_estado(&self.disco)?;
+        let a = inicio_da_area();
+        Ok(estado[a..a + 2 * TAM_COPIA].to_vec())
+    }
+
+    /// As duas cópias da área do selo de volta a `cru`.
+    fn gravar_a_area_crua(&self, cru: &[u8]) -> Result<(), String> {
+        let mut estado = super::ler_o_estado(&self.disco)?;
+        let a = inicio_da_area();
+        estado[a..a + 2 * TAM_COPIA].copy_from_slice(cru);
+        super::escrever_no_estado(&self.disco, &estado)
+    }
+
+    /// A máquina na versão `geracao` do slot `slot`, com a identidade
+    /// `publica` aberta do selo e a persistência disponível.
+    fn conferir(
+        &self,
+        m: &mut Ligada,
+        o_que: &str,
+        slot: &str,
+        geracao: u64,
+        publica: &[u8; 32],
+    ) -> Result<(), String> {
+        situacao(m)?.na_versao(o_que, slot, geracao)?;
+        if p::identidade_com_origem(m, "sealed")? != *publica {
+            return Err(format!("{o_que}: abriu outra identidade que a nascida"));
+        }
+        let estado = p::persistencia_de(m)?;
+        if estado.estado != "available" {
+            return Err(format!(
+                "{o_que}: a persistencia {} ({})",
+                estado.estado, estado.motivo
+            ));
+        }
+        Ok(())
+    }
+
     fn apagar(&self) {
         let _ = std::fs::remove_dir_all(&self.dir);
         let _ = std::fs::remove_file(&self.disco);
     }
 }
+
+/// O byte do começo da área do selo na partição de estado.
+fn inicio_da_area() -> usize {
+    (disco::ESTADO_SETORES - diario::RESERVA_NO_FIM) as usize * 512
+}
+
+/// O tamanho de uma cópia da área do selo.
+const TAM_COPIA: usize = ancora::area::TAM_COPIA;
 
 /// O caminho do operador numa imagem de produção: a chave de atualização
 /// dele, a imagem publicada no slot A pelo `provisionar`, a identidade do
@@ -1844,6 +1937,315 @@ fn a_producao_desfeita_com_a_identidade(b: &Bancada) -> Result<String, String> {
         "{boots} boots: {TENTATIVAS} tentativas da versao 2 em panico e a volta da 1, desfeita, com a identidade {} nascida no primeiro boot",
         &sigilo::hex(&publica)[..8]
     ))
+}
+
+/// A (b1) da versão com a identidade (R13-I4, I5.1; o desenho, §3.3 e
+/// §3.5): a imagem de produção, com a identidade nascida no primeiro boot,
+/// e a energia caindo em cada passo — na instalação, entre o registro (G1)
+/// e a área (G2), no meio dela e antes do controle (G3); na confirmação,
+/// entre o registro (A1) e a área (A2), no meio dela, antes do controle
+/// (A3), antes do avanço do índice (A4), antes da confirmação (A5) e antes
+/// da limpeza (A6). Em todos, a máquina termina na versão 2, confirmada,
+/// com a identidade nascida aberta do selo e a persistência disponível.
+fn a_producao_com_a_energia_caindo(b: &Bancada) -> Result<String, String> {
+    use p::ponto::{AREA_ANTES_DA_LIMPEZA, GERACAO_AVANCADA, GERACAO_PENDENTE};
+    use p::ponto::{AREA_ANTES_DO_CONTROLE, AREA_DA_PROXIMA_NA_COPIA_0, AREA_DA_PROXIMA_SELADA};
+    const SELAGEM: u16 = diario::estado::tipo::SELAGEM;
+    let arch = b.arch;
+    // A instalação: o ponto, e o nome.
+    let na_instalacao: [(u8, &str); 3] = [
+        (AREA_DA_PROXIMA_SELADA, "entre G1 e G2"),
+        (AREA_DA_PROXIMA_NA_COPIA_0, "no meio do G2"),
+        (AREA_ANTES_DO_CONTROLE, "entre G2 e G3"),
+    ];
+    // A confirmação: o ponto, o tipo do registro que ele conta, e o nome.
+    let na_confirmacao: [(u8, u16, &str); 6] = [
+        (AREA_DA_PROXIMA_SELADA, ATUALIZACAO, "entre A1 e A2"),
+        (AREA_DA_PROXIMA_NA_COPIA_0, ATUALIZACAO, "no meio do A2"),
+        (AREA_ANTES_DO_CONTROLE, ATUALIZACAO, "entre A2 e A3"),
+        (GERACAO_PENDENTE, ATUALIZACAO, "entre A3 e A4"),
+        (GERACAO_AVANCADA, ATUALIZACAO, "entre A4 e A5"),
+        (AREA_ANTES_DA_LIMPEZA, SELAGEM, "entre A5 e A6"),
+    ];
+    let mut feitos = Vec::new();
+    for (ponto, caso) in na_instalacao {
+        let pr = Producao::montar(b, "corte-g")?;
+        let r = (|| -> Result<(), String> {
+            // O primeiro boot e a versão 2 escrita; a energia cortada.
+            let mut m = pr.subir(arch)?;
+            let escrita = pr.escrever_a_versao_2(arch, &mut m).map(|(p, _)| p);
+            m.cortar_a_energia()?;
+            let publica = escrita?;
+            // O quórum instala, e a energia cai no passo.
+            p::plano(
+                &pr.disco,
+                p::Plano {
+                    ponto,
+                    tipo: OPERACAO,
+                    gravacao: 1,
+                    ..p::Plano::default()
+                },
+            )?;
+            let m = pr.subir(arch)?;
+            let instalar = {
+                let (sistema, administradores, resumo) =
+                    (pr.sistema, pr.administradores.clone(), pr.v2.resumo);
+                std::thread::spawn(move || {
+                    AgenteNaPorta::conectar_com_publica(arch, 1, &sistema, &publica).and_then(
+                        |mut a| {
+                            super::quorum_pelo_operador(
+                                &mut a,
+                                "system.update",
+                                &parametros("install", &resumo),
+                                &administradores[..2],
+                            )
+                        },
+                    )
+                })
+            };
+            let caiu = m.esperar_a_queda();
+            let _ = instalar.join();
+            p::sem_plano(&pr.disco)?;
+            match caiu? {
+                c if c == ponto => {}
+                outro => return Err(format!("caiu no ponto {outro}, e nao no {ponto}")),
+            }
+            // A versão 1 sobe: o passo R refaz a área com a candidata, e a
+            // reconciliação completa o controle. O reinício leva à 2.
+            let mut m = pr.subir(arch)?;
+            let r = (|| {
+                let s = situacao(&mut m)?;
+                s.exigir(
+                    "a candidata armada depois da queda",
+                    s.slot == "a"
+                        && s.candidato == Some(("b".into(), 2))
+                        && s.tentativa.as_deref() == Some("b"),
+                )?;
+                if p::identidade_com_origem(&mut m, "sealed")? != publica {
+                    return Err("a versao 1 abriu outra identidade".to_string());
+                }
+                reiniciar(&mut m, arch)?;
+                pr.conferir(&mut m, "a versao 2 depois da queda", "b", 2, &publica)
+            })();
+            m.cortar_a_energia()?;
+            r
+        })();
+        pr.apagar();
+        r.map_err(|e| format!("a instalacao, {caso}: {e}"))?;
+        feitos.push(caso);
+    }
+    for (ponto, tipo, caso) in na_confirmacao {
+        let pr = Producao::montar(b, "corte-a")?;
+        let r = (|| -> Result<(), String> {
+            let publica = pr.instalada_sem_reiniciar(arch)?;
+            // A tentativa da 2 se confirma, e a energia cai no passo.
+            p::plano(
+                &pr.disco,
+                p::Plano {
+                    ponto,
+                    tipo,
+                    gravacao: 1,
+                    ..p::Plano::default()
+                },
+            )?;
+            let caiu = p::subir_ate_cair_com(
+                arch,
+                &Artefato::Disco(pr.disco.clone()),
+                Ambiente::ligar(arch, None)?.com_disco(pr.disco.clone()),
+                espera(arch),
+            );
+            p::sem_plano(&pr.disco)?;
+            match caiu? {
+                c if c == ponto => {}
+                outro => return Err(format!("caiu no ponto {outro}, e nao no {ponto}")),
+            }
+            let mut m = pr.subir(arch)?;
+            let r = pr.conferir(&mut m, "a versao 2 depois da queda", "b", 2, &publica);
+            m.cortar_a_energia()?;
+            r
+        })();
+        pr.apagar();
+        r.map_err(|e| format!("a confirmacao, {caso}: {e}"))?;
+        feitos.push(caso);
+    }
+    Ok(format!(
+        "{} quedas ({}): a versao 2 confirmada em todas, com a identidade nascida na 1",
+        feitos.len(),
+        feitos.join("; ")
+    ))
+}
+
+/// A revogação no corte (R13-I4, A4 (b); o desenho, §2.4 e §6): a versão 2
+/// instalada — a área selada para ela —, e o cancelamento pelo quórum
+/// cortado entre o registro (A1) e a área (A2): o controle ainda aponta
+/// para a tentativa da 2. O boot seguinte é o dela: a identidade abre pelo
+/// S2 de `k`, o passo R completa o avanço sem abrir as sementes — a área do
+/// conjunto vivo, o controle dizendo o journal, o índice —, a auditoria
+/// diz, e a máquina reinicia na 1, sem laço. O controle forjado de novo
+/// para a 2 não abre mais nada, e volta para a 1; a cópia da área de antes,
+/// com o S2 de `k`, não abre.
+fn a_revogacao_no_corte(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let pr = Producao::montar(b, "revogacao")?;
+    let r = (|| -> Result<String, String> {
+        let publica = pr.instalada_sem_reiniciar(arch)?;
+        let velha = pr.area_crua()?;
+        // O cancelamento, cortado entre o A1 e o A2.
+        p::plano(
+            &pr.disco,
+            p::Plano {
+                ponto: p::ponto::AREA_DA_PROXIMA_SELADA,
+                tipo: OPERACAO,
+                gravacao: 1,
+                ..p::Plano::default()
+            },
+        )?;
+        let m = pr.subir(arch)?;
+        let cancelar = {
+            let (sistema, administradores, resumo) =
+                (pr.sistema, pr.administradores.clone(), pr.v2.resumo);
+            std::thread::spawn(move || {
+                AgenteNaPorta::conectar_com_publica(arch, 1, &sistema, &publica).and_then(
+                    |mut a| {
+                        super::quorum_pelo_operador(
+                            &mut a,
+                            "system.update",
+                            &parametros("cancel", &resumo),
+                            &administradores[..2],
+                        )
+                    },
+                )
+            })
+        };
+        let caiu = m.esperar_a_queda();
+        let _ = cancelar.join();
+        p::sem_plano(&pr.disco)?;
+        if caiu? != p::ponto::AREA_DA_PROXIMA_SELADA {
+            return Err("o cancelamento nao caiu entre o A1 e o A2".into());
+        }
+        let k_tentativa = slots::controle_valido(&pr.disco)?
+            .map(|(_, c)| c.tentativa)
+            .ok_or("o disco nao tem controle")?;
+        if k_tentativa != Some(Slot::B) {
+            return Err("depois do corte, o controle nao apontava mais para a versao 2".into());
+        }
+        // O boot da 2, fora do conjunto vivo: completa e reinicia na 1.
+        let mut m = pr.subir(arch)?;
+        let r = (|| -> Result<(), String> {
+            pr.conferir(&mut m, "a ativa depois do boot fora", "a", 1, &publica)?;
+            // A auditoria do passo R foi no registro do boot fora (o A5).
+            auditado(&mut m, "system.identity", "ALLOW", "fora do conjunto vivo")?;
+            auditado(
+                &mut m,
+                "system.identity",
+                "ALLOW",
+                "o avanco da geracao completado neste boot",
+            )
+        })();
+        m.cortar_a_energia()?;
+        r?;
+        // Sem laço: o controle forjado de novo para a 2 não abre nada, e a
+        // tentativa acaba na 1.
+        forjar(&pr.disco, |c| {
+            c.tentativa = Some(Slot::B);
+            c.restantes = 1;
+            c.falha = Falha::Nenhuma;
+            c.manifestos[Slot::B.indice()] = pr.v2.resumo;
+        })?;
+        let mut m = pr.subir(arch)?;
+        let r = pr.conferir(&mut m, "a ativa depois da 2 forjada", "a", 1, &publica);
+        m.cortar_a_energia()?;
+        r?;
+        // A cópia da área de antes do cancelamento: o S2 de `k` morreu.
+        let boa = pr.area_crua()?;
+        pr.gravar_a_area_crua(&velha)?;
+        let mut m = pr.subir(arch)?;
+        let vista = p::identidade_vista(&mut m);
+        m.cortar_a_energia()?;
+        let vista = vista?;
+        if vista.origem != "none"
+            || vista.erro.as_deref() != Some("nenhum selo da identidade confere")
+        {
+            return Err(format!(
+                "a copia da area de antes do cancelamento abriu, ou recusou por outro motivo: {} ({:?})",
+                vista.origem, vista.erro
+            ));
+        }
+        pr.gravar_a_area_crua(&boa)?;
+        let mut m = pr.subir(arch)?;
+        let r = pr.conferir(&mut m, "a ativa com a area de volta", "a", 1, &publica);
+        m.cortar_a_energia()?;
+        r?;
+        Ok(format!(
+            "o boot da 2 completou o avanco sem as sementes e reiniciou na 1; a 2 forjada de novo voltou para a 1; a copia de antes recusou; identidade {}",
+            &sigilo::hex(&publica)[..8]
+        ))
+    })();
+    pr.apagar();
+    r
+}
+
+/// A versão superada (R13-I4; o desenho, §3.3 e §8.2): a cópia da área
+/// guardada antes da confirmação — com o S1 e o S2 de `k` da 1 e da 2 —
+/// posta de volta depois dela, e o controle forjado para a 1. O S1 da 1
+/// abre (dá só `P`, que não abre nada), e nenhum S2: o índice já está em
+/// `k+1`. Com a área de volta e o controle na 2, a máquina segue.
+fn a_copia_na_versao_superada(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let pr = Producao::montar(b, "superada")?;
+    let r = (|| -> Result<String, String> {
+        let publica = pr.instalada_sem_reiniciar(arch)?;
+        let velha = pr.area_crua()?;
+        let mut m = pr.subir(arch)?;
+        let r = pr.conferir(&mut m, "a versao 2 confirmada", "b", 2, &publica);
+        m.cortar_a_energia()?;
+        r?;
+        let boa = pr.area_crua()?;
+        let controle = slots::controle_valido(&pr.disco)?
+            .map(|(_, c)| c)
+            .ok_or("o disco nao tem controle")?;
+        // A versão superada, com a cópia de antes.
+        pr.gravar_a_area_crua(&velha)?;
+        let v1 = manifesto_no_slot(&pr.disco, Slot::A)?;
+        forjar(&pr.disco, |c| {
+            c.bom = Slot::A;
+            c.tentativa = None;
+            c.restantes = 0;
+            c.falha = Falha::Nenhuma;
+            c.manifestos = controle.manifestos;
+            c.manifestos[Slot::A.indice()] = v1;
+        })?;
+        let mut m = pr.subir(arch)?;
+        let vista = p::identidade_vista(&mut m);
+        m.cortar_a_energia()?;
+        let vista = vista?;
+        if vista.origem != "none"
+            || vista.erro.as_deref() != Some("nenhum selo da identidade confere")
+        {
+            return Err(format!(
+                "a copia de antes da confirmacao, na versao superada, nao recusou pelo S2: {} ({:?})",
+                vista.origem, vista.erro
+            ));
+        }
+        // De volta: a área de agora e o controle na 2.
+        pr.gravar_a_area_crua(&boa)?;
+        forjar(&pr.disco, |c| {
+            *c = Controle {
+                sequencia: c.sequencia,
+                ..controle
+            }
+        })?;
+        let mut m = pr.subir(arch)?;
+        let r = pr.conferir(&mut m, "a versao 2 de volta", "b", 2, &publica);
+        m.cortar_a_energia()?;
+        r?;
+        Ok(format!(
+            "na 1 com a copia de antes: o S1 abriu e nenhum S2 (nenhum selo da identidade confere); a 2 de volta com a identidade {}",
+            &sigilo::hex(&publica)[..8]
+        ))
+    })();
+    pr.apagar();
+    r
 }
 
 /// No ARM, o kernel posto pelo `-kernel` não vem de um slot: com o journal

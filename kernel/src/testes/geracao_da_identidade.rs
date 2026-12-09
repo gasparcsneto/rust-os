@@ -146,6 +146,10 @@ fn com_o_selo_ativo(f: impl FnOnce() -> Resultado) -> Resultado {
     super::com_chaves(|| {
         super::com_o_registro_devolvido(|| {
             let antes = area_crua()?;
+            // O controle de boot, que o A3 de um caso da (b1) da versão grava
+            // para o estado de teste: devolvido como era no fim.
+            let controle = crate::slots::controle_cru_de_teste().ok();
+            let autoridade = crate::slots::guardar_a_autoridade_de_teste();
             let mu = simular_boot(&BOOT_A).map_err(|e| e.motivo())?;
             if selo::ativar_de_teste(Some((onde(), mu.clone(), alloc::vec![mu]))).is_some() {
                 selo::ativar_de_teste(None);
@@ -163,7 +167,14 @@ fn com_o_selo_ativo(f: impl FnOnce() -> Resultado) -> Resultado {
             })();
             desarmar();
             selo::ativar_de_teste(None);
+            // Um caso que deixou o boot fora do conjunto vivo: a autoridade
+            // da suíte de volta, e a próxima abertura é um boot comum.
+            selo::sair_de_fora_de_teste();
+            autoridade();
             reabrir();
+            if let Some(c) = &controle {
+                crate::slots::repor_o_controle_de_teste(c)?;
+            }
             let n = area::TAM_COPIA;
             for copia in 0..2 {
                 let b: &[u8; area::TAM_COPIA] = antes[copia * n..(copia + 1) * n]
@@ -757,8 +768,33 @@ pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
             return Err("o encolhimento do conjunto vivo nao e o da transicao");
         }
     }
-    if selo::selados(Some(&com_c), Some(&com_cc)) != [membro(0xA1)] {
-        return Err("a area sela outro membro que (M_a, C_a) nesta versao");
+    // A (b1) da versão (a I5.1): a área sela a ativa e a candidata, na
+    // configuração ativa; o `C_c` é da I5.2.
+    if selo::selados(Some(&com_c), Some(&com_cc)) != [membro(0xA1), membro(0xC1)]
+        || selo::selados(Some(&so_a), Some(&com_cc)) != [membro(0xA1)]
+    {
+        return Err("a area nao sela {M_a, M_c} x {C_a} nesta versao");
+    }
+    // O crescimento: armar faz a área selar a candidata; cancelar, não.
+    if !selo::cresce(&l(&so_a), &l(&com_c))
+        || selo::cresce(&l(&com_c), &l(&so_a))
+        || selo::cresce(&l(&so_a), &l(&so_a))
+        || selo::cresce(
+            &selo::conjunto_vivo(Some(&so_a), Some(&conf)),
+            &selo::conjunto_vivo(Some(&so_a), Some(&com_cc)),
+        )
+    {
+        return Err("o crescimento da area nao e o da armacao de uma versao");
+    }
+    // A dimensão do boot fora do conjunto vivo: a versão do boot que saiu
+    // reinicia; a que ficou — a configuração saiu —, ou fora de um slot, não.
+    let fora = |v: Option<u8>, e: &Estado| selo::dimensao_de(v.map(|v| [v; 32]), &l(e));
+    if fora(Some(0xC1), &so_a) != selo::Dimensao::Versao
+        || fora(Some(0xA1), &so_a) != selo::Dimensao::Outra
+        || fora(None, &so_a) != selo::Dimensao::Outra
+        || fora(Some(0xA1), &confirmado) != selo::Dimensao::Versao
+    {
+        return Err("a dimensao do boot fora do conjunto vivo nao e a da versao do boot");
     }
     // O gatilho pelas entradas do registro: o estado que ele grava contra o
     // conjunto de antes, e não o tipo da entrada.
@@ -870,6 +906,14 @@ pub fn o_boot_fora_do_conjunto_vivo() -> Resultado {
             // Este boot mediu `μ_a`, e o conjunto vivo é só `μ_b`.
             selo::ativar_de_teste(Some((onde(), mu_a.clone(), alloc::vec![mu_b.clone()])));
             reabrir();
+            // A I5.1: fora do conjunto vivo, o boot não sobe — a persistência
+            // fica fora, distinta do journal recusado.
+            if crate::persistencia::estado()
+                != crate::persistencia::Estado::Indisponivel(selo::FORA_DO_CONJUNTO_VIVO)
+                || selo::fora().is_none()
+            {
+                return Err("o boot fora do conjunto vivo deixou a persistencia no ar");
+            }
             let do_r = do_passo_r();
             let ultimos: Vec<&str> = do_r
                 .iter()
@@ -1007,4 +1051,658 @@ pub fn o_gatilho_pelo_registro() -> Resultado {
     })();
     crate::slots::trocar_o_estado_de_teste(antes.0, antes.1);
     r
+}
+
+// ---------------------------------------------------------------------------
+// A (b1) da versão (a I5.1)
+// ---------------------------------------------------------------------------
+//
+// A instalação de uma versão faz a área selar a candidata na geração de
+// agora (G1–G3); a confirmação, a volta e o cancelamento encolhem o
+// conjunto vivo e avançam a geração com o controle de boot gravado antes do
+// índice (A1–A6, o A3 com a vez do slot tomada antes da ordem); e o boot
+// fora do conjunto vivo completa o avanço sem abrir as sementes (A4 (b) e
+// (c)). O estado da atualização é de teste — a ativa no slot A, a candidata
+// no B —, e o conjunto vivo, o da suíte no lugar da previsão.
+
+use atualizacao::Slot;
+use atualizacao::controle::Controle;
+use atualizacao::estado::{Estado, Imagem};
+
+/// O `C_a` dos casos da (b1) da versão.
+const CONF: [u8; 32] = [0xCA; 32];
+
+/// Os três estados dos casos: só a ativa (`M_a`, no slot A), a ativa com a
+/// candidata (`M_c`, no B), e a candidata confirmada.
+fn os_estados() -> Result<(Estado, Estado, Estado), &'static str> {
+    let img = |slot, g: u64, m: u8| {
+        Imagem::nova(slot, g, [m; 32], "1.0").ok_or("a imagem de teste nao se monta")
+    };
+    let (ma, mc) = (img(Slot::A, 4, 0xA1)?, img(Slot::B, 5, 0xC1)?);
+    Ok((
+        Estado::novo(ma, None).ok_or("o estado de teste")?,
+        Estado::novo(ma, Some(mc)).ok_or("o estado de teste")?,
+        Estado::novo(mc, None).ok_or("o estado de teste")?,
+    ))
+}
+
+/// A entrada do estado da atualização `e`, com o `C_a` dos casos.
+fn entrada_do_estado(e: &Estado) -> Vec<u8> {
+    let (a, c) = crate::slots::campos(e);
+    crate::persistencia::entrada_de_teste(
+        diario::estado::tipo::ATUALIZACAO_ESTADO,
+        &[&a, &c, b"teste", &CONF],
+    )
+}
+
+/// Roda `f` com `estado` — e o `C_a` dos casos — no lugar do estado da
+/// atualização em memória, o do journal. No fim, o journal de volta ao
+/// estado de antes, se ele tinha um — um registro, com a vez do slot, como
+/// o cancelamento —, e a memória como era.
+fn com_o_estado(estado: Estado, f: impl FnOnce() -> Resultado) -> Resultado {
+    let conf = crate::slots::Configuracoes {
+        ativa: CONF,
+        candidata: None,
+    };
+    let antes = crate::slots::trocar_o_estado_de_teste(Some(estado), Some(conf));
+    let r = f();
+    desarmar();
+    selo::sair_de_fora_de_teste();
+    let volta = (|| {
+        let Some(original) = antes.0 else {
+            return Ok(());
+        };
+        // A memória com o que o journal tem agora.
+        reabrir();
+        let agora = crate::slots::estado_do_journal();
+        if agora == Some(original) {
+            return Ok(());
+        }
+        crate::slots::trocar_o_estado_de_teste(agora, antes.1);
+        let campo = crate::slots::campo_das_configuracoes();
+        let (a, c) = crate::slots::campos(&original);
+        let mut e = alloc::vec![crate::persistencia::entrada_de_teste(
+            diario::estado::tipo::ATUALIZACAO_ESTADO,
+            &[&a, &c, b"de volta", &campo],
+        )];
+        let _vez = crate::slots::vez_de_teste()?;
+        crate::persistencia::gravar_a_operacao_de_teste("system.update", &mut e)?;
+        if crate::persistencia::estado() != crate::persistencia::Estado::Disponivel {
+            return Err("o estado da atualizacao nao voltou ao journal");
+        }
+        Ok(())
+    })();
+    crate::slots::trocar_o_estado_de_teste(antes.0, antes.1);
+    r.and(volta)
+}
+
+/// O controle de boot resumido: o slot bom, se há tentativa, e o manifesto
+/// do bom — ou `u64::MAX`, sem controle.
+fn codigo_do_controle(c: Option<Controle>) -> u64 {
+    c.map_or(u64::MAX, |c| {
+        let bom = c.bom.indice();
+        1 + bom as u64
+            + if c.tentativa.is_some() { 4 } else { 0 }
+            + u64::from(c.manifestos[bom][0]) * 256
+    })
+}
+
+/// O controle que diz `e`: o bom é a ativa, e nenhuma tentativa.
+fn codigo_de(e: &Estado) -> u64 {
+    1 + e.ativo.slot.indice() as u64 + u64::from(e.ativo.manifesto[0]) * 256
+}
+
+/// O que o gancho de antes do avanço viu do controle de boot.
+static CONTROLE_VISTO: AtomicU64 = AtomicU64::new(0);
+
+fn olhar_o_controle_antes_do_avanco() {
+    CONTROLE_VISTO.store(
+        codigo_do_controle(crate::slots::controle_de_teste()),
+        SeqCst,
+    );
+    olhar_antes_do_avanco();
+}
+
+/// Arma o gancho de antes do avanço para a geração `k`.
+fn armar_o_olhar(k: u64) {
+    K_DO_CASO.store(k, SeqCst);
+    VIU_AS_DUAS.store(false, SeqCst);
+    VIU_O_PENDENTE.store(false, SeqCst);
+    CONTROLE_VISTO.store(0, SeqCst);
+    crate::persistencia::no_avanco_de_teste(Some(olhar_o_controle_antes_do_avanco), None);
+}
+
+/// O que o gancho viu: o A1 e o A2, e o controle que diz `e` (A3) — tudo
+/// antes do avanço (A4).
+fn o_olhar_viu(e: &Estado) -> Resultado {
+    if !VIU_O_PENDENTE.load(SeqCst) {
+        return Err("antes do avanco, o registro com a geracao pendente nao estava no journal");
+    }
+    if !VIU_AS_DUAS.load(SeqCst) {
+        return Err("antes do avanco, as duas copias nao tinham o S2 de k e o de k+1");
+    }
+    if CONTROLE_VISTO.load(SeqCst) != codigo_de(e) {
+        crate::log_error!(
+            "teste",
+            "o controle antes do avanco: {:x}, esperado {:x}",
+            CONTROLE_VISTO.load(SeqCst),
+            codigo_de(e)
+        );
+        return Err("antes do avanco, o controle de boot nao dizia o estado do registro (A3)");
+    }
+    Ok(())
+}
+
+/// O boot volta ao do caso: a medição de `BOOT_A`, e o conjunto vivo só com
+/// ela.
+fn de_volta_ao_boot_a() -> Resultado {
+    let mu = simular_boot(&BOOT_A).map_err(|e| e.motivo())?;
+    selo::ativar_de_teste(Some((onde(), mu.clone(), alloc::vec![mu])));
+    Ok(())
+}
+
+/// A confirmação e a volta da versão (A1–A6, o desenho da R13-I4, §3.3),
+/// pelo caminho de verdade — o registro do kernel com a vez do slot tomada
+/// antes da ordem —: logo antes do avanço, o registro com a geração
+/// pendente no journal (A1), as duas cópias com `k` e `k+1` (A2) e o
+/// controle de boot dizendo o estado do registro (A3); depois, o índice e o
+/// journal em `k+1`, a área só com `k+1` (A6), o controle igual, e o boot
+/// seguinte abre a identidade e as sementes na geração nova. A confirmação
+/// que não avançasse deixaria a versão superada abrindo a identidade; o
+/// controle gravado depois do avanço deixaria uma queda entre os dois
+/// apontando para uma medição sem selo.
+pub fn a_confirmacao_e_a_volta_avancam_com_o_controle_antes() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (so_a, com_c, confirmado) = os_estados()?;
+        let (s, _) = pessoa(267, "versao-confirmacao")?;
+        duas_chaves(s)?;
+        for (qual, depois) in [("a confirmacao", confirmado), ("a volta", so_a)] {
+            com_o_estado(com_c, || {
+                let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+                let _ = crate::slots::reinicio_pedido_de_teste();
+                armar_o_olhar(k);
+                let volta: alloc::boxed::Box<dyn FnOnce()> = if qual == "a confirmacao" {
+                    alloc::boxed::Box::new(crate::slots::confirmar_de_teste(depois))
+                } else {
+                    alloc::boxed::Box::new(crate::slots::desfazer_de_teste(depois, "caso"))
+                };
+                crate::persistencia::no_avanco_de_teste(None, None);
+                let exigir = crate::slots::exigir();
+                volta();
+                exigir?;
+                if crate::slots::reinicio_pedido_de_teste() {
+                    return Err("o registro do desfecho falhou e pediu o reinicio");
+                }
+                o_olhar_viu(&depois).inspect_err(|_| {
+                    crate::log_error!("teste", "{}", qual);
+                })?;
+                a_geracao_e(k + 1)?;
+                a_area_e_a_de(k + 1)?;
+                if crate::persistencia::estado() != crate::persistencia::Estado::Disponivel
+                    || crate::slots::estado_do_journal() != Some(depois)
+                    || codigo_do_controle(crate::slots::controle_de_teste()) != codigo_de(&depois)
+                {
+                    return Err(
+                        "o desfecho nao deixou o journal, o controle e a persistencia certos",
+                    );
+                }
+                // O boot seguinte: a geração nova, sem passo R, e as
+                // sementes abertas.
+                abre()?;
+                a_geracao_e(k + 1)?;
+                a_area_e_a_de(k + 1)?;
+                let (seladas, abertas) = crate::chaves::seladas_e_abertas_de_teste();
+                if seladas == 0 || abertas != seladas {
+                    return Err("depois do desfecho, as sementes nao abriram na geracao nova");
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })
+}
+
+/// O cancelamento pelo registro de uma operação (§3.3), com a vez do slot
+/// tomada antes da ordem das gravações (A13): o avanço inteiro, com o
+/// controle antes do índice. A conferência da ordem das travas vê a vez
+/// pedida com a ordem na mão. Sem a vez, o A3 recusa depois do A1: o índice
+/// fica, o controle também, a persistência fica indisponível — e o boot
+/// seguinte completa pelo passo R, com o A3 dele antes do avanço.
+pub fn o_cancelamento_com_a_vez_antes_da_ordem() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (so_a, com_c, _) = os_estados()?;
+        let (s, _) = pessoa(268, "versao-cancelamento")?;
+        duas_chaves(s)?;
+        let controle_de_antes = crate::slots::controle_cru_de_teste()?;
+        com_o_estado(com_c, || {
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            // Com a vez: A1–A6.
+            armar_o_olhar(k);
+            let r = crate::slots::vez_de_teste().and_then(|_vez| {
+                crate::persistencia::gravar_a_operacao_de_teste(
+                    "system.update",
+                    &mut [entrada_do_estado(&so_a)],
+                )
+            });
+            crate::persistencia::no_avanco_de_teste(None, None);
+            r?;
+            o_olhar_viu(&so_a)?;
+            a_geracao_e(k + 1)?;
+            a_area_e_a_de(k + 1)?;
+            // A vez pedida com a ordem das gravações na mão é uma inversão:
+            // a conferência a vê.
+            let inversoes = crate::ordem_das_travas::com_inversoes_esperadas(|| {
+                crate::persistencia::em_ordem(|| drop(crate::slots::vez_de_teste()));
+            });
+            if inversoes == 0 {
+                return Err(
+                    "a vez do slot pedida dentro da ordem das gravacoes nao foi uma inversao",
+                );
+            }
+            // Sem a vez: o controle de antes no disco, e a candidata de novo
+            // em memória.
+            crate::slots::repor_o_controle_de_teste(&controle_de_antes)?;
+            let antes = crate::slots::controle_de_teste();
+            let conf = crate::slots::Configuracoes {
+                ativa: CONF,
+                candidata: None,
+            };
+            crate::slots::trocar_o_estado_de_teste(Some(com_c), Some(conf));
+            crate::persistencia::gravar_a_operacao_de_teste(
+                "system.update",
+                &mut [entrada_do_estado(&so_a)],
+            )?;
+            let tpm = crate::persistencia::geracao_no_tpm_de_teste()?;
+            if crate::persistencia::estado() == crate::persistencia::Estado::Disponivel
+                || tpm != k + 1
+                || crate::slots::controle_de_teste() != antes
+            {
+                crate::log_error!("teste", "tpm {} (k {})", tpm, k);
+                return Err("o A3 sem a vez do slot gravou o controle, ou avancou o indice");
+            }
+            // O boot seguinte: o passo R faz o A3 e completa o avanço.
+            abre()?;
+            a_geracao_e(k + 2)?;
+            a_area_e_a_de(k + 2)?;
+            if codigo_do_controle(crate::slots::controle_de_teste()) != codigo_de(&so_a) {
+                return Err("o passo R nao fez o controle dizer o journal antes do avanco");
+            }
+            Ok(())
+        })
+    })
+}
+
+/// A instalação de uma versão (G1–G3, o desenho da R13-I4, §3.5): o
+/// registro que arma a candidata faz a área selar, na geração de agora, os
+/// membros do estado que ele grava — a versão do slot conferido, que o
+/// registro leva —, sem avançar o índice; a candidata abre a identidade
+/// nela. Com a escrita da área cortada, a persistência fica indisponível —
+/// o controle não aponta para a tentativa —, e o boot seguinte, na versão de
+/// antes, refaz a área pelo passo R a partir do journal.
+pub fn a_instalacao_sela_a_candidata_na_geracao_de_agora() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (so_a, com_c, _) = os_estados()?;
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        let membro = |v: u8| selo::Membro {
+            versao: [v; 32],
+            configuracao: CONF,
+        };
+        let r = com_o_estado(so_a, || {
+            // Os membros: os do estado que o registro grava.
+            let cresce = crate::persistencia::cresce_de_teste(&[entrada_do_estado(&com_c)])?;
+            if cresce.as_deref() != Some(&[membro(0xA1), membro(0xC1)][..])
+                || crate::persistencia::cresce_de_teste(&[entrada_do_estado(&so_a)])?.is_some()
+            {
+                crate::log_error!("teste", "{:?}", cresce);
+                return Err("a instalacao nao sela para a versao que o registro grava");
+            }
+            // A área: as medições da ativa e da candidata, na geração de
+            // agora — no lugar da previsão, as da suíte.
+            selo::ativar_de_teste(Some((
+                onde(),
+                mu_a.clone(),
+                alloc::vec![mu_a.clone(), mu_b.clone()],
+            )));
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            let conf = crate::slots::Configuracoes {
+                ativa: CONF,
+                candidata: None,
+            };
+            for corte in [false, true] {
+                if corte {
+                    // De novo sem a candidata: a área só com a ativa, e o
+                    // estado de antes da armação em memória.
+                    selo::ativar_de_teste(Some((onde(), mu_a.clone(), alloc::vec![mu_a.clone()])));
+                    reabrir();
+                    if !as_duas_com(&[k])? {
+                        return Err("a area nao voltou a so a ativa");
+                    }
+                    selo::ativar_de_teste(Some((
+                        onde(),
+                        mu_a.clone(),
+                        alloc::vec![mu_a.clone(), mu_b.clone()],
+                    )));
+                    crate::slots::trocar_o_estado_de_teste(Some(so_a), Some(conf));
+                    crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+                }
+                let gravada = crate::persistencia::gravar_a_operacao_de_teste(
+                    "system.update",
+                    &mut [entrada_do_estado(&com_c)],
+                );
+                desarmar();
+                gravada?;
+                let disponivel =
+                    crate::persistencia::estado() == crate::persistencia::Estado::Disponivel;
+                if corte {
+                    if disponivel || !as_duas_com(&[k])? {
+                        return Err(
+                            "a area que nao gravou deixou a persistencia disponivel, ou mudou",
+                        );
+                    }
+                    // O boot seguinte, na versão de antes: o passo R refaz a
+                    // área do journal, com a candidata.
+                    abre()?;
+                } else if !disponivel {
+                    return Err("a instalacao deixou a persistencia indisponivel");
+                }
+                a_geracao_e(k)?;
+                if !as_duas_com(&[k, k])? {
+                    return Err("a area nao selou a ativa e a candidata na geracao de agora");
+                }
+            }
+            // A candidata abre a identidade.
+            simular_boot(&BOOT_B).map_err(|e| e.motivo())?;
+            selo::ativar_de_teste(Some((onde(), mu_b.clone(), alloc::vec![mu_a, mu_b])));
+            abre()
+        });
+        de_volta_ao_boot_a()?;
+        r
+    })
+}
+
+/// A versão superada (§3.3, a bancada da I5.1, em pequeno): a cópia da
+/// área guardada antes da confirmação — com o S1 e o S2 de `k` da versão
+/// velha e da nova — não abre depois dela. O S1 velho abre (dá só `P`), e
+/// nenhum S2 confere: o índice já está em `k+1`. Nem na versão nova a
+/// cópia de antes abre.
+pub fn a_copia_de_antes_da_confirmacao_nao_abre() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (_, com_c, confirmado) = os_estados()?;
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        let (s, _) = pessoa(269, "versao-superada")?;
+        duas_chaves(s)?;
+        let r = com_o_estado(com_c, || {
+            selo::ativar_de_teste(Some((
+                onde(),
+                mu_a.clone(),
+                alloc::vec![mu_a.clone(), mu_b.clone()],
+            )));
+            reabrir();
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            if !as_duas_com(&[k, k])? {
+                return Err("a area de antes da confirmacao nao tem a velha e a nova");
+            }
+            let velha = area_crua()?;
+            // A confirmação, na versão nova.
+            simular_boot(&BOOT_B).map_err(|e| e.motivo())?;
+            selo::ativar_de_teste(Some((onde(), mu_b.clone(), alloc::vec![mu_b.clone()])));
+            let volta = crate::slots::confirmar_de_teste(confirmado);
+            let exigir = crate::slots::exigir();
+            volta();
+            exigir?;
+            a_geracao_e(k + 1)?;
+            a_area_e_a_de(k + 1)?;
+            for (boot, qual) in [(&BOOT_A, "a versao superada"), (&BOOT_B, "a versao nova")] {
+                // A cópia de antes, de volta ao disco — a abertura da
+                // persistência de cada volta a refaz pelo passo R.
+                let n = area::TAM_COPIA;
+                for copia in 0..2 {
+                    let b: &[u8; area::TAM_COPIA] = velha[copia * n..(copia + 1) * n]
+                        .try_into()
+                        .map_err(|_| "a copia nao tem 8 KiB")?;
+                    crate::persistencia::gravar_a_area_da_identidade(copia, b)?;
+                }
+                simular_boot(boot).map_err(|e| e.motivo())?;
+                let r = crate::persistencia::em_ordem(|| {
+                    crate::persistencia::fechar_de_teste();
+                    let r = selo::pelo_selo_de_teste(&onde(), Some(true));
+                    super::de_volta_a_imagem();
+                    crate::mensagens::como_na_imagem_de_teste();
+                    crate::persistencia::abrir();
+                    r
+                });
+                match r {
+                    // O S1 abriu, e nenhum S2: `P`, e nada mais.
+                    Err(("nenhum selo da identidade confere", _)) => {}
+                    outro => {
+                        crate::log_error!("teste", "{}: {:?}", qual, outro.map(|a| a.descartadas));
+                        return Err("a copia de antes da confirmacao abriu a identidade");
+                    }
+                }
+            }
+            // O passo R a refaz pelo journal, na versão nova.
+            selo::ativar_de_teste(Some((onde(), mu_b.clone(), alloc::vec![mu_b.clone()])));
+            reabrir();
+            a_area_e_a_de(k + 1)?;
+            abre()
+        });
+        de_volta_ao_boot_a()?;
+        r
+    })
+}
+
+/// A revogação no corte (A4 (b), o desenho da R13-I4, §2.4): o cancelamento
+/// cortado entre o A1 e o A2, e o boot seguinte na versão cancelada — o
+/// controle regravado para ela por quem tem o disco. A identidade abre pelo
+/// S2 de `k`, e o passo R completa o avanço neste boot — a área do
+/// conjunto vivo, o controle dizendo o journal (A3), o índice em `k+1` —
+/// **sem abrir as sementes**; a persistência fica fora, distinta do journal
+/// recusado, e a auditoria diz. Sem laço: o boot seguinte na versão
+/// cancelada não abre, nem com a cópia da área de antes; o da ativa abre.
+pub fn o_boot_fora_do_conjunto_vivo_completa_sem_as_sementes() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (so_a, com_c, _) = os_estados()?;
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        let (s, _) = pessoa(270, "versao-revogada")?;
+        duas_chaves(s)?;
+        let r = com_o_estado(com_c, || {
+            // A área da instalação: a ativa e a candidata em `k`.
+            selo::ativar_de_teste(Some((
+                onde(),
+                mu_a.clone(),
+                alloc::vec![mu_a.clone(), mu_b.clone()],
+            )));
+            reabrir();
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            let velha = area_crua()?;
+            // O cancelamento cortado entre o A1 e o A2.
+            crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+            let r = crate::slots::vez_de_teste().and_then(|_vez| {
+                crate::persistencia::gravar_a_operacao_de_teste(
+                    "system.update",
+                    &mut [entrada_do_estado(&so_a)],
+                )
+            });
+            desarmar();
+            r?;
+            if crate::persistencia::geracao_no_tpm_de_teste()? != k
+                || crate::persistencia::estado() == crate::persistencia::Estado::Disponivel
+            {
+                return Err("o corte entre A1 e A2 do cancelamento avancou o indice");
+            }
+            // O boot na versão cancelada: medida `μ_b`, e o journal só com a
+            // ativa.
+            simular_boot(&BOOT_B).map_err(|e| e.motivo())?;
+            selo::ativar_de_teste(Some((onde(), mu_b.clone(), alloc::vec![mu_a.clone()])));
+            let aberta = boot_de_teste();
+            let estado = crate::persistencia::estado();
+            let (seladas, abertas) = crate::chaves::seladas_e_abertas_de_teste();
+            let fora = selo::sair_de_fora_de_teste();
+            aberta?;
+            if estado != crate::persistencia::Estado::Indisponivel(selo::FORA_DO_CONJUNTO_VIVO) {
+                crate::log_error!("teste", "{:?}", estado);
+                return Err("o boot fora do conjunto vivo nao deixou a persistencia fora");
+            }
+            let dimensao = if crate::slots::arranque().is_some() {
+                selo::Dimensao::Versao
+            } else {
+                selo::Dimensao::Outra
+            };
+            if fora != Some(dimensao) {
+                crate::log_error!("teste", "{:?}", fora);
+                return Err(
+                    "o boot fora do conjunto vivo nao ficou anotado, ou na dimensao errada",
+                );
+            }
+            if seladas == 0 || abertas != 0 {
+                crate::log_error!("teste", "seladas {}, abertas {}", seladas, abertas);
+                return Err("o boot fora do conjunto vivo abriu as sementes");
+            }
+            let do_r: Vec<String> = do_passo_r()
+                .into_iter()
+                .rev()
+                .take(3)
+                .map(|(_, d)| d)
+                .collect();
+            let completado = alloc::format!(
+                "o passo R: o avanco da geracao completado neste boot, de {k} a {}",
+                k + 1
+            );
+            if !do_r
+                .iter()
+                .any(|d| d == "o passo R: a medicao deste boot fora do conjunto vivo")
+                || !do_r.contains(&completado)
+            {
+                crate::log_error!("teste", "{:?}", do_r);
+                return Err("o boot fora do conjunto vivo nao foi para a auditoria do passo R");
+            }
+            if codigo_do_controle(crate::slots::controle_de_teste()) != codigo_de(&so_a) {
+                return Err("o passo R fora do conjunto vivo nao fez o controle dizer o journal");
+            }
+            // Sem laço: a versão cancelada não abre mais.
+            let recusa = |qual: &str| -> Resultado {
+                let r = crate::persistencia::em_ordem(|| {
+                    crate::persistencia::fechar_de_teste();
+                    let r = selo::pelo_selo_de_teste(&onde(), Some(true));
+                    super::de_volta_a_imagem();
+                    crate::mensagens::como_na_imagem_de_teste();
+                    crate::persistencia::abrir();
+                    r
+                });
+                if r.is_ok() {
+                    crate::log_error!("teste", "{}", qual);
+                    return Err("a versao cancelada abriu a identidade depois do avanco");
+                }
+                Ok(())
+            };
+            selo::sair_de_fora_de_teste();
+            recusa("a area do disco")?;
+            // Nem com a cópia da área de antes, com o S2 dela em `k`.
+            let n = area::TAM_COPIA;
+            for copia in 0..2 {
+                let b: &[u8; area::TAM_COPIA] = velha[copia * n..(copia + 1) * n]
+                    .try_into()
+                    .map_err(|_| "a copia nao tem 8 KiB")?;
+                crate::persistencia::gravar_a_area_da_identidade(copia, b)?;
+            }
+            selo::sair_de_fora_de_teste();
+            recusa("a copia de antes")?;
+            // A ativa: o passo R refaz a área do journal, e ela abre, com as
+            // sementes, na geração nova.
+            selo::sair_de_fora_de_teste();
+            de_volta_ao_boot_a()?;
+            reabrir();
+            abre()?;
+            a_geracao_e(k + 1)?;
+            a_area_e_a_de(k + 1)?;
+            let (seladas, abertas) = crate::chaves::seladas_e_abertas_de_teste();
+            if seladas == 0 || abertas != seladas {
+                return Err("na ativa, depois do boot fora, as sementes nao abriram");
+            }
+            Ok(())
+        });
+        de_volta_ao_boot_a()?;
+        r
+    })
+}
+
+/// O `cancel` da versão em que se está rodando (A4 (c)): o avanço inteiro,
+/// e depois do A5 o boot fica fora do conjunto vivo — a persistência fora,
+/// a autoridade recusada, a auditoria —, e reinicia na dimensão da versão
+/// (a suíte que veio de um slot: a versão dela não é a do estado de teste).
+/// Nada fica no ar com a identidade da versão cancelada.
+pub fn o_cancel_na_versao_do_boot_forca_o_reinicio() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (so_a, com_c, _) = os_estados()?;
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        let (s, _) = pessoa(271, "versao-cancel-na-propria")?;
+        duas_chaves(s)?;
+        let r = com_o_estado(com_c, || {
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            // Este boot roda na candidata, e o cancelamento a tira.
+            simular_boot(&BOOT_B).map_err(|e| e.motivo())?;
+            selo::ativar_de_teste(Some((onde(), mu_b.clone(), alloc::vec![mu_a.clone()])));
+            let _ = crate::slots::reinicio_pedido_de_teste();
+            let r = crate::slots::vez_de_teste().and_then(|_vez| {
+                crate::persistencia::gravar_a_operacao_de_teste(
+                    "system.update",
+                    &mut [entrada_do_estado(&so_a)],
+                )
+            });
+            let estado = crate::persistencia::estado();
+            let exigir = crate::slots::exigir();
+            let reinicio = crate::slots::reinicio_pedido_de_teste();
+            let fora = selo::sair_de_fora_de_teste();
+            r?;
+            if estado != crate::persistencia::Estado::Indisponivel(selo::FORA_DO_CONJUNTO_VIVO)
+                || exigir != Err(selo::FORA_DO_CONJUNTO_VIVO)
+                || fora.is_none()
+            {
+                crate::log_error!("teste", "{:?} {:?} {:?}", estado, exigir, fora);
+                return Err("o cancel na versao do boot deixou a identidade dela no ar");
+            }
+            if reinicio != (fora == Some(selo::Dimensao::Versao))
+                || (crate::slots::arranque().is_some() && !reinicio)
+            {
+                return Err("o cancel na versao do boot nao forcou o reinicio");
+            }
+            if super::registros_depois(0, |e| {
+                e.metodo == "system.identity" && e.detalhe.contains("revoga a medicao deste boot")
+            })
+            .is_empty()
+            {
+                return Err("o boot fora do conjunto vivo pelo cancel nao foi para a auditoria");
+            }
+            // O avanço se completou antes: na ativa, a geração nova.
+            de_volta_ao_boot_a()?;
+            reabrir();
+            abre()?;
+            a_geracao_e(k + 1)?;
+            a_area_e_a_de(k + 1)
+        });
+        de_volta_ao_boot_a()?;
+        r
+    })
 }
