@@ -218,6 +218,17 @@ recusa, regrava o controle pelo journal e reinicia para a ativa.
    tentativas, o iniciador boota a ativa no modo `desfeita`, e o kernel dela
    tira a candidata do journal com o motivo, e regrava o controle.
 
+**Com a identidade do selo** (R13-I4, a I5.1; ver o
+[bloco da I5.1](DECISOES.md#i51-a-b1-da-versão-com-a-identidade-feita-9122026-lote-da-troca)):
+o passo 3 sela a candidata na área do selo, na geração de agora, depois do
+registro e antes de o controle apontar para a tentativa; os passos 4, 7 e 8
+encolhem o conjunto vivo e avançam o índice de geração do ICP-5 — o
+registro com as vivas seladas para a geração seguinte, a área, o controle
+de boot dizendo o estado novo, e só então o índice —: a versão que sai não
+abre mais a identidade, nem com uma cópia guardada da área. Um boot na
+versão que saiu, com o avanço por completar, o completa sem abrir as
+sementes e reinicia na que ficou.
+
 ## O estado e a reconciliação
 
 O journal guarda duas coisas: a **ativa** (slot, manifesto, versão,

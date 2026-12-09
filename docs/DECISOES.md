@@ -2428,6 +2428,139 @@ decisão fechada: nenhum tipo de evento, nenhum registro do journal e nada do
     alcançável na produção da I4.4.
   - A linha de rodadas da I4.4 se encerra (6.2 do `CLAUDE.md`).
 
+##### I5.1, a (b1) da versão com a identidade (feita, 9/12/2026; lote da troca)
+
+A quinta parte da C-2 (b') fechada em 7/12/2026 — ver [a
+fechada](#r13-boot-a-c-1-a-c-2-a-c-3-e-a-c-4-fechadas) —, pelo desenho da
+R13-I4, §2.4, §3.3, §3.5 e §6 (o bloco I5.1). **Do lote da troca**: vai à
+linha oficial com a I5.2, depois da validação do lote inteiro. Tudo [B]
+dentro da decisão fechada: nenhum tipo de evento, nenhum registro do
+journal e nada do índice do ICP-5 (o nome, os atributos, a senha) mudam de
+semântica; as operações e os nomes da auditoria são os de antes.
+
+- **A área sela a candidata** (`selo::selados_de`): `{M_a, M_c?} × {C_a}`
+  — a ativa e a candidata, na configuração ativa. O `C_c` é da I5.2.
+- **A instalação (G1–G3, §3.5).** O registro da armação pelo quórum é o
+  crescimento (`persistencia::Transicao::Crescimento`, de `selo::cresce`):
+  sem morte e sem encolher, a área passa a selar um membro novo. Depois do
+  registro (G1), a área com o S1 e o S2 da geração de agora para os membros
+  do estado **que o registro grava** — a versão do slot conferido, e não a
+  do controle — nas duas cópias relidas (`crescer_a_area`, o G2); e só
+  então o controle aponta para a tentativa (`slots::depois_da_gravacao`, o
+  G3). A área que não grava deixa a persistência indisponível, e o
+  controle não aponta para a tentativa: o boot seguinte, na versão de
+  antes, refaz a área pelo passo R e completa o controle pela reconciliação.
+  A vez do slot é a da conferência da instalação, tomada antes da ordem.
+- **A confirmação, a volta e o cancelamento (A1–A6, §2.4 e §3.3).** Os três
+  encolhem o conjunto vivo, e o gatilho da I4.4 (a transição do estado no
+  registro) os pega: a confirmação e a volta, gravadas pelo kernel num
+  registro próprio (`slots::registrar_no_journal` →
+  `persistencia::gravar_atualizacao`), levam no mesmo registro as vivas
+  seladas para `k+1` e `SELAGEM_PENDENTE` (A1), como a morte de uma chave;
+  o cancelamento já ia pelo registro da operação. Depois, o A2 para o `L₁`
+  do registro (`Proxima::vivos`, o B1 da I4.4), o **A3** — o controle de
+  boot passa a dizer o estado do registro (`Proxima::estado`,
+  `slots::controle_do_avanco`): na confirmação, "a nova"; na volta e no
+  cancelamento, sem a versão que sai —, e só então o A4, o A5 e o A6. Com
+  a chave da imagem (sem o selo), o A3 fica onde estava, depois do registro.
+- **A vez antes da ordem (A13).** O A3 só grava com a vez do slot na mão,
+  tomada antes de `persistencia::em_ordem`: a instalação (já tomava, na
+  conferência), o cancelamento pelo quórum (`slots::vez_para_cancelar`) e
+  o registro do kernel (`Vez::esperar`, no boot). Sem a vez, o A3 recusa
+  depois do A1 — a persistência indisponível, o índice parado — e o boot
+  seguinte completa. A vez passa a guardar o fio que a tem, e entra na
+  conferência da ordem das travas como uma classe
+  (`ordem_das_travas::VEZ_DO_SLOT`): pedida com a ordem na mão, fecha o
+  ciclo com quem a pede antes. O passo R, já dentro da ordem no boot, a
+  toma sem esperar e sem aresta (`Vez::no_passo_r`), como um `try_lock`.
+- **O passo R com o A3.** Antes de completar um avanço no boot, depois da
+  área reconstruída, o controle passa a dizer o estado do journal
+  (`slots::controle_do_passo_r`); sem ele, a geração não avança.
+- **O boot fora do conjunto vivo (A4 (b)).** A medição deste boot fora do
+  `L` do journal — com um avanço por completar ou sem nenhum — completa o
+  avanço (A2, A3, A4) **sem abrir as sementes** e sem migrar; o registro de
+  boot leva o A5 e a auditoria do passo R; depois dele, a persistência fica
+  indisponível com o motivo próprio (`selo::FORA_DO_CONJUNTO_VIVO`), a
+  âncora encerrada, a cifra do journal e a chave da identidade zeradas
+  (`identidade::largar_a_chave`). A reconciliação
+  (`slots::fora_do_conjunto_vivo`) recusa a autoridade e, **na dimensão da
+  versão** — a versão deste boot fora das de `L₁` (`selo::dimensao_de`) —,
+  reinicia, com o controle dizendo o journal (gravado ali se ainda não
+  dizia); fora dela (a dimensão C é da I5.2) ou com o controle que não
+  grava, a máquina para, sem laço.
+- **O `cancel` da versão em que se está rodando (A4 (c)).** O avanço que
+  revoga a medição deste boot vai à auditoria no registro do A5 e, depois
+  dele — ou da falha que deixa o avanço para o boot seguinte —, faz o mesmo
+  caminho: a persistência fora, a chave fora da memória, o reinício. Na
+  dimensão M ele não é alcançável pelo quórum (a candidata só roda numa
+  tentativa, sem autoridade até a confirmação, que a faz ativa): fica como a
+  defesa do desenho, coberta pela suíte.
+- **O estado "fora de `L₁`"** é o do log (`identidade`), o da persistência
+  (`unavailable`, com o motivo dele) e o do `system.info`
+  (`identity.outside_live_set`), distinto do journal recusado.
+- **O ponto de queda novo** `AreaAntesDoControle` (49): a área gravada (o A2
+  ou o G2), e o controle (o A3 ou o G3) não. O 45 e o 46 valem também no
+  G2.
+- **O que a suíte pegou no lote** (`fix:` e `hardening:` desta parte):
+  - o `L₁` do registro (o B1 da revisão da I4.4) lia o estado da
+    atualização das entradas sempre, antes de olhar a morte: numa morte de
+    chave com uma entrada da atualização ilegível na fila, a selagem
+    recusava — e o caso "chaves: a montagem que falha deixa a execução da
+    morte na auditoria" não chegava ao ponto da montagem. Com a morte, a
+    entrada ilegível não a impede (o A2 sela, então, para o conjunto de
+    agora, como antes do B1); sem morte, ela continua a recusa;
+  - no passo R com um avanço por completar, o boot fora do conjunto vivo só
+    ficava anotado depois do avanço: uma falha do A3 ou do A4 deixava a
+    chave na memória. Agora ele fica anotado logo que o R o vê.
+- **Os casos** (`kernel/src/testes/geracao_da_identidade.rs`), seis novos
+  da suíte, com o estado da atualização de teste — a ativa no slot A, a
+  candidata no B — e o controle de boot devolvido como era no fim: a
+  confirmação e a volta com o gancho de antes do avanço vendo o A1, o A2 e
+  o A3 (o controle dizendo o estado do registro), e o boot seguinte com as
+  sementes abertas na geração nova; o cancelamento com a vez antes da ordem,
+  a vez dentro da ordem como uma inversão que a conferência vê, e sem a vez
+  o A3 que recusa e o passo R que completa; a instalação que sela a
+  candidata na geração de agora pelo estado do registro, e a área cortada
+  que o R refaz; a cópia de antes da confirmação que não abre — o S1 velho
+  dá só `P`; a revogação no corte (o boot fora completa o avanço sem as
+  sementes, a persistência fora, o controle dizendo o journal, e a versão
+  cancelada não abre mais, nem com a cópia de antes); e o `cancel` na
+  versão do boot que força o reinício. Os puros ganham a área com o `M_c`,
+  o crescimento e a dimensão do boot fora, e o caso da I4.4 do boot fora
+  confere a persistência fora.
+- **As bancadas.** A da atualização (`cargo xtask atualizacao`) volta a
+  passar os dois cenários da imagem de produção com a identidade nascida
+  (a versão nova que se confirma, e a que entra em pânico e volta), e
+  ganha três de queda nela: a energia caindo em cada passo da instalação
+  (entre o G1 e o G2, no meio do G2, entre o G2 e o G3) e da confirmação
+  (entre o A1 e o A2, no meio do A2, entre o A2 e o A3, entre o A3 e o A4,
+  entre o A4 e o A5, entre o A5 e o A6) — a máquina termina na versão 2
+  com a identidade nascida; a revogação no corte — o cancelamento cortado
+  entre o A1 e o A2 com o controle ainda na tentativa da 2, o boot dela
+  completa o avanço sem as sementes e reinicia na 1, a 2 forjada de novo
+  volta para a 1, e a cópia da área de antes não abre —; e a cópia de
+  antes da confirmação na versão superada (o S1 da 1 abre, nenhum S2). A
+  da identidade passa inteira (os boots pelo selo ficam no conjunto vivo:
+  a previsão confere), e a da persistência, nos cenários de chave e de
+  geração.
+- **As mutações**, uma de cada vez, restauradas e conferidas pelo SHA-256,
+  no x86 — as sete mortas, cada uma por um caso que confere o efeito: a
+  confirmação sem o avanço e o controle depois do avanço (o caso da
+  confirmação e da volta: o gancho de antes do avanço); a instalação que
+  sela para o `M` do controle (o caso da instalação: os membros do
+  crescimento); o passo R que não avança fora de `L₁` (a revogação no
+  corte: a cópia de antes abre); o R abrindo as sementes fora de `L₁` (a
+  revogação no corte: as sementes abertas); a vez tomada dentro da ordem
+  (o caso do cancelamento e a conferência da ordem das travas); e o A2 da
+  confirmação para o `L₀` (o caso do gatilho pelo registro).
+- **O que não se fez**: a dimensão C (a I5.2); a medida do custo de selar
+  de novo a cada transição (§8.4), que nenhuma bancada mede ainda.
+- **O que fica para a I5.2**: o `C_c` em `selo::selados_de` (hoje só o
+  `C_a`); a parada do boot fora do conjunto vivo na dimensão C
+  (`selo::Dimensao::Outra` hoje só recusa a autoridade e para, sem o motivo
+  "escreva C = …"); o A3 que lá é a raiz, do operador; e o `cancel` da
+  `C_c` na própria, que é alcançável (o da versão não é, pelo quórum).
+
 #### A proposta nova (1/12/2026)
 
 > **Decidida em 7/12/2026** — ver [a fechada](#a-persistência-a-p-historia-e-a-c-compacta-fechadas). O texto
