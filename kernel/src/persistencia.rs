@@ -4192,6 +4192,12 @@ fn abrir_a_selagem(lida: SelagemLida) -> Result<(), Estado> {
             if let Some((area, f)) = passo_r_antes_do_avanco(c, p).map_err(Estado::Indisponivel)? {
                 refeita = Some(area);
                 fora = f;
+                // Fora do conjunto vivo, anotado já: se o A3 ou o A4 falham
+                // daqui em diante, a chave sai da memória do mesmo jeito
+                // (ver [`abrir_em_ordem`]).
+                if fora {
+                    crate::selo::ficar_fora(&conjunto_vivo_do_journal());
+                }
                 // O A3 do passo R: o controle de boot diz o journal — não
                 // aponta para a medição que sai — antes do avanço. Sem ele,
                 // não se avança.
@@ -4261,11 +4267,9 @@ fn abrir_a_selagem(lida: SelagemLida) -> Result<(), Estado> {
         // geração já é a que a revoga. O registro de boot leva o A5 e a
         // auditoria; depois dele, a persistência fica fora (ver
         // [`abrir_em_ordem`]).
-        let l = crate::selo::conjunto_vivo(
-            crate::slots::estado_do_journal().as_ref(),
-            crate::slots::configuracoes_do_journal().as_ref(),
-        );
-        crate::selo::ficar_fora(&l);
+        if !completou {
+            crate::selo::ficar_fora(&conjunto_vivo_do_journal());
+        }
         crate::log_warn!(
             "persistencia",
             "cofre na geracao {}: as chaves seladas nao abrem num boot fora do conjunto vivo",
@@ -4282,6 +4286,15 @@ fn abrir_a_selagem(lida: SelagemLida) -> Result<(), Estado> {
         crate::tempo::uptime_ms().saturating_sub(inicio)
     );
     Ok(())
+}
+
+/// O conjunto vivo do journal: o estado da atualização e as configurações
+/// aprovadas reaplicados.
+fn conjunto_vivo_do_journal() -> Vec<crate::selo::Membro> {
+    crate::selo::conjunto_vivo(
+        crate::slots::estado_do_journal().as_ref(),
+        crate::slots::configuracoes_do_journal().as_ref(),
+    )
 }
 
 /// A migração das chaves do formato de antes do cofre: seladas na geração
