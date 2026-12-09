@@ -2400,7 +2400,33 @@ decisão fechada: nenhum tipo de evento, nenhum registro do journal e nada do
   tomada antes da `em_ordem`, o gatilho na confirmação e na volta
   (`slots::registrar_no_journal`), o boot fora de `L₁` (sem abrir as
   sementes, reinício) e o `cancel` da `μ` corrente; e a bancada da
-  atualização, que só volta a passar com ela.
+  atualização, que só volta a passar com ela. A confirmação e a volta, quando
+  avançarem, selam a área para o `L₁` do registro (`Proxima::vivos`), como o
+  cancelamento.
+- **A revisão adversarial** (9/12/2026, Opus, esforço máximo): dois
+  achados baixos, nenhum [C], nada que abra autoridade.
+  - **B1, latente:** o A2 selava a área para o conjunto vivo da memória
+    (`L₀`), e não para o do registro (`L₁`, §2.4); o passo R do boot usa o
+    do journal. Sem janela hoje (a área só sela `(M_a, C_a)`); na I5.1, com
+    o `M_c`, uma cópia guardada da área manteria a versão cancelada abrindo
+    a identidade em `k+1`. Corrigido: `selar_para_a_proxima` calcula `L₁`
+    das entradas e o guarda em `Proxima::vivos`; a mutação que volta ao
+    `L₀` morre pelo caso do gatilho, que ganhou a confirmação.
+  - **B2:** quatro mutações (o gatilho só pela lápide, o R que avança sem
+    as duas cópias, o R que sela para a medição do boot, o R sem a
+    auditoria fora de `L`) sobreviviam aos casos da I4.4; três casos novos
+    as matam.
+  - **Resistiram:** os cortes e as falhas em cada passo de A1–A6 e do R; o
+    índice à frente da área; o `S2` de uma geração morta; o nascimento por
+    cima; uma área forjada ou de outro boot; um journal antigo dirigindo o
+    R (a âncora recusa antes); a previsão contra a medição; a concorrência;
+    a auditoria do R (depois do `policy.load`, sem segredo); a AUD-INUNDA
+    (c) — a lápide vai no A1 e nada a reverte; a `I` zerada em todo
+    caminho de `area_para`; a política da bancada, só da bancada e
+    enumerada. O `pendente` é equivalente em todo caminho alcançável (toda
+    falha depois do A1 rebaixa a persistência), e o boot fora de `L₁` não é
+    alcançável na produção da I4.4.
+  - A linha de rodadas da I4.4 se encerra (6.2 do `CLAUDE.md`).
 
 #### A proposta nova (1/12/2026)
 
