@@ -1168,6 +1168,17 @@ fn conferir_quorum_e_executar(sessao: u8, pedido: Pedido, w: &mut JsonWriter) ->
         },
         _ => None,
     };
+    // O cancelamento encolhe o conjunto vivo, e o avanço da geração grava o
+    // controle de boot antes do índice (o A3 do desenho da R13-I4, §2.4): a
+    // vez do slot antes da ordem das gravações (A13) — ocupada, a recusa
+    // vem antes de qualquer escrita.
+    let vez_do_cancelamento = match (operacao.nome, acao) {
+        ("system.update", "cancel") => match crate::slots::vez_para_cancelar() {
+            Ok(v) => Some(v),
+            Err((codigo, motivo)) => return Err(recusar(&nomes, codigo, alvo, &motivo)),
+        },
+        _ => None,
+    };
     let mut controle_gravado = false;
     // As restrições e a execução da operação, e a gravação, com a ordem
     // das gravações na mão — como as de uma credencial. O desfecho do
@@ -1209,6 +1220,7 @@ fn conferir_quorum_e_executar(sessao: u8, pedido: Pedido, w: &mut JsonWriter) ->
         (feito, gravado)
     });
     drop(preparada);
+    drop(vez_do_cancelamento);
     match feito {
         Ok(Feito {
             recurso,

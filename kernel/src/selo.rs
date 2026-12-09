@@ -76,10 +76,24 @@
 //! `persistencia::concluir_a_proxima`). O conjunto vivo vem do journal — o
 //! estado da atualização e as configurações aprovadas — e da previsão do
 //! PCR 8 ([`conjunto_vivo`], [`medicoes_vivas`]); **a área nunca é a fonte
-//! dele** (§3.1). Na I4.4 a área sela só `(M_a, C_a)`: a (b1) da versão (a
-//! I5.1) e a da configuração (a I5.2) acrescentam `M_c` e `C_c`
-//! ([`selados`]). Sem o [`Ativo`] — a chave da imagem —, a geração anda sem
-//! a área, como antes.
+//! dele** (§3.1). A área sela `{M_a, M_c?} × {C_a}` ([`selados`]): a (b1)
+//! da versão (a I5.1) — a instalação sela para a candidata (o G2) e a
+//! confirmação, a volta e o cancelamento avançam a geração —; o `C_c` é da
+//! (b1) da configuração (a I5.2). Sem o [`Ativo`] — a chave da imagem —, a
+//! geração anda sem a área, como antes.
+//!
+//! # O boot fora do conjunto vivo (a I5.1)
+//!
+//! Uma medição deste boot que o journal não aprova — o conjunto vivo
+//! encolheu e o avanço que a revogava não se completou, com o controle ou a
+//! raiz reescritos por quem tem o disco — abre a identidade só até o passo
+//! R completar o avanço, neste boot, sem abrir as sementes (A4 (b)). Depois
+//! a persistência fica indisponível com [`FORA_DO_CONJUNTO_VIVO`], a chave
+//! sai da memória, e o boot não sobe: na dimensão da versão, ele reinicia
+//! para o que o controle diz — já o conjunto vivo ([`Dimensao`]). O
+//! `cancel` da versão em que se está rodando faz o mesmo depois do A5
+//! (A4 (c)). O estado é o do log, o da auditoria (no registro do A5) e o do
+//! `system.info` (`outside_live_set`), distinto do journal recusado.
 //!
 //! # A auditoria
 //!
@@ -674,9 +688,9 @@ pub fn encolhe(antes: &[Membro], depois: &[Membro]) -> bool {
     antes.iter().any(|m| !depois.contains(m))
 }
 
-/// Os membros de `L` que a área sela nesta versão: só `(M_a, C_a)`, o
-/// primeiro de [`conjunto_vivo`]. A (b1) da versão (a I5.1) acrescenta o
-/// `M_c`, e a da configuração (a I5.2), o `C_c`: até lá, uma versão ou uma
+/// Os membros de `L` que a área sela nesta versão: `{M_a, M_c?} × {C_a}` —
+/// a versão ativa e a candidata (a (b1) da versão, a I5.1), na configuração
+/// ativa. O `C_c` é da (b1) da configuração (a I5.2): até lá, uma
 /// configuração candidata não abre o selo (o desenho, §6).
 pub fn selados(
     estado: Option<&atualizacao::estado::Estado>,
@@ -685,9 +699,24 @@ pub fn selados(
     selados_de(&conjunto_vivo(estado, configuracoes))
 }
 
-/// Os membros do conjunto vivo `l` que a área sela — ver [`selados`].
+/// Os membros do conjunto vivo `l` que a área sela — ver [`selados`]: os
+/// da configuração do primeiro, o `C_a` ([`conjunto_vivo`] põe o `C_a`
+/// antes do `C_c` em cada versão).
 pub fn selados_de(l: &[Membro]) -> Vec<Membro> {
-    l.iter().take(1).copied().collect()
+    let Some(ativa) = l.first().map(|m| m.configuracao) else {
+        return Vec::new();
+    };
+    l.iter()
+        .filter(|m| m.configuracao == ativa)
+        .copied()
+        .collect()
+}
+
+/// Se a área de `depois` sela algum membro que a de `antes` não sela: o
+/// crescimento (G1–G3, o desenho, §3.5) — a instalação de uma versão nova.
+pub fn cresce(antes: &[Membro], depois: &[Membro]) -> bool {
+    let (a, d) = (selados_de(antes), selados_de(depois));
+    d.iter().any(|m| !a.contains(m))
 }
 
 /// A previsão da medição de `m` (§3.1): os PCR do firmware lidos `agora`,
@@ -740,6 +769,95 @@ pub(crate) fn auditar_o_passo_r(detalhe: &str) {
         .unwrap_or_default();
     crate::log_warn!("identidade", "{}", detalhe);
     crate::autorizacao::auditar_do_kernel(METODO, &publica, Codigo::Allow, detalhe);
+}
+
+// ---------------------------------------------------------------------------
+// O boot fora do conjunto vivo (a I5.1)
+// ---------------------------------------------------------------------------
+
+/// O motivo do boot fora do conjunto vivo: o da persistência, o da
+/// identidade e o da autoridade — distinto do journal recusado.
+pub const FORA_DO_CONJUNTO_VIVO: &str = "a medicao deste boot esta fora do conjunto vivo: o avanco se completou sem abrir as sementes, e o boot nao sobe";
+
+/// Por que este boot está fora do conjunto vivo: a versão dele saiu (a
+/// dimensão M — o controle apontava para ela), ou outra coisa — a
+/// configuração (a dimensão C, a I5.2), ou um boot que não veio de um slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dimensao {
+    /// A versão deste boot não é nenhuma das de `L₁`: o controle já diz
+    /// `L₁` (o A3), e o boot reinicia.
+    Versao,
+    /// A versão está em `L₁` — a configuração não —, ou não se sabe: a
+    /// máquina para, sem reiniciar.
+    Outra,
+}
+
+/// A dimensão do boot fora de `l` (o `L₁`), pela versão deste boot — o
+/// manifesto que o iniciador mediu —, ou nenhuma, fora de um slot.
+pub fn dimensao_de(versao_do_boot: Option<[u8; 32]>, l: &[Membro]) -> Dimensao {
+    match versao_do_boot {
+        Some(v) if !l.iter().any(|m| m.versao == v) => Dimensao::Versao,
+        _ => Dimensao::Outra,
+    }
+}
+
+/// O boot fora do conjunto vivo: nenhum (0), na versão (1), outro (2).
+static FORA: AtomicU8 = AtomicU8::new(0);
+
+/// Se este boot está fora do conjunto vivo, e em que dimensão.
+pub fn fora() -> Option<Dimensao> {
+    match FORA.load(Ordering::Acquire) {
+        1 => Some(Dimensao::Versao),
+        2 => Some(Dimensao::Outra),
+        _ => None,
+    }
+}
+
+/// Este boot está fora do conjunto vivo `l` — o `L₁` do journal —: o
+/// passo R (A4 (b)) ou o avanço de um `cancel` da medição em que se está
+/// rodando (A4 (c)) o anotam, antes de o avanço se completar; a
+/// persistência, depois do A5, fica indisponível e larga a chave
+/// ([`largar_a_chave_fora`]). Devolve a dimensão.
+pub(crate) fn ficar_fora(l: &[Membro]) -> Dimensao {
+    let d = dimensao_de(crate::slots::arranque().map(|a| a.manifesto), l);
+    FORA.store(
+        match d {
+            Dimensao::Versao => 1,
+            Dimensao::Outra => 2,
+        },
+        Ordering::Release,
+    );
+    crate::log_error!(
+        "identidade",
+        "{} ({})",
+        FORA_DO_CONJUNTO_VIVO,
+        match d {
+            Dimensao::Versao => "a versao deste boot saiu: reinicia para o que o controle diz",
+            Dimensao::Outra => "a maquina para",
+        }
+    );
+    d
+}
+
+/// A chave da identidade sai da memória num boot fora do conjunto vivo,
+/// depois do A5: nada sobe com ela. Na suíte, com o conjunto vivo dela no
+/// lugar da previsão (`ativar_de_teste`), a chave é a da imagem, de todos
+/// os casos: fica.
+pub(crate) fn largar_a_chave_fora() {
+    #[cfg(feature = "modo-teste")]
+    if ativo().is_some_and(|a| a.vivas.is_some()) {
+        return;
+    }
+    identidade::largar_a_chave(FORA_DO_CONJUNTO_VIVO);
+}
+
+/// Só para a suíte: o boot deixa de estar fora do conjunto vivo, e devolve
+/// em que dimensão estava.
+#[cfg(feature = "modo-teste")]
+pub fn sair_de_fora_de_teste() -> Option<Dimensao> {
+    let d = fora();
+    FORA.store(0, Ordering::Release);
+    d
 }
 
 // ---------------------------------------------------------------------------

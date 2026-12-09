@@ -159,11 +159,14 @@ static MANIFESTO_DO_ARRANQUE: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 /// reinicia em vez de parar — ver [`em_tentativa`].
 static EM_TENTATIVA: AtomicBool = AtomicBool::new(false);
 
-/// O slot inativo está sendo escrito, ou conferido para a instalação: um
-/// pedido de cada vez. Uma bandeira, e não uma trava: a conferência lê
+/// O slot inativo está sendo escrito, ou conferido para a instalação, ou
+/// uma operação vai gravar o controle de boot de um avanço da geração (o A3
+/// do desenho da R13-I4, §2.4): um pedido de cada vez. O fio que tem a vez,
+/// como `id + 1`, ou zero. Uma bandeira, e não uma trava: a conferência lê
 /// dezenas de mebibytes, e ninguém gira esperando — quem chega na vez de
-/// outro é recusado, e tenta de novo.
-static OCUPADO: AtomicBool = AtomicBool::new(false);
+/// outro é recusado, e tenta de novo; só o boot, que não disputa com
+/// ninguém, cede e espera ([`Vez::esperar`]).
+static OCUPADO: AtomicU64 = AtomicU64::new(0);
 
 fn com<R>(f: impl FnOnce(&mut Estados) -> R) -> R {
     crate::arch::sem_interrupcoes(|| f(&mut ESTADOS.lock()))
@@ -651,6 +654,11 @@ fn gravar_se_ha(gravar: Option<Controle>) -> bool {
     let Some(c) = gravar else {
         return false;
     };
+    // O A3 de um avanço (a confirmação, o desfazimento) já pode tê-lo
+    // gravado, antes do índice: então não há o que gravar.
+    if ler_o_controle().is_some_and(|(_, atual)| atual.mesmo_que(&c)) {
+        return false;
+    }
     match gravar_o_controle(&c) {
         Ok(g) => {
             crate::log_info!(
@@ -674,6 +682,104 @@ fn gravar_se_ha(gravar: Option<Controle>) -> bool {
             false
         }
     }
+}
+
+/// O controle passa a dizer `novo`, se ainda não diz.
+fn controle_para(novo: &Estado) -> Result<(), &'static str> {
+    let atual = ler_o_controle().map(|(_, c)| c);
+    let alvo = novo.controle(atual.as_ref());
+    if atual.is_some_and(|a| a.mesmo_que(&alvo)) {
+        return Ok(());
+    }
+    gravar_o_controle(&alvo).map(|_| ())
+}
+
+/// Se a máquina tem as três partições da atualização.
+fn com_controle() -> bool {
+    com(|s| s.controle.is_some() && !s.incompleto)
+}
+
+/// O A3 de um avanço da geração com o selo medido (o desenho da R13-I4,
+/// §2.4): o controle de boot passa a dizer `novo` — o estado que o registro
+/// do A1 gravou, e não o da memória, que só vira o novo depois —, antes do
+/// avanço do índice (A4). Na confirmação, "o controle passa a dizer a
+/// nova"; na volta e no cancelamento, ele não aponta mais para a versão que
+/// sai. Só com a vez do slot na mão, tomada antes da ordem das gravações
+/// (A13). Sem as partições da atualização, nada. Uma falha não deixa
+/// avançar: o boot seguinte faz o A3 pelo passo R.
+pub(crate) fn controle_do_avanco(novo: &Estado) -> Result<(), &'static str> {
+    if !com_controle() {
+        return Ok(());
+    }
+    if !vez_na_mao() {
+        return Err("o controle de boot sem a vez do slot: tomada antes da ordem das gravacoes");
+    }
+    controle_para(novo)
+}
+
+/// O A3 do passo R, no boot, antes de completar um avanço: o controle de
+/// boot passa a dizer o estado do journal — o de depois do registro do A1.
+/// Já com a ordem das gravações na mão: a vez sem esperar
+/// ([`Vez::no_passo_r`]). Sem estado no journal ou sem as partições, nada.
+pub(crate) fn controle_do_passo_r() -> Result<(), &'static str> {
+    let Some(e) = com(|s| s.estado) else {
+        return Ok(());
+    };
+    if !com_controle() {
+        return Ok(());
+    }
+    let _vez = Vez::no_passo_r().ok_or("o slot inativo esta ocupado no boot")?;
+    controle_para(&e)
+}
+
+/// O boot fora do conjunto vivo (A4 (b) e (c) do desenho da R13-I4, §2.4):
+/// a medição deste boot não é nenhuma das que o journal aprova, e o avanço
+/// que a revogava se completou sem abrir as sementes. Nada sobe: a
+/// autoridade recusada, e — na dimensão da versão, quando a versão deste
+/// boot saiu do conjunto vivo — o reinício, com o controle já dizendo o
+/// journal (gravado aqui, se o A3 não o deixou assim). Com o controle que
+/// não grava, ou fora da dimensão da versão, a máquina para aqui, sem
+/// reiniciar: reiniciar voltaria ao mesmo lugar. `estado` é o do journal
+/// depois do avanço: o reaplicado no boot, ou o do registro do `cancel` — a
+/// memória só vira o novo depois da gravação. Devolve se pediu o reinício.
+pub(crate) fn fora_do_conjunto_vivo(
+    dimensao: crate::selo::Dimensao,
+    estado: Option<Estado>,
+) -> bool {
+    let motivo = crate::selo::FORA_DO_CONJUNTO_VIVO;
+    recusar_a_autoridade(motivo);
+    com(|s| s.decisao = "fora do conjunto vivo");
+    let controle_certo = com_controle()
+        && estado.is_some_and(|e| match controle_para(&e) {
+            Ok(()) => true,
+            Err(m) => {
+                crate::log_error!(
+                    "slots",
+                    "o controle nao gravou fora do conjunto vivo: {}",
+                    m
+                );
+                false
+            }
+        });
+    let reiniciar = dimensao == crate::selo::Dimensao::Versao && controle_certo;
+    let seq = crate::autorizacao::auditar_do_kernel(
+        "system.update.refuse",
+        &arranque().map_or(String::new(), |a| hex(&a.manifesto)),
+        Codigo::DenyPolicy,
+        &format!(
+            "{motivo}; {}",
+            if reiniciar {
+                "reiniciando para o slot que o controle diz"
+            } else {
+                "a maquina para aqui"
+            }
+        ),
+    );
+    crate::log_error!("slots", "este boot nao tem autoridade: {}", motivo);
+    if reiniciar {
+        reiniciar_agora(seq);
+    }
+    reiniciar
 }
 
 /// O resumo em hexadecimal, inteiro.
@@ -704,6 +810,9 @@ fn registrar_no_journal(
     motivo: &str,
 ) -> Result<(), &'static str> {
     let detalhe = format!("{}; {}", motivo, descrever(imagem));
+    // A vez do slot antes da ordem das gravações (A13): a confirmação e a
+    // volta encolhem o conjunto vivo, e o A3 do avanço grava o controle.
+    let _vez = Vez::esperar();
     crate::persistencia::em_ordem(|| {
         let execucao = crate::autorizacao::auditar_do_kernel(
             metodo,
@@ -778,6 +887,13 @@ fn fixar_a_janela_do_inativo(e: &Estado) {
 /// A reconciliação do boot — ver `atualizacao::estado::reconciliar` —,
 /// executada. Com a persistência aberta, antes de qualquer serviço.
 pub fn reconciliar() {
+    // O boot fora do conjunto vivo (A4 (b)): o passo R completou o avanço
+    // sem abrir as sementes; nada sobe, e na dimensão da versão o boot
+    // reinicia para o que o controle diz.
+    if let Some(d) = crate::selo::fora() {
+        fora_do_conjunto_vivo(d, com(|s| s.estado));
+        return;
+    }
     let (temos, incompleto, imagem, estado_lido) =
         com(|s| (s.controle.is_some(), s.incompleto, s.imagem, s.estado));
     if !temos || incompleto {
@@ -963,6 +1079,108 @@ pub fn recusar_de_teste(motivo: &'static str) -> impl FnOnce() {
             s.decisao = decisao;
         })
     }
+}
+
+/// Só na suíte: a confirmação de `estado` pelo caminho de verdade — o
+/// registro com o avanço da geração (A1–A6), a autoridade livre, a janela —,
+/// como se a reconciliação a tivesse deixado pendente. Devolve com que a
+/// autoridade e a decisão de antes voltam.
+#[cfg(feature = "modo-teste")]
+pub fn confirmar_de_teste(estado: Estado) -> impl FnOnce() {
+    let (autoridade, decisao) = com(|s| (s.autoridade, s.decisao));
+    com(|s| s.confirmacao = Some((estado, None)));
+    confirmar_se_pendente();
+    move || {
+        com(|s| {
+            s.autoridade = autoridade;
+            s.decisao = decisao;
+        })
+    }
+}
+
+/// Só na suíte: a volta para `estado` pelo caminho de verdade da
+/// reconciliação — o desfazimento, com o avanço da geração —, sem controle
+/// a gravar. Devolve com que a autoridade e a decisão de antes voltam.
+#[cfg(feature = "modo-teste")]
+pub fn desfazer_de_teste(estado: Estado, motivo: &'static str) -> impl FnOnce() {
+    let (autoridade, decisao) = com(|s| (s.autoridade, s.decisao));
+    executar(
+        Decisao::Desfazer {
+            estado,
+            gravar: None,
+            motivo,
+        },
+        arranque(),
+    );
+    move || {
+        com(|s| {
+            s.autoridade = autoridade;
+            s.decisao = decisao;
+        })
+    }
+}
+
+/// Só na suíte: guarda a autoridade e a decisão de agora, e devolve com que
+/// elas voltam — para o caso que deixa o boot fora do conjunto vivo.
+#[cfg(feature = "modo-teste")]
+pub fn guardar_a_autoridade_de_teste() -> impl FnOnce() {
+    let (autoridade, decisao) = com(|s| (s.autoridade, s.decisao));
+    move || {
+        com(|s| {
+            s.autoridade = autoridade;
+            s.decisao = decisao;
+        })
+    }
+}
+
+/// Só na suíte: o controle de boot que vale agora no disco, se há um.
+#[cfg(feature = "modo-teste")]
+pub fn controle_de_teste() -> Option<Controle> {
+    ler_o_controle().map(|(_, c)| c)
+}
+
+/// Só na suíte: os setores das duas cópias do controle, crus — para o caso
+/// que grava o controle o devolver como era ([`repor_o_controle_de_teste`]).
+#[cfg(feature = "modo-teste")]
+pub fn controle_cru_de_teste() -> Result<Vec<u8>, &'static str> {
+    let lugar = com(|s| s.controle).ok_or("a maquina nao tem controle de boot")?;
+    let mut cru = vec![0u8; 2 * TAMANHO_DO_SETOR];
+    for (i, em) in COPIA_EM.iter().enumerate() {
+        ler_do_disco(
+            lugar.primeiro + em / TAMANHO_DO_SETOR as u64,
+            &mut cru[i * TAMANHO_DO_SETOR..(i + 1) * TAMANHO_DO_SETOR],
+        )?;
+    }
+    Ok(cru)
+}
+
+/// Só na suíte: as duas cópias do controle de volta ao que
+/// [`controle_cru_de_teste`] leu.
+#[cfg(feature = "modo-teste")]
+pub fn repor_o_controle_de_teste(cru: &[u8]) -> Result<(), &'static str> {
+    let lugar = com(|s| s.controle).ok_or("a maquina nao tem controle de boot")?;
+    if cru.len() != 2 * TAMANHO_DO_SETOR {
+        return Err("o controle cru nao tem as duas copias");
+    }
+    for (i, em) in COPIA_EM.iter().enumerate() {
+        let setor = lugar.primeiro + em / TAMANHO_DO_SETOR as u64;
+        bloco::com_o_disco(|d| {
+            d.gravar_setores(
+                Janela::Controle,
+                setor,
+                &cru[i * TAMANHO_DO_SETOR..(i + 1) * TAMANHO_DO_SETOR],
+            )
+        })
+        .unwrap_or(Err("nao ha disco"))?;
+    }
+    bloco::com_o_disco(|d| d.descarregar_disco()).unwrap_or(Err("nao ha disco"))
+}
+
+/// Só na suíte: a vez do slot, tomada como o cancelamento a toma — antes da
+/// ordem das gravações —, para o caso que grava um avanço pelo registro.
+#[cfg(feature = "modo-teste")]
+pub fn vez_de_teste() -> Result<Vez, &'static str> {
+    Vez::tentar().ok_or("o slot inativo esta ocupado")
 }
 
 /// A confirmação da versão nova, no fim do boot: depois dos núcleos e
@@ -1220,27 +1438,107 @@ fn exigir_para_mudar() -> Result<Estado, Falha> {
         .ok_or_else(|| falha(Codigo::Error, "o journal nao tem o estado da atualizacao"))
 }
 
-/// A vez no slot inativo: devolvida ao sair do escopo.
-struct Vez;
+/// A vez no slot inativo — e no controle de boot de um avanço —: devolvida
+/// ao sair do escopo.
+///
+/// **A ordem (a A13 do desenho da R13-I4, §2.4):** quem vai gravar o
+/// controle de um avanço (o A3) toma a vez **antes** de entrar na ordem das
+/// gravações (`persistencia::em_ordem`), nunca dentro dela: com a vez na
+/// mão antes do registro do A1, o A3 não acha o slot de outro pedido depois
+/// do registro — o que deixaria a persistência indisponível com a operação
+/// no journal. Na suíte, a vez é uma classe da conferência da ordem das
+/// travas (`ordem_das_travas::VEZ_DO_SLOT`): pedida com a ordem na
+/// mão, ela fecha o ciclo com a instalação, que a pede antes.
+pub struct Vez {
+    _nada: (),
+}
 
 impl Vez {
+    /// Sem esperar: quem chega na vez de outro é recusado.
+    #[track_caller]
     fn tomar() -> Result<Vez, Falha> {
+        Vez::tentar().ok_or_else(|| {
+            falha(
+                Codigo::Conflict,
+                "o slot inativo esta ocupado por outro pedido: tente de novo",
+            )
+        })
+    }
+
+    /// A vez, se está livre, sem esperar; pedida como na ordem das travas.
+    #[track_caller]
+    fn tentar() -> Option<Vez> {
+        let eu = crate::fios::id_atual() + 1;
+        assert!(
+            OCUPADO.load(Ordering::Acquire) != eu,
+            "a vez do slot pedida de novo pelo fio que a tem"
+        );
+        #[cfg(feature = "modo-teste")]
+        crate::ordem_das_travas::ao_pedir_a_vez_do_slot();
         OCUPADO
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map(|_| Vez)
-            .map_err(|_| {
-                falha(
-                    Codigo::Conflict,
-                    "o slot inativo esta ocupado por outro pedido: tente de novo",
-                )
-            })
+            .compare_exchange(0, eu, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Vez { _nada: () })
+    }
+
+    /// Esperando, cedendo a CPU: só o boot — a confirmação e o desfazimento
+    /// da reconciliação —, que não disputa com pedido nenhum, e sempre fora
+    /// da ordem das gravações.
+    #[track_caller]
+    fn esperar() -> Vez {
+        let eu = crate::fios::id_atual() + 1;
+        assert!(
+            OCUPADO.load(Ordering::Acquire) != eu,
+            "a vez do slot pedida de novo pelo fio que a tem"
+        );
+        #[cfg(feature = "modo-teste")]
+        crate::ordem_das_travas::ao_pedir_a_vez_do_slot();
+        while OCUPADO
+            .compare_exchange(0, eu, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            crate::fios::ceder();
+        }
+        Vez { _nada: () }
+    }
+
+    /// A vez para o A3 do passo R, no boot, já com a ordem das gravações na
+    /// mão: sem esperar e sem entrar no grafo da ordem das travas — como um
+    /// `try_lock`, que não espera e não faz impasse. No boot ninguém a
+    /// disputa; ocupada, o A3 falha, e a geração não avança.
+    fn no_passo_r() -> Option<Vez> {
+        let eu = crate::fios::id_atual() + 1;
+        OCUPADO
+            .compare_exchange(0, eu, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Vez { _nada: () })
     }
 }
 
 impl Drop for Vez {
     fn drop(&mut self) {
-        OCUPADO.store(false, Ordering::Release);
+        OCUPADO.store(0, Ordering::Release);
     }
+}
+
+/// Se o fio que executa tem a vez do slot.
+pub fn vez_na_mao() -> bool {
+    OCUPADO.load(Ordering::Acquire) == crate::fios::id_atual() + 1
+}
+
+/// Se o fio deste núcleo tem a vez do slot, sem tomar trava nenhuma: a
+/// conferência da ordem das travas pergunta de dentro de cada `lock`.
+#[cfg(feature = "modo-teste")]
+pub fn vez_na_mao_sem_trava() -> bool {
+    OCUPADO.load(Ordering::Acquire) == crate::fios::id_atual_sem_trava() + 1
+}
+
+/// A vez do slot para o cancelamento de uma versão nova pelo quórum, tomada
+/// antes da ordem das gravações (A13): o cancelamento encolhe o conjunto
+/// vivo, e o A3 do avanço grava o controle de boot. Sem esperar: ocupada, o
+/// pedido é recusado antes de qualquer escrita, e se tenta de novo.
+pub fn vez_para_cancelar() -> Result<Vez, Falha> {
+    Vez::tomar()
 }
 
 /// `update.stage`: escreve `dados` no slot inativo, a partir de
@@ -1429,8 +1727,24 @@ pub fn depois_da_gravacao(gravado: bool) -> bool {
         return false;
     }
     com(|s| s.estado = Some(novo));
+    // O G2 da instalação (a área selada para a versão nova) ou o A2–A5 do
+    // cancelamento que falham deixam a persistência indisponível: o controle
+    // não aponta para uma tentativa sem a área selada para ela (o desenho da
+    // R13-I4, §3.3), e o boot seguinte completa pelo journal.
+    if crate::persistencia::estado() != crate::persistencia::Estado::Disponivel {
+        crate::log_error!(
+            "slots",
+            "o journal registrou e a persistencia ficou indisponivel: o controle fica; o proximo boot completa"
+        );
+        return false;
+    }
     let atual = ler_o_controle().map(|(_, c)| c);
-    match gravar_o_controle(&novo.controle(atual.as_ref())) {
+    let alvo = novo.controle(atual.as_ref());
+    if atual.is_some_and(|a| a.mesmo_que(&alvo)) {
+        // O A3 do cancelamento já o gravou.
+        return true;
+    }
+    match gravar_o_controle(&alvo) {
         Ok(_) => true,
         Err(m) => {
             crate::log_error!(

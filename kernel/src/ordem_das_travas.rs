@@ -133,6 +133,19 @@ fn endereco_da_vez_da_hora() -> usize {
     &VEZ_DA_HORA as *const u8 as usize
 }
 
+/// A classe da vez do slot inativo (`crate::slots`) — de quem escreve o
+/// slot, instala, cancela ou grava o controle de boot de um avanço: uma
+/// trava do fio, como a ordem das gravações. Quem a pede não espera — é
+/// recusado e tenta de novo, ou cede e tenta —, e mesmo assim ela entra no
+/// grafo como pedida: a regra é de ordem (a A13 do desenho da R13-I4,
+/// §2.4) — a vez **antes** da ordem das gravações, nunca dentro dela —, e
+/// quem a pedisse com a ordem na mão fecharia o ciclo com quem instala.
+pub static VEZ_DO_SLOT: u8 = 0;
+
+fn endereco_da_vez_do_slot() -> usize {
+    &VEZ_DO_SLOT as *const u8 as usize
+}
+
 /// A vaga da classe de `endereco`, criando-a se `onde` é dado.
 fn classe(endereco: usize, onde: Option<&'static Location<'static>>) -> Option<usize> {
     let mut i = (endereco >> 3).wrapping_mul(0x9E37_79B9_7F4A_7C15) % CLASSES;
@@ -255,6 +268,9 @@ static CLASSE_DA_ORDEM: AtomicU16 = AtomicU16::new(NENHUMA);
 /// A classe da vez da hora, guardada como a das travas.
 static CLASSE_DA_VEZ_DA_HORA: AtomicU16 = AtomicU16::new(NENHUMA);
 
+/// A classe da vez do slot, guardada como a das travas.
+static CLASSE_DA_VEZ_DO_SLOT: AtomicU16 = AtomicU16::new(NENHUMA);
+
 /// Roda `f` com as interrupções mascaradas — e não as mascara de novo se já
 /// estão: quase toda trava é tomada assim, e salvar e restaurar o estado a
 /// cada gancho custaria, no emulador, o que um caso de tempo mede.
@@ -285,6 +301,15 @@ fn com_o_que_esta_na_mao(mut f: impl FnMut(usize)) {
         && let Some(c) = classe_em(
             endereco_da_vez_da_hora(),
             &CLASSE_DA_VEZ_DA_HORA,
+            Location::caller(),
+        )
+    {
+        f(c);
+    }
+    if crate::slots::vez_na_mao_sem_trava()
+        && let Some(c) = classe_em(
+            endereco_da_vez_do_slot(),
+            &CLASSE_DA_VEZ_DO_SLOT,
             Location::caller(),
         )
     {
@@ -439,6 +464,12 @@ pub fn ao_pedir_a_ordem() {
 #[track_caller]
 pub fn ao_pedir_a_vez_da_hora() {
     ao_pedir(endereco_da_vez_da_hora(), &CLASSE_DA_VEZ_DA_HORA);
+}
+
+/// A vez do slot vai ser pedida por quem não a tem — ver [`VEZ_DO_SLOT`].
+#[track_caller]
+pub fn ao_pedir_a_vez_do_slot() {
+    ao_pedir(endereco_da_vez_do_slot(), &CLASSE_DA_VEZ_DO_SLOT);
 }
 
 /// O caminho fatal destravou tudo à força: daqui em diante a conferência

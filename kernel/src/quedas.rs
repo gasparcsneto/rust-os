@@ -173,11 +173,14 @@ pub enum Ponto {
     SegundaCopiaV2 = 44,
     /// Um avanço da geração com o selo medido (R13-I4, I4.4): o registro do
     /// A1 confirmado pela âncora, os S2 da geração seguinte selados, e
-    /// nenhuma cópia da área escrita — a queda entre o A1 e o A2. Conta
+    /// nenhuma cópia da área escrita — a queda entre o A1 e o A2. Também
+    /// no G2 da instalação de uma versão (a I5.1): o registro do G1
+    /// confirmado, os selos da candidata feitos, e nenhuma cópia. Conta
     /// como da gravação da operação.
     AreaDaProximaSelada = 45,
     /// O A2 pela metade: a cópia 0 da área com a geração seguinte escrita,
-    /// descarregada e relida, e a 1 não. Também no passo R do boot. Conta
+    /// descarregada e relida, e a 1 não. Também no passo R do boot e no G2
+    /// da instalação de uma versão. Conta
     /// como da última gravação.
     AreaDaProximaNaCopia0 = 46,
     /// O avanço confirmado (A5), e a área ainda com a geração de antes —
@@ -186,6 +189,11 @@ pub enum Ponto {
     /// O A6 pela metade: a cópia 0 limpa, e a 1 não. Também no passo R do
     /// boot. Conta como da última gravação.
     AreaLimpaNaCopia0 = 48,
+    /// A (b1) da versão (R13-I4, I5.1): a área gravada nas duas cópias — o
+    /// A2 de um avanço, ou o G2 da instalação de uma versão —, e o controle
+    /// de boot (o A3, ou o G3) ainda não gravado. Conta como da gravação do
+    /// registro (o A1 ou o G1).
+    AreaAntesDoControle = 49,
 }
 
 static PONTO: AtomicU8 = AtomicU8::new(0);

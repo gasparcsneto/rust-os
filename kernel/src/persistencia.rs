@@ -1086,11 +1086,22 @@ pub fn abertura_terminou() -> bool {
 }
 
 fn abrir_em_ordem() {
+    // Só a suíte abre a persistência de novo no mesmo boot: cada abertura
+    // decide de novo se o boot está fora do conjunto vivo.
+    #[cfg(feature = "modo-teste")]
+    crate::selo::sair_de_fora_de_teste();
     let estado = match abrir_de_fato() {
         Ok(e) => e,
         Err(motivo) => Estado::Indisponivel(motivo),
     };
     com(|p| p.estado = estado);
+    // O boot fora do conjunto vivo (A4 (b)): o registro de boot levou o A5
+    // e a auditoria do passo R; daqui em diante nada grava, e a chave sai da
+    // memória. A reconciliação reinicia, ou para.
+    if crate::selo::fora().is_some() {
+        ficar_fora_do_conjunto_vivo();
+    }
+    let estado = com(|p| p.estado);
     // O volume do armazém, com o que o journal confirmou dele — só com o
     // journal confirmado: um disco anterior ao que o TPM viu diria que vale
     // um volume que já mudou.
@@ -1541,7 +1552,11 @@ fn abrir_de_fato() -> Result<Estado, &'static str> {
         if let Err(e) = abrir_a_selagem(lida) {
             return Ok(e);
         }
-        if let Err(e) = migrar(lida, boots > 0 && lida.confirmada.is_none()) {
+        // Fora do conjunto vivo (A4 (b)), nada se sela de novo: o boot não
+        // sobe.
+        if crate::selo::fora().is_none()
+            && let Err(e) = migrar(lida, boots > 0 && lida.confirmada.is_none())
+        {
             return Ok(e);
         }
     }
@@ -3772,11 +3787,37 @@ struct Proxima {
     /// sela no A2 — os do estado que o registro grava, e não os da memória,
     /// que só vira o novo depois da gravação (o desenho da R13-I4, §2.4).
     vivos: Vec<crate::selo::Membro>,
+    /// O estado da atualização que o registro grava, se grava um: o que o
+    /// controle de boot passa a dizer no A3.
+    estado: Option<atualizacao::estado::Estado>,
+}
+
+/// O que o registro de uma operação faz ao conjunto vivo: nada; o
+/// crescimento (G1–G3 do desenho da R13-I4, §3.5: a instalação de uma
+/// versão, cuja área ganha a candidata na geração de agora, com os membros
+/// de `L₁` que a área sela); ou um avanço da geração (A1–A6, §2.4: a morte
+/// de uma chave, ou `L` que encolhe).
+enum Transicao {
+    Nenhuma,
+    Crescimento(Vec<crate::selo::Membro>),
+    Avanco(Proxima),
+}
+
+impl Transicao {
+    /// O que vem depois do registro (G1 ou A1) confirmado pela âncora: o G2,
+    /// ou o A2–A6.
+    fn concluir(self) {
+        match self {
+            Transicao::Nenhuma => {}
+            Transicao::Crescimento(vivos) => crescer_a_area(&vivos),
+            Transicao::Avanco(p) => concluir_a_proxima(p),
+        }
+    }
 }
 
 /// O primeiro passo (A1) de um avanço da geração. Se `entradas` têm a
 /// lápide de alguma chave, ou se o estado da atualização que elas gravam
-/// encolhe o conjunto vivo ([`conjunto_vivo_depois`], o desenho da R13-I4,
+/// encolhe o conjunto vivo ([`depois_do_registro`], o desenho da R13-I4,
 /// §8.4), todas as vivas são seladas de novo para a geração seguinte, e as
 /// entradas delas e a geração pendente vão no mesmo registro que a
 /// operação: tudo, ou nada. Sem nenhum dos dois, nada muda.
@@ -3785,7 +3826,12 @@ struct Proxima {
 /// confirmação não —, a recusa. Não acontece com a persistência disponível
 /// (toda falha depois do A1 a deixa indisponível, e o boot completa pelo
 /// passo R); a recusa é a segunda rede.
-fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Option<Proxima>, &'static str> {
+///
+/// Sem morte e sem encolher, o registro que faz a área selar um membro novo
+/// — a instalação de uma versão — é o crescimento: depois dele, a área
+/// ganha o S1 e o S2 da geração de agora para os membros de `L₁`
+/// ([`crescer_a_area`], o G2).
+fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Transicao, &'static str> {
     let morte = entradas
         .iter()
         .any(|e| tipo_da_entrada(e) == Some(tipo::CHAVE_MORTA));
@@ -3793,15 +3839,21 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Option<Proxima>, 
         crate::slots::estado_do_journal().as_ref(),
         crate::slots::configuracoes_do_journal().as_ref(),
     );
-    let depois = conjunto_vivo_depois(entradas)?;
+    let depois = depois_do_registro(entradas)?;
     let encolhe = depois
         .as_ref()
-        .is_some_and(|d| crate::selo::encolhe(&antes, d));
+        .is_some_and(|d| crate::selo::encolhe(&antes, &d.vivo));
     if !morte && !encolhe {
-        return Ok(None);
+        return Ok(match depois {
+            Some(d) if crate::selo::cresce(&antes, &d.vivo) => {
+                Transicao::Crescimento(crate::selo::selados_de(&d.vivo))
+            }
+            _ => Transicao::Nenhuma,
+        });
     }
     // O `L₁` do registro: o do estado que ele grava; sem estado, o de agora.
-    let vivos = crate::selo::selados_de(depois.as_deref().unwrap_or(&antes));
+    let vivos = crate::selo::selados_de(depois.as_ref().map_or(&antes, |d| &d.vivo));
+    let estado = depois.map(|d| d.estado);
     let pendente = com(|p| {
         p.aberta
             .as_ref()
@@ -3818,7 +3870,7 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Option<Proxima>, 
     }
     #[cfg(feature = "quedas")]
     if crate::quedas::chaves_antigas() {
-        return Ok(None);
+        return Ok(Transicao::Nenhuma);
     }
     #[cfg(feature = "modo-teste")]
     let inicio = crate::tempo::uptime_ms();
@@ -3842,10 +3894,11 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Option<Proxima>, 
         MEDIDA_DA_MORTE[1].store(selados.len() as u64, Ordering::Release);
         rodar_o_gancho_do_fim_da_selagem();
     }
-    Ok(Some(Proxima {
+    Ok(Transicao::Avanco(Proxima {
         valor,
         selados,
         vivos,
+        estado,
     }))
 }
 
@@ -3856,6 +3909,21 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Option<Proxima>, 
 /// operação está no journal, e o próximo boot completa o avanço, ou o
 /// confirma.
 fn concluir_a_proxima(p: Proxima) {
+    let (vivos, estado) = (p.vivos.clone(), p.estado);
+    // A4 (c): o avanço revogou a medição em que este boot roda — o `cancel`
+    // da candidata na própria candidata. Depois do A5 — ou da falha que o
+    // deixa para o boot seguinte —, nada fica no ar com a identidade dela:
+    // o reinício, pelo mesmo caminho do passo R.
+    if os_passos_da_proxima(p) {
+        let d = crate::selo::ficar_fora(&vivos);
+        ficar_fora_do_conjunto_vivo();
+        crate::slots::fora_do_conjunto_vivo(d, estado);
+    }
+}
+
+/// O A2–A6 de [`concluir_a_proxima`]. Devolve se a medição deste boot ficou
+/// fora de `L₁` (A4 (c)), em todo caminho.
+fn os_passos_da_proxima(p: Proxima) -> bool {
     for (dono, nome, s) in p.selados {
         // Viva há pouco, com a ordem das gravações na mão: o erro não
         // acontece, e não mudaria nada no journal.
@@ -3865,8 +3933,9 @@ fn concluir_a_proxima(p: Proxima) {
     // A2: a área com o S2 da identidade na geração seguinte, nas duas
     // cópias relidas, antes do avanço (A10), para o `L₁` do registro. Uma
     // escrita que falha não deixa seguir: o boot seguinte refaz pelo passo R.
-    let area = match area_da_proxima(p.valor, &p.vivos) {
-        Ok(a) => a,
+    let (area, fora) = match area_da_proxima(p.valor, &p.vivos) {
+        Ok(Some((a, fora))) => (Some(a), fora),
+        Ok(None) => (None, false),
         Err(m) => {
             rebaixar_a_indisponivel(
                 "a area do selo nao recebeu a geracao seguinte: o proximo boot completa",
@@ -3877,9 +3946,38 @@ fn concluir_a_proxima(p: Proxima) {
                 p.valor,
                 m
             );
-            return;
+            return false;
         }
     };
+    // A4 (c): o avanço revoga a medição em que este boot roda — o `cancel`
+    // da candidata na própria candidata. A auditoria vai no registro do A5.
+    if fora {
+        crate::selo::auditar_o_passo_r(
+            "o avanco revoga a medicao deste boot: o boot fica fora do conjunto vivo",
+        );
+    }
+    // A3: com o selo, o controle de boot passa a dizer o estado do registro
+    // antes do avanço — não aponta para uma medição que sai —, com a vez do
+    // slot tomada antes da ordem (A13). Uma falha não deixa avançar: o boot
+    // seguinte faz o A3 pelo passo R.
+    if area.is_some() {
+        #[cfg(feature = "quedas")]
+        crate::quedas::aqui(crate::quedas::Ponto::AreaAntesDoControle);
+        if let Some(e) = &p.estado
+            && let Err(m) = crate::slots::controle_do_avanco(e)
+        {
+            rebaixar_a_indisponivel(
+                "o controle de boot nao passou a dizer o conjunto vivo: o proximo boot completa",
+            );
+            crate::log_error!(
+                "persistencia",
+                "o controle de boot nao foi gravado antes da geracao {}, e o indice nao avancou: {}",
+                p.valor,
+                m
+            );
+            return fora;
+        }
+    }
     #[cfg(feature = "quedas")]
     crate::quedas::aqui(crate::quedas::Ponto::GeracaoPendente);
     #[cfg(feature = "modo-teste")]
@@ -3892,7 +3990,7 @@ fn concluir_a_proxima(p: Proxima) {
             p.valor,
             m
         );
-        return;
+        return fora;
     }
     #[cfg(feature = "quedas")]
     crate::quedas::aqui(crate::quedas::Ponto::GeracaoAvancada);
@@ -3908,7 +4006,7 @@ fn concluir_a_proxima(p: Proxima) {
             p.valor,
             m
         );
-        return;
+        return fora;
     }
     marcar_o_pendente(None);
     // A6: a limpeza da área, só com os S1 e os S2 da geração nova. Pode
@@ -3925,6 +4023,25 @@ fn concluir_a_proxima(p: Proxima) {
             );
         }
     }
+    fora
+}
+
+/// O boot fora do conjunto vivo, depois do A5 (A4 (b) e (c)): a
+/// persistência indisponível com o motivo dele — uma que já não estava
+/// disponível fica com o dela —, a âncora encerrada, a cifra do journal e a
+/// chave da identidade zeradas. Nada mais grava neste boot.
+fn ficar_fora_do_conjunto_vivo() {
+    let velha = com(|p| {
+        if matches!(p.estado, Estado::Disponivel | Estado::Fechada) {
+            p.estado = Estado::Indisponivel(crate::selo::FORA_DO_CONJUNTO_VIVO);
+        }
+        p.aberta.take()
+    });
+    if let Some(mut velha) = velha {
+        sigilo::zeroize::Zeroize::zeroize(&mut velha.chave);
+        crate::tpm::com_o_tpm(|t| velha.ancora.encerrar(t));
+    }
+    crate::selo::largar_a_chave_fora();
 }
 
 /// O avanço pendente da selagem: posto com o A1 no journal, tirado com a
@@ -4048,6 +4165,9 @@ fn abrir_a_selagem(lida: SelagemLida) -> Result<(), Estado> {
     let no_tpm = com_a_geracao(|a, g, t| a.valor_da_geracao(t, g, &mut Sorteio)).map_err(recusa)?;
     let seguinte = |c: u64| c.checked_add(1);
     let mut refeita = None;
+    // A4 (b): este boot fora do conjunto vivo do journal (o `L₁` do registro
+    // que encolheu `L`). O avanço se completa sem abrir as sementes.
+    let mut fora = false;
     let valor = match (lida.confirmada, lida.pendente) {
         // O primeiro boot do cofre: um journal novo, ou de antes dele.
         (None, None) => no_tpm,
@@ -4061,7 +4181,23 @@ fn abrir_a_selagem(lida: SelagemLida) -> Result<(), Estado> {
             // O passo R: antes do avanço, a área com o S2 de `p` para o
             // conjunto vivo, nas duas cópias relidas (A10). Sem ela, não se
             // avança: o boot seguinte tenta de novo.
-            refeita = passo_r_antes_do_avanco(c, p).map_err(Estado::Indisponivel)?;
+            if let Some((area, f)) = passo_r_antes_do_avanco(c, p).map_err(Estado::Indisponivel)? {
+                refeita = Some(area);
+                fora = f;
+                // O A3 do passo R: o controle de boot diz o journal — não
+                // aponta para a medição que sai — antes do avanço. Sem ele,
+                // não se avança.
+                crate::slots::controle_do_passo_r().map_err(|m| {
+                    crate::log_error!(
+                        "persistencia",
+                        "o passo R nao fez o controle de boot dizer o journal: {} — a geracao nao avanca",
+                        m
+                    );
+                    Estado::Indisponivel(
+                        "o passo R nao fez o controle de boot dizer o journal: a geracao nao avancou",
+                    )
+                })?;
+            }
             let novo =
                 com_a_geracao(|a, g, t| a.avancar_geracao(t, g, &mut Sorteio)).map_err(recusa)?;
             if novo != p {
@@ -4100,7 +4236,35 @@ fn abrir_a_selagem(lida: SelagemLida) -> Result<(), Estado> {
     });
     // O passo R depois do avanço: a área só com a geração de agora (A6), ou
     // reconstruída do journal se ela não é a que o conjunto vivo pede.
-    passo_r_depois_do_avanco(valor, refeita);
+    let completou = refeita.is_some();
+    fora |= passo_r_depois_do_avanco(valor, refeita);
+    if fora {
+        // Fora do conjunto vivo, sem avanço a completar: o controle diz o
+        // journal antes de o boot reiniciar. Uma falha aqui só deixa a
+        // reconciliação sem reiniciar (`slots::fora_do_conjunto_vivo`).
+        if !completou && let Err(m) = crate::slots::controle_do_passo_r() {
+            crate::log_error!(
+                "persistencia",
+                "o controle de boot nao diz o journal fora do conjunto vivo: {}",
+                m
+            );
+        }
+        // As sementes não abrem: a medição deste boot não é a aprovada, e a
+        // geração já é a que a revoga. O registro de boot leva o A5 e a
+        // auditoria; depois dele, a persistência fica fora (ver
+        // [`abrir_em_ordem`]).
+        let l = crate::selo::conjunto_vivo(
+            crate::slots::estado_do_journal().as_ref(),
+            crate::slots::configuracoes_do_journal().as_ref(),
+        );
+        crate::selo::ficar_fora(&l);
+        crate::log_warn!(
+            "persistencia",
+            "cofre na geracao {}: as chaves seladas nao abrem num boot fora do conjunto vivo",
+            valor
+        );
+        return Ok(());
+    }
     let abertas = abrir_as_seladas(valor).map_err(Estado::Recusada)?;
     crate::log_info!(
         "persistencia",
@@ -4348,11 +4512,48 @@ pub fn comeca_um_avanco_de_teste(
 ) -> Result<Option<Vec<crate::selo::Membro>>, &'static str> {
     em_ordem(|| {
         let mut e = entradas.to_vec();
-        let r = selar_para_a_proxima(&mut e).map(|p| p.map(|p| p.vivos));
+        let r = selar_para_a_proxima(&mut e).map(|p| match p {
+            Transicao::Avanco(p) => Some(p.vivos),
+            _ => None,
+        });
         for x in e.iter_mut() {
             politica::sigiloso::zerar_bloco(x);
         }
         r
+    })
+}
+
+/// Só para a suíte: os membros de `L₁` que a área ganharia na geração de
+/// agora depois do registro de `entradas` — o crescimento, a instalação de
+/// uma versão (G2) —, ou nenhum, sem nada gravar.
+#[cfg(feature = "modo-teste")]
+pub fn cresce_de_teste(
+    entradas: &[Vec<u8>],
+) -> Result<Option<Vec<crate::selo::Membro>>, &'static str> {
+    em_ordem(|| {
+        let mut e = entradas.to_vec();
+        let r = selar_para_a_proxima(&mut e).map(|p| match p {
+            Transicao::Crescimento(v) => Some(v),
+            _ => None,
+        });
+        for x in e.iter_mut() {
+            politica::sigiloso::zerar_bloco(x);
+        }
+        r
+    })
+}
+
+/// Só para a suíte: grava um registro do estado da atualização com
+/// `entradas` — como a operação de quórum (a instalação, o cancelamento) os
+/// grava —, com a transição dele inteira: o crescimento (G1–G2), ou o
+/// avanço (A1–A6). A execução é um desfecho do kernel na auditoria.
+#[cfg(feature = "modo-teste")]
+pub fn gravar_a_operacao_de_teste(
+    nome: &str,
+    entradas: &mut [Vec<u8>],
+) -> Result<(), &'static str> {
+    gravar_operacao(nome, "caso", entradas, || {
+        crate::autorizacao::auditar_do_kernel(nome, "caso", politica::Codigo::Allow, "caso")
     })
 }
 
@@ -4389,14 +4590,19 @@ pub(crate) fn ler_os_pcrs(
     com_a_ancora(|a, t| a.ler_pcrs(t, selecao, &mut Sorteio))
 }
 
+/// O estado da atualização que um registro grava, e o conjunto vivo dele
+/// (`L₁`).
+struct Depois {
+    estado: atualizacao::estado::Estado,
+    vivo: Vec<crate::selo::Membro>,
+}
+
 /// O conjunto vivo que o registro de `entradas` grava (`L₁`, o desenho da
 /// R13-I4, §8.4): o do estado da atualização dele — a última entrada, como
 /// a reaplicação a lê —, com as configurações dela ou, sem elas, as do
-/// journal. Sem estado da atualização nas entradas, nenhum: o registro não
-/// muda o conjunto vivo.
-fn conjunto_vivo_depois(
-    entradas: &[Vec<u8>],
-) -> Result<Option<Vec<crate::selo::Membro>>, &'static str> {
+/// journal; e o estado. Sem estado da atualização nas entradas, nenhum: o
+/// registro não muda o conjunto vivo.
+fn depois_do_registro(entradas: &[Vec<u8>]) -> Result<Option<Depois>, &'static str> {
     let tipo_do_estado = tipo::ATUALIZACAO_ESTADO.to_le_bytes();
     let Some(campos) = entradas
         .iter()
@@ -4412,10 +4618,14 @@ fn conjunto_vivo_depois(
         _ => return Err("a entrada do estado da atualizacao nao tem os campos"),
     };
     let do_journal = crate::slots::configuracoes_do_journal();
-    Ok(Some(crate::selo::conjunto_vivo(
+    let vivo = crate::selo::conjunto_vivo(
         Some(&depois),
         configuracoes.as_ref().or(do_journal.as_ref()),
-    )))
+    );
+    Ok(Some(Depois {
+        estado: depois,
+        vivo,
+    }))
 }
 
 /// Se o registro de `entradas` encolhe o conjunto vivo `antes`: o estado
@@ -4426,7 +4636,7 @@ fn encolhe_contra(
     entradas: &[Vec<u8>],
     antes: &[crate::selo::Membro],
 ) -> Result<bool, &'static str> {
-    Ok(conjunto_vivo_depois(entradas)?.is_some_and(|d| crate::selo::encolhe(antes, &d)))
+    Ok(depois_do_registro(entradas)?.is_some_and(|d| crate::selo::encolhe(antes, &d.vivo)))
 }
 
 /// A área do selo para as medições `vivas` nas `geracoes`: para cada uma,
@@ -4520,21 +4730,59 @@ enum QuedaNoMeio {
 /// O A2: com o selo medido ativo, a área com o S1 e o S2 de `valor - 1` e
 /// de `valor` para cada medição de `vivos` — os membros de `L₁`, o conjunto
 /// vivo depois do registro —, nas duas cópias. Devolve a área gravada, para
-/// a limpeza (A6); `None` sem o selo — a chave da imagem —, e nada se grava.
+/// a limpeza (A6), e se a medição deste boot ficou fora de `L₁` (A4 (c));
+/// `None` sem o selo — a chave da imagem —, e nada se grava.
+#[allow(clippy::type_complexity)]
 fn area_da_proxima(
     valor: u64,
     vivos: &[crate::selo::Membro],
-) -> Result<Option<alloc::boxed::Box<ancora::area::Area>>, &'static str> {
-    if crate::selo::ativo().is_none() {
+) -> Result<Option<(alloc::boxed::Box<ancora::area::Area>, bool)>, &'static str> {
+    let Some(ativo) = crate::selo::ativo() else {
         return Ok(None);
-    }
+    };
     let vivas = crate::selo::medicoes_de(vivos)?;
     let atual = valor.checked_sub(1).ok_or("a geracao seguinte e zero")?;
     let area = area_para(&vivas, &[atual, valor])?;
     #[cfg(feature = "quedas")]
     crate::quedas::aqui(crate::quedas::Ponto::AreaDaProximaSelada);
     gravar_a_area(&area, QuedaNoMeio::DaProxima)?;
-    Ok(Some(area))
+    Ok(Some((area, !vivas.contains(&ativo.medicao))))
+}
+
+/// O G2 da instalação de uma versão (o desenho da R13-I4, §3.3 e §3.5):
+/// com o selo medido ativo, depois do registro (G1) confirmado pela âncora,
+/// a área com o S1 e o S2 da geração de agora para cada medição de `vivos`
+/// — os membros de `L₁`, a candidata com eles —, nas duas cópias relidas,
+/// antes de o controle apontar para a tentativa (G3). Uma escrita que falha
+/// deixa a persistência indisponível: o controle não aponta para a
+/// tentativa ([`crate::slots::depois_da_gravacao`]), e o boot seguinte, na
+/// versão de antes, refaz a área pelo passo R e completa o controle pela
+/// reconciliação.
+fn crescer_a_area(vivos: &[crate::selo::Membro]) {
+    if crate::selo::ativo().is_none() {
+        return;
+    }
+    let r = (|| -> Result<(), &'static str> {
+        let valor = geracao_da_selagem()?;
+        let vivas = crate::selo::medicoes_de(vivos)?;
+        let area = area_para(&vivas, &[valor])?;
+        #[cfg(feature = "quedas")]
+        crate::quedas::aqui(crate::quedas::Ponto::AreaDaProximaSelada);
+        gravar_a_area(&area, QuedaNoMeio::DaProxima)?;
+        #[cfg(feature = "quedas")]
+        crate::quedas::aqui(crate::quedas::Ponto::AreaAntesDoControle);
+        Ok(())
+    })();
+    if let Err(m) = r {
+        rebaixar_a_indisponivel(
+            "a area do selo nao recebeu a versao nova: o proximo boot completa",
+        );
+        crate::log_error!(
+            "persistencia",
+            "a area do selo nao recebeu a versao nova, e o controle nao aponta para ela: {}",
+            m
+        );
+    }
 }
 
 /// O A6: a `area` do A2 só com os S1 e os S2 de `valor`, nas duas cópias.
@@ -4596,22 +4844,25 @@ fn a_area_confere(vivas: &[ancora::medida::Medicao], valor: u64) -> bool {
 /// relidas. Uma queda pode ter deixado o A2 pela metade, ou nem começado:
 /// sem isto, o avanço mataria o único S2 que abre. Devolve a área gravada,
 /// ou `None` sem o selo ativo. Uma falha é o boot sem avançar.
+#[allow(clippy::type_complexity)]
 fn passo_r_antes_do_avanco(
     atual: u64,
     pendente: u64,
-) -> Result<Option<alloc::boxed::Box<ancora::area::Area>>, &'static str> {
+) -> Result<Option<(alloc::boxed::Box<ancora::area::Area>, bool)>, &'static str> {
     let Some(ativo) = crate::selo::ativo() else {
         return Ok(None);
     };
-    let r = vivas_do_passo_r(&ativo)
-        .and_then(|vivas| area_para(&vivas, &[atual, pendente]))
-        .and_then(|area| gravar_a_area(&area, QuedaNoMeio::DaProxima).map(|()| area));
+    let r = vivas_do_passo_r(&ativo).and_then(|(vivas, fora)| {
+        let area = area_para(&vivas, &[atual, pendente])?;
+        gravar_a_area(&area, QuedaNoMeio::DaProxima)?;
+        Ok((area, fora))
+    });
     match r {
-        Ok(area) => {
+        Ok((area, fora)) => {
             crate::selo::auditar_o_passo_r(&alloc::format!(
                 "o passo R: a area do selo reconstruida do journal nas geracoes {atual} e {pendente}"
             ));
-            Ok(Some(area))
+            Ok(Some((area, fora)))
         }
         Err(m) => {
             crate::log_error!(
@@ -4624,19 +4875,19 @@ fn passo_r_antes_do_avanco(
     }
 }
 
-/// O conjunto vivo do passo R, e o aviso do boot fora dele (A4 (d)): a
-/// medição deste boot não é nenhuma das que o journal aprova. Na I4.4 o
-/// aviso só sinaliza; o que o boot fora do conjunto vivo deixa de fazer —
-/// abrir as sementes, ficar no ar — é da (b1) da versão e da configuração
-/// (a I5.1 e a I5.2).
+/// O conjunto vivo do passo R, e se a medição deste boot está fora dele —
+/// não é nenhuma das que o journal aprova —, com o aviso (A4 (d)). O que o
+/// boot fora do conjunto vivo deixa de fazer — abrir as sementes, ficar no
+/// ar — é de quem chama ([`abrir_a_selagem`], A4 (b)).
 fn vivas_do_passo_r(
     ativo: &crate::selo::Ativo,
-) -> Result<Vec<ancora::medida::Medicao>, &'static str> {
+) -> Result<(Vec<ancora::medida::Medicao>, bool), &'static str> {
     let vivas = crate::selo::medicoes_vivas()?;
-    if !vivas.contains(&ativo.medicao) {
+    let fora = !vivas.contains(&ativo.medicao);
+    if fora {
         crate::selo::auditar_o_passo_r("o passo R: a medicao deste boot fora do conjunto vivo");
     }
-    Ok(vivas)
+    Ok((vivas, fora))
 }
 
 /// O passo R com a geração em `valor`: a área do passo de antes do avanço
@@ -4644,15 +4895,21 @@ fn vivas_do_passo_r(
 /// conjunto vivo, e reconstruída se não é a que ele pede — a sobra de uma
 /// queda entre o A5 e o A6, uma cópia estragada, uma candidata que não
 /// abriu. Uma falha aqui não impede o boot: a identidade abriu, e o
-/// próximo tenta de novo.
-fn passo_r_depois_do_avanco(valor: u64, refeita: Option<alloc::boxed::Box<ancora::area::Area>>) {
+/// próximo tenta de novo. Devolve se, sem avanço a completar, a medição
+/// deste boot está fora do conjunto vivo (A4 (b)).
+fn passo_r_depois_do_avanco(
+    valor: u64,
+    refeita: Option<alloc::boxed::Box<ancora::area::Area>>,
+) -> bool {
     let Some(ativo) = crate::selo::ativo() else {
-        return;
+        return false;
     };
+    let mut fora = false;
     let r = match refeita {
         Some(area) => limpar_a_area(&area, valor),
         None => (|| -> Result<(), &'static str> {
-            let vivas = vivas_do_passo_r(&ativo)?;
+            let (vivas, f) = vivas_do_passo_r(&ativo)?;
+            fora = f;
             if !ativo.refazer && a_area_confere(&vivas, valor) {
                 return Ok(());
             }
@@ -4677,6 +4934,7 @@ fn passo_r_depois_do_avanco(valor: u64, refeita: Option<alloc::boxed::Box<ancora
             );
         }
     }
+    fora
 }
 
 /// Se a partição de estado tem journal: alguma região começa por um
@@ -5303,7 +5561,7 @@ fn gravar_com_as_mortes(
         }
     };
     #[cfg(feature = "modo-teste")]
-    if proxima.is_none() {
+    if !matches!(proxima, Transicao::Avanco(_)) {
         // Sem morte, a selagem não rodou o gancho de teste do fim dela: a
         // mesma janela — a preparação acabou, e a execução ainda não foi
         // registrada — existe para toda operação.
@@ -5338,9 +5596,7 @@ fn gravar_com_as_mortes(
         politica::sigiloso::zerar_bloco(e);
     }
     resultado?;
-    if let Some(p) = proxima {
-        concluir_a_proxima(p);
-    }
+    proxima.concluir();
     Ok(())
 }
 
@@ -5493,6 +5749,13 @@ pub fn entrada_da_atualizacao(
 /// auditoria no mesmo registro — o desfecho que o kernel registrou com a
 /// ordem das gravações na mão (`slots::registrar_no_journal`), com as
 /// mesmas regras de [`concluir`]: zero, ou já no journal, é recusado.
+///
+/// A confirmação e a volta encolhem o conjunto vivo (o desenho da R13-I4,
+/// §3.3 e §8.4): como uma morte de chave, o registro leva as vivas seladas
+/// para a geração seguinte e `SELAGEM_PENDENTE` (A1), e depois dele vêm o
+/// A2–A6 ([`concluir_a_proxima`]) — o A3 com a vez do slot que quem chama
+/// tomou antes da ordem. Uma falha da selagem, antes do registro, não muda
+/// nada: nada foi para o journal, e o estado em memória só muda gravado.
 pub fn gravar_atualizacao(
     ativo: &[u8],
     candidato: &[u8],
@@ -5500,9 +5763,18 @@ pub fn gravar_atualizacao(
     execucao: u64,
 ) -> Result<(), &'static str> {
     em_ordem(|| {
-        let e = entrada_da_atualizacao(ativo, candidato, motivo)?;
-        let dados = estado::campos(&[&e])?;
-        gravar_com_a_execucao(tipo::ATUALIZACAO, &dados, execucao)
+        let mut entradas = alloc::vec![entrada_da_atualizacao(ativo, candidato, motivo)?];
+        let transicao = selar_para_a_proxima(&mut entradas);
+        let gravado = transicao.as_ref().map_err(|m| *m).and_then(|_| {
+            let dados = estado::campos(&entradas.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+            gravar_com_a_execucao(tipo::ATUALIZACAO, &dados, execucao)
+        });
+        for e in entradas.iter_mut() {
+            politica::sigiloso::zerar_bloco(e);
+        }
+        gravado?;
+        transicao?.concluir();
+        Ok(())
     })
 }
 

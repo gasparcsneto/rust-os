@@ -687,6 +687,20 @@ pub(crate) fn ficar_sem_chave(motivo: &'static str) {
     })
 }
 
+/// A chave do Duke deste boot sai da memória, zerada, por este motivo: o
+/// boot fora do conjunto vivo, depois de o avanço da geração se completar
+/// (R13-I4, A4 (b) e (c)). Só o selo chama.
+pub(crate) fn largar_a_chave(motivo: &'static str) {
+    crate::arch::sem_interrupcoes(|| {
+        let mut id = IDENTIDADE.lock();
+        if let Some(c) = id.chave.as_mut() {
+            sigilo::zeroize::Zeroize::zeroize(c);
+        }
+        id.chave = None;
+        id.situacao = SituacaoDaChave::Sem(motivo);
+    })
+}
+
 /// O nome do agente com esta chave, se ele estiver no registro.
 pub fn agente(chave: &[u8; TAM_CHAVE]) -> Option<String> {
     crate::arch::sem_interrupcoes(|| {

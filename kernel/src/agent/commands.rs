@@ -3922,6 +3922,11 @@ fn system_info(_params: Json, w: &mut JsonWriter) -> fmt::Result {
             w.field_str("error", motivo)?;
         }
     }
+    // O boot fora do conjunto vivo (R13-I4, A4 (b)): a medição deste boot
+    // não é a que o journal aprova — distinto do journal recusado.
+    if crate::selo::fora().is_some() {
+        w.field_bool("outside_live_set", true)?;
+    }
     w.end_object()?;
 
     // O boot medido (R13-BOOT, I3): o fecho do PCR 8, o registro de eventos

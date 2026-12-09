@@ -5100,6 +5100,7 @@ pub(crate) mod ponto {
     pub const AREA_DA_PROXIMA_NA_COPIA_0: u8 = 46;
     pub const AREA_ANTES_DA_LIMPEZA: u8 = 47;
     pub const AREA_LIMPA_NA_COPIA_0: u8 = 48;
+    pub const AREA_ANTES_DO_CONTROLE: u8 = 49;
 }
 
 /// Quanto esperar o aviso da queda depois do pedido que a provoca.
