@@ -2273,6 +2273,133 @@ I5.1).
   medição, a `C_a`, e a ordem e os segredos da auditoria. A linha de rodadas
   se encerra aqui (6.2): depois das correções, só fica o B4, baixo.
 
+##### I4.4, a geração com a identidade (feita, 9/12/2026; lote da troca)
+
+A quarta parte da C-2 (b') fechada em 7/12/2026 — ver [a
+fechada](#r13-boot-a-c-1-a-c-2-a-c-3-e-a-c-4-fechadas) —, pelo desenho da
+R13-I4, §2.4, §8.3 e §8.4. **Do lote da troca**: vai à linha oficial com a
+I5.1 e a I5.2, depois da validação do lote inteiro. Tudo [B] dentro da
+decisão fechada: nenhum tipo de evento, nenhum registro do journal e nada do
+índice do ICP-5 (o nome, os atributos, a senha) mudam de semântica.
+
+- **O selo ativo** (`kernel/src/selo.rs`, `Ativo`). A identidade que veio
+  do selo — aberta ou nascida — deixa onde ela mede e sela, a medição deste
+  boot (`μ_boot`, que `persistencia::abrir_o_selo_medido` e o nascimento
+  agora devolvem) e se a área pede o passo R (as cópias diferentes, ou
+  candidatas descartadas). Com a chave da imagem, nada muda: a geração anda
+  sem a área.
+- **O conjunto vivo** (§3.1). `selo::conjunto_vivo` é
+  `L = {M_a, M_c?} × {C_a, C_c?}`, do estado da atualização e das
+  configurações aprovadas do journal; sem estado, a versão deste boot, e
+  sem configurações, o `C` medido — as linhas de base. **A área nunca é a
+  fonte de `L`**: a área nova é selada inteira a partir dele, com a EK da
+  âncora e a pública em uso, e nenhuma entrada do disco passa para ela. A
+  previsão (`selo::prever`) é a dos PCR do firmware lidos pela âncora e do
+  PCR 8 pela fórmula do nascimento (`boot_medido::pcr8_esperado`, a mesma
+  conta), com o `ev(M)` montado só na conferência do registro
+  (`registro_tcg::evento_do_manifesto`) e o `ev(C)` só na configuração
+  (`configuracao::evento_de`) — o que o `cargo xtask invariantes` confere. **Nesta versão a área sela só `(M_a, C_a)`** (`selo::selados`):
+  a (b1) da versão (a I5.1) acrescenta o `M_c`, e a da configuração (a
+  I5.2), o `C_c`.
+- **A ordem A1–A6** (`persistencia::concluir_a_proxima`), com a ordem das
+  gravações na mão do começo ao fim: o A1 é o registro da operação de hoje
+  [A]; o **A2** (`area_da_proxima`), a área com o S1 e os S2 de `k` e de
+  `k+1` para cada medição viva, a cópia 0 gravada, descarregada e relida, e
+  depois a 1 (A10) — uma escrita que falha deixa a persistência
+  indisponível, sem avançar, e o boot completa; o A4 e o A5, os de hoje; o
+  **A6** (`limpar_a_area`), a área só com o S1 e o S2 de `k+1`, dos mesmos
+  selados — uma falha só avisa, e o passo R refaz. O A3 (o controle de
+  boot) é da I5.1. **Um pendente por vez**: o `Selagem::pendente` posto com
+  o A1 e tirado com o A5, e um avanço com outro pendente é recusa — a
+  segunda rede, porque toda falha depois do A1 já deixa a persistência
+  indisponível.
+- **O gatilho pela transição** (§8.4). `selar_para_a_proxima` avança na
+  lápide de uma chave **ou** quando o estado da atualização que o registro
+  grava encolhe `L` contra o do journal (`encolhe_o_conjunto_vivo`): a
+  transição, e não o tipo da entrada. Crescer não avança. Neste lote, pelo
+  caminho das operações (a armação e o cancelamento pelo quórum); a
+  confirmação e a volta, que o kernel grava em registro próprio
+  (`slots::registrar_no_journal`), ganham o gatilho com o A3 na I5.1.
+- **O passo R** (`abrir_a_selagem`). Antes de completar um avanço
+  (`(Some(c), Some(p))` com o índice em `c`), a área reconstruída de `L₁` e
+  do journal — o S1 e os S2 de `c` e de `p` — nas duas cópias relidas; sem
+  ela, a geração não avança e a persistência fica indisponível neste boot.
+  Depois do avanço — ou sem nenhum —, a área conferida com o conjunto vivo
+  (`a_area_confere`: as duas cópias iguais, a EK e a pública, e só um S1 e
+  um S2 da geração de agora por medição) e reconstruída se não é a que ele
+  pede, ou se a abertura pediu: o reparo que a I4.3 só pedia. Uma falha
+  depois do avanço não impede o boot.
+- **A auditoria do passo R** (A15). Como `system.identity`, pelo kernel,
+  antes do registro de boot — que leva a auditoria que falta gravar, e é o
+  A5 do boot: "a área do selo reconstruída do journal" (com as gerações), "o
+  avanço da geração completado neste boot, de `c` a `p`", "a medição deste
+  boot fora do conjunto vivo" (A4 (d): só sinaliza; o que o boot fora de
+  `L₁` deixa de fazer é da I5.1 e da I5.2) e "a área do selo não foi
+  refeita".
+- **O B4 da revisão da I4.3** (`ancora::area`, `selo.rs`). A ordem
+  interrompida leva as descartadas até o erro
+  (`FalhaDasCandidatas::Interrompida(E, Descartadas)`), e a recusa vai à
+  auditoria com elas ("descartadas antes do erro: s1 …, s2 …"); o
+  `NenhumS2` diz os S1 descartados antes do que abriu, e não zero; e um
+  caso lê o registro das descartadas da abertura na auditoria.
+- **Os pontos de queda novos**: `AreaDaProximaSelada` (45, entre o A1 e o
+  A2), `AreaDaProximaNaCopia0` (46, no meio do A2 e do passo R),
+  `AreaAntesDaLimpeza` (47, entre o A5 e o A6) e `AreaLimpaNaCopia0` (48,
+  no meio do A6). Os 18 (`GeracaoPendente`, entre o A2 e o A4) e 19
+  (`GeracaoAvancada`, entre o A4 e o A5) ficam.
+- **Os casos** (`kernel/src/testes/geracao_da_identidade.rs`, e um em
+  `testes/selo_medido.rs`; `ancora/tests/area.rs`). Sete casos novos da
+  suíte, nas duas arquiteturas, com o selo ativado sobre a identidade da
+  suíte (`selo::ativar_de_teste`), o índice do cofre e um boot simulado no
+  PCR 23 — o conjunto vivo é essa medição, e a previsão do PCR 8 se confere
+  pura: a ordem A1–A6 vista logo antes do avanço, e a cópia de antes da
+  morte que não abre mais; a morte com um corte em cada passo de A1 a A6
+  (as escritas da área, o incremento recusado e o sem resposta, a
+  confirmação que não grava), com o índice e a área da tabela das quedas
+  logo depois e o passo R no boot seguinte; o passo R que reconstrói antes
+  do avanço e vai para a auditoria no registro de boot; o registro da morte
+  que falha sem área nova; duas mortes e uma anulação pelo quórum ao mesmo
+  tempo; o conjunto vivo, o gatilho e a previsão puros; e o B4 (as contas
+  na auditoria, no `NenhumS2` e na ordem interrompida). Os cortes de
+  energia de verdade são da bancada da identidade (`cargo xtask
+  identidade`), com o cenário novo da morte de uma chave e a energia
+  caindo nos pontos 45, 46, 18, 19, 47 e 48: a identidade abre nos dois
+  boots seguintes, a morte vale, a viva volta selada, e a área fica só com
+  `k+1`. A política dessa bancada dá ao `sistema` as chaves de assinatura
+  para isso. Os dois cenários da I4.3 que conferiam que o boot não mexia na
+  área — uma cópia só depois da queda, e a cópia estragada — passam a
+  conferir o reparo: o pedido e o passo R na auditoria, e as duas cópias
+  inteiras e iguais depois do boot. A bancada da persistência usa a chave
+  da imagem: nela a geração anda sem a área, como antes.
+- **As mutações**, uma de cada vez, restauradas e conferidas pelo SHA-256 —
+  as dez mortas, cada uma por um caso que confere o efeito: o avanço antes
+  da A2 e a A2 com uma cópia só (as duas cópias com `k+1` antes do avanço;
+  o corte no meio do A2 sem avanço); a A2 antes da A1 (o registro que falha
+  não deixa área nova); o boot que só tenta o S2 da geração mais velha da
+  área (o corte entre o A4 e o A5, e o caso do hospedeiro); o passo R que
+  não reconstrói antes do avanço (as duas cópias com `k` e `k+1` depois
+  do R); as três do B4 (a auditoria das descartadas, o `NenhumS2` com s1 0
+  e a interrompida sem as contas); o gatilho pelo tipo da entrada (crescer
+  não avança); e sem a limpeza (a área só com `k+1`).
+- **O que não se fez**: o A3 e o boot fora de `L₁` com as sementes
+  fechadas, o reinício ou a parada (A4 (b) e (c)) — da I5.1 e da I5.2; o
+  gatilho na confirmação e na volta, gravadas fora das operações; e a
+  medida do custo de selar de novo a cada transição na bancada (§8.4): a
+  morte de uma chave com o selo sela três objetos a mais e grava a área
+  quatro vezes.
+- **A bancada da atualização** (`cargo xtask atualizacao`, x86_64): 18
+  dos 20 cenários passam — os da chave da imagem, o cancelamento incluído,
+  que agora avança a geração (§8.4); os dois da imagem de produção, com a
+  identidade nascida (a versão nova que se confirma, e a que entra em pânico
+  na tentativa), reprovam, como o desenho diz (§6): a versão nova não abre o
+  selo da velha até a (b1) da versão.
+- **O que fica para a I5.1**: o `M_c` em `selo::selados` (os selos de
+  crescimento, S1 e S2 de `k`, na armação), o A3 com a `Vez` de `slots`
+  tomada antes da `em_ordem`, o gatilho na confirmação e na volta
+  (`slots::registrar_no_journal`), o boot fora de `L₁` (sem abrir as
+  sementes, reinício) e o `cancel` da `μ` corrente; e a bancada da
+  atualização, que só volta a passar com ela.
+
 #### A proposta nova (1/12/2026)
 
 > **Decidida em 7/12/2026** — ver [a fechada](#a-persistência-a-p-historia-e-a-c-compacta-fechadas). O texto

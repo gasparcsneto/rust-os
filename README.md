@@ -21523,11 +21523,13 @@ da C-1 e da C-2 da R13, a I4.0 e a I4.1 (a compilação de
 produção sem os PCR reiniciáveis, e a configuração de confiança medida no
 PCR 8, ainda sem selo) com o barramento cifrado, e a I4.2 (os blocos do
 selo em dois estágios na âncora). A I4.3 (o nascimento e a abertura
-medidos no kernel, a produção sem nascer até a (g)) está feita no lote da
-troca, que vai à linha oficial com a I4.4, a I5.1 e a I5.2.
+medidos no kernel, a produção sem nascer até a (g)) e a I4.4 (a geração
+com a identidade: a área com `k+1` antes do avanço, e o passo R no boot)
+estão feitas no lote da troca, que vai à linha oficial com a I5.1 e a
+I5.2.
 **Decididas em 7/12/2026, a fazer**
 ([as decididas](docs/DECISOES.md#as-decididas-em-7122026)), à frente o
-resto da C-1 e da C-2 da R13 (a I4.4, a I5.1 e a I5.2 do lote da troca)
+resto da C-1 e da C-2 da R13 (a I5.1 e a I5.2 do lote da troca)
 e a validação comportamental da sequência de atenção segura (SAS-VAL); e
 depois a C-3 e a C-4 da R13, o aceite do handoff pelo console seguro (a
 DH-4 (b), depois da SAS-VAL) com a HO-A3, a HO-B3, a I-4a, a HO-D1, a
