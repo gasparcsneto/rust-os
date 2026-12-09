@@ -182,13 +182,15 @@ fn com_o_selo_ativo(f: impl FnOnce() -> Resultado) -> Resultado {
                     .map_err(|_| "a copia nao tem 8 KiB")?;
                 crate::persistencia::gravar_a_area_da_identidade(copia, b)?;
             }
+            // A reprovação do caso vem antes da do fim, que ela pode causar.
+            r?;
             if area_crua()? != antes {
                 return Err("a area do selo nao voltou ao que era");
             }
             if crate::persistencia::estado() != crate::persistencia::Estado::Disponivel {
                 return Err("a persistencia nao voltou disponivel");
             }
-            r
+            Ok(())
         })
     })
 }
@@ -1136,6 +1138,15 @@ fn com_o_estado(estado: Estado, f: impl FnOnce() -> Resultado) -> Resultado {
     r.and(volta)
 }
 
+/// O estado da atualização `e`, com o `C_a` dos casos, em memória.
+fn o_estado_em_memoria(e: Estado) {
+    let conf = crate::slots::Configuracoes {
+        ativa: CONF,
+        candidata: None,
+    };
+    crate::slots::trocar_o_estado_de_teste(Some(e), Some(conf));
+}
+
 /// O controle de boot resumido: o slot bom, se há tentativa, e o manifesto
 /// do bom — ou `u64::MAX`, sem controle.
 fn codigo_do_controle(c: Option<Controle>) -> u64 {
@@ -1452,6 +1463,9 @@ pub fn a_copia_de_antes_da_confirmacao_nao_abre() -> Resultado {
                 alloc::vec![mu_a.clone(), mu_b.clone()],
             )));
             reabrir();
+            // A abertura repôs o estado do journal da suíte: o do caso de
+            // novo em memória.
+            o_estado_em_memoria(com_c);
             let k = crate::persistencia::geracao_da_selagem_de_teste()?;
             if !as_duas_com(&[k, k])? {
                 return Err("a area de antes da confirmacao nao tem a velha e a nova");
@@ -1531,6 +1545,9 @@ pub fn o_boot_fora_do_conjunto_vivo_completa_sem_as_sementes() -> Resultado {
                 alloc::vec![mu_a.clone(), mu_b.clone()],
             )));
             reabrir();
+            // A abertura repôs o estado do journal da suíte: o do caso de
+            // novo em memória.
+            o_estado_em_memoria(com_c);
             let k = crate::persistencia::geracao_da_selagem_de_teste()?;
             let velha = area_crua()?;
             // O cancelamento cortado entre o A1 e o A2.
@@ -1543,10 +1560,11 @@ pub fn o_boot_fora_do_conjunto_vivo_completa_sem_as_sementes() -> Resultado {
             });
             desarmar();
             r?;
-            if crate::persistencia::geracao_no_tpm_de_teste()? != k
-                || crate::persistencia::estado() == crate::persistencia::Estado::Disponivel
-            {
+            if crate::persistencia::geracao_no_tpm_de_teste()? != k {
                 return Err("o corte entre A1 e A2 do cancelamento avancou o indice");
+            }
+            if crate::persistencia::estado() == crate::persistencia::Estado::Disponivel {
+                return Err("o cancelamento nao comecou o avanco, ou o corte nao o parou");
             }
             // O boot na versão cancelada: medida `μ_b`, e o journal só com a
             // ativa.
