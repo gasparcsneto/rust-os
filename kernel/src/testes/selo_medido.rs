@@ -346,11 +346,13 @@ pub fn o_selo_medido_recusa_cada_coisa_pelo_que_e() -> Resultado {
         if abrir(None)?.publica != publica {
             return Err("a medida de volta nao abriu o selo");
         }
-        // O índice apagado: interrompe, com o erro dele.
+        // O índice apagado: interrompe, com o erro dele e as contas de antes
+        // dele (o B4 da revisão da I4.3).
         crate::persistencia::apagar_o_indice_de_teste(INDICE_DA_SUITE).map_err(|e| e.motivo())?;
         match selo::pelo_selo_de_teste(&onde(), None) {
-            Err((m, None))
-                if m == ancora::Erro::Codigo(ancora::codigo::INDICE_INEXISTENTE).motivo() => {}
+            Err((m, Some(d)))
+                if m == ancora::Erro::Codigo(ancora::codigo::INDICE_INEXISTENTE).motivo()
+                    && d.ends_with("descartadas antes do erro: s1 0, s2 0") => {}
             outro => {
                 crate::log_error!("teste", "{:?}", outro);
                 return Err("o indice apagado nao interrompeu a ordem com o erro dele");
@@ -532,6 +534,7 @@ pub fn o_unseal_que_mente_no_selo_medido() -> Resultado {
             area::RecusaDasCandidatas::NenhumS1 { s1_descartados: 0 }.motivo(),
             area::RecusaDasCandidatas::NenhumS2 {
                 s1_abertos: 0,
+                s1_descartados: 0,
                 s2_descartados: 0,
             }
             .motivo(),
@@ -846,4 +849,80 @@ pub fn o_gancho_e_a_formula_puros() -> Resultado {
         return Err("a medicao sem os PCR passou");
     }
     Ok(())
+}
+
+/// O B4 da revisão da I4.3: as contas das candidatas inteiras, na
+/// auditoria e na recusa. Um S1 de outra medição com a política desta na
+/// frente — o `TPM2_Load` não o carrega: recusa da candidata — conta um
+/// descarte. A abertura o anuncia na auditoria ("candidatas descartadas: s1
+/// 1, s2 0"), que este caso lê; a recusa "nenhum S2" diz o S1 descartado, e
+/// não zero; e a ordem que o índice apagado interrompe leva as contas de
+/// antes do erro.
+pub fn as_contas_das_candidatas_na_auditoria_e_na_recusa() -> Resultado {
+    use ancora::estagios::politica_s1;
+    use ancora::medida::SeladoMedido;
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    no_selo_da_suite(|| {
+        let mu_b = boot(&BOOT_B)?;
+        let mu = boot(&BOOT_A)?;
+        let publica = selo::nascer_de_teste(&onde())?;
+        let area = a_area_inteira()?;
+        let s1_b = crate::persistencia::com_a_ancora_e_o_cofre_de_teste(|an, c, t| {
+            let g = ancora::cofre::Geracao::nova(INDICE_DA_SUITE, [0x77; 32]);
+            an.selar_s1(t, c, &mu_b, &g, &mut crate::persistencia::Sorteio)
+        })
+        .map_err(|e| e.motivo())?;
+        let d2 = politica_s1(&mu).map_err(|e| e.motivo())?;
+        let trocado =
+            SeladoMedido::de_partes(&d2, s1_b.unico(), s1_b.privado()).map_err(|e| e.motivo())?;
+        let com_o_trocado = |publica: [u8; 32]| -> Result<Box<Area>, &'static str> {
+            let mut x = Box::new(Area::nova(5, area.ek, publica));
+            x.incluir(Entrada::s1(trocado.clone()))
+                .map_err(|_| "a area cheia")?;
+            for e in area.entradas() {
+                x.incluir(e.clone()).map_err(|_| "a area cheia")?;
+            }
+            Ok(x)
+        };
+        gravar_as_duas(&*com_o_trocado(area.publica)?)?;
+        // A abertura anuncia o descarte, e a auditoria o tem.
+        let antes = crate::autorizacao::ultimo_registro();
+        let a = selo::anunciar_de_teste(&onde(), None)?;
+        if a.publica != publica || a.descartadas != (1, 0) {
+            crate::log_error!("teste", "{:?}", a);
+            return Err("o S1 trocado na frente nao contou um descarte");
+        }
+        let anunciado = super::registros_depois(antes, |e| {
+            e.metodo == "system.identity"
+                && e.detalhe == "aberta do selo; candidatas descartadas: s1 1, s2 0"
+        });
+        if anunciado.len() != 1 {
+            return Err("as contas das candidatas descartadas nao foram para a auditoria");
+        }
+        // Nenhum S2: com outra pública, o S2 verdadeiro não confere; o S1
+        // trocado conta.
+        gravar_as_duas(&*com_o_trocado(sigilo::publica_de(&[0x3D; 32]))?)?;
+        recusa_com(
+            "nenhum selo da identidade confere",
+            "descartadas: s1 1, s2 1",
+            "a recusa nenhum S2 nao contou o S1 descartado",
+        )?;
+        // Interrompida: o índice apagado, depois do S1 trocado.
+        gravar_as_duas(&*com_o_trocado(area.publica)?)?;
+        crate::persistencia::apagar_o_indice_de_teste(INDICE_DA_SUITE).map_err(|e| e.motivo())?;
+        match selo::pelo_selo_de_teste(&onde(), None) {
+            Err((m, Some(d)))
+                if m == ancora::Erro::Codigo(ancora::codigo::INDICE_INEXISTENTE).motivo()
+                    && d.ends_with("descartadas antes do erro: s1 1, s2 0") =>
+            {
+                Ok(())
+            }
+            outro => {
+                crate::log_error!("teste", "{:?}", outro);
+                Err("a ordem interrompida nao levou as contas de antes do erro")
+            }
+        }
+    })
 }

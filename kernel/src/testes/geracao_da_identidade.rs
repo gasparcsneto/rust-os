@@ -1,0 +1,805 @@
+//! A geração com a identidade (R13-I4, I4.4): a morte de chave com o selo
+//! medido ativo grava o S2 da identidade na geração seguinte, nas duas
+//! cópias da área, antes do avanço do índice; a limpeza depois da
+//! confirmação; e o passo R do boot, que refaz o que um corte deixou pela
+//! metade — o desenho da R13-I4, §2.4.
+//!
+//! A identidade é a da suíte, a da imagem, com o selo ativado por
+//! `selo::ativar_de_teste`: o índice é o do cofre da persistência da suíte,
+//! a medição a de um boot simulado no PCR 23, e o conjunto vivo, essa
+//! medição, no lugar da previsão do PCR 8 (que a fórmula pura confere). O
+//! "boot" é a persistência fechada, a identidade aberta pelo selo e a
+//! persistência aberta de novo — com o passo R. Os cortes são as falhas
+//! provocadas em cada passo — a escrita de uma cópia, o incremento do
+//! índice, a gravação da confirmação —; os cortes de energia de verdade
+//! são da bancada.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+
+use ancora::area::{self, Leitura, Tipo};
+use ancora::medida::Medicao;
+
+use super::Resultado;
+use super::boots_simulados::{selecao_simulada, simular_boot};
+use crate::autorizacao::Chamador;
+use crate::pessoas::Console;
+use crate::selo::{self, Onde};
+
+/// Os eventos do boot simulado deste caso.
+const BOOT_A: [&[u8]; 2] = [b"Duke geracao M_a", b"Duke geracao C_a"];
+
+/// O lugar dos selos da suíte com o índice do cofre da persistência.
+fn onde() -> Onde {
+    selo::onde_de_teste(selecao_simulada(), crate::persistencia::INDICE_DA_GERACAO)
+}
+
+/// O setor do começo da área do selo.
+fn base_da_area() -> Result<u64, &'static str> {
+    Ok(crate::persistencia::setores_do_estado_de_teste()? - diario::RESERVA_NO_FIM)
+}
+
+/// As duas cópias da área, cruas.
+fn area_crua() -> Result<Vec<u8>, &'static str> {
+    crate::persistencia::setores_crus_de_teste(base_da_area()?, 2 * area::SETORES_DA_COPIA as u64)
+}
+
+/// As gerações dos S2 de cada cópia, em ordem; uma cópia que não é válida
+/// não tem nenhuma, e diz `None`.
+fn geracoes() -> Result<[Option<Vec<u64>>; 2], &'static str> {
+    let l = crate::persistencia::ler_a_area_da_identidade()?;
+    let de = |c: &Leitura| match c {
+        Leitura::Valida(a) => {
+            let mut g: Vec<u64> = a
+                .entradas()
+                .filter(|e| e.tipo() == Tipo::S2)
+                .map(|e| e.geracao())
+                .collect();
+            g.sort_unstable();
+            Some(g)
+        }
+        _ => None,
+    };
+    Ok([de(&l[0]), de(&l[1])])
+}
+
+/// As duas cópias com os S2 de `gs`, cada uma.
+fn as_duas_com(gs: &[u64]) -> Result<bool, &'static str> {
+    let [a, b] = geracoes()?;
+    Ok(a.as_deref() == Some(gs) && b.as_deref() == Some(gs))
+}
+
+/// A área é a que o conjunto vivo pede na geração `g`: as duas cópias
+/// iguais, com a EK da persistência e a pública em uso, e só um S1 e um S2
+/// de `g`.
+fn a_area_e_a_de(g: u64) -> Resultado {
+    let l = crate::persistencia::ler_a_area_da_identidade()?;
+    let (Leitura::Valida(a), Leitura::Valida(b)) = (&l[0], &l[1]) else {
+        return Err("uma copia da area nao e valida");
+    };
+    let tipos: Vec<(Tipo, u64)> = a.entradas().map(|e| (e.tipo(), e.geracao())).collect();
+    if a != b
+        || tipos != [(Tipo::S1, 0), (Tipo::S2, g)]
+        || Some(a.publica) != crate::identidade::publica_do_duke()
+        || Some(a.ek) != crate::persistencia::ek_fixada()
+    {
+        crate::log_error!("teste", "a area: {:?}, g {}", tipos, g);
+        return Err("a area nao e a do conjunto vivo na geracao de agora");
+    }
+    Ok(())
+}
+
+/// A persistência fechada e aberta de novo, de volta à imagem, como o boot
+/// a abre: com o passo R, sem abrir a identidade.
+fn reabrir() {
+    crate::persistencia::em_ordem(|| {
+        crate::persistencia::fechar_de_teste();
+        super::de_volta_a_imagem();
+        crate::mensagens::como_na_imagem_de_teste();
+        crate::persistencia::abrir();
+    });
+}
+
+/// O boot: a persistência fechada, a identidade aberta pelo selo — com a
+/// medição de agora no PCR 23 —, e a persistência aberta de novo, de volta
+/// à imagem, como o boot a abre: com o passo R. Devolve a abertura do selo.
+fn boot_de_teste() -> Result<selo::DeTeste, &'static str> {
+    crate::persistencia::em_ordem(|| {
+        crate::persistencia::fechar_de_teste();
+        let aberta = selo::pelo_selo_de_teste(&onde(), Some(true)).map_err(|(m, d)| {
+            crate::log_error!("teste", "o selo nao abriu: {} ({:?})", m, d);
+            m
+        });
+        super::de_volta_a_imagem();
+        crate::mensagens::como_na_imagem_de_teste();
+        crate::persistencia::abrir();
+        aberta
+    })
+}
+
+/// A identidade abre pelo selo, e é a da suíte.
+fn abre() -> Resultado {
+    let a = boot_de_teste()?;
+    if Some(a.publica) != crate::identidade::publica_do_duke() {
+        return Err("o selo abriu outra identidade");
+    }
+    Ok(())
+}
+
+/// Desarma toda falha e todo gancho do caso.
+fn desarmar() {
+    crate::persistencia::falhar_a_escrita_da_area_de_teste(0);
+    crate::persistencia::falhar_a_proxima_gravacao_de_teste(false);
+    crate::persistencia::no_avanco_de_teste(None, None);
+    crate::tpm::falhas::desarmar();
+}
+
+/// Roda `f` com o selo ativo — a medição do boot simulado e o conjunto vivo
+/// só com ela —, depois de um boot de teste que faz a área pelo passo R. No
+/// fim, sem o selo, outro boot, e a área do disco como era — também quando
+/// `f` reprova.
+fn com_o_selo_ativo(f: impl FnOnce() -> Resultado) -> Resultado {
+    super::com_chaves(|| {
+        super::com_o_registro_devolvido(|| {
+            let antes = area_crua()?;
+            let mu = simular_boot(&BOOT_A).map_err(|e| e.motivo())?;
+            if selo::ativar_de_teste(Some((onde(), mu.clone(), alloc::vec![mu]))).is_some() {
+                selo::ativar_de_teste(None);
+                return Err("a suite ja tinha um selo ativo");
+            }
+            let r = (|| {
+                // A primeira abertura com o selo: a área do disco não é a do
+                // conjunto vivo, e o passo R a faz na geração de agora; e a
+                // identidade abre por ela.
+                reabrir();
+                let g = crate::persistencia::geracao_da_selagem_de_teste()?;
+                a_area_e_a_de(g)?;
+                abre()?;
+                f()
+            })();
+            desarmar();
+            selo::ativar_de_teste(None);
+            reabrir();
+            let n = area::TAM_COPIA;
+            for copia in 0..2 {
+                let b: &[u8; area::TAM_COPIA] = antes[copia * n..(copia + 1) * n]
+                    .try_into()
+                    .map_err(|_| "a copia nao tem 8 KiB")?;
+                crate::persistencia::gravar_a_area_da_identidade(copia, b)?;
+            }
+            if area_crua()? != antes {
+                return Err("a area do selo nao voltou ao que era");
+            }
+            if crate::persistencia::estado() != crate::persistencia::Estado::Disponivel {
+                return Err("a persistencia nao voltou disponivel");
+            }
+            r
+        })
+    })
+}
+
+/// Uma pessoa nova de nome `nome`, com uma sessão, e o texto dela.
+fn pessoa(terminal: u16, nome: &str) -> Result<(crate::pessoas::IdSessao, String), &'static str> {
+    let s = crate::pessoas::sessao_de_teste(Console::Terminal(terminal), nome, "operador");
+    let dono = crate::pessoas::dona_da_sessao(s)
+        .map(|d| d.texto())
+        .ok_or("a sessao de teste nao tem dona")?;
+    Ok((s, dono))
+}
+
+/// As duas chaves da pessoa da sessão `s`: a viva e a que vai morrer.
+fn duas_chaves(s: crate::pessoas::IdSessao) -> Resultado {
+    for chave in ["chave:bancada", "chave:bancada-2"] {
+        if !super::fs_verdade(&super::criar_chave(Chamador::Pessoa(s), chave), "created") {
+            return Err("uma chave do caso nao nasceu");
+        }
+    }
+    Ok(())
+}
+
+/// A morte da `chave:bancada-2` da sessão `s`: a operação foi feita.
+fn matar(s: crate::pessoas::IdSessao) -> Resultado {
+    let r = super::chave_so(Chamador::Pessoa(s), "key.destroy", "chave:bancada-2");
+    if !super::fs_verdade(&r, "destroyed") {
+        crate::log_error!("teste", "{}", r);
+        return Err("a chave nao foi destruida");
+    }
+    Ok(())
+}
+
+/// Se a chave `nome` da pessoa `dono` está viva.
+fn viva(dono: &str, nome: &str) -> bool {
+    crate::chaves::ler(dono, nome).is_ok_and(|v| v.estado == crate::chaves::Estado::Ativa)
+}
+
+/// Depois do boot: a viva da pessoa `dono` está, e a morta não voltou.
+fn a_morta_ficou(dono: &str) -> Resultado {
+    if !viva(dono, "bancada") {
+        return Err("a viva nao voltou no boot");
+    }
+    if viva(dono, "bancada-2") {
+        return Err("a morta voltou no boot");
+    }
+    Ok(())
+}
+
+/// Os detalhes dos registros do passo R que a auditoria tem agora, em
+/// ordem. A abertura da persistência adota a cadeia do journal: as
+/// sequências de antes dela não servem de marca, e a conta é pelo conteúdo.
+fn do_passo_r() -> Vec<(u64, String)> {
+    super::registros_depois(0, |e| {
+        e.metodo == "system.identity" && e.detalhe.starts_with("o passo R")
+    })
+    .into_iter()
+    .map(|(seq, e)| (seq, e.detalhe))
+    .collect()
+}
+
+/// O índice no TPM e a geração do journal.
+fn a_geracao_e(g: u64) -> Resultado {
+    let tpm = crate::persistencia::geracao_no_tpm_de_teste()?;
+    let journal = crate::persistencia::geracao_da_selagem_de_teste()?;
+    if tpm != g || journal != g {
+        crate::log_error!("teste", "tpm {}, journal {}, esperada {}", tpm, journal, g);
+        return Err("a geracao nao e a esperada");
+    }
+    Ok(())
+}
+
+// O que o gancho de antes do avanço viu: as duas cópias com `k` e `k+1`, e
+// o registro com a geração pendente já no journal.
+static VIU_AS_DUAS: AtomicBool = AtomicBool::new(false);
+static VIU_O_PENDENTE: AtomicBool = AtomicBool::new(false);
+static K_DO_CASO: AtomicU64 = AtomicU64::new(0);
+
+fn olhar_antes_do_avanco() {
+    let k = K_DO_CASO.load(SeqCst);
+    VIU_AS_DUAS.store(as_duas_com(&[k, k + 1]).unwrap_or(false), SeqCst);
+    let seguinte = (k + 1).to_le_bytes();
+    let pendente = super::registro_com_entrada(0, |c| {
+        c.first().copied() == Some(&diario::estado::tipo::SELAGEM_PENDENTE.to_le_bytes()[..])
+            && c.get(1).copied() == Some(&seguinte[..])
+    });
+    VIU_O_PENDENTE.store(matches!(pendente, Ok(Some(_))), SeqCst);
+}
+
+/// A ordem A1–A6 numa morte de chave com o selo ativo: logo antes do
+/// avanço, o registro com a geração pendente está no journal (A1) e as duas
+/// cópias têm o S2 de `k` e o de `k+1` (A2); depois, o índice e o journal
+/// em `k+1`, e a área só com `k+1` (A6). O boot seguinte abre a identidade
+/// pela geração nova, sem passo R, e uma cópia guardada de antes — com o S2
+/// de `k` só — não abre mais.
+pub fn a_morte_grava_a_area_antes_do_avanco() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (s, dono) = pessoa(251, "geracao-ordem")?;
+        duas_chaves(s)?;
+        let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+        let velha = area_crua()?;
+        K_DO_CASO.store(k, SeqCst);
+        VIU_AS_DUAS.store(false, SeqCst);
+        VIU_O_PENDENTE.store(false, SeqCst);
+        crate::persistencia::no_avanco_de_teste(Some(olhar_antes_do_avanco), None);
+        let r = matar(s);
+        crate::persistencia::no_avanco_de_teste(None, None);
+        r?;
+        if !VIU_O_PENDENTE.load(SeqCst) {
+            return Err("antes do avanco, o registro com a geracao pendente nao estava no journal");
+        }
+        if !VIU_AS_DUAS.load(SeqCst) {
+            return Err("antes do avanco, as duas copias nao tinham o S2 de k e o de k+1");
+        }
+        a_geracao_e(k + 1)?;
+        a_area_e_a_de(k + 1)?;
+        let antes = do_passo_r().pop().map(|(_, d)| d);
+        abre()?;
+        a_geracao_e(k + 1)?;
+        a_area_e_a_de(k + 1)?;
+        a_morta_ficou(&dono)?;
+        if do_passo_r().pop().map(|(_, d)| d) != antes {
+            return Err("o boot depois de uma morte inteira fez o passo R");
+        }
+        // A cópia de antes da morte, guardada por quem tem o disco: o S2 de
+        // `k` morreu com o avanço.
+        let n = area::TAM_COPIA;
+        for copia in 0..2 {
+            let b: &[u8; area::TAM_COPIA] = velha[copia * n..(copia + 1) * n]
+                .try_into()
+                .map_err(|_| "a copia nao tem 8 KiB")?;
+            crate::persistencia::gravar_a_area_da_identidade(copia, b)?;
+        }
+        crate::persistencia::em_ordem(|| {
+            crate::persistencia::fechar_de_teste();
+            let r = selo::pelo_selo_de_teste(&onde(), Some(true));
+            super::de_volta_a_imagem();
+            crate::mensagens::como_na_imagem_de_teste();
+            crate::persistencia::abrir();
+            match r {
+                Err(("nenhum selo da identidade confere", _)) => Ok(()),
+                outro => {
+                    crate::log_error!("teste", "{:?}", outro.map(|a| a.descartadas));
+                    Err("a copia de antes da morte abriu a identidade")
+                }
+            }
+        })?;
+        // E o passo R a refaz pelo journal: abre de novo.
+        a_area_e_a_de(k + 1)?;
+        abre()
+    })
+}
+
+fn armar_o_incremento_recusado() {
+    crate::tpm::falhas::armar(
+        super::NV_INCREMENT,
+        crate::tpm::falhas::Falha::ComandoAdulterado,
+        1,
+    );
+}
+
+fn armar_o_incremento_sem_resposta() {
+    crate::tpm::falhas::armar(
+        super::NV_INCREMENT,
+        crate::tpm::falhas::Falha::RespostaPerdida,
+        1,
+    );
+}
+
+fn armar_a_confirmacao_que_falha() {
+    crate::persistencia::falhar_a_proxima_gravacao_de_teste(true);
+}
+
+/// Um corte da tabela: o nome, como armá-lo, o índice logo depois da morte
+/// (`k` ou `k+1`), as gerações das duas cópias logo depois, e se a
+/// persistência fica disponível.
+struct Corte {
+    nome: &'static str,
+    escrita: u32,
+    antes: Option<fn()>,
+    depois: Option<fn()>,
+    avancou: bool,
+    copias: [&'static [u64]; 2],
+    disponivel: bool,
+}
+
+/// A morte de chave com um corte em cada passo, do A1 ao A6 (o desenho da
+/// R13-I4, §2.4, a tabela das quedas): logo depois, o índice e a área são
+/// os da tabela, e a identidade abre — em `k` ou em `k+1`, o que casa com o
+/// índice; no boot seguinte, o passo R completa o que faltou, e a área é a
+/// de `k+1` só, com a morta morta e a viva aberta.
+///
+/// - entre o A1 e o A2: a escrita da cópia 0 falha — nenhuma cópia nova, e
+///   o índice não anda;
+/// - no meio do A2: a escrita da cópia 1 falha (A10) — nenhum avanço;
+/// - entre o A2 e o A4: o incremento recusado — as duas cópias com `k+1`, e
+///   o índice em `k`;
+/// - no meio do A4: o TPM avança e a resposta se perde — a leitura decide;
+/// - entre o A4 e o A5: a confirmação não grava;
+/// - entre o A5 e o A6, e no meio do A6: a limpeza falha na cópia 0, ou na 1.
+pub fn a_morte_com_um_corte_em_cada_passo() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    const K: &[u64] = &[0, 1];
+    const K1: &[u64] = &[1];
+    let cortes = [
+        Corte {
+            nome: "entre A1 e A2",
+            escrita: 1,
+            antes: None,
+            depois: None,
+            avancou: false,
+            copias: [&[0], &[0]],
+            disponivel: false,
+        },
+        Corte {
+            nome: "no meio do A2",
+            escrita: 2,
+            antes: None,
+            depois: None,
+            avancou: false,
+            copias: [K, &[0]],
+            disponivel: false,
+        },
+        Corte {
+            nome: "entre A2 e A4",
+            escrita: 0,
+            antes: Some(armar_o_incremento_recusado),
+            depois: None,
+            avancou: false,
+            copias: [K, K],
+            disponivel: false,
+        },
+        Corte {
+            nome: "no meio do A4",
+            escrita: 0,
+            antes: Some(armar_o_incremento_sem_resposta),
+            depois: None,
+            avancou: true,
+            copias: [K1, K1],
+            disponivel: true,
+        },
+        Corte {
+            nome: "entre A4 e A5",
+            escrita: 0,
+            antes: None,
+            depois: Some(armar_a_confirmacao_que_falha),
+            avancou: true,
+            copias: [K, K],
+            disponivel: false,
+        },
+        Corte {
+            nome: "entre A5 e A6",
+            escrita: 3,
+            antes: None,
+            depois: None,
+            avancou: true,
+            copias: [K, K],
+            disponivel: true,
+        },
+        Corte {
+            nome: "no meio do A6",
+            escrita: 4,
+            antes: None,
+            depois: None,
+            avancou: true,
+            copias: [K1, K],
+            disponivel: true,
+        },
+    ];
+    com_o_selo_ativo(|| {
+        for (i, c) in cortes.iter().enumerate() {
+            let r = (|| {
+                let (s, dono) = pessoa(252 + i as u16, &alloc::format!("geracao-corte-{i}"))?;
+                duas_chaves(s)?;
+                let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+                crate::persistencia::falhar_a_escrita_da_area_de_teste(c.escrita);
+                crate::persistencia::no_avanco_de_teste(c.antes, c.depois);
+                let morte = matar(s);
+                desarmar();
+                morte?;
+                // Logo depois do corte.
+                let esperado = if c.avancou { k + 1 } else { k };
+                let tpm = crate::persistencia::geracao_no_tpm_de_teste()?;
+                let [a, b] = geracoes()?;
+                let rel = |gs: &[u64]| gs.iter().map(|x| k + x).collect::<Vec<u64>>();
+                let disponivel =
+                    crate::persistencia::estado() == crate::persistencia::Estado::Disponivel;
+                if tpm != esperado
+                    || a != Some(rel(c.copias[0]))
+                    || b != Some(rel(c.copias[1]))
+                    || disponivel != c.disponivel
+                {
+                    crate::log_error!(
+                        "teste",
+                        "k {}: tpm {}, copias {:?} {:?}, disponivel {}",
+                        k,
+                        tpm,
+                        a,
+                        b,
+                        disponivel
+                    );
+                    return Err(
+                        "depois do corte, o indice, a area ou a persistencia nao sao os da tabela",
+                    );
+                }
+                // O boot seguinte: a identidade abre, o passo R completa, e
+                // a área fica só com `k+1`.
+                abre()?;
+                a_geracao_e(k + 1)?;
+                a_area_e_a_de(k + 1)?;
+                a_morta_ficou(&dono)?;
+                // E mais um: nada muda.
+                abre()?;
+                a_geracao_e(k + 1)?;
+                a_area_e_a_de(k + 1)
+            })();
+            desarmar();
+            if let Err(m) = r {
+                crate::log_error!("teste", "o corte {}: {}", c.nome, m);
+                return Err(m);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// O passo R reconstrói a área antes de completar o avanço (o corte entre o
+/// A1 e o A2), e a auditoria diz o que ele fez, como `system.identity`, no
+/// registro do A5 — o de boot (A15): a área reconstruída nas gerações `k` e
+/// `k+1`, e o avanço completado neste boot. Com a limpeza do boot falhando
+/// depois do avanço, a área do passo R — com `k+1` nas duas cópias — basta
+/// para abrir: o R que só limpasse depois do avanço deixaria o índice em
+/// `k+1` sem nenhum S2 dele.
+pub fn o_passo_r_reconstroi_e_vai_para_a_auditoria() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (s, dono) = pessoa(260, "geracao-passo-r")?;
+        duas_chaves(s)?;
+        let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+        // O corte entre o A1 e o A2: a área sem `k+1`.
+        crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+        let morte = matar(s);
+        desarmar();
+        morte?;
+        if !as_duas_com(&[k])? || crate::persistencia::geracao_no_tpm_de_teste()? != k {
+            return Err("o corte entre A1 e A2 deixou a area ou o indice mexidos");
+        }
+        // O boot: o R grava as duas cópias (1 e 2), avança, e a limpeza (3)
+        // falha.
+        crate::persistencia::falhar_a_escrita_da_area_de_teste(3);
+        let aberta = abre();
+        desarmar();
+        aberta?;
+        a_geracao_e(k + 1)?;
+        if !as_duas_com(&[k, k + 1])? {
+            return Err("o passo R nao deixou as duas copias com k e k+1");
+        }
+        let do_r = do_passo_r();
+        let detalhes: Vec<&str> = do_r
+            .iter()
+            .rev()
+            .take(3)
+            .rev()
+            .map(|(_, d)| d.as_str())
+            .collect();
+        let reconstruida = alloc::format!(
+            "o passo R: a area do selo reconstruida do journal nas geracoes {k} e {}",
+            k + 1
+        );
+        let completado = alloc::format!(
+            "o passo R: o avanco da geracao completado neste boot, de {k} a {}",
+            k + 1
+        );
+        let falhou = "o passo R: a area do selo nao foi refeita — o proximo boot tenta de novo";
+        if detalhes != [reconstruida.as_str(), completado.as_str(), falhou] {
+            crate::log_error!("teste", "{:?}", detalhes);
+            return Err("a auditoria do passo R nao diz o que ele fez");
+        }
+        // No registro do boot: a auditoria gravada passou deles.
+        let ultimo = do_r.last().map_or(0, |(seq, _)| *seq);
+        if crate::persistencia::auditoria_gravada() < ultimo {
+            return Err("a auditoria do passo R nao foi no registro do boot");
+        }
+        // O boot seguinte limpa.
+        abre()?;
+        a_area_e_a_de(k + 1)?;
+        a_morta_ficou(&dono)?;
+        let limpa = alloc::format!(
+            "o passo R: a area do selo reconstruida do journal na geracao {}",
+            k + 1
+        );
+        if do_passo_r().last().map(|(_, d)| d.as_str()) != Some(limpa.as_str()) {
+            return Err("a limpeza do passo R nao foi para a auditoria");
+        }
+        Ok(())
+    })
+}
+
+/// A1 antes do A2: uma morte cujo registro não vai ao disco não deixa na
+/// área nenhum S2 da geração seguinte — que o journal nunca fixou e que,
+/// guardado, ressuscitaria um conjunto vivo que outra transição para a
+/// mesma geração não tivesse.
+pub fn o_registro_que_falha_nao_deixa_a_area_nova() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (s, dono) = pessoa(261, "geracao-a1")?;
+        duas_chaves(s)?;
+        let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+        let antes = area_crua()?;
+        // Com a ordem das gravações na mão, para nenhum outro registro levar
+        // a falha.
+        crate::persistencia::em_ordem(|| {
+            crate::persistencia::falhar_a_proxima_gravacao_de_teste(true);
+            let _ = super::chave_so(Chamador::Pessoa(s), "key.destroy", "chave:bancada-2");
+        });
+        desarmar();
+        if area_crua()? != antes {
+            return Err("a area mudou sem o registro da morte no journal");
+        }
+        if crate::persistencia::geracao_no_tpm_de_teste()? != k {
+            return Err("o indice andou sem o registro da morte no journal");
+        }
+        // O boot: nada pendente, a morte não aconteceu no journal.
+        abre()?;
+        a_geracao_e(k)?;
+        a_area_e_a_de(k)?;
+        if !viva(&dono, "bancada-2") {
+            return Err("a chave cuja morte nao foi gravada sumiu no boot");
+        }
+        Ok(())
+    })
+}
+
+// Os fios da concorrência.
+static SESSOES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static FEITAS: AtomicU64 = AtomicU64::new(0);
+static FALHAS: AtomicU64 = AtomicU64::new(0);
+
+fn sessao_do_fio(i: u64) -> crate::pessoas::IdSessao {
+    crate::pessoas::IdSessao(SESSOES[i as usize].load(SeqCst).to_le_bytes())
+}
+
+extern "C" fn quem_destroi(i: u64) -> ! {
+    let r = super::chave_so(
+        Chamador::Pessoa(sessao_do_fio(i)),
+        "key.destroy",
+        "chave:bancada-2",
+    );
+    if super::fs_verdade(&r, "destroyed") {
+        FEITAS.fetch_add(1, SeqCst);
+    } else {
+        crate::log_error!("teste", "fio {}: {}", i, r);
+        FALHAS.fetch_add(1, SeqCst);
+    }
+    crate::fios::terminar()
+}
+
+extern "C" fn quem_anula(i: u64) -> ! {
+    let dono = crate::pessoas::dona_da_sessao(sessao_do_fio(i)).map(|d| d.texto());
+    let r = dono.ok_or("sem dona").and_then(|d| {
+        let p = alloc::format!(r#"{{"owner":"{d}","key":"chave:bancada-2"}}"#);
+        super::executar_admin_com(0, &super::ADMIN_DE_TESTE, "key.revoke", &p, &p)
+    });
+    match r {
+        Ok(r) if r.contains(r#""executed":true"#) => {
+            FEITAS.fetch_add(1, SeqCst);
+        }
+        outro => {
+            crate::log_error!("teste", "fio {}: {:?}", i, outro);
+            FALHAS.fetch_add(1, SeqCst);
+        }
+    }
+    crate::fios::terminar()
+}
+
+/// A concorrência (§2.4, a ordem das travas): duas mortes ao mesmo tempo,
+/// e uma morte com uma anulação pelo quórum (`key.revoke`). Cada uma é uma
+/// transição inteira, A1–A6, com a ordem das gravações na mão: a geração
+/// anda exatamente uma vez por morte, a área fica só com a última, e a
+/// identidade abre nela.
+pub fn duas_mortes_e_o_quorum_ao_mesmo_tempo() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        crate::identidade::registrar_administrador_de_teste(
+            sigilo::publica_de(&super::ADMIN_DE_TESTE),
+            "administrador",
+        );
+        let mut donos = Vec::new();
+        for i in 0..3u64 {
+            let (s, dono) = pessoa(262 + i as u16, &alloc::format!("geracao-fio-{i}"))?;
+            duas_chaves(s)?;
+            SESSOES[i as usize].store(u64::from_le_bytes(s.0), SeqCst);
+            donos.push(dono);
+        }
+        let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+        FEITAS.store(0, SeqCst);
+        FALHAS.store(0, SeqCst);
+        crate::fios::criar("teste-geracao-morte-a", quem_destroi, 0)?;
+        crate::fios::criar("teste-geracao-morte-b", quem_destroi, 1)?;
+        crate::fios::criar("teste-geracao-quorum", quem_anula, 2)?;
+        super::esperar_ate(|| FEITAS.load(SeqCst) + FALHAS.load(SeqCst) == 3, 60_000)
+            .map_err(|_| "os tres fios nao acabaram")?;
+        if FALHAS.load(SeqCst) != 0 {
+            return Err("uma das mortes ao mesmo tempo falhou");
+        }
+        a_geracao_e(k + 3)?;
+        a_area_e_a_de(k + 3)?;
+        abre()?;
+        a_geracao_e(k + 3)?;
+        a_area_e_a_de(k + 3)?;
+        for d in &donos {
+            a_morta_ficou(d)?;
+        }
+        Ok(())
+    })
+}
+
+/// O conjunto vivo e o gatilho (o desenho da R13-I4, §3.1 e §8.4), puros:
+/// `L = {M_a, M_c?} × {C_a, C_c?}`; a confirmação, a volta e o cancelamento
+/// encolhem `L`, e a armação de uma versão não; a área sela só
+/// `(M_a, C_a)` nesta versão; o gatilho sai da transição do estado que o
+/// registro grava, e não do tipo da entrada; e a previsão do PCR 8 é a
+/// fórmula do nascimento.
+pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
+    use atualizacao::Slot;
+    use atualizacao::estado::{Estado, Imagem};
+    use selo::Membro;
+    let img = |slot, g: u64, m: u8| {
+        Imagem::nova(slot, g, [m; 32], "1.0").ok_or("a imagem de teste nao se monta")
+    };
+    let (ma, mc) = (img(Slot::A, 4, 0xA1)?, img(Slot::B, 5, 0xC1)?);
+    let so_a = Estado::novo(ma, None).ok_or("o estado de teste")?;
+    let com_c = Estado::novo(ma, Some(mc)).ok_or("o estado de teste")?;
+    let confirmado = Estado::novo(mc, None).ok_or("o estado de teste")?;
+    let conf = crate::slots::Configuracoes {
+        ativa: [0xCA; 32],
+        candidata: None,
+    };
+    let membro = |v: u8| Membro {
+        versao: [v; 32],
+        configuracao: [0xCA; 32],
+    };
+    let l = |e: &Estado| selo::conjunto_vivo(Some(e), Some(&conf));
+    if l(&com_c) != [membro(0xA1), membro(0xC1)] || l(&so_a) != [membro(0xA1)] {
+        return Err("o conjunto vivo nao e {M_a, M_c} x {C_a}");
+    }
+    let com_cc = crate::slots::Configuracoes {
+        ativa: [0xCA; 32],
+        candidata: Some([0xCC; 32]),
+    };
+    if selo::conjunto_vivo(Some(&so_a), Some(&com_cc)).len() != 2
+        || selo::conjunto_vivo(Some(&com_c), Some(&com_cc)).len() != 4
+    {
+        return Err("o conjunto vivo nao leva o C_c");
+    }
+    // Encolher avança; crescer não.
+    let casos = [
+        (&so_a, &com_c, false, "a armacao"),
+        (&com_c, &so_a, true, "o cancelamento ou a volta"),
+        (&com_c, &confirmado, true, "a confirmacao"),
+        (&so_a, &so_a, false, "o mesmo estado"),
+    ];
+    for (antes, depois, encolhe, qual) in casos {
+        if selo::encolhe(&l(antes), &l(depois)) != encolhe {
+            crate::log_error!("teste", "{}", qual);
+            return Err("o encolhimento do conjunto vivo nao e o da transicao");
+        }
+    }
+    if selo::selados(Some(&com_c), Some(&com_cc)) != [membro(0xA1)] {
+        return Err("a area sela outro membro que (M_a, C_a) nesta versao");
+    }
+    // O gatilho pelas entradas do registro: o estado que ele grava contra o
+    // conjunto de antes, e não o tipo da entrada.
+    let entrada = |e: &Estado| {
+        let (a, c) = crate::slots::campos(e);
+        crate::persistencia::entrada_de_teste(
+            diario::estado::tipo::ATUALIZACAO_ESTADO,
+            &[&a, &c, b"teste", &[0xCA; 32]],
+        )
+    };
+    let gatilho = |antes: &Estado, depois: &Estado| {
+        crate::persistencia::encolhe_de_teste(&[entrada(depois)], &l(antes))
+    };
+    if gatilho(&so_a, &com_c)? || !gatilho(&com_c, &so_a)? || !gatilho(&com_c, &confirmado)? {
+        return Err("o gatilho nao sai da transicao do estado no registro");
+    }
+    if crate::persistencia::encolhe_de_teste(&[], &l(&com_c))? {
+        return Err("um registro sem estado da atualizacao encolheu o conjunto vivo");
+    }
+    // A previsão: a medição do firmware, e o PCR 8 da fórmula do
+    // nascimento, que a conferência dela aceita.
+    let selecao = selo::selecao_dos_selos();
+    let mut agora = Medicao::nova(selecao, &[[0x11; 32]; 5]).ok_or("a medicao de teste")?;
+    agora.definir(8, &[0x99; 32]);
+    let m = membro(0xA1);
+    let prevista = selo::prever(&m, &agora)?;
+    let ev_m = atualizacao::medicao::evento(
+        atualizacao::medicao::Origem::Manifesto,
+        crate::slots::ARQUITETURA,
+        &m.versao,
+    );
+    let ev_c = atualizacao::medicao::evento_do_kernel(
+        atualizacao::medicao::OrigemDoKernel::Configuracao,
+        crate::slots::ARQUITETURA,
+        &m.configuracao,
+    );
+    crate::boot_medido::pcr8_pela_formula(&prevista, Some(&ev_m), Some(&ev_c))?;
+    for pcr in [0, 2, 4, 7] {
+        if prevista.valor(pcr) != agora.valor(pcr) {
+            return Err("a previsao mudou um PCR do firmware");
+        }
+    }
+    if selo::prever(&membro(0xC1), &agora)? == prevista {
+        return Err("outra versao deu a mesma previsao");
+    }
+    Ok(())
+}

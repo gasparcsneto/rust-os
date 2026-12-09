@@ -40,6 +40,7 @@ mod enlace;
 mod excecoes;
 mod fecho;
 mod fluxo;
+mod geracao_da_identidade;
 mod handoff;
 mod handoff_origem;
 mod inunda;
@@ -43354,6 +43355,36 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "identidade: a chave em arquivo pela lista da instantanea: a producao recusa, a bancada le a listada, e a ilegivel nao e ausente",
         f: configuracao::a_chave_em_arquivo_pela_lista,
+    },
+    Caso {
+        nome: "identidade: as contas das candidatas inteiras: a abertura as anuncia na auditoria, o nenhum S2 diz o S1 descartado, e a ordem interrompida as leva",
+        f: selo_medido::as_contas_das_candidatas_na_auditoria_e_na_recusa,
+    },
+    // A geração com a identidade (R13-I4, I4.4): a ordem A1–A6 de um
+    // avanço do índice com o selo medido ativo, e o passo R do boot.
+    Caso {
+        nome: "geracao: a morte de chave grava as duas copias da area com k+1 antes do avanco, e a limpa depois; a copia de antes nao abre",
+        f: geracao_da_identidade::a_morte_grava_a_area_antes_do_avanco,
+    },
+    Caso {
+        nome: "geracao: a morte de chave com um corte em cada passo, de A1 a A6: a identidade abre, e o passo R completa no boot",
+        f: geracao_da_identidade::a_morte_com_um_corte_em_cada_passo,
+    },
+    Caso {
+        nome: "geracao: o passo R reconstroi a area antes de completar o avanco, e vai para a auditoria no registro do boot",
+        f: geracao_da_identidade::o_passo_r_reconstroi_e_vai_para_a_auditoria,
+    },
+    Caso {
+        nome: "geracao: o registro da morte que falha nao deixa na area o S2 da geracao seguinte",
+        f: geracao_da_identidade::o_registro_que_falha_nao_deixa_a_area_nova,
+    },
+    Caso {
+        nome: "geracao: duas mortes e uma anulacao pelo quorum ao mesmo tempo: um avanco por morte, e a area so com a ultima",
+        f: geracao_da_identidade::duas_mortes_e_o_quorum_ao_mesmo_tempo,
+    },
+    Caso {
+        nome: "geracao: o conjunto vivo e o gatilho puros: L e {M_a, M_c} x {C_a, C_c}, encolher avanca, crescer nao, e a previsao e a formula do PCR 8",
+        f: geracao_da_identidade::o_conjunto_vivo_e_o_gatilho_puros,
     },
     Caso {
         nome: "compactacao: a regiao nova repoe o mesmo estado, e a velha nao confere mais",

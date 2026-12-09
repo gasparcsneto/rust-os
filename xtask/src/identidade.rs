@@ -115,6 +115,24 @@ impl Bancada {
                 exemplo.display()
             ));
         }
+        // As chaves de assinatura do `sistema`, só nesta bancada: a morte de
+        // uma é o que avança a geração com a identidade (a I4.4). O exemplo
+        // de produção não tem nenhuma.
+        let papel = "\npapel sistema ";
+        if !politica.contains(papel) {
+            return Err(format!(
+                "{}: o exemplo nao tem o papel sistema",
+                exemplo.display()
+            ));
+        }
+        let mut politica =
+            politica.replacen(papel, "\npapel sistema key.create key.read key.destroy ", 1);
+        politica.push_str("dominios sistema ic-request\n");
+        for op in ["key.create", "key.read", "key.destroy"] {
+            politica.push_str(&format!(
+                "recurso sistema {op} chave:bancada chave:bancada-2\n"
+            ));
+        }
         escrever("politica", &politica)?;
         escrever("nome", "bancada-identidade\n")?;
         let (sistema, linha, _) = producao::chave_nova("agente", "sistema-1", Some("sistema"))?;
@@ -496,7 +514,136 @@ const CENARIOS: &[Cenario] = &[
         nome: "a chave em arquivo: a compilacao de producao a recusa antes do selo; a de bancada a usa",
         rodar: a_chave_em_arquivo,
     },
+    Cenario {
+        nome: "a energia caindo em cada passo da morte de uma chave com a identidade (A1 a A6): a identidade abre, a morte vale, e a area fica so com a geracao nova",
+        rodar: as_quedas_na_geracao,
+    },
 ];
+
+/// As gerações dos S2 de uma área.
+fn geracoes_da_area(a: &Area) -> Vec<u64> {
+    let mut g: Vec<u64> = a
+        .entradas()
+        .filter(|e| e.tipo() == ancora::area::Tipo::S2)
+        .map(|e| e.geracao())
+        .collect();
+    g.sort_unstable();
+    g
+}
+
+/// A morte de uma chave com a energia caindo em cada passo da geração com
+/// a identidade (R13-I4, I4.4; o desenho, §2.4): entre o A1 e o A2, no meio
+/// do A2 (a cópia 0 com `k+1`, a 1 não), entre o A2 e o A4, entre o A4 e o
+/// A5, entre o A5 e o A6, e no meio do A6. Em cada um, nos dois boots
+/// seguintes: a mesma identidade aberta do selo, a persistência disponível,
+/// a morta destruída e a viva selada no TPM; e a área inteira, só com o S1
+/// e o S2 de `k+1` — o passo R completou o que a queda deixou.
+fn as_quedas_na_geracao(b: &Bancada) -> Result<String, String> {
+    use diario::estado::tipo;
+    const VIVA: &str = r#"{"key":"chave:bancada","domain":"ic-request"}"#;
+    const MORTA: &str = r#"{"key":"chave:bancada-2","domain":"ic-request"}"#;
+    const A_VIVA: &str = r#"{"key":"chave:bancada"}"#;
+    const A_MORTA: &str = r#"{"key":"chave:bancada-2"}"#;
+    let casos: [(u8, u16, &str); 6] = [
+        (
+            ponto::AREA_DA_PROXIMA_SELADA,
+            tipo::OPERACAO,
+            "entre A1 e A2",
+        ),
+        (
+            ponto::AREA_DA_PROXIMA_NA_COPIA_0,
+            tipo::OPERACAO,
+            "no meio do A2",
+        ),
+        (ponto::GERACAO_PENDENTE, tipo::OPERACAO, "entre A2 e A4"),
+        (ponto::GERACAO_AVANCADA, tipo::OPERACAO, "entre A4 e A5"),
+        (ponto::AREA_ANTES_DA_LIMPEZA, tipo::SELAGEM, "entre A5 e A6"),
+        (ponto::AREA_LIMPA_NA_COPIA_0, tipo::SELAGEM, "no meio do A6"),
+    ];
+    for (ponto, tipo_do_plano, caso) in casos {
+        // Uma máquina nova a cada queda: o TPM zerado e o disco do molde.
+        super::zerar_o_tpm(b.arch)?;
+        b.disco_novo()?;
+        let (publica, _) = nascer(b)?;
+        let m = b.ligar()?;
+        let criadas = b
+            .agente(&publica, 1)
+            .and_then(|mut a| Ok((a.pedir("key.create", VIVA)?, a.pedir("key.create", MORTA)?)));
+        m.cortar_a_energia()?;
+        let (viva, morta) = criadas?;
+        if !viva.contains(r#""created":true"#) || !morta.contains(r#""created":true"#) {
+            return Err(format!(
+                "{caso}: as chaves nao nasceram\n  {viva}\n  {morta}"
+            ));
+        }
+        let k = match geracoes_da_area(&b.area_inteira()?)[..] {
+            [k] => k,
+            ref outras => return Err(format!("{caso}: a area antes da morte tem {outras:?}")),
+        };
+        p::plano(
+            &b.disco,
+            p::Plano {
+                ponto,
+                tipo: tipo_do_plano,
+                gravacao: 1,
+                ..p::Plano::default()
+            },
+        )?;
+        let m = b.ligar()?;
+        let (arch, sistema) = (b.arch, b.sistema);
+        let fio = std::thread::spawn(move || {
+            AgenteNaPorta::conectar_com_publica(arch, 1, &sistema, &publica)
+                .and_then(|mut a| a.pedir("key.destroy", A_MORTA))
+        });
+        let caiu = m.esperar_a_queda();
+        let _ = fio.join();
+        p::sem_plano(&b.disco)?;
+        match caiu? {
+            c if c == ponto => {}
+            outro => return Err(format!("{caso}: caiu no ponto {outro}, e nao no {ponto}")),
+        }
+        for volta in ["no boot seguinte", "em mais um boot"] {
+            let mut m = b.ligar()?;
+            let r = (|| {
+                if p::identidade_com_origem(&mut m, "sealed")? != publica {
+                    return Err("abriu outra identidade".to_string());
+                }
+                let estado = p::persistencia_de(&mut m)?;
+                if estado.estado != "available" {
+                    return Err(format!(
+                        "a persistencia {} ({})",
+                        estado.estado, estado.motivo
+                    ));
+                }
+                let mut a = b.agente(&publica, 1)?;
+                let (morta, viva) = (a.pedir("key.read", A_MORTA)?, a.pedir("key.read", A_VIVA)?);
+                if !morta.contains(r#""state":"destroyed""#) || !viva.contains(r#""seal":"tpm""#) {
+                    return Err(format!(
+                        "a morte nao valeu, ou a viva nao voltou\n  {morta}\n  {viva}"
+                    ));
+                }
+                Ok(())
+            })();
+            m.cortar_a_energia()?;
+            r.map_err(|e| format!("{caso}, {volta}: {e}"))?;
+            let area = b
+                .area_inteira()
+                .map_err(|e| format!("{caso}, {volta}: {e}"))?;
+            let tipos: Vec<_> = area.entradas().map(|e| e.tipo()).collect();
+            if geracoes_da_area(&area) != [k + 1] || tipos.len() != 2 {
+                return Err(format!(
+                    "{caso}, {volta}: a area nao ficou so com o S1 e o S2 de {}: {:?}",
+                    k + 1,
+                    geracoes_da_area(&area)
+                ));
+            }
+        }
+    }
+    Ok(format!(
+        "{} quedas da morte de uma chave: a identidade abre em todas, a morte vale, e a area fica so com k+1",
+        casos.len()
+    ))
+}
 
 /// A compilação de produção não nasce até a (g) (o desenho da R13-I4, §5),
 /// e o mínimo das compilações de bancada não é a (g): pelo firmware com o
