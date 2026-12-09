@@ -944,7 +944,9 @@ pub fn o_boot_fora_do_conjunto_vivo() -> Resultado {
 /// que grava o estado sem ela começa um avanço (o A1, em
 /// `persistencia::selar_para_a_proxima`), e o que grava o mesmo estado, ou
 /// nenhum, não. A conta pura (`selo::encolhe`) não basta: é a ligação dela
-/// ao registro que avança.
+/// ao registro que avança. E o A2 sela para o conjunto vivo **depois** do
+/// registro (`L₁`, §2.4), e não para o da memória, que só vira o novo
+/// depois da gravação: na confirmação, a área é a da versão nova.
 pub fn o_gatilho_pelo_registro() -> Resultado {
     if !crate::tpm::presente() {
         return Ok(());
@@ -968,17 +970,34 @@ pub fn o_gatilho_pelo_registro() -> Resultado {
             &[&a, &c, b"teste", &[0xCA; 32]],
         )
     };
+    let confirmado = Estado::novo(mc, None).ok_or("o estado de teste")?;
+    let membro = |v: u8| selo::Membro {
+        versao: [v; 32],
+        configuracao: [0xCA; 32],
+    };
     let antes = crate::slots::trocar_o_estado_de_teste(Some(com_c), Some(conf));
     let r = (|| {
         let k = crate::persistencia::geracao_da_selagem_de_teste()?;
-        for (entradas, avanca, qual) in [
-            (alloc::vec![entrada(&so_a)], true, "o cancelamento"),
-            (alloc::vec![entrada(&com_c)], false, "o mesmo estado"),
-            (Vec::new(), false, "sem estado"),
+        for (entradas, vivos, qual) in [
+            (
+                alloc::vec![entrada(&so_a)],
+                Some(alloc::vec![membro(0xA1)]),
+                "o cancelamento",
+            ),
+            (
+                alloc::vec![entrada(&confirmado)],
+                Some(alloc::vec![membro(0xC1)]),
+                "a confirmacao",
+            ),
+            (alloc::vec![entrada(&com_c)], None, "o mesmo estado"),
+            (Vec::new(), None, "sem estado"),
         ] {
-            if crate::persistencia::comeca_um_avanco_de_teste(&entradas)? != avanca {
-                crate::log_error!("teste", "{}", qual);
-                return Err("o registro nao comeca o avanco pela transicao do estado");
+            let r = crate::persistencia::comeca_um_avanco_de_teste(&entradas)?;
+            if r != vivos {
+                crate::log_error!("teste", "{}: {:?}", qual, r);
+                return Err(
+                    "o registro nao comeca o avanco pela transicao do estado, ou o A2 nao sela para o L1",
+                );
             }
         }
         if crate::persistencia::geracao_da_selagem_de_teste()? != k {

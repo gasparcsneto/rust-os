@@ -2315,8 +2315,10 @@ decisão fechada: nenhum tipo de evento, nenhum registro do journal e nada do
   indisponível.
 - **O gatilho pela transição** (§8.4). `selar_para_a_proxima` avança na
   lápide de uma chave **ou** quando o estado da atualização que o registro
-  grava encolhe `L` contra o do journal (`encolhe_o_conjunto_vivo`): a
-  transição, e não o tipo da entrada. Crescer não avança. Neste lote, pelo
+  grava encolhe `L` contra o do journal (`conjunto_vivo_depois`): a
+  transição, e não o tipo da entrada. Crescer não avança. O A2 sela para
+  esse `L₁` — o do estado que o registro grava —, e não para o da memória,
+  que só vira o novo depois da gravação (`Proxima::vivos`). Neste lote, pelo
   caminho das operações (a armação e o cancelamento pelo quórum); a
   confirmação e a volta, que o kernel grava em registro próprio
   (`slots::registrar_no_journal`), ganham o gatilho com o A3 na I5.1.

@@ -682,10 +682,12 @@ pub fn selados(
     estado: Option<&atualizacao::estado::Estado>,
     configuracoes: Option<&crate::slots::Configuracoes>,
 ) -> Vec<Membro> {
-    conjunto_vivo(estado, configuracoes)
-        .into_iter()
-        .take(1)
-        .collect()
+    selados_de(&conjunto_vivo(estado, configuracoes))
+}
+
+/// Os membros do conjunto vivo `l` que a área sela — ver [`selados`].
+pub fn selados_de(l: &[Membro]) -> Vec<Membro> {
+    l.iter().take(1).copied().collect()
 }
 
 /// A previsão da medição de `m` (§3.1): os PCR do firmware lidos `agora`,
@@ -706,15 +708,23 @@ pub fn prever(m: &Membro, agora: &Medicao) -> Result<Medicao, &'static str> {
 /// aprovadas — e dos PCR do firmware lidos agora pela âncora. Sem nenhum
 /// membro, a recusa: nada se sela, e nada avança.
 pub(crate) fn medicoes_vivas() -> Result<Vec<Medicao>, &'static str> {
+    medicoes_de(&selados(
+        crate::slots::estado_do_journal().as_ref(),
+        crate::slots::configuracoes_do_journal().as_ref(),
+    ))
+}
+
+/// As medições de `membros`, previstas dos PCR do firmware lidos agora pela
+/// âncora e do PCR 8 pela fórmula ([`prever`]). O A2 de um avanço as pede
+/// para os membros de `L₁` — o conjunto vivo depois do registro —, e o passo
+/// R para os do journal ([`medicoes_vivas`]). Sem nenhum membro, a recusa:
+/// nada se sela, e nada avança.
+pub(crate) fn medicoes_de(membros: &[Membro]) -> Result<Vec<Medicao>, &'static str> {
     let a = ativo().ok_or("a identidade deste boot nao veio do selo")?;
     #[cfg(feature = "modo-teste")]
     if let Some(v) = a.vivas {
         return Ok(v);
     }
-    let membros = selados(
-        crate::slots::estado_do_journal().as_ref(),
-        crate::slots::configuracoes_do_journal().as_ref(),
-    );
     if membros.is_empty() {
         return Err("o conjunto vivo nao se calcula: sem a versao ou sem a configuracao");
     }

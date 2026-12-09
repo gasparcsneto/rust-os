@@ -3768,14 +3768,18 @@ fn entrada_antiga(g: &crate::chaves::Gravavel) -> Result<Vec<u8>, &'static str> 
 struct Proxima {
     valor: u64,
     selados: Vec<(String, String, ancora::cofre::Selado)>,
+    /// Os membros do conjunto vivo **depois** do registro (`L₁`) que a área
+    /// sela no A2 — os do estado que o registro grava, e não os da memória,
+    /// que só vira o novo depois da gravação (o desenho da R13-I4, §2.4).
+    vivos: Vec<crate::selo::Membro>,
 }
 
 /// O primeiro passo (A1) de um avanço da geração. Se `entradas` têm a
 /// lápide de alguma chave, ou se o estado da atualização que elas gravam
-/// encolhe o conjunto vivo ([`encolhe_o_conjunto_vivo`], o desenho da
-/// R13-I4, §8.4), todas as vivas são seladas de novo para a geração
-/// seguinte, e as entradas delas e a geração pendente vão no mesmo registro
-/// que a operação: tudo, ou nada. Sem nenhum dos dois, nada muda.
+/// encolhe o conjunto vivo ([`conjunto_vivo_depois`], o desenho da R13-I4,
+/// §8.4), todas as vivas são seladas de novo para a geração seguinte, e as
+/// entradas delas e a geração pendente vão no mesmo registro que a
+/// operação: tudo, ou nada. Sem nenhum dos dois, nada muda.
 ///
 /// Um avanço por vez: com outro pendente — o registro dele no journal, e a
 /// confirmação não —, a recusa. Não acontece com a persistência disponível
@@ -3785,9 +3789,19 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Option<Proxima>, 
     let morte = entradas
         .iter()
         .any(|e| tipo_da_entrada(e) == Some(tipo::CHAVE_MORTA));
-    if !morte && !encolhe_o_conjunto_vivo(entradas)? {
+    let antes = crate::selo::conjunto_vivo(
+        crate::slots::estado_do_journal().as_ref(),
+        crate::slots::configuracoes_do_journal().as_ref(),
+    );
+    let depois = conjunto_vivo_depois(entradas)?;
+    let encolhe = depois
+        .as_ref()
+        .is_some_and(|d| crate::selo::encolhe(&antes, d));
+    if !morte && !encolhe {
         return Ok(None);
     }
+    // O `L₁` do registro: o do estado que ele grava; sem estado, o de agora.
+    let vivos = crate::selo::selados_de(depois.as_deref().unwrap_or(&antes));
     let pendente = com(|p| {
         p.aberta
             .as_ref()
@@ -3828,7 +3842,11 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Option<Proxima>, 
         MEDIDA_DA_MORTE[1].store(selados.len() as u64, Ordering::Release);
         rodar_o_gancho_do_fim_da_selagem();
     }
-    Ok(Some(Proxima { valor, selados }))
+    Ok(Some(Proxima {
+        valor,
+        selados,
+        vivos,
+    }))
 }
 
 /// O segundo e o terceiro passos de uma morte de chave, com o registro do
@@ -3845,9 +3863,9 @@ fn concluir_a_proxima(p: Proxima) {
     }
     marcar_o_pendente(Some(p.valor));
     // A2: a área com o S2 da identidade na geração seguinte, nas duas
-    // cópias relidas, antes do avanço (A10). Uma escrita que falha não
-    // deixa seguir: o boot seguinte refaz pelo passo R.
-    let area = match area_da_proxima(p.valor) {
+    // cópias relidas, antes do avanço (A10), para o `L₁` do registro. Uma
+    // escrita que falha não deixa seguir: o boot seguinte refaz pelo passo R.
+    let area = match area_da_proxima(p.valor, &p.vivos) {
         Ok(a) => a,
         Err(m) => {
             rebaixar_a_indisponivel(
@@ -4321,13 +4339,16 @@ fn rodar_no_avanco(qual: usize) {
 
 /// Só para a suíte: se as `entradas` de um registro começam um avanço da
 /// geração ([`selar_para_a_proxima`]) — a lápide, ou o conjunto vivo que
-/// encolhe contra o estado em memória —, sem gravar nada: o que ele selou
-/// para a geração seguinte é descartado, como numa montagem que falha.
+/// encolhe contra o estado em memória —, e os membros de `L₁` que a área
+/// selaria (A2), sem gravar nada: o que ele selou para a geração seguinte é
+/// descartado, como numa montagem que falha.
 #[cfg(feature = "modo-teste")]
-pub fn comeca_um_avanco_de_teste(entradas: &[Vec<u8>]) -> Result<bool, &'static str> {
+pub fn comeca_um_avanco_de_teste(
+    entradas: &[Vec<u8>],
+) -> Result<Option<Vec<crate::selo::Membro>>, &'static str> {
     em_ordem(|| {
         let mut e = entradas.to_vec();
-        let r = selar_para_a_proxima(&mut e).map(|p| p.is_some());
+        let r = selar_para_a_proxima(&mut e).map(|p| p.map(|p| p.vivos));
         for x in e.iter_mut() {
             politica::sigiloso::zerar_bloco(x);
         }
@@ -4368,23 +4389,14 @@ pub(crate) fn ler_os_pcrs(
     com_a_ancora(|a, t| a.ler_pcrs(t, selecao, &mut Sorteio))
 }
 
-/// Se o registro de `entradas` encolhe o conjunto vivo (o desenho da
-/// R13-I4, §8.4): o estado da atualização que ele grava contra o do journal
-/// — a transição, e não o tipo da entrada. Sem estado da atualização nas
-/// entradas, não.
-fn encolhe_o_conjunto_vivo(entradas: &[Vec<u8>]) -> Result<bool, &'static str> {
-    let antes = crate::selo::conjunto_vivo(
-        crate::slots::estado_do_journal().as_ref(),
-        crate::slots::configuracoes_do_journal().as_ref(),
-    );
-    encolhe_contra(entradas, &antes)
-}
-
-/// [`encolhe_o_conjunto_vivo`] contra o conjunto `antes`.
-fn encolhe_contra(
+/// O conjunto vivo que o registro de `entradas` grava (`L₁`, o desenho da
+/// R13-I4, §8.4): o do estado da atualização dele — a última entrada, como
+/// a reaplicação a lê —, com as configurações dela ou, sem elas, as do
+/// journal. Sem estado da atualização nas entradas, nenhum: o registro não
+/// muda o conjunto vivo.
+fn conjunto_vivo_depois(
     entradas: &[Vec<u8>],
-    antes: &[crate::selo::Membro],
-) -> Result<bool, &'static str> {
+) -> Result<Option<Vec<crate::selo::Membro>>, &'static str> {
     let tipo_do_estado = tipo::ATUALIZACAO_ESTADO.to_le_bytes();
     let Some(campos) = entradas
         .iter()
@@ -4392,7 +4404,7 @@ fn encolhe_contra(
         .filter_map(|e| estado::ler_campos(e).ok())
         .find(|c| c.first().copied() == Some(&tipo_do_estado[..]))
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let (depois, configuracoes) = match campos[1..] {
         [ativo, candidato, _motivo] => crate::slots::ler_dos_campos(ativo, candidato, None)?,
@@ -4400,11 +4412,21 @@ fn encolhe_contra(
         _ => return Err("a entrada do estado da atualizacao nao tem os campos"),
     };
     let do_journal = crate::slots::configuracoes_do_journal();
-    let depois = crate::selo::conjunto_vivo(
+    Ok(Some(crate::selo::conjunto_vivo(
         Some(&depois),
         configuracoes.as_ref().or(do_journal.as_ref()),
-    );
-    Ok(crate::selo::encolhe(antes, &depois))
+    )))
+}
+
+/// Se o registro de `entradas` encolhe o conjunto vivo `antes`: o estado
+/// da atualização que ele grava contra o de antes — a transição, e não o
+/// tipo da entrada. Sem estado da atualização nas entradas, não.
+#[cfg(feature = "modo-teste")]
+fn encolhe_contra(
+    entradas: &[Vec<u8>],
+    antes: &[crate::selo::Membro],
+) -> Result<bool, &'static str> {
+    Ok(conjunto_vivo_depois(entradas)?.is_some_and(|d| crate::selo::encolhe(antes, &d)))
 }
 
 /// A área do selo para as medições `vivas` nas `geracoes`: para cada uma,
@@ -4496,16 +4518,17 @@ enum QuedaNoMeio {
 }
 
 /// O A2: com o selo medido ativo, a área com o S1 e o S2 de `valor - 1` e
-/// de `valor` para cada medição do conjunto vivo, nas duas cópias. Devolve
-/// a área gravada, para a limpeza (A6); `None` sem o selo — a chave da
-/// imagem —, e nada se grava.
+/// de `valor` para cada medição de `vivos` — os membros de `L₁`, o conjunto
+/// vivo depois do registro —, nas duas cópias. Devolve a área gravada, para
+/// a limpeza (A6); `None` sem o selo — a chave da imagem —, e nada se grava.
 fn area_da_proxima(
     valor: u64,
+    vivos: &[crate::selo::Membro],
 ) -> Result<Option<alloc::boxed::Box<ancora::area::Area>>, &'static str> {
     if crate::selo::ativo().is_none() {
         return Ok(None);
     }
-    let vivas = crate::selo::medicoes_vivas()?;
+    let vivas = crate::selo::medicoes_de(vivos)?;
     let atual = valor.checked_sub(1).ok_or("a geracao seguinte e zero")?;
     let area = area_para(&vivas, &[atual, valor])?;
     #[cfg(feature = "quedas")]
