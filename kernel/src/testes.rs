@@ -26762,10 +26762,17 @@ fn compactacao_a_base_no_teto_nao_se_compacta_em_laco() -> Resultado {
         // couber tenta com um a mais.
         let mut alvo = base + 1;
         let mut no_teto = false;
-        // A auditoria pendente vai antes, na região inteira: na do teto só
-        // cabe a de uma compactação.
-        crate::persistencia::gravar_auditoria()?;
         for _ in 0..12 {
+            // Cada tentativa parte de uma região inteira sem auditoria
+            // pendente: na do teto só cabe a de uma compactação. Toda
+            // tentativa audita um `persistence.compact` — também a que não
+            // coube —, e as das tentativas anteriores chegavam juntas ao
+            // teto e enchiam a partição (a CI 625: uma que não coube e duas
+            // que couberam, três pendentes). Gravá-las na região da
+            // tentativa anterior não serve: ela pode ter ficado sem folga.
+            // A compactação inteira tem a sua, e a dela também vai.
+            crate::persistencia::compactar_de_teste()?;
+            crate::persistencia::gravar_auditoria()?;
             crate::persistencia::fixar_limite_de_teste(Some(alvo));
             let r = crate::persistencia::compactar_de_teste();
             crate::persistencia::fixar_limite_de_teste(None);
