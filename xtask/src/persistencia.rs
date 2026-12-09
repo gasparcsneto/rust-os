@@ -5096,6 +5096,10 @@ pub(crate) mod ponto {
     pub const SELOS_FEITOS: u8 = 42;
     pub const PRIMEIRA_COPIA_V2: u8 = 43;
     pub const SEGUNDA_COPIA_V2: u8 = 44;
+    pub const AREA_DA_PROXIMA_SELADA: u8 = 45;
+    pub const AREA_DA_PROXIMA_NA_COPIA_0: u8 = 46;
+    pub const AREA_ANTES_DA_LIMPEZA: u8 = 47;
+    pub const AREA_LIMPA_NA_COPIA_0: u8 = 48;
 }
 
 /// Quanto esperar o aviso da queda depois do pedido que a provoca.

@@ -120,6 +120,14 @@ pub fn pcr8_do_nascimento(mu0: &Medicao) -> Result<(), &'static str> {
     )
 }
 
+/// O PCR 8 que a fórmula dá: `E(E(0, H(ev_m)), H(ev_c))`. É a conta do
+/// nascimento e a da previsão do conjunto vivo (o desenho da R13-I4, §3.1):
+/// uma só.
+pub fn pcr8_esperado(ev_m: &Evento, ev_c: &Evento) -> [u8; 32] {
+    let depois_de_m = medida::estendido(&[0; 32], &medida::resumo_do_evento(ev_m.bytes()));
+    medida::estendido(&depois_de_m, &medida::resumo_do_evento(ev_c.bytes()))
+}
+
 /// O PCR 8 de `mu0` contra `E(E(0, H(ev_m)), H(ev_c))`. Sem o `M` de um
 /// slot, ou sem a medição da configuração, nada é esperado, e não passa.
 pub fn pcr8_pela_formula(
@@ -129,8 +137,7 @@ pub fn pcr8_pela_formula(
 ) -> Result<(), &'static str> {
     let ev_m = ev_m.ok_or("o kernel nao veio de um slot conferido: nenhum M para o PCR 8")?;
     let ev_c = ev_c.ok_or("a configuracao nao foi medida neste boot")?;
-    let depois_de_m = medida::estendido(&[0; 32], &medida::resumo_do_evento(ev_m.bytes()));
-    let esperado = medida::estendido(&depois_de_m, &medida::resumo_do_evento(ev_c.bytes()));
+    let esperado = pcr8_esperado(ev_m, ev_c);
     match mu0.valor(PCR_DO_DUKE) {
         Some(v) if *v == esperado => Ok(()),
         Some(_) => Err("o PCR 8 nao e E(E(0, ev(M)), ev(C)) com o M do slot e o C deste boot"),

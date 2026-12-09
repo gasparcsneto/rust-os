@@ -63,7 +63,23 @@
 //! seguinte recusa, "reinstale" (o desenho, §8.3). Uma queda depois da cópia
 //! 0 deixa uma cópia inteira, que o boot seguinte abre pela união. A área
 //! **não se repara aqui**: reparar é reconstruí-la do journal, depois de a
-//! persistência abrir.
+//! persistência abrir — o passo R (a I4.4, abaixo).
+//!
+//! # A geração com a identidade (a I4.4)
+//!
+//! A identidade que veio do selo deixa aqui o [`Ativo`]: onde ela mede e
+//! sela, a medição deste boot e se a área pede o passo R. Com ele, toda
+//! transição que avança o índice de geração — a morte de uma chave, ou o
+//! conjunto vivo que encolhe — grava antes do avanço o S2 da identidade na
+//! geração seguinte, para cada medição do conjunto vivo, nas duas cópias
+//! (a ordem A1–A6 do desenho da R13-I4, §2.4, em
+//! `persistencia::concluir_a_proxima`). O conjunto vivo vem do journal — o
+//! estado da atualização e as configurações aprovadas — e da previsão do
+//! PCR 8 ([`conjunto_vivo`], [`medicoes_vivas`]); **a área nunca é a fonte
+//! dele** (§3.1). Na I4.4 a área sela só `(M_a, C_a)`: a (b1) da versão (a
+//! I5.1) e a da configuração (a I5.2) acrescentam `M_c` e `C_c`
+//! ([`selados`]). Sem o [`Ativo`] — a chave da imagem —, a geração anda sem
+//! a área, como antes.
 //!
 //! # A auditoria
 //!
@@ -79,7 +95,10 @@ use alloc::format;
 use alloc::string::String;
 use core::sync::atomic::{AtomicU8, Ordering};
 
+use alloc::vec::Vec;
+
 use ancora::area::{self, Decisao, Leitura};
+use ancora::medida::Medicao;
 use politica::Codigo;
 use sigilo::zeroize::Zeroize;
 
@@ -165,7 +184,10 @@ pub fn fixar_a_ek_do_boot() {
 /// Só no caminho da falha fatal, com os outros núcleos parados: quem tinha
 /// a trava não volta a usá-la.
 pub unsafe fn destravar() {
-    unsafe { EK_DO_BOOT.force_unlock() }
+    unsafe {
+        EK_DO_BOOT.force_unlock();
+        ATIVO.force_unlock();
+    }
 }
 
 /// A EK deste boot, se já há uma — ver [`fixar_a_ek_do_boot`].
@@ -242,6 +264,8 @@ struct Estabelecida {
     descartadas: (usize, usize),
     /// As duas cópias não são inteiras e iguais.
     reparar: bool,
+    /// A medição deste boot: a que abriu, ou a do nascimento (`μ_boot`).
+    medicao: Medicao,
 }
 
 impl Drop for Estabelecida {
@@ -270,12 +294,23 @@ impl From<FalhaDoSelo> for Recusado {
     fn from(f: FalhaDoSelo) -> Recusado {
         match f {
             FalhaDoSelo::Motivo(m) => m.into(),
+            // A ordem interrompida leva as contas de antes do erro (o B4 da
+            // revisão da I4.3).
+            FalhaDoSelo::Interrompida(m, d) => Recusado {
+                motivo: m,
+                detalhe: Some(format!(
+                    "{m}; descartadas antes do erro: s1 {}, s2 {}",
+                    d.s1, d.s2
+                )),
+            },
             FalhaDoSelo::Candidatas(r) => {
                 let (s1, s2) = match r {
                     area::RecusaDasCandidatas::NenhumS1 { s1_descartados } => (s1_descartados, 0),
-                    area::RecusaDasCandidatas::NenhumS2 { s2_descartados, .. } => {
-                        (0, s2_descartados)
-                    }
+                    area::RecusaDasCandidatas::NenhumS2 {
+                        s1_descartados,
+                        s2_descartados,
+                        ..
+                    } => (s1_descartados, s2_descartados),
                 };
                 Recusado {
                     motivo: r.motivo(),
@@ -334,6 +369,14 @@ pub fn estabelecer() {
         recusar(motivo.into());
         return;
     }
+    // A identidade é a do selo: a geração anda com a área (a I4.4).
+    ativar(Ativo {
+        onde: do_boot(),
+        medicao: e.medicao.clone(),
+        refazer: e.reparar || e.descartadas != (0, 0),
+        #[cfg(feature = "modo-teste")]
+        vivas: None,
+    });
     anunciar(&e, &publica, ms);
 }
 
@@ -417,13 +460,14 @@ fn pelo_selo(onde: &Onde, journal: Option<bool>) -> Result<Estabelecida, Recusad
         Decisao::Recusar(r) => Err(r.motivo().into()),
         Decisao::Abrir { reparar } => abrir(onde, &copias, reparar),
         Decisao::Nascer => {
-            let chave = nascer(onde)?;
+            let (chave, medicao) = nascer(onde)?;
             Ok(Estabelecida {
                 chave,
                 origem: OrigemDaChave::Nascida,
                 sem_estado_anterior: false,
                 descartadas: (0, 0),
                 reparar: false,
+                medicao,
             })
         }
     }
@@ -433,16 +477,23 @@ fn pelo_selo(onde: &Onde, journal: Option<bool>) -> Result<Estabelecida, Recusad
 /// repara aqui.
 fn abrir(onde: &Onde, copias: &[Leitura; 2], reparar: bool) -> Result<Estabelecida, Recusado> {
     let uniao = area::unir(copias).ok_or("a decisao abriu sem uma copia inteira")?;
-    let aberta = persistencia::abrir_o_selo_medido(&uniao, onde.selecao, onde.indice, || {
-        // O I1: a abertura exige o `ev(C)` deste boot estendido, numa
-        // sessão salgada para a EK da área. Sem ele, o PCR 8 não diz a
-        // configuração que o selo exige.
-        if crate::boot_medido::configuracao_estendida() {
-            Ok(())
-        } else {
-            Err("o evento da configuracao nao foi estendido no PCR 8 neste boot: o selo nao abre")
-        }
-    })?;
+    let (aberta, medicao) = persistencia::abrir_o_selo_medido(
+        &uniao,
+        onde.selecao,
+        onde.indice,
+        || {
+            // O I1: a abertura exige o `ev(C)` deste boot estendido, numa
+            // sessão salgada para a EK da área. Sem ele, o PCR 8 não diz a
+            // configuração que o selo exige.
+            if crate::boot_medido::configuracao_estendida() {
+                Ok(())
+            } else {
+                Err(
+                    "o evento da configuracao nao foi estendido no PCR 8 neste boot: o selo nao abre",
+                )
+            }
+        },
+    )?;
     // A2 (b): o journal desta identidade, e não a magia de um registro, que
     // o journal de antes deixado no disco por quem injeta uma também tem.
     let com_estado = persistencia::ha_journal_desta_identidade(aberta.identidade.como_bytes());
@@ -452,6 +503,7 @@ fn abrir(onde: &Onde, copias: &[Leitura; 2], reparar: bool) -> Result<Estabeleci
         sem_estado_anterior: !com_estado,
         descartadas: (aberta.s1_descartados, aberta.s2_descartados),
         reparar,
+        medicao,
     })
 }
 
@@ -463,8 +515,8 @@ pub const NASCER_COM_ESTADO_2: &str =
 /// EK deste boot, a chave sorteada, os selos no TPM pela persistência — com
 /// o gancho da C-4 e a fórmula do PCR 8 antes de qualquer escrita —, e as
 /// duas cópias gravadas, cada uma descarregada e relida antes da seguinte.
-/// A chave só volta depois da primeira cópia durável.
-fn nascer(onde: &Onde) -> Result<[u8; 32], &'static str> {
+/// A chave só volta depois da primeira cópia durável, com a `μ₀`.
+fn nascer(onde: &Onde) -> Result<([u8; 32], Medicao), &'static str> {
     if crate::configuracao::tem_estado_2() {
         return Err(NASCER_COM_ESTADO_2);
     }
@@ -476,14 +528,19 @@ fn nascer(onde: &Onde) -> Result<[u8; 32], &'static str> {
     if r.is_err() {
         chave.zeroize();
     }
-    r.map(|()| chave)
+    r.map(|mu0| (chave, mu0))
 }
 
-fn gravar_o_nascimento(onde: &Onde, ek: &[u8; 64], chave: &[u8; 32]) -> Result<(), &'static str> {
-    let nova = persistencia::nascer_no_selo_medido(chave, onde.selecao, onde.indice, ek, |mu0| {
-        crate::boot_medido::conferir_para_nascer(mu0)?;
-        crate::boot_medido::pcr8_do_nascimento(mu0)
-    })?;
+fn gravar_o_nascimento(
+    onde: &Onde,
+    ek: &[u8; 64],
+    chave: &[u8; 32],
+) -> Result<Medicao, &'static str> {
+    let (nova, mu0) =
+        persistencia::nascer_no_selo_medido(chave, onde.selecao, onde.indice, ek, |mu0| {
+            crate::boot_medido::conferir_para_nascer(mu0)?;
+            crate::boot_medido::pcr8_do_nascimento(mu0)
+        })?;
     let mut bytes = alloc::vec![0u8; area::TAM_COPIA];
     let copia: &mut [u8; area::TAM_COPIA] = bytes
         .as_mut_slice()
@@ -511,7 +568,173 @@ fn gravar_o_nascimento(onde: &Onde, ek: &[u8; 64], chave: &[u8; 32]) -> Result<(
     }
     #[cfg(feature = "quedas")]
     crate::quedas::aqui(crate::quedas::Ponto::SegundaCopiaV2);
-    Ok(())
+    Ok(mu0)
+}
+
+// ---------------------------------------------------------------------------
+// A geração com a identidade (a I4.4)
+// ---------------------------------------------------------------------------
+
+/// O selo medido deste boot, quando a identidade veio dele — aberta ou
+/// nascida: onde ela mede e sela, a medição deste boot (`μ_boot`), e se a
+/// área pede o passo R mesmo inteira (as cópias diferentes, ou candidatas
+/// descartadas, que um S1 ou um S2 que não abre deixa na área). Com a chave
+/// da imagem, nenhum: a geração anda sem a área.
+#[derive(Clone)]
+pub(crate) struct Ativo {
+    pub(crate) onde: Onde,
+    pub(crate) medicao: Medicao,
+    pub(crate) refazer: bool,
+    /// Só na suíte: o conjunto vivo, no lugar da previsão — os boots
+    /// simulados medem o PCR 23, e a previsão é do PCR 8.
+    #[cfg(feature = "modo-teste")]
+    vivas: Option<Vec<Medicao>>,
+}
+
+static ATIVO: Mutex<Option<Ativo>> = Mutex::new(None);
+
+fn ativar(a: Ativo) {
+    crate::arch::sem_interrupcoes(|| *ATIVO.lock() = Some(a));
+}
+
+/// O selo medido deste boot, se a identidade veio dele.
+pub(crate) fn ativo() -> Option<Ativo> {
+    crate::arch::sem_interrupcoes(|| ATIVO.lock().clone())
+}
+
+/// O passo R refez a área: ela não pede mais nada neste boot.
+pub(crate) fn area_refeita() {
+    crate::arch::sem_interrupcoes(|| {
+        if let Some(a) = ATIVO.lock().as_mut() {
+            a.refazer = false;
+        }
+    });
+}
+
+/// Um membro do conjunto vivo `L` (o desenho da R13-I4, §3.1): a versão —
+/// o resumo do manifesto — e a configuração aprovada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Membro {
+    pub versao: [u8; 32],
+    pub configuracao: [u8; 32],
+}
+
+/// As versões de `L`: o `M_a` e o `M_c` do estado da atualização no
+/// journal; sem estado, a versão deste boot — a linha de base, como a do
+/// `C_a` ([`crate::slots::campo_das_configuracoes`]).
+fn versoes_de(estado: Option<&atualizacao::estado::Estado>) -> Vec<[u8; 32]> {
+    match estado {
+        Some(e) => core::iter::once(e.ativo.manifesto)
+            .chain(e.candidato.map(|c| c.manifesto))
+            .collect(),
+        None => crate::slots::arranque()
+            .map(|a| a.manifesto)
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// As configurações de `L`: o `C_a` e o `C_c` do journal; sem elas, o `C`
+/// medido neste boot.
+fn configuracoes_de(c: Option<&crate::slots::Configuracoes>) -> Vec<[u8; 32]> {
+    match c {
+        Some(c) => core::iter::once(c.ativa).chain(c.candidata).collect(),
+        None => crate::configuracao::medida()
+            .map(|m| m.c)
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// O conjunto vivo `L = {M_a, M_c?} × {C_a, C_c?}` de um estado da
+/// atualização e das configurações aprovadas, como o journal os diz (§3.1).
+/// **A área nunca é a fonte de `L`**: ela é escrita por quem tem o disco, e
+/// selar para o que ela diz seria entregar a identidade a quem escolhe a
+/// medição.
+pub fn conjunto_vivo(
+    estado: Option<&atualizacao::estado::Estado>,
+    configuracoes: Option<&crate::slots::Configuracoes>,
+) -> Vec<Membro> {
+    let cs = configuracoes_de(configuracoes);
+    versoes_de(estado)
+        .into_iter()
+        .flat_map(|versao| {
+            cs.iter().map(move |&configuracao| Membro {
+                versao,
+                configuracao,
+            })
+        })
+        .collect()
+}
+
+/// Se `L` encolhe de `antes` para `depois`: algum membro de antes não está
+/// depois. É o gatilho do avanço da geração fora da morte de chave (§8.4):
+/// a transição do estado, e não o tipo da entrada. Crescer não avança.
+pub fn encolhe(antes: &[Membro], depois: &[Membro]) -> bool {
+    antes.iter().any(|m| !depois.contains(m))
+}
+
+/// Os membros de `L` que a área sela nesta versão: só `(M_a, C_a)`, o
+/// primeiro de [`conjunto_vivo`]. A (b1) da versão (a I5.1) acrescenta o
+/// `M_c`, e a da configuração (a I5.2), o `C_c`: até lá, uma versão ou uma
+/// configuração candidata não abre o selo (o desenho, §6).
+pub fn selados(
+    estado: Option<&atualizacao::estado::Estado>,
+    configuracoes: Option<&crate::slots::Configuracoes>,
+) -> Vec<Membro> {
+    conjunto_vivo(estado, configuracoes)
+        .into_iter()
+        .take(1)
+        .collect()
+}
+
+/// A previsão da medição de `m` (§3.1): os PCR do firmware lidos `agora`,
+/// e o PCR 8 pela fórmula do nascimento, `E(E(0, H(ev(M))), H(ev(C)))`, com
+/// a arquitetura deste kernel ([`crate::boot_medido::pcr8_esperado`]).
+pub fn prever(m: &Membro, agora: &Medicao) -> Result<Medicao, &'static str> {
+    use atualizacao::medicao::{self, Origem, OrigemDoKernel};
+    let ev_m = medicao::evento(Origem::Manifesto, crate::slots::ARQUITETURA, &m.versao);
+    let ev_c = medicao::evento_do_kernel(
+        OrigemDoKernel::Configuracao,
+        crate::slots::ARQUITETURA,
+        &m.configuracao,
+    );
+    let mut mu = agora.clone();
+    if !mu.definir(8, &crate::boot_medido::pcr8_esperado(&ev_m, &ev_c)) {
+        return Err("a selecao dos selos nao tem o PCR 8");
+    }
+    Ok(mu)
+}
+
+/// As medições do conjunto vivo que a área sela ([`selados`]), previstas a
+/// partir do journal — o estado da atualização e as configurações
+/// aprovadas — e dos PCR do firmware lidos agora pela âncora. Sem nenhum
+/// membro, a recusa: nada se sela, e nada avança.
+pub(crate) fn medicoes_vivas() -> Result<Vec<Medicao>, &'static str> {
+    let a = ativo().ok_or("a identidade deste boot nao veio do selo")?;
+    #[cfg(feature = "modo-teste")]
+    if let Some(v) = a.vivas {
+        return Ok(v);
+    }
+    let membros = selados(
+        crate::slots::estado_do_journal().as_ref(),
+        crate::slots::configuracoes_do_journal().as_ref(),
+    );
+    if membros.is_empty() {
+        return Err("o conjunto vivo nao se calcula: sem a versao ou sem a configuracao");
+    }
+    let agora = persistencia::ler_os_pcrs(a.onde.selecao).map_err(|e| e.motivo())?;
+    membros.iter().map(|m| prever(m, &agora)).collect()
+}
+
+/// A auditoria do passo R (A15): como `system.identity`, em nome do kernel,
+/// e no registro do A5 — o de boot, que leva a auditoria que falta gravar.
+pub(crate) fn auditar_o_passo_r(detalhe: &str) {
+    let publica = identidade::publica_do_duke()
+        .map(|p| sigilo::hex(&p))
+        .unwrap_or_default();
+    crate::log_warn!("identidade", "{}", detalhe);
+    crate::autorizacao::auditar_do_kernel(METODO, &publica, Codigo::Allow, detalhe);
 }
 
 // ---------------------------------------------------------------------------
@@ -563,7 +786,7 @@ pub fn pelo_selo_de_teste(
 /// pública dela.
 #[cfg(feature = "modo-teste")]
 pub fn nascer_de_teste(onde: &Onde) -> Result<[u8; 32], &'static str> {
-    let mut chave = nascer(onde)?;
+    let (mut chave, _) = nascer(onde)?;
     let publica = sigilo::publica_de(&chave);
     chave.zeroize();
     Ok(publica)
@@ -575,5 +798,41 @@ pub fn nascer_de_teste(onde: &Onde) -> Result<[u8; 32], &'static str> {
 #[cfg(feature = "modo-teste")]
 pub fn nascer_de_teste_com(onde: &Onde, chave: &[u8; 32]) -> Result<(), &'static str> {
     let ek = ek_do_boot().ok_or("a EK do TPM nao foi fixada na medicao da configuracao")?;
-    gravar_o_nascimento(onde, &ek, chave)
+    gravar_o_nascimento(onde, &ek, chave).map(|_| ())
+}
+
+/// Só para a suíte: o selo medido deste boot passa a ser `onde`, com a
+/// medição `medicao` e o conjunto vivo `vivas` no lugar da previsão — ou
+/// nenhum —, e devolve o de antes. A identidade é a da suíte, a da imagem:
+/// com ele, a geração anda com a área, como num boot pelo selo.
+#[cfg(feature = "modo-teste")]
+pub fn ativar_de_teste(ativo: Option<(Onde, Medicao, Vec<Medicao>)>) -> Option<(Onde, Medicao)> {
+    let novo = ativo.map(|(onde, medicao, vivas)| Ativo {
+        onde,
+        medicao,
+        refazer: false,
+        vivas: Some(vivas),
+    });
+    crate::arch::sem_interrupcoes(|| core::mem::replace(&mut *ATIVO.lock(), novo))
+        .map(|a| (a.onde, a.medicao))
+}
+
+/// Só para a suíte: o caminho do selo inteiro em `onde`, como
+/// [`pelo_selo_de_teste`], e o que o boot anuncia — o log e a auditoria
+/// (o B4 da revisão da I4.3: um caso lê o registro das descartadas). O
+/// `system.info` volta a dizer o que dizia.
+#[cfg(feature = "modo-teste")]
+pub fn anunciar_de_teste(onde: &Onde, journal: Option<bool>) -> Result<DeTeste, &'static str> {
+    let e = pelo_selo(onde, journal).map_err(|r| r.motivo)?;
+    let publica = sigilo::hex(&sigilo::publica_de(&e.chave));
+    let como_veio = COMO_VEIO.load(Ordering::Acquire);
+    anunciar(&e, &publica, 0);
+    COMO_VEIO.store(como_veio, Ordering::Release);
+    Ok(DeTeste {
+        publica: sigilo::publica_de(&e.chave),
+        origem: e.origem,
+        sem_estado_anterior: e.sem_estado_anterior,
+        descartadas: e.descartadas,
+        reparar: e.reparar,
+    })
 }

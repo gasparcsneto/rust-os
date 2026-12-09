@@ -287,7 +287,7 @@ fn abrir_pela_area<T: Tpm>(
     )
     .map_err(|f| match f {
         area::FalhaDasCandidatas::Recusa(r) => r,
-        area::FalhaDasCandidatas::Interrompida(e) => panic!("a ordem parou: {e:?}"),
+        area::FalhaDasCandidatas::Interrompida(e, _) => panic!("a ordem parou: {e:?}"),
     })
 }
 
@@ -352,6 +352,7 @@ fn reprova_a_mutacao_a_segunda_conferencia_pega_o_s2_forjado_com_a_publica_troca
         as_duas.err(),
         Some(RecusaDasCandidatas::NenhumS2 {
             s1_abertos: 1,
+            s1_descartados: 0,
             s2_descartados: 2
         }),
         "a segunda conferencia deixou o S2 forjado passar"
@@ -678,7 +679,7 @@ fn resiste_a_ordem_das_candidatas_contra_as_propriedades() {
         )
         .map_err(|f| match f {
             area::FalhaDasCandidatas::Recusa(r) => r,
-            area::FalhaDasCandidatas::Interrompida(()) => unreachable!(),
+            area::FalhaDasCandidatas::Interrompida((), _) => unreachable!(),
         });
         // A referência, escrita a partir da §2.3, passos 3 e 4.
         let mut ref_t = Vec::new();

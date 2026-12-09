@@ -894,6 +894,7 @@ fn a_candidata_forjada_na_frente_nao_esconde_a_verdadeira() {
         abrir_pela_area(&mut tpm, &mut a, &c, &m, &u).err(),
         Some(FalhaDasCandidatas::Recusa(RecusaDasCandidatas::NenhumS2 {
             s1_abertos: 1,
+            s1_descartados: 0,
             s2_descartados: 1
         }))
     );
@@ -952,6 +953,7 @@ fn as_copias_unidas_abrem_no_meio_da_gravacao() {
         abrir_pela_area(&mut tpm, &mut a, &c, &m, &u).err(),
         Some(FalhaDasCandidatas::Recusa(RecusaDasCandidatas::NenhumS2 {
             s1_abertos: 1,
+            s1_descartados: 0,
             s2_descartados: 0
         }))
     );
@@ -1070,7 +1072,7 @@ fn o_indice_apagado_interrompe_a_ordem() {
     );
     ancora::apagar(&mut tpm, GERACAO, &[]).unwrap();
     match abrir_pela_area(&mut tpm, &mut a, &c, &m, &u) {
-        Err(FalhaDasCandidatas::Interrompida(Erro::Codigo(rc))) => {
+        Err(FalhaDasCandidatas::Interrompida(Erro::Codigo(rc), _)) => {
             assert_eq!(rc, codigo::INDICE_INEXISTENTE, "{rc:#x}")
         }
         outro => panic!("o indice apagado nao interrompeu a ordem: {outro:?}"),
@@ -1177,7 +1179,7 @@ fn a_forjada_malformada_na_frente_nao_esconde_a_verdadeira() {
                     x.s1_descartados,
                     x.s2_descartados
                 ),
-                Err(FalhaDasCandidatas::Interrompida(Erro::Codigo(rc))) => {
+                Err(FalhaDasCandidatas::Interrompida(Erro::Codigo(rc), _)) => {
                     format!("INTERROMPIDA com {rc:#x}")
                 }
                 Err(e) => format!("{e:?}"),

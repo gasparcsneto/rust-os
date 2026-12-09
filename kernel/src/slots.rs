@@ -530,6 +530,24 @@ impl Configuracoes {
     }
 }
 
+/// O estado e as configurações aprovadas de uma entrada do journal, sem
+/// repô-los: o que um registro vai gravar, para o gatilho do avanço da
+/// geração (R13-I4, §8.4). `configuracoes` é o campo dela, se a entrada o
+/// tem.
+pub fn ler_dos_campos(
+    ativo: &[u8],
+    candidato: &[u8],
+    configuracoes: Option<&[u8]>,
+) -> Result<(Estado, Option<Configuracoes>), &'static str> {
+    let e =
+        Estado::dos_campos(ativo, candidato).ok_or("estado de atualizacao invalido no journal")?;
+    let c = match configuracoes {
+        Some(b) => Configuracoes::dos_bytes(b)?,
+        None => None,
+    };
+    Ok((e, c))
+}
+
 /// Repõe o estado de uma entrada do journal: a última vale. `configuracoes`
 /// é o campo dela, se a entrada o tem.
 pub fn restaurar(
@@ -537,12 +555,7 @@ pub fn restaurar(
     candidato: &[u8],
     configuracoes: Option<&[u8]>,
 ) -> Result<(), &'static str> {
-    let e =
-        Estado::dos_campos(ativo, candidato).ok_or("estado de atualizacao invalido no journal")?;
-    let c = match configuracoes {
-        Some(b) => Configuracoes::dos_bytes(b)?,
-        None => None,
-    };
+    let (e, c) = ler_dos_campos(ativo, candidato, configuracoes)?;
     com(|s| {
         s.estado = Some(e);
         s.configuracoes = c;

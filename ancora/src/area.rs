@@ -516,11 +516,22 @@ impl<I> core::fmt::Debug for Aberta<I> {
 pub enum RecusaDasCandidatas {
     /// Nenhum S1 da medição de agora abriu, ou nenhum leu o índice.
     NenhumS1 { s1_descartados: usize },
-    /// Algum S1 abriu, e nenhum S2 conferiu.
+    /// Algum S1 abriu, e nenhum S2 conferiu. Os S1 que não abriram antes
+    /// dos que abriram também contam (o B4 da revisão da I4.3).
     NenhumS2 {
         s1_abertos: usize,
+        s1_descartados: usize,
         s2_descartados: usize,
     },
+}
+
+/// As candidatas descartadas até um ponto da ordem: os S1 e os S2. Vão
+/// para a auditoria do boot também numa ordem interrompida (o B4 da revisão
+/// da I4.3): o que se descartou antes do erro é diagnóstico dele.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Descartadas {
+    pub s1: usize,
+    pub s2: usize,
 }
 
 impl RecusaDasCandidatas {
@@ -580,7 +591,13 @@ pub fn abrir_pelas_candidatas<G, I, E>(
         if s1.tipo != Tipo::S1 || s1.selado.politica() != politica_s1 {
             continue;
         }
-        let Some((mut senha, g)) = tentar_s1(s1).map_err(FalhaDasCandidatas::Interrompida)? else {
+        let ate_aqui = Descartadas {
+            s1: s1_descartados,
+            s2: s2_descartados,
+        };
+        let Some((mut senha, g)) =
+            tentar_s1(s1).map_err(|e| FalhaDasCandidatas::Interrompida(e, ate_aqui))?
+        else {
             s1_descartados += 1;
             continue;
         };
@@ -596,7 +613,13 @@ pub fn abrir_pelas_candidatas<G, I, E>(
                 continue;
             }
             tentados |= 1 << posicao;
-            match tentar_s2(s2, &mut senha).map_err(FalhaDasCandidatas::Interrompida)? {
+            let ate_aqui = Descartadas {
+                s1: s1_descartados,
+                s2: s2_descartados,
+            };
+            match tentar_s2(s2, &mut senha)
+                .map_err(|e| FalhaDasCandidatas::Interrompida(e, ate_aqui))?
+            {
                 Some(identidade) => {
                     return Ok(Aberta {
                         identidade,
@@ -613,6 +636,7 @@ pub fn abrir_pelas_candidatas<G, I, E>(
     } else {
         RecusaDasCandidatas::NenhumS2 {
             s1_abertos,
+            s1_descartados,
             s2_descartados,
         }
     }))
@@ -626,7 +650,7 @@ pub enum FalhaDasCandidatas<E> {
     /// Uma tentativa deu um erro que não é da candidata — o índice que
     /// sumiu, o TPM ocupado ou sem memória, o transporte —, e a ordem parou
     /// nele.
-    Interrompida(E),
+    Interrompida(E, Descartadas),
 }
 
 /// Se o erro de uma tentativa é a recusa da candidata — ela não abre, e a

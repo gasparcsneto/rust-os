@@ -171,6 +171,21 @@ pub enum Ponto {
     /// O nascimento medido: as duas cópias escritas, e a chave ainda não em
     /// uso — a persistência nem começou.
     SegundaCopiaV2 = 44,
+    /// Um avanço da geração com o selo medido (R13-I4, I4.4): o registro do
+    /// A1 confirmado pela âncora, os S2 da geração seguinte selados, e
+    /// nenhuma cópia da área escrita — a queda entre o A1 e o A2. Conta
+    /// como da gravação da operação.
+    AreaDaProximaSelada = 45,
+    /// O A2 pela metade: a cópia 0 da área com a geração seguinte escrita,
+    /// descarregada e relida, e a 1 não. Também no passo R do boot. Conta
+    /// como da última gravação.
+    AreaDaProximaNaCopia0 = 46,
+    /// O avanço confirmado (A5), e a área ainda com a geração de antes —
+    /// a queda entre o A5 e o A6. Conta como da gravação da confirmação.
+    AreaAntesDaLimpeza = 47,
+    /// O A6 pela metade: a cópia 0 limpa, e a 1 não. Também no passo R do
+    /// boot. Conta como da última gravação.
+    AreaLimpaNaCopia0 = 48,
 }
 
 static PONTO: AtomicU8 = AtomicU8::new(0);

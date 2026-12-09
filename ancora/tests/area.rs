@@ -426,7 +426,7 @@ fn rodar(
     )
     .map_err(|f| match f {
         FalhaDasCandidatas::Recusa(r) => r,
-        FalhaDasCandidatas::Interrompida(()) => unreachable!("nenhuma tentativa interrompe"),
+        FalhaDasCandidatas::Interrompida((), _) => unreachable!("nenhuma tentativa interrompe"),
     });
     (r, tentativas.into_inner(), soltas.into_inner())
 }
@@ -510,6 +510,7 @@ fn a_recusa_so_depois_de_todas() {
         r.err(),
         Some(RecusaDasCandidatas::NenhumS2 {
             s1_abertos: 8,
+            s1_descartados: 8,
             s2_descartados: 16
         })
     );
@@ -531,6 +532,7 @@ fn a_recusa_so_depois_de_todas() {
         RecusaDasCandidatas::NenhumS1 { s1_descartados: 0 },
         RecusaDasCandidatas::NenhumS2 {
             s1_abertos: 0,
+            s1_descartados: 0,
             s2_descartados: 0,
         },
     ] {
@@ -564,9 +566,10 @@ fn o_erro_que_nao_e_da_candidata_interrompe_a_ordem() {
     );
     assert_eq!(
         r.err(),
-        Some(FalhaDasCandidatas::Interrompida(Erro::Codigo(
-            codigo::INDICE_INEXISTENTE
-        )))
+        Some(FalhaDasCandidatas::Interrompida(
+            Erro::Codigo(codigo::INDICE_INEXISTENTE),
+            area::Descartadas::default()
+        ))
     );
     assert_eq!(*tentados.borrow(), [1]);
     // No S2: o primeiro S1 abre, o primeiro S2 dá o TPM ocupado; o segundo
@@ -587,7 +590,10 @@ fn o_erro_que_nao_e_da_candidata_interrompe_a_ordem() {
     );
     assert_eq!(
         r.err(),
-        Some(FalhaDasCandidatas::Interrompida(Erro::Codigo(0x922)))
+        Some(FalhaDasCandidatas::Interrompida(
+            Erro::Codigo(0x922),
+            area::Descartadas::default()
+        ))
     );
     assert_eq!(*tentados.borrow(), [1, 10]);
     // E as recusas da candidata descartam: a ordem segue até a última.
@@ -606,6 +612,77 @@ fn o_erro_que_nao_e_da_candidata_interrompe_a_ordem() {
     );
     let aberta = r.unwrap();
     assert_eq!((aberta.identidade, aberta.s2_descartados), (11, 1));
+}
+
+/// O B4 da revisão da I4.3: as contas chegam a quem chama em toda saída.
+/// Uma ordem interrompida leva os descartes de antes do erro; e a recusa
+/// "nenhum S2" diz os S1 descartados antes do que abriu, e não zero.
+#[test]
+fn as_contas_vao_na_ordem_interrompida_e_no_nenhum_s2() {
+    use ancora::{Erro, codigo};
+    // Dois S1 forjados na frente do verdadeiro, e dois S2 de 7.
+    let a = area_com(&[s1(1), s1(2), s1(3), s2(7, 10), s2(7, 11)]);
+    let copias = [valida(&a), Leitura::Vazia];
+    let u = area::unir(&copias).unwrap();
+    // O 1 e o 2 não abrem; o 3 abre e lê 7; o S2 10 não confere; o 11 dá o
+    // TPM ocupado: interrompida, com s1 2 e s2 1.
+    let r = area::abrir_pelas_candidatas(
+        &u,
+        &D2,
+        |g| Some(d3(g)),
+        |e| match e.selado().unico()[0] {
+            3 => Ok(Some(((), 7))),
+            _ => area::descartar::<((), u64)>(Err(Erro::Codigo(codigo::SENHA_ERRADA))),
+        },
+        |e, _| match e.selado().unico()[0] {
+            10 => Ok(None),
+            _ => area::descartar::<()>(Err(Erro::Codigo(0x922))),
+        },
+    );
+    assert_eq!(
+        r.err(),
+        Some(FalhaDasCandidatas::Interrompida(
+            Erro::Codigo(0x922),
+            area::Descartadas { s1: 2, s2: 1 }
+        ))
+    );
+    // Interrompida no S1: o que se descartou antes.
+    let r = area::abrir_pelas_candidatas(
+        &u,
+        &D2,
+        |g| Some(d3(g)),
+        |e| match e.selado().unico()[0] {
+            1 => area::descartar::<((), u64)>(Err(Erro::Codigo(codigo::SENHA_ERRADA))),
+            _ => area::descartar::<((), u64)>(Err(Erro::Codigo(codigo::INDICE_INEXISTENTE))),
+        },
+        |_, _| Ok(Some(())),
+    );
+    assert_eq!(
+        r.err(),
+        Some(FalhaDasCandidatas::Interrompida(
+            Erro::Codigo(codigo::INDICE_INEXISTENTE),
+            area::Descartadas { s1: 1, s2: 0 }
+        ))
+    );
+    // Nenhum S2: os dois S1 forjados contam.
+    let r = area::abrir_pelas_candidatas(
+        &u,
+        &D2,
+        |g| Some(d3(g)),
+        |e| match e.selado().unico()[0] {
+            3 => Ok(Some(((), 7))),
+            _ => Ok(None),
+        },
+        |_, _| Ok::<Option<()>, ()>(None),
+    );
+    assert_eq!(
+        r.err(),
+        Some(FalhaDasCandidatas::Recusa(RecusaDasCandidatas::NenhumS2 {
+            s1_abertos: 1,
+            s1_descartados: 2,
+            s2_descartados: 2
+        }))
+    );
 }
 
 /// A tabela do que é da candidata: o código base, com qualquer número de
