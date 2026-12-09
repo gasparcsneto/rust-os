@@ -405,7 +405,16 @@ pub(crate) fn atualizacao(arch: Arquitetura, release: bool) -> Result<ExitCode, 
     };
     // Cada compilação só quando a rodada tem algum cenário dela.
     if !normais.is_empty() {
-        rodar(&normais, &bancada(arch, release, &[])?)?;
+        // A compilação das imagens de bancada: a identidade nasce no primeiro
+        // boot, e a de produção não nasce até a (g) (R13-I4, §5).
+        rodar(
+            &normais,
+            &bancada(
+                arch,
+                release,
+                &[super::producao::FEATURE_DA_IMAGEM_DE_BANCADA],
+            )?,
+        )?;
     }
     if !de_queda.is_empty() {
         rodar(&de_queda, &bancada(arch, release, &[p::FEATURE_DE_QUEDAS])?)?;

@@ -511,8 +511,15 @@ pub fn medir() {
             crate::slots::ARQUITETURA,
             &c,
         );
-        match crate::fecho::estender_evento_com_recuo(crate::fecho::PCR, ev.bytes()) {
-            Ok((antes, depois)) => Evento::Estendido { antes, depois },
+        // Numa sessão salgada para a EK deste boot — a da área do selo, se
+        // há uma —, e não para a que responder (o I1). Sem área, a EK que
+        // respondeu fica fixada para o nascimento.
+        let ek = crate::selo::ek_do_boot();
+        match crate::fecho::estender_evento_com_recuo(crate::fecho::PCR, ev.bytes(), ek.as_ref()) {
+            Ok((antes, depois, vista)) => {
+                crate::selo::anotar_a_ek_vista(vista);
+                Evento::Estendido { antes, depois }
+            }
             Err(e) => Evento::Falhou(e.motivo()),
         }
     };
@@ -614,6 +621,68 @@ fn com_a_entrada<R>(
                 f(e)
             }
         }
+    })
+}
+
+/// O que a lista da instantânea diz de um arquivo — e não o erro do leitor
+/// (o B4 do adversário do lote 1 da R13-I4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presenca {
+    /// Fora da lista, e nenhum ancestral ilegível: não existe — ou a raiz
+    /// não existe, ou a medição não rodou.
+    Ausente,
+    /// Na lista, legível, de qualquer tipo.
+    Listada,
+    /// No estado 2: a entrada, um diretório acima dela, ou a raiz. A medida
+    /// diz "ilegível", e quem decide pela presença não a trata como
+    /// ausente.
+    Ilegivel,
+}
+
+/// A [`Presenca`] de `arquivo` na instantânea deste boot. Uma entrada
+/// abaixo de um diretório no estado 2 não se listou, e não é ausente: é
+/// ilegível, como o diretório. A decisão sobre a chave em arquivo vem
+/// daqui ([`crate::identidade`]), e não do erro do leitor: com estado 2, o
+/// erro não é função do `C`.
+pub fn presenca(arquivo: Arquivo) -> Presenca {
+    crate::arch::sem_interrupcoes(|| match INSTANTANEA.lock().as_ref() {
+        None | Some(Instantanea::Ausente) => Presenca::Ausente,
+        Some(Instantanea::Ilegivel(..)) => Presenca::Ilegivel,
+        Some(Instantanea::Listada(g)) => presenca_na_lista(g, arquivo.relativo()),
+    })
+}
+
+/// A presença de `relativo` nas entradas `g` (ver [`presenca`]).
+fn presenca_na_lista(g: &[Guardada], relativo: &str) -> Presenca {
+    let ilegivel = |e: &Guardada| matches!(e.estado, Estado::Ilegivel(_));
+    if let Some(e) = g.iter().find(|e| e.caminho == relativo) {
+        return if ilegivel(e) {
+            Presenca::Ilegivel
+        } else {
+            Presenca::Listada
+        };
+    }
+    // Os ancestrais: cada prefixo que termina antes de uma barra.
+    let acima_ilegivel = relativo
+        .match_indices('/')
+        .map(|(i, _)| &relativo[..i])
+        .any(|ancestral| g.iter().any(|e| e.caminho == ancestral && ilegivel(e)));
+    if acima_ilegivel {
+        Presenca::Ilegivel
+    } else {
+        Presenca::Ausente
+    }
+}
+
+/// Se a configuração medida tem o estado 2 em algum lugar: a raiz
+/// ilegível, ou uma entrada ilegível. Sem medição, também — não se sabe.
+/// O nascimento recusa uma configuração assim (A11): o operador conserta o
+/// disco e reinicia.
+pub fn tem_estado_2() -> bool {
+    crate::arch::sem_interrupcoes(|| match INSTANTANEA.lock().as_ref() {
+        None | Some(Instantanea::Ilegivel(..)) => true,
+        Some(Instantanea::Ausente) => false,
+        Some(Instantanea::Listada(g)) => g.iter().any(|e| matches!(e.estado, Estado::Ilegivel(_))),
     })
 }
 

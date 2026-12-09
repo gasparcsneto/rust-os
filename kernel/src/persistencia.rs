@@ -4114,43 +4114,64 @@ fn zerar_fora_do_journal() -> Result<(), &'static str> {
 // A área do selo da identidade
 // ---------------------------------------------------------------------------
 
-/// O setor da cópia `copia` da área do selo da identidade: o começo da
+/// O setor da cópia `copia` da área v2 do selo da identidade: o começo da
 /// reserva do fim da partição — fora das regiões do journal e fora da
-/// limpeza. Ver `ancora::identidade` e [`crate::selo`].
+/// limpeza —, 16 setores por cópia. Ver `ancora::area` e [`crate::selo`].
 fn setor_da_area(setores: u64, copia: usize) -> Result<u64, &'static str> {
     setores
         .checked_sub(diario::RESERVA_NO_FIM)
         .filter(|&base| base > 0)
-        .map(|base| base + copia as u64)
+        .map(|base| base + (copia * ancora::area::SETORES_DA_COPIA) as u64)
         .ok_or("a particao de estado nao tem a reserva do fim")
 }
 
-/// As duas cópias da área do selo da identidade, como estão no disco. Um
-/// setor que o disco não lê é [`ancora::identidade::Leitura::Ilegivel`].
-pub(crate) fn ler_a_area_da_identidade() -> Result<[ancora::identidade::Leitura; 2], &'static str> {
+// As duas cópias cabem na reserva, antes do último setor, que é o plano de
+// quedas da bancada.
+const _: () = assert!(2 * ancora::area::SETORES_DA_COPIA < diario::RESERVA_NO_FIM as usize);
+
+/// As duas cópias da área v2 do selo da identidade, como estão no disco.
+/// Uma cópia que o disco não lê é [`ancora::area::Leitura::Ilegivel`]; uma
+/// `DUKEIDT1` num dos dois setores da v1, `SemMedicao`. No heap: duas
+/// leituras com as entradas são uns 11 KiB.
+pub(crate) fn ler_a_area_da_identidade()
+-> Result<alloc::boxed::Box<[ancora::area::Leitura; 2]>, &'static str> {
     let mut j = janela()?;
-    let mut ler = |copia| -> Result<ancora::identidade::Leitura, &'static str> {
+    let mut b = alloc::vec![0u8; ancora::area::TAM_COPIA];
+    let mut lidas = Vec::with_capacity(2);
+    for copia in 0..2 {
         let setor = setor_da_area(j.setores, copia)?;
-        let mut b = [0u8; ancora::identidade::TAM_AREA];
-        Ok(match j.ler(setor, &mut b) {
-            Ok(()) => ancora::identidade::ler(&b),
-            Err(_) => ancora::identidade::Leitura::Ilegivel,
-        })
-    };
-    Ok([ler(0)?, ler(1)?])
+        lidas.push(match j.ler(setor, &mut b) {
+            Ok(()) => ancora::area::ler(
+                b.as_slice()
+                    .try_into()
+                    .map_err(|_| "o tamanho da copia da area")?,
+            ),
+            Err(_) => ancora::area::Leitura::Ilegivel,
+        });
+    }
+    lidas
+        .into_boxed_slice()
+        .try_into()
+        .map_err(|_| "as duas copias da area")
 }
 
-/// Grava a cópia `copia` da área do selo da identidade e descarrega o
-/// disco: quando volta, a cópia é durável.
+/// Grava a cópia `copia` da área v2 do selo da identidade, descarrega o
+/// disco e a relê: quando volta, a cópia é durável e é a gravada (A10).
 pub(crate) fn gravar_a_area_da_identidade(
     copia: usize,
-    bytes: &[u8; ancora::identidade::TAM_AREA],
+    bytes: &[u8; ancora::area::TAM_COPIA],
 ) -> Result<(), &'static str> {
     duravel()?;
     let mut j = janela()?;
     let setor = setor_da_area(j.setores, copia)?;
     j.escrever(setor, bytes)?;
-    j.descarregar()
+    j.descarregar()?;
+    let mut lida = alloc::vec![0u8; ancora::area::TAM_COPIA];
+    j.ler(setor, &mut lida)?;
+    if lida[..] != bytes[..] {
+        return Err("a copia da area do selo relida nao e a gravada");
+    }
+    Ok(())
 }
 
 /// Se a partição de estado tem journal: alguma região começa por um
@@ -4179,20 +4200,49 @@ fn no_tpm<R>(
     crate::tpm::com_o_tpm(f).ok_or(ancora::Erro::Transporte("sem TPM"))?
 }
 
-/// A conexão da identidade com o TPM: a EK — conferida com `esperada`,
-/// a da área, ou aceita como vier, no nascimento — e o primário do cofre
-/// recriado, em guardas que os tiram do TPM em qualquer saída. Não toca
-/// índice nenhum: a senha da âncora deriva da identidade, e esta conexão
-/// leva uma zerada que nenhum comando usa.
-fn conectar_a_identidade(
-    esperada: Option<&[u8; 64]>,
-) -> Result<(Conectada, CofreAberto), ancora::Erro> {
+/// A conexão da identidade com o TPM: a EK — conferida com `esperada`
+/// antes de qualquer sessão — e o primário do cofre recriado, que saem do
+/// TPM em qualquer saída (o primário antes da sessão). Ela não toca a
+/// âncora da persistência: a senha da âncora deriva da identidade, e esta
+/// conexão leva uma zerada que nenhum comando usa.
+struct ConexaoDaIdentidade {
+    cofre: CofreAberto,
+    conectada: Conectada,
+}
+
+impl ConexaoDaIdentidade {
+    /// A EK do TPM desta conexão.
+    fn ek(&self) -> [u8; 64] {
+        self.conectada
+            .0
+            .as_ref()
+            .expect("posta na conexao")
+            .ponto_do_tpm()
+    }
+
+    /// Um passo com a âncora, o primário e o TPM.
+    fn passo<R>(
+        &mut self,
+        f: impl FnOnce(
+            &mut ancora::Ancora,
+            &ancora::cofre::Cofre,
+            &mut crate::tpm::Interface,
+        ) -> Result<R, ancora::Erro>,
+    ) -> Result<R, ancora::Erro> {
+        let a = self.conectada.0.as_mut().expect("posta na conexao");
+        let c = self.cofre.0.as_ref().expect("posto na conexao");
+        no_tpm(|t| f(a, c, t))
+    }
+}
+
+/// Conecta a identidade ao TPM, com a EK conferida com `esperada`.
+fn conectar_a_identidade(esperada: Option<&[u8; 64]>) -> Result<ConexaoDaIdentidade, ancora::Erro> {
     let mut conectada = Conectada(Some(no_tpm(|t| {
         ancora::Ancora::conectar(t, INDICE_DA_ANCORA, [0; 32], esperada)
     })?));
     let a = conectada.0.as_mut().expect("posta acima");
     let cofre = CofreAberto(Some(no_tpm(|t| a.abrir_cofre(t, &[], &mut Sorteio))?));
-    Ok((conectada, cofre))
+    Ok(ConexaoDaIdentidade { cofre, conectada })
 }
 
 /// Um passo com uma âncora: a da persistência aberta, se houver — a EK dela
@@ -4287,33 +4337,206 @@ pub(crate) fn indices_do_duke_no_tpm() -> Result<bool, ancora::Erro> {
     })
 }
 
-/// Abre o selado da identidade no TPM da EK `ek`: a conexão confere a EK
-/// antes de qualquer sessão, e tudo sai do TPM no fim.
-pub(crate) fn abrir_a_identidade(
-    ek: &[u8; 64],
-    selado: &ancora::cofre::SeladoDaIdentidade,
-) -> Result<ancora::cofre::Semente, ancora::Erro> {
-    let (mut conectada, cofre) = conectar_a_identidade(Some(ek))?;
-    let a = conectada.0.as_mut().expect("posta na conexao");
-    let c = cofre.0.as_ref().expect("posto na conexao");
-    no_tpm(|t| a.abrir_identidade(t, c, selado, &mut Sorteio))
+/// A senha do índice de geração que a identidade `chave` dá: a mesma
+/// derivação de [`senha_da_geracao`], de uma chave que ainda não está em
+/// uso — a que o selo abre, ou a que nasce.
+fn senha_da_geracao_de(chave: &[u8; 32]) -> [u8; 32] {
+    sigilo::resumo::hkdf_rfc5869(
+        b"Duke persistencia v1",
+        chave,
+        &[b"cofre: senha da geracao"],
+    )
 }
 
-/// Sela a chave da identidade no TPM da máquina e a abre de volta: o selo
-/// que o disco vai guardar abre esta chave. Devolve a EK do TPM, que a
-/// área fixa, e o selado.
-pub(crate) fn selar_a_identidade(
-    chave: &[u8; 32],
-) -> Result<([u8; 64], ancora::cofre::SeladoDaIdentidade), ancora::Erro> {
-    let (mut conectada, cofre) = conectar_a_identidade(None)?;
-    let a = conectada.0.as_mut().expect("posta na conexao");
-    let c = cofre.0.as_ref().expect("posto na conexao");
-    let selado = no_tpm(|t| a.selar_identidade(t, c, chave, &mut Sorteio))?;
-    let aberta = no_tpm(|t| a.abrir_identidade(t, c, &selado, &mut Sorteio))?;
-    if aberta.como_bytes() != chave {
-        return Err(ancora::Erro::SeladoEstranho);
+/// Por que o selo medido não deu uma identidade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FalhaDoSelo {
+    /// Antes das candidatas, ou um erro que as interrompeu: o motivo.
+    Motivo(&'static str),
+    /// Todas as candidatas tentadas, e nenhuma abriu: a recusa e as contas.
+    Candidatas(ancora::area::RecusaDasCandidatas),
+}
+
+/// O motivo de um erro do TPM na abertura ou no nascimento do selo.
+fn motivo_do_selo(e: ancora::Erro) -> &'static str {
+    match e {
+        ancora::Erro::ChaveDoTpmTrocada => {
+            "o TPM nao e o do nascimento da identidade: outra chave de endosso"
+        }
+        outro => outro.motivo(),
     }
-    Ok((a.ponto_do_tpm(), selado))
+}
+
+/// Se a identidade aberta `i` confere (§2.3, passo 5): a pública dela é a
+/// da área, e a senha que ela dá é a `P'` do S1 que abriu. A segunda prende
+/// `I` à `P` do S1, e pega o S2 forjado com outra identidade e a `P`
+/// verdadeira; nenhuma das duas prova que a identidade nasceu aqui (a
+/// C-ORIGEM, para o dono).
+fn a_identidade_confere(
+    i: &ancora::cofre::Semente,
+    publica: &[u8; 32],
+    geracao: &ancora::cofre::Geracao,
+) -> bool {
+    if sigilo::publica_de(i.como_bytes()) != *publica {
+        return false;
+    }
+    let mut p = senha_da_geracao_de(i.como_bytes());
+    let confere = geracao.tem_a_senha(&p);
+    sigilo::zeroize::Zeroize::zeroize(&mut p);
+    confere
+}
+
+/// A abertura do selo medido no boot (o desenho da R13-I4, §2.3, passos 2 a
+/// 6): a conexão com a EK da `uniao`, o que o selo `exigir` com ela, a
+/// medição de agora lida pela âncora na `selecao`, e as candidatas na ordem de
+/// [`ancora::area::abrir_pelas_candidatas`] — cada S1 com o `d₂` de agora
+/// abre e lê o índice `indice` com a senha que saiu; cada S2 da geração lida
+/// abre com ela, e a identidade passa pelas duas conferências
+/// ([`a_identidade_confere`]).
+///
+/// **A vida de `P'`**: a senha de cada S1 vive dentro da tentativa dele e
+/// da ordem, e se apaga ao sair ([`ancora::cofre::Geracao`]) — também
+/// depois da conferência que a usa. Nenhuma cópia dela sai daqui: a
+/// persistência deriva a dela da identidade, quando a abre.
+///
+/// Só a recusa da candidata a descarta; um erro que não é dela interrompe,
+/// com o motivo dele (o B2 da revisão da I4.2).
+pub(crate) fn abrir_o_selo_medido(
+    uniao: &ancora::area::Uniao,
+    selecao: ancora::medida::Selecao,
+    indice: u32,
+    exigir: impl FnOnce() -> Result<(), &'static str>,
+) -> Result<ancora::area::Aberta<ancora::cofre::Semente>, FalhaDoSelo> {
+    use ancora::area::{self, FalhaDasCandidatas};
+    use ancora::estagios::{politica_s1, politica_s2};
+    let motivo = |e: ancora::Erro| FalhaDoSelo::Motivo(motivo_do_selo(e));
+    let mut conexao = conectar_a_identidade(Some(uniao.ek)).map_err(motivo)?;
+    // Com a EK conferida, o que o selo exige antes da medição — o `ev(C)`
+    // deste boot estendido (o I1).
+    exigir().map_err(FalhaDoSelo::Motivo)?;
+    let mu = conexao
+        .passo(|a, _, t| a.ler_pcrs(t, selecao, &mut Sorteio))
+        .map_err(motivo)?;
+    let d2 = politica_s1(&mu).map_err(motivo)?;
+    let conexao = core::cell::RefCell::new(conexao);
+    area::abrir_pelas_candidatas(
+        uniao,
+        &d2,
+        |g| politica_s2(&mu, indice, g).ok(),
+        |s1| {
+            let mut c = conexao.borrow_mut();
+            let Some(mut g) = area::descartar(c.passo(|a, cofre, t| {
+                a.abrir_s1(t, cofre, &mu, s1.selado(), indice, &mut Sorteio)
+            }))?
+            else {
+                return Ok(None);
+            };
+            let k = area::descartar(c.passo(|a, _, t| a.ler_geracao(t, &mut g, &mut Sorteio)))?;
+            Ok(k.map(|k| (g, k)))
+        },
+        |s2, g| {
+            let mut c = conexao.borrow_mut();
+            let Some(i) = area::descartar(c.passo(|a, cofre, t| {
+                a.abrir_s2(t, cofre, &mu, g, s2.geracao(), s2.selado(), &mut Sorteio)
+            }))?
+            else {
+                return Ok(None);
+            };
+            Ok(a_identidade_confere(&i, uniao.publica, g).then_some(i))
+        },
+    )
+    .map_err(|f| match f {
+        FalhaDasCandidatas::Recusa(r) => FalhaDoSelo::Candidatas(r),
+        FalhaDasCandidatas::Interrompida(e) => motivo(e),
+    })
+}
+
+/// O nascimento medido no TPM (o desenho da R13-I4, §2.5, passos 2 a 4),
+/// para a identidade `chave` já sorteada:
+///
+/// 1. a conexão, com a EK conferida com `ek` — a deste boot, fixada na
+///    medição da configuração (o I1);
+/// 2. a medição `μ₀` lida pela âncora na `selecao`, e `conferir` — o gancho
+///    da C-4 e a fórmula do PCR 8, que o selo dá — antes de qualquer
+///    escrita no TPM;
+/// 3. o índice de geração `indice` **definido aqui**, com a senha
+///    `P = HKDF(I)`, avançado e lido: `k₀`. O `PolicyNV` precisa do índice
+///    escrito — o nome dele com `ESCRITO` — e do valor; um contador novo
+///    nasce no maior valor que o TPM já viu, que não se prevê. A
+///    persistência acha depois o índice definido e o journal sem geração, e
+///    segue sem mudança;
+/// 4. o `S1(μ₀; P)` e o `S2(μ₀, k₀; I)`, e os dois abertos de volta: o S1
+///    dá a `P` e lê `k₀`, o S2 dá a `I`.
+///
+/// Devolve a área com as duas entradas, que o selo grava. Uma queda depois
+/// do passo 3 e antes da primeira cópia deixa o índice sem área e sem
+/// journal: o boot seguinte recusa, "reinstale" (§8.3).
+pub(crate) fn nascer_no_selo_medido(
+    chave: &[u8; 32],
+    selecao: ancora::medida::Selecao,
+    indice: u32,
+    ek: &[u8; 64],
+    conferir: impl FnOnce(&ancora::medida::Medicao) -> Result<(), &'static str>,
+) -> Result<ancora::area::Area, &'static str> {
+    use ancora::area::{Area, Entrada};
+    let mut conexao = conectar_a_identidade(Some(ek)).map_err(motivo_do_selo)?;
+    let mu0 = conexao
+        .passo(|a, _, t| a.ler_pcrs(t, selecao, &mut Sorteio))
+        .map_err(motivo_do_selo)?;
+    conferir(&mu0)?;
+    let mut g = ancora::cofre::Geracao::nova(indice, senha_da_geracao_de(chave));
+    if conexao
+        .passo(|a, _, t| a.geracao_existe(t, &mut g))
+        .map_err(motivo_do_selo)?
+    {
+        return Err("o indice de geracao ja existe no TPM: o nascimento nao o define de novo");
+    }
+    let k0 = conexao
+        .passo(|a, _, t| {
+            a.definir_geracao(t, &mut g, &[], &mut Sorteio)?;
+            a.valor_da_geracao(t, &mut g, &mut Sorteio)
+        })
+        .map_err(motivo_do_selo)?;
+    #[cfg(feature = "quedas")]
+    crate::quedas::aqui(crate::quedas::Ponto::IndiceDefinido);
+    let s1 = conexao
+        .passo(|a, c, t| a.selar_s1(t, c, &mu0, &g, &mut Sorteio))
+        .map_err(motivo_do_selo)?;
+    let s2 = conexao
+        .passo(|a, c, t| a.selar_s2(t, c, &mu0, indice, k0, chave, &mut Sorteio))
+        .map_err(motivo_do_selo)?;
+    // De volta: o S1 dá a `P` e lê `k₀`; o S2, com ela, dá a `I`. O selo que
+    // o disco vai guardar abre esta identidade nesta medição.
+    let mut de_volta = conexao
+        .passo(|a, c, t| a.abrir_s1(t, c, &mu0, &s1, indice, &mut Sorteio))
+        .map_err(motivo_do_selo)?;
+    let lido = conexao
+        .passo(|a, _, t| a.ler_geracao(t, &mut de_volta, &mut Sorteio))
+        .map_err(motivo_do_selo)?;
+    let i = conexao
+        .passo(|a, c, t| a.abrir_s2(t, c, &mu0, &mut de_volta, k0, &s2, &mut Sorteio))
+        .map_err(motivo_do_selo)?;
+    let mut p = senha_da_geracao_de(chave);
+    let conferiu = lido == k0 && de_volta.tem_a_senha(&p) && i.como_bytes() == chave;
+    sigilo::zeroize::Zeroize::zeroize(&mut p);
+    drop((i, de_volta, g));
+    if !conferiu {
+        return Err("o selo da identidade nascida nao abriu de volta o que selou");
+    }
+    #[cfg(feature = "quedas")]
+    crate::quedas::aqui(crate::quedas::Ponto::SelosFeitos);
+    let mut area = Area::nova(1, conexao.ek(), sigilo::publica_de(chave));
+    area.incluir(Entrada::s1(s1))
+        .and_then(|()| area.incluir(Entrada::s2(k0, s2)))
+        .map_err(|_| "a area nova nao tem lugar para os dois selos")?;
+    Ok(area)
+}
+
+/// Só para a suíte: o índice de geração `indice` sai do TPM — o de um
+/// nascimento de teste —, pela conexão da identidade. Só os testes apagam.
+#[cfg(feature = "modo-teste")]
+pub(crate) fn apagar_o_indice_de_teste(indice: u32) -> Result<(), ancora::Erro> {
+    no_tpm(|t| ancora::apagar(t, indice, &[]))
 }
 
 /// Na bancada: o plano de quedas, lido antes do selo da identidade — que
@@ -4700,15 +4923,23 @@ pub fn gravar_operacao(
 }
 
 /// A entrada do estado da atualização A/B: a ativa e a candidata, como
-/// [`crate::slots::campos`] as codifica, e o motivo da mudança.
+/// [`crate::slots::campos`] as codifica, o motivo da mudança, e as
+/// configurações aprovadas — o `C_a` e o `C_c` (R13-I4, §8.1), de
+/// [`crate::slots::campo_das_configuracoes`]: só para selar.
 pub fn entrada_da_atualizacao(
     ativo: &[u8],
     candidato: &[u8],
     motivo: &str,
 ) -> Result<Vec<u8>, &'static str> {
+    let configuracoes = crate::slots::campo_das_configuracoes();
     entrada(
         tipo::ATUALIZACAO_ESTADO,
-        &[ativo, candidato, motivo.as_bytes()],
+        &[
+            ativo,
+            candidato,
+            motivo.as_bytes(),
+            configuracoes.as_slice(),
+        ],
     )
 }
 
@@ -5187,7 +5418,11 @@ pub(crate) fn reaplicar_entrada(e: &[u8]) -> Result<(), &'static str> {
             Err("entrada do armazem no formato de antes do volume")
         }
         (tipo::ATUALIZACAO_ESTADO, [ativo, candidato, _motivo]) => {
-            crate::slots::restaurar(ativo, candidato)
+            crate::slots::restaurar(ativo, candidato, None)
+        }
+        // Com as configurações aprovadas (R13-I4, §8.1).
+        (tipo::ATUALIZACAO_ESTADO, [ativo, candidato, _motivo, configuracoes]) => {
+            crate::slots::restaurar(ativo, candidato, Some(*configuracoes))
         }
         (tipo::AUDITORIA_LACUNA, [primeira, ultima, elo]) => {
             let l = politica::auditoria::Lacuna {

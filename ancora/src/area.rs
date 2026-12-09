@@ -2,8 +2,8 @@
 //! decisão do boot com eles, e a ordem em que se tentam (R13-BOOT, a C-2
 //! (b'), I4.2).
 //!
-//! Nada no kernel usa isto ainda: a área v1 ([`crate::identidade`]) é a do
-//! boot de hoje, até a I4.3.
+//! É a área do boot desde a I4.3 (`kernel/src/selo.rs`). A v1
+//! ([`crate::identidade`]) só se reconhece, para a recusa "reinstale".
 //!
 //! # A área
 //!
@@ -59,10 +59,13 @@
 //! com a política da medição de agora, na ordem da união, a tentativa dá a
 //! senha `P'` e a geração `g` lida com ela; para cada S2 de `g` com a
 //! política de `g`, a tentativa dá a identidade `I'` conferida. Uma
-//! tentativa que falha descarta só aquela candidata, e a recusa vem só
+//! tentativa recusada descarta só aquela candidata, e a recusa vem só
 //! depois de todas — no máximo 32, 16 por cópia. Uma candidata forjada posta
-//! na frente não esconde a verdadeira.
+//! na frente não esconde a verdadeira. Um erro que não é da candidata
+//! ([`da_candidata`]) — o índice que sumiu, o TPM ocupado, o transporte —
+//! interrompe a ordem com ele.
 
+use crate::Erro;
 use crate::cripto::{self, TAM};
 use crate::medida::SeladoMedido;
 
@@ -224,6 +227,14 @@ impl Area {
     /// A cópia como vai para o disco, na [`VERSAO`].
     pub fn em_bytes(&self) -> [u8; TAM_COPIA] {
         let mut b = [0u8; TAM_COPIA];
+        self.escrever(&mut b);
+        b
+    }
+
+    /// [`Area::em_bytes`] em `b`, sem uma cópia de 8 KiB na pilha de quem
+    /// chama — o kernel a escreve num bloco do heap.
+    pub fn escrever(&self, b: &mut [u8; TAM_COPIA]) {
+        b.fill(0);
         let tam = TAM_ENTRADA;
         b[..8].copy_from_slice(&MAGIA);
         b[8..N].copy_from_slice(&VERSAO.to_le_bytes());
@@ -246,7 +257,6 @@ impl Area {
         }
         let resumo = cripto::resumo(&[&b[..RESUMO]]);
         b[RESUMO..].copy_from_slice(&resumo);
-        b
     }
 }
 
@@ -532,24 +542,34 @@ impl RecusaDasCandidatas {
 /// - `politica_s2`: o `d₃` da medição de agora para uma geração. Só os S2
 ///   da geração `g` com o `d₃` de `g` se tentam.
 /// - `tentar_s1`: abre um S1 e lê o índice com a senha que saiu — o par
-///   `(P', g)` —, ou `None`. A `P'` de uma tentativa que não termina com uma
+///   `(P', g)` —, `Ok(None)` quando a recusa é da candidata, ou o erro que
+///   interrompe a ordem. A `P'` de uma tentativa que não termina com uma
 ///   identidade sai de uso (e da memória, se o tipo a apaga ao sair) antes
 ///   do S1 seguinte.
 /// - `tentar_s2`: abre um S2 com a `P'` e confere a identidade — a pública
-///   da área e a derivação de `P'` —, ou `None`.
+///   da área e a derivação de `P'` —, `Ok(None)` quando a recusa é da
+///   candidata (as duas conferências inclusive), ou o erro que interrompe.
+///
+/// **Só a recusa da candidata a descarta** (o B2 da revisão da I4.2): uma
+/// senha errada, uma política que não confere, outra medição, um bloco que
+/// não carrega, o selado estranho e as conferências ([`da_candidata`],
+/// [`descartar`]). O índice que sumiu, o TPM ocupado, a memória dele e o
+/// transporte não dizem nada da candidata: interrompem a ordem com o erro
+/// deles ([`FalhaDasCandidatas::Interrompida`]), e não viram "a versão ou a
+/// configuração não são as aprovadas".
 ///
 /// Cada S2 se tenta uma vez só, pelo primeiro S1 que abre e lê a geração
 /// dele. Todo S1 que lê o índice dá a mesma senha — a do índice —, e a
 /// mesma geração — o valor dele —, e um S2 que não abriu com elas não abre
 /// de novo: tentar outra vez só gastaria o TPM e contaria a mesma candidata
 /// duas vezes na auditoria.
-pub fn abrir_pelas_candidatas<G, I>(
+pub fn abrir_pelas_candidatas<G, I, E>(
     uniao: &Uniao,
     politica_s1: &[u8; TAM],
     mut politica_s2: impl FnMut(u64) -> Option<[u8; TAM]>,
-    mut tentar_s1: impl FnMut(&Entrada) -> Option<(G, u64)>,
-    mut tentar_s2: impl FnMut(&Entrada, &mut G) -> Option<I>,
-) -> Result<Aberta<I>, RecusaDasCandidatas> {
+    mut tentar_s1: impl FnMut(&Entrada) -> Result<Option<(G, u64)>, E>,
+    mut tentar_s2: impl FnMut(&Entrada, &mut G) -> Result<Option<I>, E>,
+) -> Result<Aberta<I>, FalhaDasCandidatas<E>> {
     let mut s1_descartados = 0;
     let mut s1_abertos = 0;
     let mut s2_descartados = 0;
@@ -560,7 +580,7 @@ pub fn abrir_pelas_candidatas<G, I>(
         if s1.tipo != Tipo::S1 || s1.selado.politica() != politica_s1 {
             continue;
         }
-        let Some((mut senha, g)) = tentar_s1(s1) else {
+        let Some((mut senha, g)) = tentar_s1(s1).map_err(FalhaDasCandidatas::Interrompida)? else {
             s1_descartados += 1;
             continue;
         };
@@ -576,7 +596,7 @@ pub fn abrir_pelas_candidatas<G, I>(
                 continue;
             }
             tentados |= 1 << posicao;
-            match tentar_s2(s2, &mut senha) {
+            match tentar_s2(s2, &mut senha).map_err(FalhaDasCandidatas::Interrompida)? {
                 Some(identidade) => {
                     return Ok(Aberta {
                         identidade,
@@ -588,12 +608,70 @@ pub fn abrir_pelas_candidatas<G, I>(
             }
         }
     }
-    if s1_abertos == 0 {
-        Err(RecusaDasCandidatas::NenhumS1 { s1_descartados })
+    Err(FalhaDasCandidatas::Recusa(if s1_abertos == 0 {
+        RecusaDasCandidatas::NenhumS1 { s1_descartados }
     } else {
-        Err(RecusaDasCandidatas::NenhumS2 {
+        RecusaDasCandidatas::NenhumS2 {
             s1_abertos,
             s2_descartados,
-        })
+        }
+    }))
+}
+
+/// Por que a ordem das candidatas não deu uma identidade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FalhaDasCandidatas<E> {
+    /// Todas tentadas, e nenhuma abriu: a recusa, com as contas.
+    Recusa(RecusaDasCandidatas),
+    /// Uma tentativa deu um erro que não é da candidata — o índice que
+    /// sumiu, o TPM ocupado ou sem memória, o transporte —, e a ordem parou
+    /// nele.
+    Interrompida(E),
+}
+
+/// Se o erro de uma tentativa é a recusa da candidata — ela não abre, e a
+/// seguinte se tenta —, e não um erro que interrompe a ordem (o B2 da
+/// revisão da I4.2).
+///
+/// São da candidata, pelo código base da resposta (sem o número do
+/// parâmetro, do handle ou da sessão):
+///
+/// - `TPM_RC_BAD_AUTH` (`0x0A2`): a senha do S1 forjado não lê o índice, ou
+///   não autoriza o `PolicyNV` do S2;
+/// - `TPM_RC_POLICY` (`0x126`): o `PolicyNV` com outra geração;
+/// - `TPM_RC_VALUE` (`0x084`): o `PolicyPCR` com outra medição;
+/// - `TPM_RC_INTEGRITY` (`0x09F`): o `TPM2_Load` de um bloco mexido, de
+///   outro TPM, ou com outra política escrita ao lado;
+/// - [`Erro::SeladoEstranho`]: o objeto não é o que o Duke cria.
+///
+/// Todo o resto interrompe: `TPM_RC_HANDLE` do índice apagado, os avisos
+/// (`TPM_RC_RETRY`, a memória do TPM), o transporte, a resposta que não
+/// autentica, a malformada, a EK trocada.
+pub fn da_candidata(e: &Erro) -> bool {
+    match *e {
+        Erro::SeladoEstranho => true,
+        Erro::Codigo(rc) => {
+            // O formato 1 (bit 7) leva o número do parâmetro, do handle ou
+            // da sessão nos bits 6 e 8 a 11: o erro é o dos bits 0 a 5. O
+            // formato 0 não tem número: os avisos (bit 11) ficam de fora.
+            let base = if rc & 0x080 != 0 {
+                0x080 | (rc & 0x03F)
+            } else {
+                rc
+            };
+            matches!(base, 0x0A2 | 0x126 | 0x084 | 0x09F)
+        }
+        _ => false,
+    }
+}
+
+/// O resultado de uma operação de uma tentativa, para
+/// [`abrir_pelas_candidatas`]: o valor; `Ok(None)` com a recusa da
+/// candidata ([`da_candidata`]); ou o erro que interrompe.
+pub fn descartar<T>(r: Result<T, Erro>) -> Result<Option<T>, Erro> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if da_candidata(&e) => Ok(None),
+        Err(e) => Err(e),
     }
 }

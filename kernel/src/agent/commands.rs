@@ -3906,6 +3906,15 @@ fn system_info(_params: Json, w: &mut JsonWriter) -> fmt::Result {
                 Some(k) => w.str_value(&sigilo::hex(&k))?,
                 None => w.null_value()?,
             }
+            // Aberta do selo com o journal, ou sem ele — reinstalação ou
+            // injeção (R13-I4, A2 (b)) —, e o aviso: "nascida neste boot",
+            // ou o da abertura sem estado anterior. Só sinaliza.
+            if let Some(anterior) = crate::selo::estado_anterior() {
+                w.field_bool("previous_state", anterior)?;
+            }
+            if let Some(aviso) = crate::selo::aviso() {
+                w.field_str("notice", aviso)?;
+            }
         }
         crate::identidade::SituacaoDaChave::Pendente => w.field_str("origin", "pending")?,
         crate::identidade::SituacaoDaChave::Sem(motivo) => {

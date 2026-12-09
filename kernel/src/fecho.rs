@@ -272,13 +272,49 @@ pub(crate) fn estender_com_recuo(pcr: u32) -> Result<([u8; 32], [u8; 32]), ancor
     estender_e_conferir(pcr, false).or_else(|_| estender_e_conferir(pcr, true))
 }
 
-/// [`estender_com_recuo`] com outro `evento` — o da configuração.
+/// O PCR antes e depois de um evento, e a EK do TPM que o estendeu.
+pub(crate) type EventoEstendido = ([u8; 32], [u8; 32], [u8; 64]);
+
+/// O evento da configuração, com o recuo: as duas tentativas numa âncora
+/// conectada só para ela, com a EK conferida com `ek` antes de qualquer
+/// sessão — a EK deste boot, fixada pela área do selo antes da medição (o
+/// I1 do adversário do lote 1 da R13-I4) —, ou aceita como vier, sem ela.
+/// Devolve o PCR antes e depois, e a EK que respondeu.
+///
+/// O fecho não passa por aqui: ele fecha com qualquer TPM que responda.
 pub(crate) fn estender_evento_com_recuo(
     pcr: u32,
     evento: &[u8],
-) -> Result<([u8; 32], [u8; 32]), ancora::Erro> {
-    estender_evento_e_conferir(pcr, evento, false)
-        .or_else(|_| estender_evento_e_conferir(pcr, evento, true))
+    ek: Option<&[u8; 64]>,
+) -> Result<EventoEstendido, ancora::Erro> {
+    let resumo = ancora::medida::resumo_do_evento(evento);
+    let so_ele = ancora::medida::Selecao::nova(&[pcr]).ok_or(ancora::Erro::RespostaMalformada(
+        "o PCR do evento nao e um dos 24",
+    ))?;
+    let tentar = || {
+        crate::persistencia::com_uma_ancora_nova(ek, |a, t| {
+            let ler = |a: &mut ancora::Ancora, t: &mut crate::tpm::Interface| {
+                a.ler_pcrs(t, so_ele, &mut crate::persistencia::Sorteio)
+                    .and_then(|m| {
+                        m.valor(pcr)
+                            .copied()
+                            .ok_or(ancora::Erro::RespostaMalformada(
+                                "a leitura nao trouxe o PCR",
+                            ))
+                    })
+            };
+            let antes = ler(a, t)?;
+            a.registrar_evento_pcr(t, pcr, evento, &mut crate::persistencia::Sorteio)?;
+            let depois = ler(a, t)?;
+            if depois != ancora::medida::estendido(&antes, &resumo) {
+                return Err(ancora::Erro::RespostaMalformada(
+                    "o PCR depois do evento nao e o de antes estendido por ele",
+                ));
+            }
+            Ok((antes, depois, a.ponto_do_tpm()))
+        })
+    };
+    tentar().or_else(|_| tentar())
 }
 
 /// O fecho do boot: depois da última abertura, com qualquer desfecho dela.

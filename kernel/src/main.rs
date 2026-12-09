@@ -70,6 +70,7 @@ mod autorizacao;
 mod aviso;
 mod barra;
 mod bloco;
+mod boot_medido;
 mod botao;
 mod chaves;
 mod configuracao;
@@ -519,6 +520,10 @@ pub fn inicio_comum(canal_agente: bool) -> ! {
     // um TPM que demora. Ainda com um núcleo só, como a medida pede (no x86,
     // contra o PIT). Ver [`hora::iniciar_a_regua`].
     hora::iniciar_a_regua();
+    // A EK do TPM fixada pela área do selo, antes da medição: o `ev(C)` se
+    // estende numa sessão salgada para a EK do nascimento da identidade, e
+    // não para a que responder (R13-I4, o I1). Ver [`selo`].
+    selo::fixar_a_ek_do_boot();
     configuracao::medir();
     // A imagem de onde o kernel veio, conferida com o registro de chaves
     // medido; e o pacote dela, por cima da raiz.

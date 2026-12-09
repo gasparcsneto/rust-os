@@ -9,8 +9,8 @@
 //! cada estágio — [`Ancora::selar_s1`], [`Ancora::abrir_s1`],
 //! [`Ancora::selar_s2`], [`Ancora::abrir_s2`]. A área do disco que guarda os
 //! selados, e a ordem em que o boot os tenta, estão em [`crate::area`]. O
-//! kernel ainda não usa nada disto: o nascimento e a abertura medidos são a
-//! I4.3.
+//! nascimento e a abertura medidos do kernel (a I4.3) os usam pela
+//! persistência — ver `kernel/src/selo.rs`.
 //!
 //! # As políticas
 //!

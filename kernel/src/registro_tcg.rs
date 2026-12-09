@@ -245,8 +245,9 @@ fn copiar_a_viva(em: u64, teto: u64) -> Result<Vec<u8>, &'static str> {
 }
 
 /// O evento esperado no PCR 8 deste boot, do M que o kernel conferiu — e
-/// não do registro.
-fn evento_esperado() -> Option<medicao::Evento> {
+/// não do registro. O nascimento da identidade confere a fórmula do PCR 8
+/// com ele ([`crate::boot_medido::pcr8_do_nascimento`]).
+pub(crate) fn evento_esperado() -> Option<medicao::Evento> {
     let a = crate::slots::arranque()?;
     Some(medicao::evento(
         medicao::Origem::Manifesto,

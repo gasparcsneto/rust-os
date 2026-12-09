@@ -1,5 +1,11 @@
-//! A identidade do Duke no disco: a área do selo, e o que o boot decide
-//! com ela.
+//! A identidade do Duke no disco: a área v1 do selo, sem medição, e o que o
+//! boot decidia com ela.
+//!
+//! **O kernel não a usa mais** (R13-I4, I4.3): o boot é o da área v2, em
+//! dois estágios presos à medição — ver [`crate::area`] e
+//! [`crate::estagios`]. Uma área `DUKEIDT1` no disco é recusa, "reinstale"
+//! (a (e2)); o que segue é o formato que ela tinha, para reconhecê-la, e os
+//! blocos dele, para os testes da âncora.
 //!
 //! # A identidade
 //!

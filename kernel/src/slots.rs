@@ -118,6 +118,10 @@ struct Estados {
     assinada_por: Option<String>,
     /// O estado da atualização, como o journal o deixou.
     estado: Option<Estado>,
+    /// O `C_a` — e o `C_c`, se há — que o journal guarda no estado da
+    /// atualização (R13-I4, §8.1): só para selar. `None` num journal sem
+    /// ele.
+    configuracoes: Option<Configuracoes>,
     autoridade: Autoridade,
     /// A confirmação esperando o fim do boot: o estado novo e o controle.
     confirmacao: Option<(Estado, Option<Controle>)>,
@@ -137,6 +141,7 @@ static ESTADOS: Mutex<Estados> = Mutex::new(Estados {
     imagem: None,
     assinada_por: None,
     estado: None,
+    configuracoes: None,
     autoridade: Autoridade::Livre,
     confirmacao: None,
     a_gravar: None,
@@ -479,12 +484,91 @@ pub fn conferir_e_montar() {
     }
 }
 
-/// Repõe o estado de uma entrada do journal: a última vale.
-pub fn restaurar(ativo: &[u8], candidato: &[u8]) -> Result<(), &'static str> {
+/// As configurações aprovadas que o journal guarda no estado da
+/// atualização (R13-I4, §8.1): o `C_a` da ativa e o `C_c` da candidata, se
+/// há uma. **Só servem às funções de selar** — a previsão do conjunto vivo,
+/// a reconstrução da área, o passo R. Nenhum caminho aceita ou recusa uma
+/// configuração comparando a raiz com elas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Configuracoes {
+    /// O `C_a`.
+    pub ativa: [u8; TAM_RESUMO],
+    /// O `C_c`.
+    pub candidata: Option<[u8; TAM_RESUMO]>,
+}
+
+impl Configuracoes {
+    /// O campo do journal: o `C_a`, e o `C_c` depois dele, se há.
+    fn em_bytes(&self) -> Vec<u8> {
+        let mut v = self.ativa.to_vec();
+        if let Some(c) = self.candidata {
+            v.extend_from_slice(&c);
+        }
+        v
+    }
+
+    /// O campo do journal lido: vazio é nenhuma (o journal de antes do
+    /// campo); 32 bytes, o `C_a`; 64, o `C_a` e o `C_c`.
+    fn dos_bytes(b: &[u8]) -> Result<Option<Configuracoes>, &'static str> {
+        let resumo = |x: &[u8]| -> [u8; TAM_RESUMO] {
+            let mut r = [0u8; TAM_RESUMO];
+            r.copy_from_slice(x);
+            r
+        };
+        match b.len() {
+            0 => Ok(None),
+            TAM_RESUMO => Ok(Some(Configuracoes {
+                ativa: resumo(b),
+                candidata: None,
+            })),
+            n if n == 2 * TAM_RESUMO => Ok(Some(Configuracoes {
+                ativa: resumo(&b[..TAM_RESUMO]),
+                candidata: Some(resumo(&b[TAM_RESUMO..])),
+            })),
+            _ => Err("a configuracao do estado de atualizacao no journal nao tem o tamanho"),
+        }
+    }
+}
+
+/// Repõe o estado de uma entrada do journal: a última vale. `configuracoes`
+/// é o campo dela, se a entrada o tem.
+pub fn restaurar(
+    ativo: &[u8],
+    candidato: &[u8],
+    configuracoes: Option<&[u8]>,
+) -> Result<(), &'static str> {
     let e =
         Estado::dos_campos(ativo, candidato).ok_or("estado de atualizacao invalido no journal")?;
-    com(|s| s.estado = Some(e));
+    let c = match configuracoes {
+        Some(b) => Configuracoes::dos_bytes(b)?,
+        None => None,
+    };
+    com(|s| {
+        s.estado = Some(e);
+        s.configuracoes = c;
+    });
     Ok(())
+}
+
+/// As configurações aprovadas que o journal guarda, se guarda.
+pub fn configuracoes_do_journal() -> Option<Configuracoes> {
+    com(|s| s.configuracoes)
+}
+
+/// O campo das configurações de uma entrada nova do estado da atualização:
+/// as do journal; num journal sem elas, o `C` medido neste boot como `C_a`
+/// — a linha de base, que o nascimento leva (o desenho, §2.5, passo 6): a
+/// identidade deste boot abriu, ou nasceu, nesta configuração. Vazio sem
+/// medição.
+pub fn campo_das_configuracoes() -> Vec<u8> {
+    configuracoes_do_journal()
+        .or_else(|| {
+            crate::configuracao::medida().map(|m| Configuracoes {
+                ativa: m.c,
+                candidata: None,
+            })
+        })
+        .map_or(Vec::new(), |c| c.em_bytes())
 }
 
 /// O estado de agora, para a base de uma compactação.

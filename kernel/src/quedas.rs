@@ -119,15 +119,9 @@ pub enum Ponto {
     /// A atualização A/B: o n-ésimo pedaço da versão nova escrito no slot
     /// inativo e descarregado — a gravação do plano —, e nada depois.
     NoMeioDaEncenacao = 26,
-    /// O nascimento da identidade: a chave selada no TPM e conferida, e
-    /// nenhuma cópia da área escrita.
-    IdentidadeSelada = 27,
-    /// O nascimento da identidade: a primeira cópia da área escrita e
-    /// descarregada, e a segunda não.
-    PrimeiraCopia = 28,
-    /// O nascimento da identidade: as duas cópias escritas, e a chave
-    /// ainda não em uso — a persistência nem começou.
-    IdentidadeGravada = 29,
+    // Os números 27, 28 e 29 eram os do nascimento da identidade sem
+    // medição (a área v1), que saiu na R13-I4 (I4.3): os do nascimento
+    // medido são os 41 a 44. Nenhum número volta a ser usado.
     /// A troca da própria senha: as três senhas digitadas, e nada
     /// conferido ainda — nem a sessão, nem a atual, nem a nova.
     TrocaDigitada = 30,
@@ -164,6 +158,19 @@ pub enum Ponto {
     /// O mesmo ponto, com a falha fatal no lugar do pânico: o fecho vem pela
     /// falha fatal, antes do post-mortem.
     FatalAntesDoFecho = 40,
+    /// O nascimento medido da identidade (R13-I4, I4.3): o índice de
+    /// geração definido no TPM e avançado, e nenhum selo feito. O boot
+    /// seguinte acha o índice sem área e sem journal, e recusa: reinstale.
+    IndiceDefinido = 41,
+    /// O nascimento medido: o S1 e o S2 selados e abertos de volta, e
+    /// nenhuma cópia da área escrita.
+    SelosFeitos = 42,
+    /// O nascimento medido: a cópia 0 da área escrita, descarregada e
+    /// relida, e a 1 não.
+    PrimeiraCopiaV2 = 43,
+    /// O nascimento medido: as duas cópias escritas, e a chave ainda não em
+    /// uso — a persistência nem começou.
+    SegundaCopiaV2 = 44,
 }
 
 static PONTO: AtomicU8 = AtomicU8::new(0);
@@ -279,9 +286,10 @@ pub fn aqui(p: Ponto) {
             | Ponto::LimpezaComecou
             | Ponto::LimpezaNoMeio
             | Ponto::LimpezaTerminada
-            | Ponto::IdentidadeSelada
-            | Ponto::PrimeiraCopia
-            | Ponto::IdentidadeGravada
+            | Ponto::IndiceDefinido
+            | Ponto::SelosFeitos
+            | Ponto::PrimeiraCopiaV2
+            | Ponto::SegundaCopiaV2
             | Ponto::TrocaDigitada
             | Ponto::SenhaConferida
             | Ponto::TrocaAutorizada

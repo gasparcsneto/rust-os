@@ -844,7 +844,14 @@ fn preparar(arch: Arquitetura, release: bool) -> Result<Preparo, String> {
         .join("kernel")
         .join("target")
         .join("fumaca");
-    let elf = super::compilar_o_kernel(arch, release, &[], Some(&saida))?;
+    // A compilação das imagens de bancada: o disco da fumaça traz a chave do
+    // Duke em arquivo, que a de produção recusa (R13-I4, A2 (a)).
+    let elf = super::compilar_o_kernel(
+        arch,
+        release,
+        &[super::producao::FEATURE_DA_IMAGEM_DE_BANCADA],
+        Some(&saida),
+    )?;
     let kernel = match arch {
         Arquitetura::Aarch64 => {
             let img = diretorio_da_fumaca()?.join("kernel-arm64.img");

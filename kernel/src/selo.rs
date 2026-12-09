@@ -1,73 +1,91 @@
-//! O selo da identidade: a chave do Duke deste boot — da imagem, do selo
-//! no TPM, ou nascida numa instalação nova.
+//! O selo da identidade: a chave do Duke deste boot — da imagem (só nas
+//! compilações de bancada), do selo medido no TPM, ou nascida numa
+//! instalação nova.
 //!
-//! Não é o selo de código dos editores (`sigilo::codigo`): este é o objeto
-//! selado no TPM que guarda a chave privada da identidade — ver
-//! `ancora::identidade` e `ancora::cofre`.
+//! Não é o selo de código dos editores (`sigilo::codigo`): este é o par de
+//! objetos selados no TPM que guarda a chave privada da identidade, em dois
+//! estágios — ver `ancora::estagios` e `ancora::area` (R13-BOOT, a C-2 (b');
+//! o desenho da R13-I4, §2; a I4.3).
 //!
 //! # De onde vem a chave
 //!
-//! - **Da imagem**, se a raiz traz `/etc/duke/privado/chave`: a imagem da
-//!   bancada, e as máquinas de produção provisionadas antes do selo, que
-//!   seguem iguais — ver [`crate::identidade::carregar`]. A área do selo
-//!   fica sem uso.
-//! - **Do selo**, sem o arquivo: a área no começo da reserva do fim da
-//!   partição de estado, aberta pelo TPM em que a identidade nasceu. A EK
-//!   da área é conferida na conexão, antes de qualquer sessão; a chave
-//!   aberta, com a pública da área.
-//! - **Nascida**, numa instalação nova — nenhum selo, nenhum journal,
-//!   nenhum índice do Duke no TPM: sorteada aqui, selada, aberta de volta e
-//!   conferida, e gravada nas duas cópias antes de entrar em uso.
+//! - **Da imagem**, se a raiz traz `/etc/duke/privado/chave`, só numa
+//!   compilação de bancada ([`crate::boot_medido::DE_BANCADA`]). Na de
+//!   produção o arquivo presente é recusa, antes do selo e do nascimento —
+//!   ver [`crate::identidade::decidir_a_chave`]. A área do selo fica sem uso.
+//! - **Do selo medido**, sem o arquivo: a área v2 no começo da reserva do
+//!   fim da partição de estado. As duas cópias se unem; a EK da área é
+//!   conferida na conexão; o S1 de cada medição de agora dá a senha `P'` do
+//!   índice de geração, e o S2 da geração lida dá a identidade, conferida
+//!   pela pública da área e pela derivação de `P'` — ver
+//!   [`crate::persistencia::abrir_o_selo_medido`].
+//! - **Nascida**, numa instalação nova — nenhum selo, nenhum journal, nenhum
+//!   índice do Duke no TPM —, só com o gancho da C-4 aprovado
+//!   ([`crate::boot_medido`]): sorteada aqui, o índice de geração definido,
+//!   o S1 e o S2 selados para a medição deste boot e abertos de volta, e
+//!   gravada nas duas cópias antes de entrar em uso. Na compilação de
+//!   produção, nada nasce até a (g).
 //!
-//! O que decide entre o selo e o nascimento é `ancora::identidade::decidir`,
-//! testado no hospedeiro com a tabela inteira. A origem é a presença do
-//! arquivo, e não a marca da imagem: a marca só diz, nunca decide — ver
-//! [`crate::imagem`].
+//! O que decide é `ancora::area::decidir`, testado no hospedeiro com a
+//! tabela inteira. Uma área `DUKEIDT1`, do formato sem medição, é recusa:
+//! "reinstale" (a (e2)). A origem é a presença do arquivo na lista da
+//! instantânea medida, e não a marca da imagem: a marca só diz.
+//!
+//! # A EK deste boot (o I1)
+//!
+//! Antes da medição da configuração, [`fixar_a_ek_do_boot`] lê a área e
+//! fixa a EK dela: o `ev(C)` se estende numa sessão salgada para essa EK, e
+//! não para a que responder. Sem área (o nascimento), a EK que respondeu à
+//! medição fica fixada, e o nascimento conecta com ela. A abertura e o
+//! nascimento exigem o `ev(C)` estendido neste boot.
 //!
 //! # A ordem no boot
 //!
-//! Depois da raiz montada, da janela da partição de estado, do TPM e do
-//! gerador; antes da persistência, que deriva da chave a cifra do journal,
-//! a senha da âncora, a do índice de geração e as do armazém. Sem
+//! Depois da raiz montada, da janela da partição de estado, da medição, do
+//! TPM e do gerador; antes da persistência, que deriva da chave a cifra do
+//! journal, a senha da âncora, a do índice de geração e as do armazém. Sem
 //! identidade, a persistência não abre — recusada, se a partição tem
-//! journal, porque o que ele guarda pode ser uma revogação, e então as
-//! credenciais fecham —, e as portas dos agentes recusam o aperto. A
-//! serial continua, com o papel dela: o motivo está no `system.info`.
+//! journal —, e as portas dos agentes recusam o aperto. A serial continua,
+//! com o papel dela: o motivo está no `system.info`.
 //!
 //! # A conexão com o TPM
 //!
-//! A da identidade é própria e curta: a EK, a sessão salgada, o primário do
-//! cofre, o selado carregado e aberto — e tudo sai do TPM antes de a
-//! persistência conectar a dela. Ela não toca índice nenhum: a senha da
-//! âncora deriva da identidade, e a conexão leva uma zerada que nenhum
-//! comando usa. Quem fala com o cofre é a persistência, como para as
-//! chaves de assinatura; este módulo decide e pede.
+//! A da identidade é própria e curta, e tudo sai do TPM antes de a
+//! persistência conectar a dela. Quem fala com o TPM e com o cofre é a
+//! persistência; este módulo decide e pede.
 //!
 //! # As quedas
 //!
-//! O nascimento é selar e conferir, gravar a primeira cópia e descarregar,
-//! gravar a segunda e descarregar. Uma queda antes da primeira cópia deixa
-//! a área como estava, e o boot seguinte nasce de novo: nada dependia da
-//! chave sorteada. Uma queda depois dela deixa uma cópia inteira, que o
-//! boot seguinte abre, e com ela repara a outra. Um setor cortado no meio
-//! da escrita é uma cópia estragada: a outra decide. A bancada derruba a
-//! energia em cada um desses pontos — ver `kernel/src/quedas.rs`.
+//! O nascimento é: o índice definido (`IndiceDefinido`), os dois selos
+//! feitos e conferidos (`SelosFeitos`), a cópia 0 gravada, descarregada e
+//! relida (`PrimeiraCopiaV2`), e a 1 (`SegundaCopiaV2`). Uma queda depois do
+//! índice e antes da cópia 0 deixa o índice sem área e sem journal: o boot
+//! seguinte recusa, "reinstale" (o desenho, §8.3). Uma queda depois da cópia
+//! 0 deixa uma cópia inteira, que o boot seguinte abre pela união. A área
+//! **não se repara aqui**: reparar é reconstruí-la do journal, depois de a
+//! persistência abrir.
 //!
 //! # A auditoria
 //!
-//! O nascimento, o reparo de uma cópia e a recusa vão para a auditoria,
+//! O nascimento ("nascida neste boot"), a abertura sem estado anterior
+//! ("reinstalação ou injeção", A2 (b)), as candidatas descartadas (o tipo e o
+//! número), a área que precisa de reparo e a recusa vão para a auditoria,
 //! pelo kernel, como `system.identity`, depois do `policy.load` do boot. A
-//! abertura de todo boot não: é o que todo boot faz, e a persistência
-//! aberta já diz que a identidade abriu.
+//! abertura de um boot comum não: a persistência aberta já diz que a
+//! identidade abriu. O aviso não é autoridade e não decide nada: a detecção
+//! que vale é a pública da identidade, que os agentes fixaram.
 
 use alloc::format;
+use alloc::string::String;
+use core::sync::atomic::{AtomicU8, Ordering};
 
-use ancora::identidade::{Area, Decisao, Leitura};
+use ancora::area::{self, Decisao, Leitura};
 use politica::Codigo;
 use sigilo::zeroize::Zeroize;
 
 use crate::identidade::{self, OrigemDaChave, SituacaoDaChave};
-use crate::persistencia;
+use crate::persistencia::{self, FalhaDoSelo};
+use crate::trava::Mutex;
 
 /// O método da auditoria.
 const METODO: &str = "system.identity";
@@ -84,25 +102,181 @@ const METODO: &str = "system.identity";
 /// `ancora::Ancora::reiniciar_pcr`, que só a feature `modo-teste` compila. O
 /// `cargo xtask invariantes` confere o texto desta linha e que nenhum outro
 /// lugar do kernel monta uma seleção para selar.
-#[cfg_attr(not(feature = "modo-teste"), allow(dead_code))]
 pub const PCRS_DOS_SELOS: [u32; 5] = [0, 2, 4, 7, 8];
 
-/// A seleção dos selos medidos: [`PCRS_DOS_SELOS`], sempre. A suíte confere
-/// que é ela; o selo medido do boot (a I4.3) sela e abre com ela — até lá,
-/// fora da suíte, ninguém a chama.
-#[cfg_attr(not(feature = "modo-teste"), allow(dead_code))]
+/// A seleção dos selos medidos: [`PCRS_DOS_SELOS`], sempre.
 pub fn selecao_dos_selos() -> ancora::medida::Selecao {
     ancora::medida::Selecao::nova(&PCRS_DOS_SELOS).expect("os PCR dos selos sao dos 24")
 }
 
-/// A cópia que não era igual à aberta, e se a reescrita dela deu certo.
-type Reparo = Option<(usize, Result<(), &'static str>)>;
+/// Onde o selo mede e sela: a seleção dos PCR e o índice de geração. No
+/// boot, sempre [`PCRS_DOS_SELOS`] e o índice de geração do cofre; a suíte usa o PCR
+/// dos boots simulados e um índice dela.
+#[derive(Clone, Copy)]
+pub struct Onde {
+    selecao: ancora::medida::Selecao,
+    indice: u32,
+}
+
+/// O lugar do boot.
+fn do_boot() -> Onde {
+    Onde {
+        selecao: selecao_dos_selos(),
+        indice: persistencia::INDICE_DA_GERACAO,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A EK deste boot (o I1)
+// ---------------------------------------------------------------------------
+
+/// A EK deste boot: a da área, fixada antes da medição da configuração, ou
+/// a que respondeu à medição, sem área.
+static EK_DO_BOOT: Mutex<Option<[u8; 64]>> = Mutex::new(None);
+
+/// Fixa a EK deste boot pela área do selo, se ela tem uma cópia inteira —
+/// as duas inteiras concordam, ou a decisão as recusará. No boot, antes de
+/// [`crate::configuracao::medir`], para o `ev(C)` se estender numa sessão
+/// salgada para a EK do nascimento da identidade, e não para a que
+/// responder (o I1 do adversário do lote 1 da R13-I4).
+///
+/// Com a chave da imagem, a EK que a área diz pode não ser a deste TPM: a
+/// medição falha, e nada depende dela — o fecho e a conferência do registro
+/// não usam esta EK.
+pub fn fixar_a_ek_do_boot() {
+    let Ok(copias) = persistencia::ler_a_area_da_identidade() else {
+        return;
+    };
+    if let Some(u) = area::unir(&copias) {
+        let ek = *u.ek;
+        crate::arch::sem_interrupcoes(|| *EK_DO_BOOT.lock() = Some(ek));
+        crate::log_info!(
+            "identidade",
+            "a EK do TPM fixada pela area do selo antes da medicao: {}...",
+            sigilo::hex_de(&ek[..8])
+        );
+    }
+}
+
+/// Solta a trava deste módulo, para a falha fatal. Ver `traps::fatal`.
+///
+/// # Safety
+///
+/// Só no caminho da falha fatal, com os outros núcleos parados: quem tinha
+/// a trava não volta a usá-la.
+pub unsafe fn destravar() {
+    unsafe { EK_DO_BOOT.force_unlock() }
+}
+
+/// A EK deste boot, se já há uma — ver [`fixar_a_ek_do_boot`].
+pub fn ek_do_boot() -> Option<[u8; 64]> {
+    crate::arch::sem_interrupcoes(|| *EK_DO_BOOT.lock())
+}
+
+/// A EK que respondeu à medição da configuração: fica fixada se nenhuma
+/// estava. Só a medição chama.
+pub(crate) fn anotar_a_ek_vista(ek: [u8; 64]) {
+    crate::arch::sem_interrupcoes(|| {
+        let mut fixada = EK_DO_BOOT.lock();
+        if fixada.is_none() {
+            *fixada = Some(ek);
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// O que o boot diz
+// ---------------------------------------------------------------------------
+
+/// O que a identidade deste boot diz, para o `system.info`: nada; aberta
+/// com o journal; aberta sem ele; nascida.
+static COMO_VEIO: AtomicU8 = AtomicU8::new(0);
+const ABERTA_COM_ESTADO: u8 = 1;
+const ABERTA_SEM_ESTADO: u8 = 2;
+const NASCIDA: u8 = 3;
+
+/// O aviso da abertura sem estado anterior (A2 (b)).
+pub const SEM_ESTADO_ANTERIOR: &str = "aberta sem estado anterior: reinstalacao ou injecao";
+
+/// O aviso do nascimento.
+pub const NASCIDA_NESTE_BOOT: &str = "nascida neste boot";
+
+/// Se a identidade aberta do selo achou estado anterior — o journal —, ou
+/// `None` se ela não veio do selo neste boot.
+pub fn estado_anterior() -> Option<bool> {
+    match COMO_VEIO.load(Ordering::Acquire) {
+        ABERTA_COM_ESTADO => Some(true),
+        ABERTA_SEM_ESTADO => Some(false),
+        _ => None,
+    }
+}
+
+/// O aviso deste boot sobre a identidade: [`NASCIDA_NESTE_BOOT`] ou
+/// [`SEM_ESTADO_ANTERIOR`]. Só sinaliza, e não decide nada.
+pub fn aviso() -> Option<&'static str> {
+    match COMO_VEIO.load(Ordering::Acquire) {
+        ABERTA_SEM_ESTADO => Some(SEM_ESTADO_ANTERIOR),
+        NASCIDA => Some(NASCIDA_NESTE_BOOT),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// O boot
+// ---------------------------------------------------------------------------
 
 /// A identidade estabelecida pelo selo.
 struct Estabelecida {
     chave: [u8; 32],
     origem: OrigemDaChave,
-    reparo: Reparo,
+    /// Aberta, e a partição não tinha journal (A2 (b)).
+    sem_estado_anterior: bool,
+    /// As candidatas descartadas: os S1 e os S2.
+    descartadas: (usize, usize),
+    /// As duas cópias não são inteiras e iguais.
+    reparar: bool,
+}
+
+impl Drop for Estabelecida {
+    fn drop(&mut self) {
+        self.chave.zeroize();
+    }
+}
+
+/// Por que o selo não deu uma identidade: o motivo, que o `system.info`
+/// diz, e o detalhe da auditoria, com as contas quando há.
+struct Recusado {
+    motivo: &'static str,
+    detalhe: Option<String>,
+}
+
+impl From<&'static str> for Recusado {
+    fn from(motivo: &'static str) -> Recusado {
+        Recusado {
+            motivo,
+            detalhe: None,
+        }
+    }
+}
+
+impl From<FalhaDoSelo> for Recusado {
+    fn from(f: FalhaDoSelo) -> Recusado {
+        match f {
+            FalhaDoSelo::Motivo(m) => m.into(),
+            FalhaDoSelo::Candidatas(r) => {
+                let (s1, s2) = match r {
+                    area::RecusaDasCandidatas::NenhumS1 { s1_descartados } => (s1_descartados, 0),
+                    area::RecusaDasCandidatas::NenhumS2 { s2_descartados, .. } => {
+                        (0, s2_descartados)
+                    }
+                };
+                Recusado {
+                    motivo: r.motivo(),
+                    detalhe: Some(format!("{}; descartadas: s1 {s1}, s2 {s2}", r.motivo())),
+                }
+            }
+        }
+    }
 }
 
 /// Estabelece a identidade do Duke deste boot — ver o cabeçalho do módulo.
@@ -132,7 +306,7 @@ pub fn estabelecer() {
         }
         SituacaoDaChave::Em(_) => return,
         SituacaoDaChave::Sem(motivo) => {
-            recusar(motivo);
+            recusar(motivo.into());
             return;
         }
         SituacaoDaChave::Pendente => {}
@@ -140,206 +314,251 @@ pub fn estabelecer() {
     #[cfg(feature = "quedas")]
     persistencia::carregar_o_plano_de_quedas();
     let inicio = crate::tempo::uptime_ms();
-    let Estabelecida {
-        mut chave,
-        origem,
-        reparo,
-    } = match pelo_selo() {
+    let e = match pelo_selo(&do_boot(), None) {
         Ok(e) => e,
-        Err(motivo) => {
-            recusar(motivo);
+        Err(r) => {
+            recusar(r);
             return;
         }
     };
     let ms = crate::tempo::uptime_ms().saturating_sub(inicio);
-    let publica = sigilo::hex(&sigilo::publica_de(&chave));
-    let adotada = identidade::adotar_a_chave(chave, origem);
-    chave.zeroize();
-    if let Err(motivo) = adotada {
-        recusar(motivo);
+    let publica = sigilo::hex(&sigilo::publica_de(&e.chave));
+    if let Err(motivo) = identidade::adotar_a_chave(e.chave, e.origem) {
+        recusar(motivo.into());
         return;
     }
-    match origem {
+    anunciar(&e, &publica, ms);
+}
+
+/// O log, a auditoria e o `system.info` de uma identidade estabelecida.
+fn anunciar(e: &Estabelecida, publica: &str, ms: u64) {
+    let auditar = |detalhe: &str| {
+        crate::autorizacao::auditar_do_kernel(METODO, publica, Codigo::Allow, detalhe);
+    };
+    match e.origem {
         OrigemDaChave::Nascida => {
+            COMO_VEIO.store(NASCIDA, Ordering::Release);
             crate::log_warn!(
                 "identidade",
-                "identidade do Duke {}: nascida neste boot e selada no TPM, em {} ms",
+                "identidade do Duke {}: {}, selada no TPM pela medicao, em {} ms",
+                publica,
+                NASCIDA_NESTE_BOOT,
+                ms
+            );
+            auditar(
+                "nascida neste boot: selada no TPM pela medicao, as duas copias da area gravadas",
+            );
+        }
+        _ => {
+            crate::log_info!(
+                "identidade",
+                "identidade do Duke {}: aberta do selo medido no TPM em {} ms",
                 publica,
                 ms
             );
-            crate::autorizacao::auditar_do_kernel(
-                METODO,
-                &publica,
-                Codigo::Allow,
-                "nascida: selada no TPM, as duas copias da area gravadas",
-            );
+            if e.sem_estado_anterior {
+                COMO_VEIO.store(ABERTA_SEM_ESTADO, Ordering::Release);
+                crate::log_warn!("identidade", "{}", SEM_ESTADO_ANTERIOR);
+                auditar(SEM_ESTADO_ANTERIOR);
+            } else {
+                COMO_VEIO.store(ABERTA_COM_ESTADO, Ordering::Release);
+            }
         }
-        _ => crate::log_info!(
-            "identidade",
-            "identidade do Duke {}: aberta do selo no TPM em {} ms",
-            publica,
-            ms
-        ),
     }
-    if let Some((copia, r)) = reparo {
-        let (codigo, detalhe) = match r {
-            Ok(()) => (
-                Codigo::Allow,
-                format!("a copia {copia} da area do selo nao era a aberta: reescrita"),
-            ),
-            Err(m) => (
-                Codigo::Error,
-                format!(
-                    "a copia {copia} da area do selo nao era a aberta, e nao foi reescrita: {m}"
-                ),
-            ),
-        };
+    let (s1, s2) = e.descartadas;
+    if s1 + s2 > 0 {
+        let detalhe = format!("aberta do selo; candidatas descartadas: s1 {s1}, s2 {s2}");
         crate::log_warn!("identidade", "{}", detalhe);
-        crate::autorizacao::auditar_do_kernel(METODO, &publica, codigo, &detalhe);
+        auditar(&detalhe);
+    }
+    if e.reparar {
+        let detalhe =
+            "as duas copias da area do selo nao sao inteiras e iguais: o reparo vem do journal";
+        crate::log_warn!("identidade", "{}", detalhe);
+        auditar(detalhe);
     }
 }
 
 /// Nenhuma identidade neste boot: o log, a auditoria, e o motivo, que a
 /// persistência e o `system.info` dizem.
-fn recusar(motivo: &'static str) {
-    identidade::ficar_sem_chave(motivo);
+fn recusar(r: Recusado) {
+    identidade::ficar_sem_chave(r.motivo);
+    let detalhe = r.detalhe.as_deref().unwrap_or(r.motivo);
     crate::log_error!(
         "identidade",
         "sem identidade do Duke: {} — a persistencia nao abre, e as portas dos agentes recusam o aperto",
-        motivo
+        detalhe
     );
-    crate::autorizacao::auditar_do_kernel(METODO, "", Codigo::Error, motivo);
+    crate::autorizacao::auditar_do_kernel(METODO, "", Codigo::Error, detalhe);
 }
 
 /// A identidade pelo selo: a área, o journal e o TPM, a decisão, e o que
-/// ela manda.
-fn pelo_selo() -> Result<Estabelecida, &'static str> {
+/// ela manda. `journal`, só na suíte, põe a resposta de "a partição tem
+/// journal" no lugar da do disco.
+fn pelo_selo(onde: &Onde, journal: Option<bool>) -> Result<Estabelecida, Recusado> {
     let copias = persistencia::ler_a_area_da_identidade()?;
-    let journal = persistencia::ha_journal()?;
+    let journal = match journal {
+        Some(j) => j,
+        None => persistencia::ha_journal()?,
+    };
     let tpm = if crate::tpm::presente() {
         Some(persistencia::indices_do_duke_no_tpm().map_err(|e| e.motivo())?)
     } else {
         None
     };
-    match ancora::identidade::decidir(&copias, journal, tpm) {
-        Decisao::Recusar(r) => Err(r.motivo()),
-        Decisao::Abrir { copia, reparar } => {
-            let Leitura::Valida(area) = &copias[copia] else {
-                return Err("a decisao abriu uma copia que nao e inteira");
-            };
-            let chave = abrir(area)?;
-            let reparo = reparar.then(|| {
-                let outra = 1 - copia;
-                (
-                    outra,
-                    persistencia::gravar_a_area_da_identidade(outra, &area.em_bytes()),
-                )
-            });
+    match area::decidir(&copias, journal, tpm) {
+        Decisao::Recusar(r) => Err(r.motivo().into()),
+        Decisao::Abrir { reparar } => abrir(onde, &copias, reparar, journal),
+        Decisao::Nascer => {
+            let chave = nascer(onde)?;
             Ok(Estabelecida {
                 chave,
-                origem: OrigemDaChave::Selada,
-                reparo,
+                origem: OrigemDaChave::Nascida,
+                sem_estado_anterior: false,
+                descartadas: (0, 0),
+                reparar: false,
             })
         }
-        Decisao::Nascer => Ok(Estabelecida {
-            chave: nascer()?,
-            origem: OrigemDaChave::Nascida,
-            reparo: None,
-        }),
     }
 }
 
-/// Abre o selo de `area` no TPM da EK dela, e confere a chave aberta com a
-/// pública da área.
-fn abrir(area: &Area) -> Result<[u8; 32], &'static str> {
-    let mut chave = *persistencia::abrir_a_identidade(&area.ek, &area.selado)
-        .map_err(|e| match e {
-            ancora::Erro::ChaveDoTpmTrocada => {
-                "o TPM nao e o do nascimento da identidade: outra chave de endosso"
-            }
-            ancora::Erro::Codigo(ancora::codigo::INTEGRIDADE) => {
-                "o selo da identidade nao abre neste TPM: limpo depois do nascimento, ou o selo foi mexido"
-            }
-            outro => outro.motivo(),
-        })?
-        .como_bytes();
-    if sigilo::publica_de(&chave) != area.publica {
-        chave.zeroize();
-        return Err("a chave aberta do selo nao e a publica da area");
-    }
-    Ok(chave)
+/// Abre o selo medido das cópias unidas (o desenho, §2.3). A área não se
+/// repara aqui.
+fn abrir(
+    onde: &Onde,
+    copias: &[Leitura; 2],
+    reparar: bool,
+    journal: bool,
+) -> Result<Estabelecida, Recusado> {
+    let uniao = area::unir(copias).ok_or("a decisao abriu sem uma copia inteira")?;
+    let aberta = persistencia::abrir_o_selo_medido(&uniao, onde.selecao, onde.indice, || {
+        // O I1: a abertura exige o `ev(C)` deste boot estendido, numa
+        // sessão salgada para a EK da área. Sem ele, o PCR 8 não diz a
+        // configuração que o selo exige.
+        if crate::boot_medido::configuracao_estendida() {
+            Ok(())
+        } else {
+            Err("o evento da configuracao nao foi estendido no PCR 8 neste boot: o selo nao abre")
+        }
+    })?;
+    Ok(Estabelecida {
+        chave: *aberta.identidade.como_bytes(),
+        origem: OrigemDaChave::Selada,
+        sem_estado_anterior: !journal,
+        descartadas: (aberta.s1_descartados, aberta.s2_descartados),
+        reparar,
+    })
 }
 
-/// Uma instalação nova: a chave sorteada, selada e aberta de volta — o
-/// selo que o disco vai guardar abre esta chave —, e as duas cópias
-/// gravadas, cada uma descarregada antes da seguinte. A chave só volta
-/// depois da primeira cópia durável.
-fn nascer() -> Result<[u8; 32], &'static str> {
+/// A recusa do nascimento com uma configuração no estado 2 (A11).
+pub const NASCER_COM_ESTADO_2: &str =
+    "a configuracao medida tem uma entrada ilegivel (estado 2): conserte o disco e reinicie";
+
+/// Uma instalação nova (o desenho, §2.5): a configuração sem estado 2, a
+/// EK deste boot, a chave sorteada, os selos no TPM pela persistência — com
+/// o gancho da C-4 e a fórmula do PCR 8 antes de qualquer escrita —, e as
+/// duas cópias gravadas, cada uma descarregada e relida antes da seguinte.
+/// A chave só volta depois da primeira cópia durável.
+fn nascer(onde: &Onde) -> Result<[u8; 32], &'static str> {
+    if crate::configuracao::tem_estado_2() {
+        return Err(NASCER_COM_ESTADO_2);
+    }
+    let ek = ek_do_boot()
+        .ok_or("a EK do TPM nao foi fixada na medicao da configuracao: a identidade nao nasce")?;
     let mut chave =
         crate::aleatorio::chave().map_err(|_| "sem entropia: a identidade nao nasce")?;
-    let r = gravar_o_nascimento(&chave);
+    let r = gravar_o_nascimento(onde, &ek, &chave);
     if r.is_err() {
         chave.zeroize();
     }
     r.map(|()| chave)
 }
 
-fn gravar_o_nascimento(chave: &[u8; 32]) -> Result<(), &'static str> {
-    let (ek, selado) = persistencia::selar_a_identidade(chave).map_err(|e| match e {
-        ancora::Erro::SeladoEstranho => "o TPM nao selou a identidade como o Duke pede",
-        outro => outro.motivo(),
+fn gravar_o_nascimento(onde: &Onde, ek: &[u8; 64], chave: &[u8; 32]) -> Result<(), &'static str> {
+    let nova = persistencia::nascer_no_selo_medido(chave, onde.selecao, onde.indice, ek, |mu0| {
+        crate::boot_medido::conferir_para_nascer(mu0)?;
+        crate::boot_medido::pcr8_do_nascimento(mu0)
     })?;
-    let area = Area {
-        ek,
-        publica: sigilo::publica_de(chave),
-        selado,
-    };
-    #[cfg(feature = "quedas")]
-    crate::quedas::aqui(crate::quedas::Ponto::IdentidadeSelada);
-    let bytes = area.em_bytes();
-    persistencia::gravar_a_area_da_identidade(0, &bytes).inspect_err(|_| {
+    let mut bytes = alloc::vec![0u8; area::TAM_COPIA];
+    let copia: &mut [u8; area::TAM_COPIA] = bytes
+        .as_mut_slice()
+        .try_into()
+        .map_err(|_| "o tamanho da copia da area")?;
+    nova.escrever(copia);
+    let copia: &[u8; area::TAM_COPIA] = copia;
+    persistencia::gravar_a_area_da_identidade(0, copia).inspect_err(|m| {
         crate::log_error!(
             "identidade",
-            "a primeira copia da area do selo nao foi gravada: a identidade nao nasce"
+            "a primeira copia da area do selo nao foi gravada ({}): a identidade nao nasce",
+            m
         );
     })?;
     #[cfg(feature = "quedas")]
-    crate::quedas::aqui(crate::quedas::Ponto::PrimeiraCopia);
+    crate::quedas::aqui(crate::quedas::Ponto::PrimeiraCopiaV2);
     // A primeira cópia é durável: a identidade existe. Sem a segunda, o
-    // boot seguinte abre a primeira e a repara.
-    if let Err(m) = persistencia::gravar_a_area_da_identidade(1, &bytes) {
+    // boot seguinte abre a primeira pela união.
+    if let Err(m) = persistencia::gravar_a_area_da_identidade(1, copia) {
         crate::log_error!(
             "identidade",
-            "a segunda copia da area do selo nao foi gravada ({}): o proximo boot a repara",
+            "a segunda copia da area do selo nao foi gravada ({}): o proximo boot abre pela primeira",
             m
         );
     }
     #[cfg(feature = "quedas")]
-    crate::quedas::aqui(crate::quedas::Ponto::IdentidadeGravada);
+    crate::quedas::aqui(crate::quedas::Ponto::SegundaCopiaV2);
     Ok(())
 }
 
-/// Só para a suíte: o caminho do selo inteiro — a área, o journal e o TPM,
-/// a decisão, a abertura e o reparo, ou o nascimento —, sem adotar a
-/// chave: a pública dela, a origem e o reparo.
+// ---------------------------------------------------------------------------
+// A suíte
+// ---------------------------------------------------------------------------
+
+/// Só para a suíte: o lugar dos boots simulados — a `selecao` (o PCR 23) e
+/// um `indice` de geração da suíte, que ela apaga no fim.
 #[cfg(feature = "modo-teste")]
-pub fn pelo_selo_de_teste() -> Result<([u8; 32], OrigemDaChave, Reparo), &'static str> {
-    let Estabelecida {
-        mut chave,
-        origem,
-        reparo,
-    } = pelo_selo()?;
-    let publica = sigilo::publica_de(&chave);
-    chave.zeroize();
-    Ok((publica, origem, reparo))
+pub fn onde_de_teste(selecao: ancora::medida::Selecao, indice: u32) -> Onde {
+    Onde { selecao, indice }
 }
 
-/// Só para a suíte: o nascimento fora da decisão — a chave sorteada,
-/// selada, conferida e gravada nas duas cópias —, sem adotá-la. A pública
-/// dela.
+/// Só para a suíte: o que o caminho do selo deu, sem a chave.
 #[cfg(feature = "modo-teste")]
-pub fn nascer_de_teste() -> Result<[u8; 32], &'static str> {
-    let mut chave = nascer()?;
+#[derive(Debug, PartialEq, Eq)]
+pub struct DeTeste {
+    /// A pública da identidade.
+    pub publica: [u8; 32],
+    pub origem: OrigemDaChave,
+    pub sem_estado_anterior: bool,
+    pub descartadas: (usize, usize),
+    pub reparar: bool,
+}
+
+/// Só para a suíte: o caminho do selo inteiro em `onde` — a área, o journal
+/// (ou `journal`, no lugar do do disco) e o TPM, a decisão, a abertura ou o
+/// nascimento —, sem adotar a chave. A recusa: o motivo, e o detalhe da
+/// auditoria.
+#[cfg(feature = "modo-teste")]
+pub fn pelo_selo_de_teste(
+    onde: &Onde,
+    journal: Option<bool>,
+) -> Result<DeTeste, (&'static str, Option<String>)> {
+    match pelo_selo(onde, journal) {
+        Ok(e) => Ok(DeTeste {
+            publica: sigilo::publica_de(&e.chave),
+            origem: e.origem,
+            sem_estado_anterior: e.sem_estado_anterior,
+            descartadas: e.descartadas,
+            reparar: e.reparar,
+        }),
+        Err(r) => Err((r.motivo, r.detalhe)),
+    }
+}
+
+/// Só para a suíte: o nascimento em `onde` fora da decisão — a chave
+/// sorteada, selada, conferida e gravada nas duas cópias —, sem adotá-la. A
+/// pública dela.
+#[cfg(feature = "modo-teste")]
+pub fn nascer_de_teste(onde: &Onde) -> Result<[u8; 32], &'static str> {
+    let mut chave = nascer(onde)?;
     let publica = sigilo::publica_de(&chave);
     chave.zeroize();
     Ok(publica)

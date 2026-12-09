@@ -6,10 +6,10 @@
 //! um servidor e o `authorized_keys` dos usuários dele:
 //!
 //! - `/etc/duke/privado/chave`: a chave privada do Duke, que só o kernel lê
-//!   — ver [`crate::vfs::DIRETORIO_RESERVADO`] —, na imagem da bancada e nas
-//!   máquinas de produção provisionadas antes do selo. Uma imagem de
-//!   produção de agora não a traz: a chave nasce no primeiro boot, selada
-//!   no TPM — ver [`crate::selo`];
+//!   — ver [`crate::vfs::DIRETORIO_RESERVADO`] —, só nas compilações de
+//!   bancada (R13-I4, A2 (a)): na de produção o arquivo presente é recusa,
+//!   e a chave nasce no primeiro boot, selada no TPM — ver [`crate::selo`] e
+//!   [`decidir_a_chave`];
 //! - `/etc/duke/agentes`: as chaves públicas dos agentes que podem abrir uma
 //!   porta, com o nome de cada um;
 //! - `/etc/duke/administradores`: as dos administradores, que podem provar
@@ -55,7 +55,7 @@ use sigilo::registro::{self, ErroDeLinha};
 // editores de código e as fontes de hora: na configuração medida
 // (R13-I4). Os bytes vêm da instantânea do boot, e não do disco — ver
 // [`crate::configuracao`].
-use crate::configuracao::Arquivo;
+use crate::configuracao::{Arquivo, Presenca};
 
 /// Quantos agentes o registro guarda. Um teto para que `agent.register` não
 /// seja um jeito de esgotar a memória do kernel.
@@ -212,8 +212,74 @@ pub fn carregar() {
 static CHAVE_DA_IMAGEM_DE_TESTE: Mutex<Option<(Option<[u8; TAM_CHAVE]>, SituacaoDaChave)>> =
     Mutex::new(None);
 
-/// A chave do Duke da imagem, da instantânea medida — entregue uma vez.
+/// A recusa da chave em arquivo na compilação de produção (A2 (a)).
+pub const CHAVE_EM_ARQUIVO_NA_PRODUCAO: &str =
+    "a chave em arquivo nao vale nesta compilacao: a identidade e a do selo";
+
+/// O que o boot faz com `/etc/duke/privado/chave`, pela presença dela na
+/// lista da instantânea medida — e nunca pelo erro do leitor (o B4 do
+/// adversário do lote 1 da R13-I4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DaChaveEmArquivo {
+    /// Ler a chave: uma compilação de bancada, com a chave na lista.
+    Ler,
+    /// Nenhuma chave em arquivo: a identidade vem do selo.
+    DoSelo,
+    /// Nenhuma identidade neste boot, por este motivo.
+    Recusar(&'static str),
+}
+
+/// A decisão sobre a chave em arquivo (R13-I4, A2 (a) e o B4).
+///
+/// - **Na compilação de produção** (`de_bancada` falso), a precedência da
+///   chave em arquivo não existe: o arquivo presente — listado, ou ilegível
+///   por ele ou por um diretório acima — é recusa, antes do selo e do
+///   nascimento. Isso fecha a variante barata da injeção: os índices
+///   apagados, o estado zerado e uma chave conhecida no arquivo.
+/// - **Nas de bancada**, a chave listada se lê; ilegível não é ausente, e
+///   recusa; ausente, o selo decide.
+pub fn decidir_a_chave(de_bancada: bool, presenca: Presenca) -> DaChaveEmArquivo {
+    match (de_bancada, presenca) {
+        (_, Presenca::Ausente) => DaChaveEmArquivo::DoSelo,
+        (false, _) => DaChaveEmArquivo::Recusar(CHAVE_EM_ARQUIVO_NA_PRODUCAO),
+        (true, Presenca::Listada) => DaChaveEmArquivo::Ler,
+        (true, Presenca::Ilegivel) => DaChaveEmArquivo::Recusar("a chave da imagem nao foi lida"),
+    }
+}
+
+/// A chave do Duke da imagem, da instantânea medida — entregue uma vez —,
+/// pela [`decidir_a_chave`].
 fn ler_a_chave() -> (Option<[u8; TAM_CHAVE]>, SituacaoDaChave) {
+    let presenca = crate::configuracao::presenca(Arquivo::Chave);
+    match decidir_a_chave(crate::boot_medido::DE_BANCADA, presenca) {
+        DaChaveEmArquivo::DoSelo => {
+            crate::log_info!(
+                "agent",
+                "a imagem nao traz a chave do Duke: ela vem do selo"
+            );
+            (None, SituacaoDaChave::Pendente)
+        }
+        DaChaveEmArquivo::Recusar(motivo) => {
+            // Os bytes, se a instantânea os tem, saem dela e da memória sem
+            // ser lidos.
+            if let Ok(mut b) = crate::configuracao::tomar_segredo(Arquivo::Chave) {
+                sigilo::zeroize::Zeroize::zeroize(&mut b);
+            }
+            crate::log_error!(
+                "agent",
+                "{} ({:?}): {}",
+                Arquivo::Chave.caminho(),
+                presenca,
+                motivo
+            );
+            (None, SituacaoDaChave::Sem(motivo))
+        }
+        DaChaveEmArquivo::Ler => ler_a_chave_listada(),
+    }
+}
+
+/// A chave listada na instantânea, numa compilação de bancada.
+fn ler_a_chave_listada() -> (Option<[u8; TAM_CHAVE]>, SituacaoDaChave) {
     match crate::configuracao::tomar_segredo(Arquivo::Chave) {
         Ok(bytes) => {
             let texto = core::str::from_utf8(&bytes).unwrap_or("");
@@ -233,13 +299,9 @@ fn ler_a_chave() -> (Option<[u8; TAM_CHAVE]>, SituacaoDaChave) {
                 }
             }
         }
-        Err(crate::vfs::Erro::NaoEncontrado | crate::vfs::Erro::SemMontagem) => {
-            crate::log_info!(
-                "agent",
-                "a imagem nao traz a chave do Duke: ela vem do selo"
-            );
-            (None, SituacaoDaChave::Pendente)
-        }
+        // Listada e legível, o leitor dá os bytes: um erro aqui é de um
+        // arquivo que não se leu — um diretório no lugar dele, um segredo já
+        // tomado —, e não autoriza o selo a decidir.
         Err(motivo) => {
             crate::log_error!(
                 "agent",

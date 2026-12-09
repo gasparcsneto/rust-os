@@ -812,9 +812,17 @@ const NOME_DO_BINARIO: &str = "duke";
 /// Compila o kernel e prepara o que o QEMU vai carregar.
 ///
 /// Com `modo_teste`, o kernel é compilado com a feature que troca o laço do
-/// agente pelo executor da suíte de testes.
+/// agente pelo executor da suíte de testes. Sem ela, é a compilação das
+/// imagens de bancada (`imagem-de-bancada`, R13-I4, A2 (a)): o disco de
+/// testes traz a chave do Duke em arquivo, que só uma compilação de bancada
+/// lê — na de produção, o arquivo é recusa, e nada nasce até a (g). A de
+/// produção é só a do `publicar` ([`producao`]).
 fn build(arch: Arquitetura, release: bool, modo_teste: bool) -> Result<Artefato, String> {
-    let features: &[&str] = if modo_teste { &["modo-teste"] } else { &[] };
+    let features: &[&str] = if modo_teste {
+        &["modo-teste"]
+    } else {
+        &[producao::FEATURE_DA_IMAGEM_DE_BANCADA]
+    };
     build_com(arch, release, features)
 }
 
@@ -829,9 +837,9 @@ fn build_da_suite(
     build_com_parte(arch, release, &["modo-teste"], parte)
 }
 
-/// [`build`] com estas features do kernel. A única além de `modo-teste` é a
-/// `quedas`, da bancada de persistência — e o `cargo xtask invariantes`
-/// confere que só ela a pede.
+/// [`build`] com estas features do kernel. Além de `modo-teste`, a
+/// `imagem-de-bancada`, das imagens de bancada, e a `quedas`, da bancada de
+/// persistência — e o `cargo xtask invariantes` confere que só ela a pede.
 pub(crate) fn build_com(
     arch: Arquitetura,
     release: bool,
@@ -4647,10 +4655,38 @@ const CHAMADAS_PROTEGIDAS: &[(&str, &[&str])] = &[
     ("tipo::CHAVE_CRIADA,", &["kernel/src/persistencia.rs"]),
     (".abrir_cofre(", &["kernel/src/persistencia.rs"]),
     ("cofre::Geracao::nova(", &["kernel/src/persistencia.rs"]),
-    // E o selado da identidade do Duke também: só a persistência sela e
-    // abre, pela conexão da identidade — ver `kernel/src/selo.rs`.
-    (".selar_identidade(", &["kernel/src/persistencia.rs"]),
-    (".abrir_identidade(", &["kernel/src/persistencia.rs"]),
+    // E os selos da identidade do Duke também (R13-I4, I4.3): só a
+    // persistência sela e abre os dois estágios, pela conexão da
+    // identidade, e só o selo os pede — ver `kernel/src/selo.rs`. O selado
+    // da identidade sem medição saiu do kernel.
+    (".selar_identidade(", &[]),
+    (".abrir_identidade(", &[]),
+    (".selar_s1(", &["kernel/src/persistencia.rs"]),
+    (".selar_s2(", &["kernel/src/persistencia.rs"]),
+    (".abrir_s1(", &["kernel/src/persistencia.rs"]),
+    (".abrir_s2(", &["kernel/src/persistencia.rs"]),
+    (".definir_geracao(", &["kernel/src/persistencia.rs"]),
+    (
+        "abrir_o_selo_medido(",
+        &["kernel/src/persistencia.rs", "kernel/src/selo.rs"],
+    ),
+    (
+        "nascer_no_selo_medido(",
+        &["kernel/src/persistencia.rs", "kernel/src/selo.rs"],
+    ),
+    // A EK deste boot (o I1): fixada pela área uma vez, no boot, antes da
+    // medição; a que respondeu, só pela medição.
+    ("selo::fixar_a_ek_do_boot()", &["kernel/src/main.rs"]),
+    (
+        "anotar_a_ek_vista(",
+        &["kernel/src/selo.rs", "kernel/src/configuracao.rs"],
+    ),
+    // O gancho da C-4 antes do nascimento: só o selo o chama (o desenho da
+    // R13-I4, §5).
+    (
+        "conferir_para_nascer(",
+        &["kernel/src/boot_medido.rs", "kernel/src/selo.rs"],
+    ),
     // O registro antes do efeito: a assinatura (`key.sign`) e o pedido de
     // reiniciar ou desligar, que a energia leva ao journal antes de acordar
     // o fio que para a máquina, nascido no boot — e a energia só é chamada
@@ -26051,7 +26087,7 @@ fn fumaca(
     let socket = caminho_socket(arch);
 
     println!(
-        "[xtask] fumaça: subindo o kernel de produção no QEMU ({})",
+        "[xtask] fumaça: subindo o kernel fora da suíte, a compilação das imagens de bancada, no QEMU ({})",
         arch.nome()
     );
 
