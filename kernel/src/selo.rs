@@ -692,13 +692,8 @@ pub fn selados(
 /// e o PCR 8 pela fórmula do nascimento, `E(E(0, H(ev(M))), H(ev(C)))`, com
 /// a arquitetura deste kernel ([`crate::boot_medido::pcr8_esperado`]).
 pub fn prever(m: &Membro, agora: &Medicao) -> Result<Medicao, &'static str> {
-    use atualizacao::medicao::{self, Origem, OrigemDoKernel};
-    let ev_m = medicao::evento(Origem::Manifesto, crate::slots::ARQUITETURA, &m.versao);
-    let ev_c = medicao::evento_do_kernel(
-        OrigemDoKernel::Configuracao,
-        crate::slots::ARQUITETURA,
-        &m.configuracao,
-    );
+    let ev_m = crate::registro_tcg::evento_do_manifesto(&m.versao);
+    let ev_c = crate::configuracao::evento_de(&m.configuracao);
     let mut mu = agora.clone();
     if !mu.definir(8, &crate::boot_medido::pcr8_esperado(&ev_m, &ev_c)) {
         return Err("a selecao dos selos nao tem o PCR 8");

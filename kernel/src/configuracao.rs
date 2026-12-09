@@ -586,11 +586,18 @@ pub fn evento_estendido() -> Option<atualizacao::medicao::Evento> {
 /// antes de [`medir`].
 pub fn evento_medido() -> Option<atualizacao::medicao::Evento> {
     let m = medida()?;
-    Some(atualizacao::medicao::evento_do_kernel(
+    Some(evento_de(&m.c))
+}
+
+/// O `ev(C)` da configuração de resumo `c`, nesta arquitetura: o deste boot
+/// ([`evento_medido`]) ou o de uma configuração aprovada, para a previsão do
+/// conjunto vivo (R13-I4, §3.1). Só se estende o deste boot, aqui.
+pub fn evento_de(c: &[u8; 32]) -> atualizacao::medicao::Evento {
+    atualizacao::medicao::evento_do_kernel(
         atualizacao::medicao::OrigemDoKernel::Configuracao,
         crate::slots::ARQUITETURA,
-        &m.c,
-    ))
+        c,
+    )
 }
 
 /// O que a instantânea tem de `arquivo`, para `f`: os bytes, ou o erro que

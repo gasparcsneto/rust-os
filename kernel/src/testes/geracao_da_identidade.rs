@@ -782,16 +782,8 @@ pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
     agora.definir(8, &[0x99; 32]);
     let m = membro(0xA1);
     let prevista = selo::prever(&m, &agora)?;
-    let ev_m = atualizacao::medicao::evento(
-        atualizacao::medicao::Origem::Manifesto,
-        crate::slots::ARQUITETURA,
-        &m.versao,
-    );
-    let ev_c = atualizacao::medicao::evento_do_kernel(
-        atualizacao::medicao::OrigemDoKernel::Configuracao,
-        crate::slots::ARQUITETURA,
-        &m.configuracao,
-    );
+    let ev_m = crate::registro_tcg::evento_do_manifesto(&m.versao);
+    let ev_c = crate::configuracao::evento_de(&m.configuracao);
     crate::boot_medido::pcr8_pela_formula(&prevista, Some(&ev_m), Some(&ev_c))?;
     for pcr in [0, 2, 4, 7] {
         if prevista.valor(pcr) != agora.valor(pcr) {

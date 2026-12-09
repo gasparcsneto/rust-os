@@ -249,11 +249,18 @@ fn copiar_a_viva(em: u64, teto: u64) -> Result<Vec<u8>, &'static str> {
 /// com ele ([`crate::boot_medido::pcr8_do_nascimento`]).
 pub(crate) fn evento_esperado() -> Option<medicao::Evento> {
     let a = crate::slots::arranque()?;
-    Some(medicao::evento(
+    Some(evento_do_manifesto(&a.manifesto))
+}
+
+/// O `ev(M)` que o iniciador estende no PCR 8 para o kernel do manifesto
+/// `manifesto`, nesta arquitetura. Só se calcula, para conferir ou prever
+/// (a previsão do conjunto vivo, R13-I4, §3.1): o kernel não o estende (A16).
+pub(crate) fn evento_do_manifesto(manifesto: &[u8; 32]) -> medicao::Evento {
+    medicao::evento(
         medicao::Origem::Manifesto,
         crate::slots::ARQUITETURA,
-        &a.manifesto,
-    ))
+        manifesto,
+    )
 }
 
 /// A conferência, depois do fecho. Não decide nada: escreve o resultado no
