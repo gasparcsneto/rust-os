@@ -2186,7 +2186,8 @@ I5.1).
 - **A auditoria e o `system.info`** (A2 (b)). Como `system.identity`,
   depois do `policy.load`: o nascimento ("nascida neste boot"); a abertura
   sem estado anterior ("aberta sem estado anterior: reinstalacao ou
-  injecao"), quando a partição não tem journal; as candidatas descartadas
+  injecao"), quando a partição não tem journal **desta** identidade — nenhum,
+  ou só o de outra, que não abre com a cifra dela; as candidatas descartadas
   (o tipo e o número); o pedido de reparo; e a recusa, com as contas das
   candidatas no detalhe. O `system.info` diz `identity.previous_state` e
   `identity.notice`. É aviso, e não decide nada.
@@ -2197,8 +2198,11 @@ I5.1).
   nada aceita ou recusa uma configuração por elas. Uma entrada de três
   campos se lê como antes, sem elas.
 - **[B] desta entrega**: a abertura sem estado anterior pela falta de
-  journal na partição (`ha_journal`), que é o que "a persistência não acha
-  journal" diz; o reparo fora do boot; o índice da suíte (`0x0180_D0EE`)
+  journal desta identidade na partição
+  (`persistencia::ha_journal_desta_identidade`: um registro que abre com a
+  cifra que ela dá), que é o que "a persistência não acha journal" diz — a
+  magia de um registro (`ha_journal`) só decide a área (`decidir`); o reparo
+  fora do boot; o índice da suíte (`0x0180_D0EE`)
   para os nascimentos de teste, apagado no fim de cada caso.
 - **O resíduo da C-ORIGEM** (§8.6, pendente com o dono): a identidade
   injetada por quem tem o dono do TPM abre, e só o aviso e a pública a
@@ -2236,10 +2240,38 @@ I5.1).
 - **O que fica para a I4.4**: o passo R — a área reconstruída de `L` e de
   `k`, depois de `persistencia::abrir`, com o reparo que este boot só
   pede; o S2 de `k+1` selado antes do avanço, e a área com os dois gravada
-  antes dele (a ordem da §2.4); a abertura sem estado anterior hoje é a
-  falta de journal na partição; e a bancada da atualização (`cargo xtask
+  antes dele (a ordem da §2.4); as contas das candidatas na auditoria (o B4
+  da revisão abaixo); e a bancada da atualização (`cargo xtask
   atualizacao`), que muda a versão com a identidade nascida, só volta a
   passar com a (b1) da versão (a I5.1).
+- **A revisão adversarial** (9/12/2026). Um achado médio e quatro baixos;
+  nenhum abre autoridade, nenhum é [C]:
+  - (M1) o aviso da abertura sem estado anterior sumia se quem injeta a
+    identidade (a C-ORIGEM) deixasse o journal de antes no disco: a magia do
+    registro bastava para "com estado anterior", o `system.info` dizia
+    `previous_state: true`, e a persistência, sem nenhum registro que abrisse
+    com `I'`, começava um journal novo por cima do de antes. O aviso agora sai
+    da falta de journal **desta** identidade. O resíduo da §8.6 continua o
+    mesmo, e o aviso volta a denunciá-lo; o journal de antes, sobrescrito pela
+    identidade injetada, é parte dele e fica com a C-ORIGEM;
+  - (B1) um bloco privado malformado numa candidata forjada (`TPM_RC_SIZE`,
+    `TPM_RC_INSUFFICIENT`) interrompia a ordem e escondia a verdadeira: o
+    privado sem a forma da integridade é `SeladoEstranho` antes do `Load`
+    (`ancora::medida`);
+  - (B2) a escuta do barramento no caminho do kernel tinha saído com os casos
+    v1: `o_selo_medido_nao_passa_pelo_barramento` procura a identidade e a
+    `P` no nascimento e na abertura;
+  - (B3) o I1 não tinha caso de ponta a ponta:
+    `a_ek_da_area_vale_para_a_medicao_e_o_nascimento` mata as duas mutações
+    que viviam (a EK da área sem efeito, e o nascimento sem a EK do boot);
+  - (B4) as contas das candidatas na auditoria não têm leitor (a mutação que
+    as tira sobrevive), uma ordem interrompida as perde, e a recusa
+    `NenhumS2` diz sempre "s1 0": fica para a I4.4.
+
+  O resto resistiu: a abertura, a vida de `P`, a produção contra a bancada
+  (o arquivo 9 incluído), a área v1, as quedas 41 a 44, a EK antes da
+  medição, a `C_a`, e a ordem e os segredos da auditoria. A linha de rodadas
+  se encerra aqui (6.2): depois das correções, só fica o B4, baixo.
 
 #### A proposta nova (1/12/2026)
 
