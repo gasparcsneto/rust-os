@@ -2024,7 +2024,15 @@ fn a_producao_com_a_energia_caindo(b: &Bancada) -> Result<String, String> {
                 if p::identidade_com_origem(&mut m, "sealed")? != publica {
                     return Err("a versao 1 abriu outra identidade".to_string());
                 }
-                reiniciar(&mut m, arch)?;
+                // O reinício pelo agente do operador: a serial da produção
+                // não tem `system.reboot`.
+                let antes = p::persistencia_de(&mut m)?.boots;
+                let r = AgenteNaPorta::conectar_com_publica(arch, 1, &pr.sistema, &publica)
+                    .and_then(|mut a| a.pedir("system.reboot", "{}"))?;
+                if !r.contains(r#""state":"rebooting""#) {
+                    return Err(format!("o agente do operador nao reiniciou\n  {r}"));
+                }
+                m.esperar_o_boot_ate(antes, espera(arch))?;
                 pr.conferir(&mut m, "a versao 2 depois da queda", "b", 2, &publica)
             })();
             m.cortar_a_energia()?;
@@ -2088,19 +2096,31 @@ fn a_revogacao_no_corte(b: &Bancada) -> Result<String, String> {
     let arch = b.arch;
     let pr = Producao::montar(b, "revogacao")?;
     let r = (|| -> Result<String, String> {
-        let publica = pr.instalada_sem_reiniciar(arch)?;
-        let velha = pr.area_crua()?;
-        // O cancelamento, cortado entre o A1 e o A2.
+        // O primeiro boot e a versão 2 escrita; a energia cortada.
+        let mut m = pr.subir(arch)?;
+        let escrita = pr.escrever_a_versao_2(arch, &mut m).map(|(p, _)| p);
+        m.cortar_a_energia()?;
+        let publica = escrita?;
+        // No boot seguinte, na 1: a instalação (a operação 1) e o
+        // cancelamento (a 2), cortado entre o A1 e o A2. O ponto 45 vale
+        // também no G2 da instalação, que é da operação 1: não cai ali.
         p::plano(
             &pr.disco,
             p::Plano {
                 ponto: p::ponto::AREA_DA_PROXIMA_SELADA,
                 tipo: OPERACAO,
-                gravacao: 1,
+                gravacao: 2,
                 ..p::Plano::default()
             },
         )?;
         let m = pr.subir(arch)?;
+        let instalada = AgenteNaPorta::conectar_com_publica(arch, 1, &pr.sistema, &publica)
+            .and_then(|mut a| pr.pelo_quorum(&mut a, "install"));
+        if let Err(e) = instalada {
+            m.cortar_a_energia()?;
+            p::sem_plano(&pr.disco)?;
+            return Err(e);
+        }
         let cancelar = {
             let (sistema, administradores, resumo) =
                 (pr.sistema, pr.administradores.clone(), pr.v2.resumo);
@@ -2123,6 +2143,9 @@ fn a_revogacao_no_corte(b: &Bancada) -> Result<String, String> {
         if caiu? != p::ponto::AREA_DA_PROXIMA_SELADA {
             return Err("o cancelamento nao caiu entre o A1 e o A2".into());
         }
+        // A área da instalação, com o S2 de `k` da 1 e da 2: a cópia de
+        // antes, guardada por quem tem o disco.
+        let velha = pr.area_crua()?;
         let k_tentativa = slots::controle_valido(&pr.disco)?
             .map(|(_, c)| c.tentativa)
             .ok_or("o disco nao tem controle")?;
