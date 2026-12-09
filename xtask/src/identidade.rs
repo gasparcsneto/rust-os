@@ -897,10 +897,21 @@ fn as_quedas_no_nascimento(b: &Bancada) -> Result<String, String> {
                 .iter()
                 .filter(|r| r.codigo == "ALLOW" && r.recurso == sigilo::hex(&publica))
                 .count();
-            // O aviso de sem estado anterior; com uma cópia só, também o do
-            // reparo. O nascimento foi do boot que caiu, e não chegou a
+            // O aviso de sem estado anterior; com uma cópia só, também o
+            // pedido de reparo e o passo R, que reconstrói a área do journal
+            // (a I4.4). O nascimento foi do boot que caiu, e não chegou a
             // nenhum journal.
-            let esperados = if inteiras[1] { 1 } else { 2 };
+            let esperados = if inteiras[1] { 1 } else { 3 };
+            if !inteiras[1]
+                && !registros.iter().any(|r| {
+                    r.detalhe
+                        .starts_with("o passo R: a area do selo reconstruida")
+                })
+            {
+                return Err(format!(
+                    "{nome}: o passo R nao foi para a auditoria: {registros:?}"
+                ));
+            }
             if da_publica != esperados {
                 return Err(format!(
                     "{nome}: a auditoria tem {da_publica} registros da identidade, e nao {esperados}: {registros:?}"
@@ -910,16 +921,13 @@ fn as_quedas_no_nascimento(b: &Bancada) -> Result<String, String> {
         })();
         m.cortar_a_energia()?;
         r?;
-        // A área não se repara no boot: a cópia que faltava continua.
-        let depois = b.lidas()?;
-        for (copia, (lida, inteira)) in depois.iter().zip(inteiras).enumerate() {
-            let esperada = if inteira { "inteira" } else { "vazia" };
-            if descrever(lida) != esperada {
-                return Err(format!(
-                    "{nome}: depois do boot, a copia {copia} esta {}, e nao {esperada}",
-                    descrever(lida)
-                ));
-            }
+        // O passo R reparou a área: as duas cópias inteiras e iguais, com a
+        // mesma pública (a I4.4).
+        let depois = b
+            .area_inteira()
+            .map_err(|e| format!("{nome}: depois do boot, {e}"))?;
+        if depois.publica != antes {
+            return Err(format!("{nome}: o reparo gravou outra publica"));
         }
         feitos.push(format!("{nome}: abre sem estado anterior"));
     }
@@ -1049,7 +1057,7 @@ fn o_cache_do_disco_no_nascimento(b: &Bancada) -> Result<String, String> {
 
 fn as_copias_estragadas(b: &Bancada) -> Result<String, String> {
     let (publica, area) = nascer(b)?;
-    let inteira = area.em_bytes();
+    let mut inteira = area.em_bytes();
     for copia in 0..2 {
         let mut estragada = inteira;
         estragada[200] ^= 0x04;
@@ -1059,14 +1067,20 @@ fn as_copias_estragadas(b: &Bancada) -> Result<String, String> {
             if p::identidade_com_origem(&mut m, "sealed")? != publica {
                 return Err(format!("com a copia {copia} estragada, outra identidade"));
             }
-            // O nascimento, e o pedido de reparo de cada boot com uma
-            // cópia estragada: o reparo vem do journal, e não do boot.
+            // O nascimento, e, de cada boot com uma cópia estragada, o
+            // pedido de reparo e o passo R, que reconstrói a área do
+            // journal (a I4.4).
             let mut agente = b.agente(&publica, 1)?;
-            let registros = da_identidade_na_auditoria(&mut agente)?
+            let da_identidade: Vec<_> = da_identidade_na_auditoria(&mut agente)?
                 .into_iter()
                 .filter(|r| r.codigo == "ALLOW")
-                .count();
-            if registros != copia + 2 {
+                .collect();
+            let registros = da_identidade.len();
+            let refeita = da_identidade.last().is_some_and(|r| {
+                r.detalhe
+                    .starts_with("o passo R: a area do selo reconstruida")
+            });
+            if registros != 2 * copia + 3 || !refeita {
                 return Err(format!(
                     "o pedido de reparo da copia {copia} nao foi para a auditoria ({registros} registros)"
                 ));
@@ -1075,12 +1089,15 @@ fn as_copias_estragadas(b: &Bancada) -> Result<String, String> {
         })();
         m.cortar_a_energia()?;
         r?;
-        if b.area()?[copia] != estragada {
-            return Err(format!(
-                "a copia {copia} mudou no boot: a area nao se repara nele"
-            ));
+        // O passo R a reparou: as duas cópias inteiras e iguais, com a
+        // mesma pública e a mesma EK, seladas de novo.
+        let refeita = b
+            .area_inteira()
+            .map_err(|e| format!("a copia {copia} nao foi reparada no boot: {e}"))?;
+        if refeita.publica != publica || refeita.ek != area.ek {
+            return Err(format!("o reparo da copia {copia} mudou a publica ou a EK"));
         }
-        b.gravar_copia(copia, &inteira)?;
+        inteira = refeita.em_bytes();
     }
     let mut estragada = inteira;
     estragada[300] ^= 0x01;
@@ -1110,7 +1127,7 @@ fn as_copias_estragadas(b: &Bancada) -> Result<String, String> {
     m.cortar_a_energia()?;
     r?;
     Ok(format!(
-        "{}: com cada copia estragada, a outra abre e o reparo vai para a auditoria; as duas estragadas recusam sem nascer; de volta, abre",
+        "{}: com cada copia estragada, a outra abre, o pedido de reparo e o passo R vao para a auditoria e a area volta inteira; as duas estragadas recusam sem nascer; de volta, abre",
         &sigilo::hex(&publica)[..8]
     ))
 }
