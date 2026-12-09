@@ -43387,6 +43387,18 @@ static CASOS: &[Caso] = &[
         f: geracao_da_identidade::o_conjunto_vivo_e_o_gatilho_puros,
     },
     Caso {
+        nome: "geracao: o passo R que nao grava as duas copias nao avanca: o indice em k, a persistencia indisponivel, e o boot seguinte completa",
+        f: geracao_da_identidade::o_passo_r_que_nao_grava_nao_avanca,
+    },
+    Caso {
+        nome: "geracao: o boot fora do conjunto vivo: o passo R sela so para o conjunto vivo, nunca para a medicao do boot, e o diz na auditoria",
+        f: geracao_da_identidade::o_boot_fora_do_conjunto_vivo,
+    },
+    Caso {
+        nome: "geracao: o gatilho pelo registro: o estado que encolhe o conjunto vivo em memoria comeca o avanco, o mesmo estado ou nenhum nao",
+        f: geracao_da_identidade::o_gatilho_pelo_registro,
+    },
+    Caso {
         nome: "compactacao: a regiao nova repoe o mesmo estado, e a velha nao confere mais",
         f: compactacao_preserva_o_estado,
     },

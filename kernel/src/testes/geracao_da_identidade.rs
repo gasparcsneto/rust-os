@@ -30,6 +30,9 @@ use crate::selo::{self, Onde};
 /// Os eventos do boot simulado deste caso.
 const BOOT_A: [&[u8]; 2] = [b"Duke geracao M_a", b"Duke geracao C_a"];
 
+/// Os de outro boot simulado: outra versão, a mesma configuração.
+const BOOT_B: [&[u8]; 2] = [b"Duke geracao M_b", b"Duke geracao C_a"];
+
 /// O lugar dos selos da suíte com o índice do cofre da persistência.
 fn onde() -> Onde {
     selo::onde_de_teste(selecao_simulada(), crate::persistencia::INDICE_DA_GERACAO)
@@ -794,4 +797,195 @@ pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
         return Err("outra versao deu a mesma previsao");
     }
     Ok(())
+}
+
+/// O passo R que não grava as duas cópias não avança (A10, no boot): com a
+/// morte cortada entre o A1 e o A2, o boot seguinte reconstrói a área e a
+/// escrita da cópia 1 falha — o índice fica em `k`, a persistência
+/// indisponível neste boot, a cópia 0 com `k` e `k+1` e a 1 com `k` só; o
+/// boot depois dele completa o avanço. O R que avançasse sem as duas cópias
+/// deixaria o índice em `k+1` com uma cópia só que o abre.
+pub fn o_passo_r_que_nao_grava_nao_avanca() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (s, dono) = pessoa(266, "geracao-r-a10")?;
+        duas_chaves(s)?;
+        let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+        // O corte entre o A1 e o A2: nenhuma cópia nova, o índice em `k`.
+        crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+        let morte = matar(s);
+        desarmar();
+        morte?;
+        if !as_duas_com(&[k])? || crate::persistencia::geracao_no_tpm_de_teste()? != k {
+            return Err("o corte entre A1 e A2 deixou a area ou o indice mexidos");
+        }
+        // O boot: o R grava a cópia 0, e a escrita da 1 falha.
+        crate::persistencia::falhar_a_escrita_da_area_de_teste(2);
+        let aberta = abre();
+        desarmar();
+        aberta?;
+        let [a, b] = geracoes()?;
+        let tpm = crate::persistencia::geracao_no_tpm_de_teste()?;
+        let disponivel = crate::persistencia::estado() == crate::persistencia::Estado::Disponivel;
+        if tpm != k || disponivel || a != Some(alloc::vec![k, k + 1]) || b != Some(alloc::vec![k]) {
+            crate::log_error!(
+                "teste",
+                "k {}: tpm {}, copias {:?} {:?}, disponivel {}",
+                k,
+                tpm,
+                a,
+                b,
+                disponivel
+            );
+            return Err(
+                "o passo R sem as duas copias avancou, ou deixou a persistencia disponivel",
+            );
+        }
+        // O boot seguinte completa.
+        abre()?;
+        a_geracao_e(k + 1)?;
+        a_area_e_a_de(k + 1)?;
+        a_morta_ficou(&dono)
+    })
+}
+
+/// O boot fora do conjunto vivo (A4 (d)): a medição deste boot não é
+/// nenhuma das que o journal aprova, e a área do disco abriu por ela. O
+/// passo R sela a área só para o conjunto vivo — nunca para a medição do
+/// boot —, e o diz na auditoria; a identidade não abre mais na medição
+/// deste boot, e abre na do conjunto vivo. O R que selasse para a medição
+/// do boot manteria viva uma medição que o journal não aprova.
+pub fn o_boot_fora_do_conjunto_vivo() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        use ancora::estagios::{politica_s1, politica_s2};
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        let g = crate::persistencia::geracao_da_selagem_de_teste()?;
+        let r = (|| {
+            // Este boot mediu `μ_a`, e o conjunto vivo é só `μ_b`.
+            selo::ativar_de_teste(Some((onde(), mu_a.clone(), alloc::vec![mu_b.clone()])));
+            reabrir();
+            let do_r = do_passo_r();
+            let ultimos: Vec<&str> = do_r
+                .iter()
+                .rev()
+                .take(2)
+                .rev()
+                .map(|(_, d)| d.as_str())
+                .collect();
+            let reconstruida =
+                alloc::format!("o passo R: a area do selo reconstruida do journal na geracao {g}");
+            if ultimos
+                != [
+                    "o passo R: a medicao deste boot fora do conjunto vivo",
+                    reconstruida.as_str(),
+                ]
+            {
+                crate::log_error!("teste", "{:?}", ultimos);
+                return Err("o boot fora do conjunto vivo nao foi para a auditoria do passo R");
+            }
+            // A área: só o S1 e o S2 de `μ_b`, nas duas cópias.
+            let l = crate::persistencia::ler_a_area_da_identidade()?;
+            let (Leitura::Valida(a), Leitura::Valida(b)) = (&l[0], &l[1]) else {
+                return Err("uma copia da area nao e valida");
+            };
+            let indice = crate::persistencia::INDICE_DA_GERACAO;
+            let esperadas = [
+                (Tipo::S1, politica_s1(&mu_b).map_err(|e| e.motivo())?),
+                (
+                    Tipo::S2,
+                    politica_s2(&mu_b, indice, g).map_err(|e| e.motivo())?,
+                ),
+            ];
+            let achadas: Vec<(Tipo, [u8; 32])> = a
+                .entradas()
+                .map(|e| (e.tipo(), *e.selado().politica()))
+                .collect();
+            if a != b || achadas != esperadas {
+                return Err(
+                    "o passo R selou a area para a medicao do boot, e nao so para o conjunto vivo",
+                );
+            }
+            // A medição deste boot não abre mais; a do conjunto vivo abre.
+            let fora = crate::persistencia::em_ordem(|| {
+                crate::persistencia::fechar_de_teste();
+                let r = selo::pelo_selo_de_teste(&onde(), Some(true));
+                super::de_volta_a_imagem();
+                crate::mensagens::como_na_imagem_de_teste();
+                crate::persistencia::abrir();
+                r
+            });
+            match fora {
+                Err(("a versao ou a configuracao nao sao as aprovadas para este selo", _)) => {}
+                outro => {
+                    crate::log_error!("teste", "{:?}", outro.map(|a| a.descartadas));
+                    return Err("a medicao fora do conjunto vivo ainda abre a identidade");
+                }
+            }
+            simular_boot(&BOOT_B).map_err(|e| e.motivo())?;
+            selo::ativar_de_teste(Some((onde(), mu_b.clone(), alloc::vec![mu_b.clone()])));
+            abre()?;
+            a_area_e_a_de(g)
+        })();
+        // De volta ao boot do caso.
+        selo::ativar_de_teste(Some((onde(), mu_a.clone(), alloc::vec![mu_a])));
+        let volta = simular_boot(&BOOT_A).map_err(|e| e.motivo());
+        r.and(volta.map(|_| ()))
+    })
+}
+
+/// O gatilho pela transição, pelo caminho do registro (§8.4): com o estado
+/// da atualização em memória — o do journal — com uma candidata, o registro
+/// que grava o estado sem ela começa um avanço (o A1, em
+/// `persistencia::selar_para_a_proxima`), e o que grava o mesmo estado, ou
+/// nenhum, não. A conta pura (`selo::encolhe`) não basta: é a ligação dela
+/// ao registro que avança.
+pub fn o_gatilho_pelo_registro() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    use atualizacao::Slot;
+    use atualizacao::estado::{Estado, Imagem};
+    let img = |slot, g: u64, m: u8| {
+        Imagem::nova(slot, g, [m; 32], "1.0").ok_or("a imagem de teste nao se monta")
+    };
+    let (ma, mc) = (img(Slot::A, 4, 0xA1)?, img(Slot::B, 5, 0xC1)?);
+    let so_a = Estado::novo(ma, None).ok_or("o estado de teste")?;
+    let com_c = Estado::novo(ma, Some(mc)).ok_or("o estado de teste")?;
+    let conf = crate::slots::Configuracoes {
+        ativa: [0xCA; 32],
+        candidata: None,
+    };
+    let entrada = |e: &Estado| {
+        let (a, c) = crate::slots::campos(e);
+        crate::persistencia::entrada_de_teste(
+            diario::estado::tipo::ATUALIZACAO_ESTADO,
+            &[&a, &c, b"teste", &[0xCA; 32]],
+        )
+    };
+    let antes = crate::slots::trocar_o_estado_de_teste(Some(com_c), Some(conf));
+    let r = (|| {
+        let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+        for (entradas, avanca, qual) in [
+            (alloc::vec![entrada(&so_a)], true, "o cancelamento"),
+            (alloc::vec![entrada(&com_c)], false, "o mesmo estado"),
+            (Vec::new(), false, "sem estado"),
+        ] {
+            if crate::persistencia::comeca_um_avanco_de_teste(&entradas)? != avanca {
+                crate::log_error!("teste", "{}", qual);
+                return Err("o registro nao comeca o avanco pela transicao do estado");
+            }
+        }
+        if crate::persistencia::geracao_da_selagem_de_teste()? != k {
+            return Err("o avanco de teste mudou a geracao");
+        }
+        Ok(())
+    })();
+    crate::slots::trocar_o_estado_de_teste(antes.0, antes.1);
+    r
 }

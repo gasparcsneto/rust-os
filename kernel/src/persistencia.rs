@@ -4319,6 +4319,22 @@ fn rodar_no_avanco(qual: usize) {
     }
 }
 
+/// Só para a suíte: se as `entradas` de um registro começam um avanço da
+/// geração ([`selar_para_a_proxima`]) — a lápide, ou o conjunto vivo que
+/// encolhe contra o estado em memória —, sem gravar nada: o que ele selou
+/// para a geração seguinte é descartado, como numa montagem que falha.
+#[cfg(feature = "modo-teste")]
+pub fn comeca_um_avanco_de_teste(entradas: &[Vec<u8>]) -> Result<bool, &'static str> {
+    em_ordem(|| {
+        let mut e = entradas.to_vec();
+        let r = selar_para_a_proxima(&mut e).map(|p| p.is_some());
+        for x in e.iter_mut() {
+            politica::sigiloso::zerar_bloco(x);
+        }
+        r
+    })
+}
+
 /// Só para a suíte: se as `entradas` de um registro encolhem o conjunto
 /// vivo `antes` — o gatilho do avanço pela transição do estado (§8.4).
 #[cfg(feature = "modo-teste")]

@@ -589,6 +589,21 @@ pub fn estado_do_journal() -> Option<Estado> {
     com(|s| s.estado)
 }
 
+/// Só para a suíte: troca o estado da atualização e as configurações
+/// aprovadas em memória — os do journal —, e devolve os de antes.
+#[cfg(feature = "modo-teste")]
+pub fn trocar_o_estado_de_teste(
+    estado: Option<Estado>,
+    configuracoes: Option<Configuracoes>,
+) -> (Option<Estado>, Option<Configuracoes>) {
+    com(|s| {
+        (
+            core::mem::replace(&mut s.estado, estado),
+            core::mem::replace(&mut s.configuracoes, configuracoes),
+        )
+    })
+}
+
 /// Os campos de uma entrada do journal para `e`.
 pub fn campos(e: &Estado) -> (Vec<u8>, Vec<u8>) {
     let (a, n) = e.ativo.codificar();
