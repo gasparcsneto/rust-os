@@ -443,6 +443,14 @@ pub struct SeladoMedido {
     tam: usize,
 }
 
+/// Se `privado` tem a forma do bloco que o `TPM2_Create` devolve sob o
+/// primário do cofre, de nome SHA-256: a integridade de fora — um
+/// `TPM2B_DIGEST` de [`TAM`] bytes — e o sensível cifrado depois dela. Com
+/// essa forma, um bloco que o TPM não fez só pode dar `TPM_RC_INTEGRITY`.
+fn privado_bem_formado(privado: &[u8]) -> bool {
+    privado.len() > 2 + TAM && privado[..2] == (TAM as u16).to_be_bytes()
+}
+
 impl SeladoMedido {
     /// O selado a partir do que o disco guarda. Só os tamanhos se conferem
     /// aqui: o resto, quem confere é o TPM, no `TPM2_Load`.
@@ -854,6 +862,15 @@ impl Ancora {
         sorteio: &mut dyn Sorteio,
     ) -> Result<u32, (u32, Erro)> {
         if &selado.politica != esperada {
+            return Err((0, Erro::SeladoEstranho));
+        }
+        // Um bloco malformado nos tamanhos — o que só o disco forja — o TPM
+        // recusa pelo tamanho (`TPM_RC_SIZE`, `TPM_RC_INSUFFICIENT` no
+        // `inPrivate`), e não pela integridade: esse código não é da
+        // candidata, e pararia a ordem das candidatas na forjada posta na
+        // frente da verdadeira (A12; o B2). Aqui ele é estranho, e se
+        // descarta.
+        if !privado_bem_formado(selado.privado()) {
             return Err((0, Erro::SeladoEstranho));
         }
         let (publico, nome) = selado.publico(esperada);

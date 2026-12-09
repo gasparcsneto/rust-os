@@ -173,6 +173,12 @@ pub fn ek_do_boot() -> Option<[u8; 64]> {
     crate::arch::sem_interrupcoes(|| *EK_DO_BOOT.lock())
 }
 
+/// Só para a suíte: a EK deste boot passa a ser `ek`; devolve a de antes.
+#[cfg(feature = "modo-teste")]
+pub fn trocar_a_ek_do_boot_de_teste(ek: Option<[u8; 64]>) -> Option<[u8; 64]> {
+    crate::arch::sem_interrupcoes(|| core::mem::replace(&mut *EK_DO_BOOT.lock(), ek))
+}
+
 /// A EK que respondeu à medição da configuração: fica fixada se nenhuma
 /// estava. Só a medição chama.
 pub(crate) fn anotar_a_ek_vista(ek: [u8; 64]) {
@@ -229,7 +235,8 @@ pub fn aviso() -> Option<&'static str> {
 struct Estabelecida {
     chave: [u8; 32],
     origem: OrigemDaChave,
-    /// Aberta, e a partição não tinha journal (A2 (b)).
+    /// Aberta, e a partição não tinha journal desta identidade — nenhum, ou
+    /// só o de outra, que não abre com ela (A2 (b)).
     sem_estado_anterior: bool,
     /// As candidatas descartadas: os S1 e os S2.
     descartadas: (usize, usize),
@@ -408,7 +415,7 @@ fn pelo_selo(onde: &Onde, journal: Option<bool>) -> Result<Estabelecida, Recusad
     };
     match area::decidir(&copias, journal, tpm) {
         Decisao::Recusar(r) => Err(r.motivo().into()),
-        Decisao::Abrir { reparar } => abrir(onde, &copias, reparar, journal),
+        Decisao::Abrir { reparar } => abrir(onde, &copias, reparar),
         Decisao::Nascer => {
             let chave = nascer(onde)?;
             Ok(Estabelecida {
@@ -424,12 +431,7 @@ fn pelo_selo(onde: &Onde, journal: Option<bool>) -> Result<Estabelecida, Recusad
 
 /// Abre o selo medido das cópias unidas (o desenho, §2.3). A área não se
 /// repara aqui.
-fn abrir(
-    onde: &Onde,
-    copias: &[Leitura; 2],
-    reparar: bool,
-    journal: bool,
-) -> Result<Estabelecida, Recusado> {
+fn abrir(onde: &Onde, copias: &[Leitura; 2], reparar: bool) -> Result<Estabelecida, Recusado> {
     let uniao = area::unir(copias).ok_or("a decisao abriu sem uma copia inteira")?;
     let aberta = persistencia::abrir_o_selo_medido(&uniao, onde.selecao, onde.indice, || {
         // O I1: a abertura exige o `ev(C)` deste boot estendido, numa
@@ -441,10 +443,13 @@ fn abrir(
             Err("o evento da configuracao nao foi estendido no PCR 8 neste boot: o selo nao abre")
         }
     })?;
+    // A2 (b): o journal desta identidade, e não a magia de um registro, que
+    // o journal de antes deixado no disco por quem injeta uma também tem.
+    let com_estado = persistencia::ha_journal_desta_identidade(aberta.identidade.como_bytes());
     Ok(Estabelecida {
         chave: *aberta.identidade.como_bytes(),
         origem: OrigemDaChave::Selada,
-        sem_estado_anterior: !journal,
+        sem_estado_anterior: !com_estado,
         descartadas: (aberta.s1_descartados, aberta.s2_descartados),
         reparar,
     })
@@ -562,4 +567,13 @@ pub fn nascer_de_teste(onde: &Onde) -> Result<[u8; 32], &'static str> {
     let publica = sigilo::publica_de(&chave);
     chave.zeroize();
     Ok(publica)
+}
+
+/// Só para a suíte: o nascimento em `onde` com a `chave` dada — a que a
+/// escuta do barramento procura —, pelo mesmo caminho, gravado nas duas
+/// cópias, sem adotá-la.
+#[cfg(feature = "modo-teste")]
+pub fn nascer_de_teste_com(onde: &Onde, chave: &[u8; 32]) -> Result<(), &'static str> {
+    let ek = ek_do_boot().ok_or("a EK do TPM nao foi fixada na medicao da configuracao")?;
+    gravar_o_nascimento(onde, &ek, chave)
 }

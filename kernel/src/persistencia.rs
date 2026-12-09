@@ -997,10 +997,16 @@ fn segredos() -> Option<([u8; 32], [u8; 32])> {
     crate::identidade::com_chave_do_duke(|k| {
         let sal = b"Duke persistencia v1";
         (
-            sigilo::resumo::hkdf_rfc5869(sal, k, &[b"journal: cifra"]),
+            cifra_do_journal(k),
             sigilo::resumo::hkdf_rfc5869(sal, k, &[b"ancora: senha do contador"]),
         )
     })
+}
+
+/// A chave que cifra o journal da identidade `k` — a mesma derivação de
+/// [`segredos`], para uma chave que ainda não está em uso.
+fn cifra_do_journal(k: &[u8; 32]) -> [u8; 32] {
+    sigilo::resumo::hkdf_rfc5869(b"Duke persistencia v1", k, &[b"journal: cifra"])
 }
 
 /// A senha do índice de geração: uma terceira derivação da chave do Duke,
@@ -4191,6 +4197,29 @@ pub(crate) fn ha_journal() -> Result<bool, &'static str> {
         }
     }
     Ok(false)
+}
+
+/// Se a partição de estado tem um journal **desta** identidade `chave`:
+/// alguma região começa por um registro que abre com a cifra que ela dá.
+/// [`ha_journal`] diz só que há a magia de um registro, que qualquer um
+/// escreve; o journal de outra identidade — o de antes, que quem injeta uma
+/// deixa no disco (a C-ORIGEM, o desenho da R13-I4, §8.6) — não abre com
+/// ela, e a persistência começaria um journal novo por cima dele. É o "a
+/// persistência não acha journal" do aviso da abertura sem estado anterior
+/// (A2 (b)). Um disco que não lê conta como sem: o aviso só sinaliza.
+pub(crate) fn ha_journal_desta_identidade(chave: &[u8; 32]) -> bool {
+    let mut cifra = cifra_do_journal(chave);
+    let achou = regioes().is_ok_and(|mut regioes| {
+        regioes.iter_mut().any(|r| {
+            // O primeiro registro que abre basta: a parada é o "achou".
+            matches!(
+                diario::percorrer(r, &cifra, |_| Err::<(), ()>(())),
+                Err(diario::Interrompido::Recusado { .. })
+            )
+        })
+    });
+    sigilo::zeroize::Zeroize::zeroize(&mut cifra);
+    achou
 }
 
 /// Um passo com o TPM, que sai com erro se não há TPM.
