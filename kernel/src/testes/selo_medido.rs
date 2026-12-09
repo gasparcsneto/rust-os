@@ -10,6 +10,7 @@
 //! compilação de produção que recusa nascer, a de bancada que nasce pelo
 //! firmware — é da bancada (`cargo xtask identidade`).
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use ancora::area::{self, Area, Entrada, Leitura, Tipo};
@@ -50,7 +51,13 @@ fn gravar_copia(copia: usize, bytes: &[u8]) -> Resultado {
 
 /// Grava a `area` nas duas cópias.
 fn gravar_as_duas(a: &Area) -> Resultado {
-    let b = a.em_bytes();
+    // No heap: a cópia tem 8 KiB, e a pilha de um caso da suíte é curta.
+    let mut b = alloc::vec![0u8; area::TAM_COPIA];
+    a.escrever(
+        b.as_mut_slice()
+            .try_into()
+            .map_err(|_| "o tamanho da copia")?,
+    );
     gravar_copia(0, &b)?;
     gravar_copia(1, &b)
 }
@@ -61,10 +68,10 @@ fn lidas() -> Result<alloc::boxed::Box<[Leitura; 2]>, &'static str> {
 }
 
 /// A cópia inteira, se as duas são inteiras e iguais.
-fn a_area_inteira() -> Result<Area, &'static str> {
+fn a_area_inteira() -> Result<Box<Area>, &'static str> {
     let l = lidas()?;
     match (&l[0], &l[1]) {
-        (Leitura::Valida(a), Leitura::Valida(b)) if a == b => Ok(a.clone()),
+        (Leitura::Valida(a), Leitura::Valida(b)) if a == b => Ok(Box::new(a.clone())),
         _ => Err("as duas copias da area nao sao inteiras e iguais"),
     }
 }
@@ -140,8 +147,8 @@ fn boot(eventos: &[&[u8]]) -> Result<Medicao, &'static str> {
 
 /// A `area` com outra EK ou outra pública, e as mesmas entradas — o que
 /// quem escreve no disco faz.
-fn outra_area(area: &Area, ek: [u8; 64], publica: [u8; 32]) -> Result<Area, &'static str> {
-    let mut x = Area::nova(area.sequencia, ek, publica);
+fn outra_area(area: &Area, ek: [u8; 64], publica: [u8; 32]) -> Result<Box<Area>, &'static str> {
+    let mut x = Box::new(Area::nova(area.sequencia, ek, publica));
     for e in area.entradas() {
         x.incluir(e.clone()).map_err(|_| "a area cheia")?;
     }
@@ -212,7 +219,13 @@ pub fn o_selo_medido_nasce_e_abre() -> Resultado {
             return Err("a medicao de volta nao abriu o selo");
         }
         // Uma cópia zerada, ou estragada: a outra abre pela união.
-        let inteira = area.em_bytes().to_vec();
+        let mut inteira = alloc::vec![0u8; area::TAM_COPIA];
+        area.escrever(
+            inteira
+                .as_mut_slice()
+                .try_into()
+                .map_err(|_| "o tamanho da copia")?,
+        );
         for (copia, estrago) in [(0, None), (1, None), (0, Some(200usize)), (1, Some(4000))] {
             let mut ruim = alloc::vec![0u8; area::TAM_COPIA];
             if let Some(i) = estrago {
@@ -249,14 +262,14 @@ pub fn o_selo_medido_recusa_cada_coisa_pelo_que_e() -> Resultado {
         // A EK de outro TPM.
         let mut ek = area.ek;
         ek[9] ^= 0x01;
-        gravar_as_duas(&outra_area(&area, ek, area.publica)?)?;
+        gravar_as_duas(&*outra_area(&area, ek, area.publica)?)?;
         recusa(
             "o TPM nao e o do nascimento da identidade: outra chave de endosso",
             "a EK de outro TPM nao recusou na conexao",
         )?;
         // A pública trocada: a verdadeira não confere com ela.
         let outra = sigilo::publica_de(&[0x3D; 32]);
-        gravar_as_duas(&outra_area(&area, area.ek, outra)?)?;
+        gravar_as_duas(&*outra_area(&area, area.ek, outra)?)?;
         recusa_com(
             "nenhum selo da identidade confere",
             "s1 0, s2 1",
@@ -278,7 +291,7 @@ pub fn o_selo_medido_recusa_cada_coisa_pelo_que_e() -> Resultado {
             )
         })
         .map_err(|e| e.motivo())?;
-        let mut com_o_forjado = Area::nova(2, area.ek, sigilo::publica_de(&forjada));
+        let mut com_o_forjado = Box::new(Area::nova(2, area.ek, sigilo::publica_de(&forjada)));
         com_o_forjado
             .incluir(Entrada::s2(k, s2_forjado))
             .map_err(|_| "a area cheia")?;
@@ -300,7 +313,7 @@ pub fn o_selo_medido_recusa_cada_coisa_pelo_que_e() -> Resultado {
             an.selar_s1(t, c, &mu, &g, &mut crate::persistencia::Sorteio)
         })
         .map_err(|e| e.motivo())?;
-        let mut com_o_s1_forjado = Area::nova(3, area.ek, area.publica);
+        let mut com_o_s1_forjado = Box::new(Area::nova(3, area.ek, area.publica));
         com_o_s1_forjado
             .incluir(Entrada::s1(s1_forjado))
             .map_err(|_| "a area cheia")?;
@@ -403,7 +416,7 @@ pub fn a_identidade_injetada_abre_sem_estado_anterior() -> Resultado {
             Ok((s1, s2, k))
         })
         .map_err(|e| e.motivo())?;
-        let mut area = Area::nova(1, ek, sigilo::publica_de(&injetada));
+        let mut area = Box::new(Area::nova(1, ek, sigilo::publica_de(&injetada)));
         area.incluir(Entrada::s1(s1)).map_err(|_| "a area cheia")?;
         area.incluir(Entrada::s2(g, s2))
             .map_err(|_| "a area cheia")?;
