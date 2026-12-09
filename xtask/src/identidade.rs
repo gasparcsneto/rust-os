@@ -461,15 +461,15 @@ const CENARIOS: &[Cenario] = &[
         rodar: os_boots_seguintes,
     },
     Cenario {
-        nome: "a energia caindo em cada passo do nascimento: antes das copias nasce de novo, com uma abre e repara, e a criacao da ancora interrompida retoma com a mesma",
+        nome: "a energia caindo em cada passo do nascimento medido: antes das copias recusa (reinstale), com uma abre sem estado anterior e pede o reparo, e a criacao da ancora interrompida retoma com a mesma",
         rodar: as_quedas_no_nascimento,
     },
     Cenario {
-        nome: "a energia caindo com o cache do disco por descarregar, na descarga de cada copia e na primeira do journal: o boot seguinte nasce de novo ou abre a copia descarregada, e nunca recusa",
+        nome: "a energia caindo com o cache do disco por descarregar, na descarga de cada copia e na primeira do journal: sem copia duravel o boot seguinte recusa (reinstale), e com uma abre a copia descarregada",
         rodar: o_cache_do_disco_no_nascimento,
     },
     Cenario {
-        nome: "uma copia do selo estragada: a outra abre e a repara; as duas estragadas recusam, e com elas de volta a identidade volta",
+        nome: "uma copia do selo estragada: a outra abre e o reparo vai para a auditoria, sem mexer na area; as duas estragadas recusam, e com elas de volta a identidade volta",
         rodar: as_copias_estragadas,
     },
     Cenario {
