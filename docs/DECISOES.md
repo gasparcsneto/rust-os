@@ -2118,6 +2118,129 @@ estavam, até a I4.3.
     conferência;
   - a mutação de `tem_a_senha` entra na lista das mutações do boot.
 
+##### I4.3, o nascimento e a abertura medidos no kernel (feitos, 8/12/2026; lote da troca)
+
+A terceira parte da C-2 (b') fechada em 7/12/2026, com a (e2) e a C-4
+(a)+(b)+(f1)+(g) — ver [a
+fechada](#r13-boot-a-c-1-a-c-2-a-c-3-e-a-c-4-fechadas). **Do lote da troca**
+(I4.3 a I5.2): vai à linha oficial com a I4.4, a I5.1 e a I5.2, depois da
+validação do lote inteiro. Sozinha, ela quebra a atualização A/B com a
+identidade nascida: a versão nova não abre o selo da velha até a (b1) (a
+I5.1).
+
+- **A abertura** (`kernel/src/selo.rs`, `persistencia::abrir_o_selo_medido`).
+  As duas cópias de 16 setores, `area::decidir` v2, a união; a conexão com a
+  EK da área; o `ev(C)` deste boot estendido (o I1); a medição de agora pela
+  leitura autenticada de {0, 2, 4, 7, 8}; e `abrir_pelas_candidatas` com o
+  TPM: no S1, `abrir_s1` e a leitura autenticada do índice com a senha; no
+  S2, `abrir_s2` e as duas conferências — a pública da área e
+  `tem_a_senha(HKDF(I'))`. A `Geracao` de cada tentativa vive dentro dela e
+  da ordem, e apaga a senha ao sair: nenhuma cópia de `P` sai da abertura.
+  A área v1 é recusa, "reinstale"; o nascimento e a abertura v1 saíram do
+  kernel (o `SeladoDaIdentidade` da âncora fica, sem uso no kernel). A área
+  **não se repara no boot**: com as cópias diferentes, a abertura pede o
+  reparo na auditoria, e reparar é reconstruí-la do journal (o passo R, a
+  I4.4).
+- **O B2** (`ancora::area`). As tentativas passam a
+  `Result<Option<_>, E>`, e a ordem a `Result<Aberta, FalhaDasCandidatas<E>>`:
+  só a recusa da candidata a descarta (`da_candidata`: `BAD_AUTH`,
+  `POLICY`, `VALUE`, `INTEGRITY`, pelo código base, e o selado estranho; as
+  duas conferências), e o resto — o índice apagado, `TPM_RC_RETRY`, a
+  memória do TPM, a resposta que não autentica, o transporte — interrompe
+  com o erro dele.
+- **O nascimento medido** (§2.5, `persistencia::nascer_no_selo_medido`):
+  a configuração sem estado 2 (A11); a EK deste boot; a chave sorteada; a
+  `μ₀` lida; o gancho da C-4 e a fórmula do PCR 8 antes de qualquer escrita;
+  o índice de geração **definido aqui**, avançado e lido (`k₀`); o S1 e o
+  S2 selados e abertos de volta (o S1 dá a `P` e lê `k₀`, o S2 dá a `I`); a
+  cópia 0 gravada, descarregada e relida; a 1. A persistência acha o índice
+  e o journal sem geração, e segue sem mudança. Os pontos de queda novos:
+  `IndiceDefinido` (41), `SelosFeitos` (42), `PrimeiraCopiaV2` (43) e
+  `SegundaCopiaV2` (44); os 27 a 29, do nascimento v1, saíram e não voltam.
+- **O gancho da C-4** (`kernel/src/boot_medido.rs`). A compilação de
+  produção — sem `modo-teste`, `quedas` e `imagem-de-bancada` — recusa todo
+  nascimento até a (g) ("a conferência do boot medido não existe nesta
+  versão"). As de bancada aplicam o mínimo: o `ev(C)` estendido e os PCR 0,
+  2, 4 e 7 diferentes de zero. A fórmula do PCR 8 (`E(E(0, H(ev(M))),
+  H(ev(C)))`, com o `M` do slot, pelo `registro_tcg::evento_esperado`) vale
+  em toda compilação. Na suíte, os dois vereditos são injetados
+  (`injetar_de_teste`), e as funções puras se conferem com medições
+  sintéticas.
+- **O arquivo 9** (A2 (a), e o B4). A decisão sobre
+  `/etc/duke/privado/chave` vem da lista da instantânea
+  (`configuracao::presenca`: listada, ausente, ou ilegível por ela, por um
+  diretório acima ou pela raiz), e não do erro do leitor
+  (`identidade::decidir_a_chave`). Na produção, todo arquivo que não é
+  ausente é recusa, antes do selo; nas de bancada, o listado se lê, e o
+  ilegível recusa. As imagens de bancada do `xtask` (`build` sem a suíte, a
+  fumaça da rede principal, a bancada da atualização) passam a
+  `imagem-de-bancada`; a de produção é só a do `publicar` e a dos cenários
+  de produção da bancada da identidade.
+- **A EK deste boot** (o I1). Antes da medição, `selo::fixar_a_ek_do_boot`
+  fixa a EK da área; o `ev(C)` se estende numa âncora só dele, com a EK
+  conferida antes de qualquer sessão (`fecho::estender_evento_com_recuo`,
+  agora com a EK), nas duas tentativas. Sem área, a EK que respondeu fica
+  fixada, e o nascimento conecta com ela. O fecho não usa esta EK: ele
+  fecha com qualquer TPM que responda — senão uma área com outra EK
+  deixaria o PCR 8 aberto.
+- **A auditoria e o `system.info`** (A2 (b)). Como `system.identity`,
+  depois do `policy.load`: o nascimento ("nascida neste boot"); a abertura
+  sem estado anterior ("aberta sem estado anterior: reinstalacao ou
+  injecao"), quando a partição não tem journal; as candidatas descartadas
+  (o tipo e o número); o pedido de reparo; e a recusa, com as contas das
+  candidatas no detalhe. O `system.info` diz `identity.previous_state` e
+  `identity.notice`. É aviso, e não decide nada.
+- **A linha de base `C_a`** (§2.5, passo 6, e §8.1). A entrada
+  `ATUALIZACAO_ESTADO` ganha um quarto campo, as configurações aprovadas
+  (`C_a`, e o `C_c` depois dele): as do journal, ou, num journal sem elas, o
+  `C` medido neste boot — a linha de base. Só servem às funções de selar;
+  nada aceita ou recusa uma configuração por elas. Uma entrada de três
+  campos se lê como antes, sem elas.
+- **[B] desta entrega**: a abertura sem estado anterior pela falta de
+  journal na partição (`ha_journal`), que é o que "a persistência não acha
+  journal" diz; o reparo fora do boot; o índice da suíte (`0x0180_D0EE`)
+  para os nascimentos de teste, apagado no fim de cada caso.
+- **O resíduo da C-ORIGEM** (§8.6, pendente com o dono): a identidade
+  injetada por quem tem o dono do TPM abre, e só o aviso e a pública a
+  denunciam. O caso `a_identidade_injetada_abre_sem_estado_anterior` o
+  documenta; nenhuma alternativa da §8.6 foi implementada.
+- **Os casos** (`kernel/src/testes/selo_medido.rs` e
+  `testes/configuracao.rs`; `ancora/tests/area.rs` e `estagios.rs`). Nove
+  casos novos da suíte, nas duas arquiteturas; os quatro da identidade v1
+  saíram, cobertos por eles. A bancada da identidade (`cargo xtask
+  identidade`), na área v2, com onze cenários nas duas arquiteturas: as
+  quedas em `IndiceDefinido` e `SelosFeitos` e a primeira descarga perdida
+  recusam, "reinstale"; com uma cópia, a abertura sem estado anterior e o
+  pedido de reparo; o disco velho no TPM limpo, nenhum S1; e os dois
+  cenários da compilação de produção — não nasce pelo firmware com o TCG2,
+  e recusa a chave em arquivo; a de bancada nasce no mesmo TPM e usa a
+  chave.
+- **As mutações**, uma de cada vez, restauradas e conferidas pelo
+  SHA-256 — as quinze mortas, cada uma pelo caso que confere o efeito: sem
+  `HKDF(I) = P` e com `tem_a_senha` → `true` (o S2 forjado passa); sem a
+  pública (a pública trocada abre); o nascimento sem o gancho e sem a
+  fórmula (o veredito injetado não recusa); a fórmula pura que aceita
+  qualquer PCR 8; o 9 lido na produção (a tabela); a produção nascendo com
+  o mínimo (a bancada: a produção nasce pelo TCG2); sem o aviso (a
+  abertura sem journal e a injetada não o dizem); o estado 2 aceito; todo
+  erro da candidata (o índice apagado e o barramento viram "a versão não é
+  a aprovada"); a abertura sem o `ev(C)` estendido; o ancestral ilegível
+  como ausente; o mínimo sem os PCR zerados; e o `ev(C)` sem a EK fixada.
+- **O que não se fez**: o programa EFI das extensões no AAVMF
+  `no-secboot` (pede um programa EFI novo; o mínimo que não é a (g) fica
+  documentado pelo cenário da produção, que recusa mesmo com o TCG2
+  medindo); a injeção pela bancada no disco legítimo (fica o caso da
+  suíte, que faz o mesmo contra o TPM da suíte, sem o `tpm2-tools`); a
+  configuração com estado 2 no primeiro boot pela bancada (a imagem do
+  `provisionar` não monta um link; fica o caso da suíte).
+- **O que fica para a I4.4**: o passo R — a área reconstruída de `L` e de
+  `k`, depois de `persistencia::abrir`, com o reparo que este boot só
+  pede; o S2 de `k+1` selado antes do avanço, e a área com os dois gravada
+  antes dele (a ordem da §2.4); a abertura sem estado anterior hoje é a
+  falta de journal na partição; e a bancada da atualização (`cargo xtask
+  atualizacao`), que muda a versão com a identidade nascida, só volta a
+  passar com a (b1) da versão (a I5.1).
+
 #### A proposta nova (1/12/2026)
 
 > **Decidida em 7/12/2026** — ver [a fechada](#a-persistência-a-p-historia-e-a-c-compacta-fechadas). O texto
