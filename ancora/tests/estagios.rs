@@ -1095,3 +1095,102 @@ fn os_tipos_vao_e_voltam() {
     let tipos: Vec<(Tipo, u64)> = y.entradas().map(|e| (e.tipo(), e.geracao())).collect();
     assert_eq!(tipos, [(Tipo::S1, 0), (Tipo::S2, 5)]);
 }
+
+/// A candidata forjada só no disco — sem TPM nenhum para forjá-la —, com o
+/// bloco privado malformado nos tamanhos, posta na frente da verdadeira
+/// (A12; o B2 da I4.3). Um `TPM2_Load` que recusa pelos tamanhos não dá
+/// `TPM_RC_INTEGRITY`, e o código dele não é da candidata: a ordem não pode
+/// parar nele, senão a forjada esconde a verdadeira.
+#[test]
+fn a_forjada_malformada_na_frente_nao_esconde_a_verdadeira() {
+    let mut tpm = Swtpm::novo("malformada");
+    let (mut a, c) = conectado(&mut tpm, None);
+    let ek = a.ponto_do_tpm();
+    let i = identidade(31);
+    let (g, k) = nascido(&mut tpm, &mut a, &i);
+    let m = medir(&mut tpm, &mut a, "v1");
+    let s1 = a.selar_s1(&mut tpm, &c, &m, &g, &mut DoSistema).unwrap();
+    let s2 = a
+        .selar_s2(&mut tpm, &c, &m, GERACAO, k, &i, &mut DoSistema)
+        .unwrap();
+    eprintln!(
+        "o privado verdadeiro comeca por {:02x?} e tem {} bytes",
+        &s1.privado()[..2],
+        s1.privado().len()
+    );
+    let malformados: [(&str, Vec<u8>); 4] = [
+        ("o HMAC de 0xFFFF bytes", {
+            let mut p = vec![0u8; 64];
+            p[0] = 0xFF;
+            p[1] = 0xFF;
+            p
+        }),
+        ("o HMAC de 65 bytes", {
+            let mut p = vec![0u8; 64];
+            p[1] = 0x41;
+            p
+        }),
+        ("um byte so", vec![0x00]),
+        ("o HMAC de 32 bytes e lixo", {
+            let mut p = vec![0x5Au8; 64];
+            p[0] = 0;
+            p[1] = 0x20;
+            p
+        }),
+    ];
+    let mut escondeu = Vec::new();
+    for (nome, privado) in malformados {
+        let s1_forjado = SeladoMedido::de_partes(s1.politica(), &[0x11; 32], &privado).unwrap();
+        let s2_forjado = SeladoMedido::de_partes(s2.politica(), &[0x22; 32], &privado).unwrap();
+        let na_frente_do_s1 = area_com(
+            &ek,
+            &i,
+            1,
+            &[
+                Entrada::s1(s1_forjado),
+                Entrada::s1(s1.clone()),
+                Entrada::s2(k, s2.clone()),
+            ],
+        );
+        let na_frente_do_s2 = area_com(
+            &ek,
+            &i,
+            2,
+            &[
+                Entrada::s1(s1.clone()),
+                Entrada::s2(k, s2_forjado),
+                Entrada::s2(k, s2.clone()),
+            ],
+        );
+        for (onde, x) in [("S1", na_frente_do_s1), ("S2", na_frente_do_s2)] {
+            let copias = [lida(&x), Leitura::Vazia];
+            assert_eq!(
+                area::decidir(&copias, true, Some(true)),
+                area::Decisao::Abrir { reparar: true }
+            );
+            let u = area::unir(&copias).unwrap();
+            let r = abrir_pela_area(&mut tpm, &mut a, &c, &m, &u);
+            let resumo = match &r {
+                Ok(x) => format!(
+                    "abriu a verdadeira: {}; descartes ({}, {})",
+                    x.identidade.0 == i,
+                    x.s1_descartados,
+                    x.s2_descartados
+                ),
+                Err(FalhaDasCandidatas::Interrompida(Erro::Codigo(rc))) => {
+                    format!("INTERROMPIDA com {rc:#x}")
+                }
+                Err(e) => format!("{e:?}"),
+            };
+            eprintln!("ADV-I43 {onde} forjado na frente, {nome}: {resumo}");
+            if !matches!(&r, Ok(x) if x.identidade.0 == i) {
+                escondeu.push(format!("{onde}, {nome}: {resumo}"));
+            }
+        }
+    }
+    c.fechar(&mut tpm);
+    assert!(
+        escondeu.is_empty(),
+        "a forjada malformada na frente escondeu a verdadeira: {escondeu:#?}"
+    );
+}

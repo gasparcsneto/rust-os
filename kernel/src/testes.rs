@@ -43340,6 +43340,14 @@ static CASOS: &[Caso] = &[
         f: selo_medido::a_ek_do_boot_na_medicao,
     },
     Caso {
+        nome: "identidade: o selo medido nasce e abre sem a identidade nem a P em claro no barramento",
+        f: selo_medido::o_selo_medido_nao_passa_pelo_barramento,
+    },
+    Caso {
+        nome: "identidade: a EK da area de outro TPM fixada no boot: o evento da configuracao nao se estende, e o nascimento nao conecta",
+        f: selo_medido::a_ek_da_area_vale_para_a_medicao_e_o_nascimento,
+    },
+    Caso {
         nome: "identidade: o gancho da C-4 e a formula do PCR 8 puros: o minimo pede o ev(C) e os PCR do firmware, a formula o M do slot e o C",
         f: selo_medido::o_gancho_e_a_formula_puros,
     },

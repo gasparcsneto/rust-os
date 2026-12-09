@@ -191,11 +191,13 @@ pub fn o_selo_medido_nasce_e_abre() -> Resultado {
         if !indice_existe(INDICE_DA_SUITE)? || geracao_do_s2(&area)? == 0 {
             return Err("o nascimento nao definiu e avancou o indice de geracao");
         }
+        // O journal do disco é o da suíte, de outra identidade: para a
+        // nascida aqui, a abertura é sem estado anterior (A2 (b)).
         let aberta = abrir(None)?;
         let esperada = selo::DeTeste {
             publica,
             origem: OrigemDaChave::Selada,
-            sem_estado_anterior: false,
+            sem_estado_anterior: true,
             descartadas: (0, 0),
             reparar: false,
         };
@@ -428,6 +430,24 @@ pub fn a_identidade_injetada_abre_sem_estado_anterior() -> Resultado {
         if !aberta.sem_estado_anterior || aberta.origem != OrigemDaChave::Selada {
             return Err("a identidade injetada abriu sem o aviso de estado anterior");
         }
+        // No disco legítimo (a sonda da §8.6): quem injeta não apaga o
+        // journal de antes — aqui, o da suíte, de outra identidade. Ele não
+        // abre com `I'`, e a persistência começaria um journal novo por cima
+        // dele: a abertura tem de dar o mesmo aviso.
+        let no_disco = abrir(None)?;
+        if no_disco.publica != aberta.publica || !no_disco.sem_estado_anterior {
+            crate::log_error!("teste", "no disco legitimo: {:?}", no_disco);
+            return Err(
+                "a identidade injetada no disco com o journal de antes abriu sem o aviso de estado anterior",
+            );
+        }
+        // E o journal do disco abre com a identidade de que ele é: com ela,
+        // há estado anterior.
+        if crate::identidade::com_chave_do_duke(crate::persistencia::ha_journal_desta_identidade)
+            != Some(true)
+        {
+            return Err("o journal da suite nao abriu com a identidade dela");
+        }
         Ok(())
     })
 }
@@ -550,6 +570,54 @@ pub fn o_unseal_que_mente_no_selo_medido() -> Resultado {
     })
 }
 
+/// A transcrição no caminho do kernel (o que o caso v1 do selo no TPM
+/// provava com a escuta, e saiu na I4.3): no nascimento medido e na
+/// abertura pela área, nem a identidade nem a `P` passam em claro pelo
+/// barramento — a escuta da suíte procura cada uma em todo comando e em toda
+/// resposta.
+pub fn o_selo_medido_nao_passa_pelo_barramento() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    no_selo_da_suite(|| {
+        boot(&BOOT_A)?;
+        let mut chave = [0u8; 32];
+        crate::aleatorio::preencher(&mut chave).map_err(|_| "sem entropia")?;
+        let mut p = sigilo::resumo::hkdf_rfc5869(
+            b"Duke persistencia v1",
+            &chave,
+            &[b"cofre: senha da geracao"],
+        );
+        let mut r = Ok(());
+        for segredo in [chave, p] {
+            if indice_existe(INDICE_DA_SUITE)? {
+                crate::persistencia::apagar_o_indice_de_teste(INDICE_DA_SUITE)
+                    .map_err(|e| e.motivo())?;
+            }
+            crate::tpm::falhas::escutar(Some(segredo));
+            let passo = (|| -> Resultado {
+                selo::nascer_de_teste_com(&onde(), &chave)?;
+                if abrir(None)?.publica != sigilo::publica_de(&chave) {
+                    return Err("o selo medido nao abriu a identidade nascida");
+                }
+                Ok(())
+            })();
+            let visto = crate::tpm::falhas::visto();
+            crate::tpm::falhas::escutar(None);
+            r = passo;
+            if r.is_ok() && visto {
+                r = Err("a identidade ou a P passou em claro pelo barramento");
+            }
+            if r.is_err() {
+                break;
+            }
+        }
+        sigilo::zeroize::Zeroize::zeroize(&mut chave);
+        sigilo::zeroize::Zeroize::zeroize(&mut p);
+        r
+    })
+}
+
 /// Concorrência: quatro fios leem a chave em uso — a pública, a privada
 /// emprestada, a situação — e tentam adotar outra por cima, enquanto este
 /// fio nasce e abre o selo medido duas vezes, pela conexão própria com o
@@ -653,6 +721,62 @@ pub fn a_ek_do_boot_na_medicao() -> Resultado {
     }
     boot(&BOOT_A)?;
     Ok(())
+}
+
+/// A EK da área vale para o boot (o I1, de ponta a ponta): com uma área de
+/// outra EK no disco, [`selo::fixar_a_ek_do_boot`] a fixa; o evento da
+/// configuração não se estende numa sessão para ela; e o nascimento, com ela
+/// fixada, não conecta — nada se escreve no TPM nem no disco.
+pub fn a_ek_da_area_vale_para_a_medicao_e_o_nascimento() -> Resultado {
+    use super::boots_simulados::PCR_SIMULADO;
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    no_selo_da_suite(|| {
+        boot(&BOOT_A)?;
+        let deste_tpm = selo::ek_do_boot().ok_or("sem a EK deste boot")?;
+        let mut outra = deste_tpm;
+        outra[11] ^= 0x01;
+        let mut de_outra = Box::new(Area::nova(1, outra, sigilo::publica_de(&[0x42; 32])));
+        let s1 = ancora::medida::SeladoMedido::de_partes(&[1; 32], &[2; 32], &[3; 64])
+            .map_err(|e| e.motivo())?;
+        de_outra
+            .incluir(Entrada::s1(s1))
+            .map_err(|_| "a area cheia")?;
+        gravar_as_duas(&de_outra)?;
+        let antes = area_crua()?;
+        let r = (|| -> Resultado {
+            selo::fixar_a_ek_do_boot();
+            if selo::ek_do_boot() != Some(outra) {
+                return Err("a EK da area nao foi fixada para o boot");
+            }
+            match crate::fecho::estender_evento_com_recuo(
+                PCR_SIMULADO,
+                b"Duke teste ek da area",
+                selo::ek_do_boot().as_ref(),
+            ) {
+                Err(ancora::Erro::ChaveDoTpmTrocada) => {}
+                outro => {
+                    crate::log_error!("teste", "{:?}", outro.map(|(a, d, _)| (a, d)));
+                    return Err("o evento se estendeu com a EK fixada de outro TPM");
+                }
+            }
+            match selo::nascer_de_teste(&onde()) {
+                Err("o TPM nao e o do nascimento da identidade: outra chave de endosso") => {}
+                outro => {
+                    crate::log_error!("teste", "{:?}", outro);
+                    return Err("o nascimento conectou com outra EK que a fixada");
+                }
+            }
+            if indice_existe(INDICE_DA_SUITE)? || area_crua()? != antes {
+                return Err("o nascimento com outra EK escreveu no TPM ou no disco");
+            }
+            Ok(())
+        })();
+        selo::trocar_a_ek_do_boot_de_teste(Some(deste_tpm));
+        boot(&BOOT_A)?;
+        r
+    })
 }
 
 /// O mínimo da I4 e a fórmula do PCR 8, puros, com medições sintéticas da
