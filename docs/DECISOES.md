@@ -1985,7 +1985,18 @@ configuração medida ainda: isso é a I4.2 e a I4.3.
   (o último passo do desenho, depois do dano) antes de ler o pixel, e
   registra os dois pixels se reprovar. Uma sonda local, com o redesenho
   atrasado de propósito, reprovou o caso antigo em 2 de 3 rodadas e passou
-  o novo nas 3.
+  o novo nas 3. A CI 624 (`7b38a79`, sem a correção) reprovou o mesmo caso
+  no x86_64; a CI 625 (`b866f02`) passou nele nas duas arquiteturas.
+- **A CI 625 (9/12/2026).** Um job reprovou no `b866f02`: o caso "a base no
+  teto não se compacta em laço" (`Testes (x86_64, suite 1/3)`) achou a
+  partição de estado cheia. Era o teste: toda tentativa de compactação
+  audita um `persistence.compact`, também a que não cabe, e o laço do caso
+  não gravava essas auditorias; com uma tentativa que não coube e duas que
+  couberam, os três registros pendentes não cabiam na folga de um ou dois
+  setores do teto. Cada tentativa agora parte de uma região inteira, com a
+  auditoria gravada, e no teto só fica pendente a da última compactação.
+  Uma sonda local, com o laço forçado a começar abaixo da base, reprovou o
+  caso antigo com a partição cheia e passou o novo.
 
 ##### I4.2, os blocos do selo em dois estágios (feitos, 8/12/2026)
 
