@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use ancora::area::{self, Area, Entrada, Leitura, RecusaDasCandidatas, Tipo};
+use ancora::area::{self, Area, Entrada, FalhaDasCandidatas, Leitura, RecusaDasCandidatas, Tipo};
 use ancora::cofre::{Cofre, Geracao};
 use ancora::estagios::{politica_s1, politica_s2};
 use ancora::medida::{self, Medicao, SeladoMedido, Selecao};
@@ -375,7 +375,7 @@ fn abrir_pela_area<T: Tpm>(
     c: &Cofre,
     m: &Medicao,
     uniao: &area::Uniao,
-) -> Result<area::Aberta<([u8; 32], usize)>, RecusaDasCandidatas> {
+) -> Result<area::Aberta<([u8; 32], usize)>, FalhaDasCandidatas<Erro>> {
     let d2 = politica_s1(m).unwrap();
     let posicoes: Vec<&Entrada> = uniao.entradas().collect();
     let a = std::cell::RefCell::new(a);
@@ -387,32 +387,44 @@ fn abrir_pela_area<T: Tpm>(
         |s1| {
             let mut a = a.borrow_mut();
             let mut tpm = tpm.borrow_mut();
-            let mut g = a
-                .abrir_s1(&mut **tpm, c, m, s1.selado(), GERACAO, &mut DoSistema)
-                .ok()?;
-            let k = a.ler_geracao(&mut **tpm, &mut g, &mut DoSistema).ok()?;
-            Some((g, k))
+            let Some(mut g) = area::descartar(a.abrir_s1(
+                &mut **tpm,
+                c,
+                m,
+                s1.selado(),
+                GERACAO,
+                &mut DoSistema,
+            ))?
+            else {
+                return Ok(None);
+            };
+            Ok::<_, Erro>(
+                area::descartar(a.ler_geracao(&mut **tpm, &mut g, &mut DoSistema))?.map(|k| (g, k)),
+            )
         },
         |s2, g| {
             let mut a = a.borrow_mut();
             let mut tpm = tpm.borrow_mut();
-            let i = a
-                .abrir_s2(
-                    &mut **tpm,
-                    c,
-                    m,
-                    g,
-                    s2.geracao(),
-                    s2.selado(),
-                    &mut DoSistema,
-                )
-                .ok()?;
+            let Some(i) = area::descartar(a.abrir_s2(
+                &mut **tpm,
+                c,
+                m,
+                g,
+                s2.geracao(),
+                s2.selado(),
+                &mut DoSistema,
+            ))?
+            else {
+                return Ok(None);
+            };
             let i = *i.como_bytes();
             // As duas conferências: a pública da área, e a senha que a
             // identidade dá é a do S1 que abriu.
-            (publica_de(&i) == *uniao.publica && g.tem_a_senha(&senha_de(&i))).then_some(())?;
+            if publica_de(&i) != *uniao.publica || !g.tem_a_senha(&senha_de(&i)) {
+                return Ok(None);
+            }
             let n = posicoes.iter().position(|e| std::ptr::eq(*e, s2)).unwrap();
-            Some((i, n))
+            Ok(Some((i, n)))
         },
     )
 }
@@ -871,17 +883,19 @@ fn a_candidata_forjada_na_frente_nao_esconde_a_verdadeira() {
     let u = area::unir(&copias).unwrap();
     assert_eq!(
         abrir_pela_area(&mut tpm, &mut a, &c, &m, &u).err(),
-        Some(RecusaDasCandidatas::NenhumS1 { s1_descartados: 1 })
+        Some(FalhaDasCandidatas::Recusa(RecusaDasCandidatas::NenhumS1 {
+            s1_descartados: 1
+        }))
     );
     let so_s2_forjado = area_com(&ek, &i, 3, &[Entrada::s1(s1), Entrada::s2(k, s2_forjado)]);
     let copias = [lida(&so_s2_forjado), Leitura::Vazia];
     let u = area::unir(&copias).unwrap();
     assert_eq!(
         abrir_pela_area(&mut tpm, &mut a, &c, &m, &u).err(),
-        Some(RecusaDasCandidatas::NenhumS2 {
+        Some(FalhaDasCandidatas::Recusa(RecusaDasCandidatas::NenhumS2 {
             s1_abertos: 1,
             s2_descartados: 1
-        })
+        }))
     );
     c.fechar(&mut tpm);
 }
@@ -936,10 +950,10 @@ fn as_copias_unidas_abrem_no_meio_da_gravacao() {
     let u = area::unir(&so_a_velha).unwrap();
     assert_eq!(
         abrir_pela_area(&mut tpm, &mut a, &c, &m, &u).err(),
-        Some(RecusaDasCandidatas::NenhumS2 {
+        Some(FalhaDasCandidatas::Recusa(RecusaDasCandidatas::NenhumS2 {
             s1_abertos: 1,
             s2_descartados: 0
-        })
+        }))
     );
 
     // A cópia nova com outra EK: recusa, e nada se une.
@@ -1018,6 +1032,48 @@ fn o_avanco_troca_o_s2_que_abre_e_nunca_abrem_os_dois() {
         let aberta = abrir_pela_area(&mut tpm, &mut a, &c, &m, &u).unwrap();
         assert_eq!(aberta.identidade, (i, abre), "na geracao {geracao}");
         assert_eq!(aberta.s2_descartados, 0);
+    }
+    c.fechar(&mut tpm);
+}
+
+/// O B2 da revisão da I4.2, contra o `swtpm`: o índice de geração apagado
+/// depois do nascimento não é a recusa de uma candidata. A senha do S1
+/// verdadeiro não lê um índice que não existe (`TPM_RC_HANDLE`), e a ordem
+/// para com esse erro — não vira "a versão ou a configuração não são as
+/// aprovadas", nem tenta o S1 seguinte.
+#[test]
+fn o_indice_apagado_interrompe_a_ordem() {
+    let mut tpm = Swtpm::novo("apagado");
+    let (mut a, c) = conectado(&mut tpm, None);
+    let ek = a.ponto_do_tpm();
+    let i = identidade(21);
+    let (g, k) = nascido(&mut tpm, &mut a, &i);
+    let m = medir(&mut tpm, &mut a, "v1");
+    let s1 = a.selar_s1(&mut tpm, &c, &m, &g, &mut DoSistema).unwrap();
+    let s2 = a
+        .selar_s2(&mut tpm, &c, &m, GERACAO, k, &i, &mut DoSistema)
+        .unwrap();
+    let x = area_com(
+        &ek,
+        &i,
+        1,
+        &[Entrada::s1(s1.clone()), Entrada::s1(s1), Entrada::s2(k, s2)],
+    );
+    let copias = [lida(&x), Leitura::Vazia];
+    let u = area::unir(&copias).unwrap();
+    assert_eq!(
+        abrir_pela_area(&mut tpm, &mut a, &c, &m, &u)
+            .unwrap()
+            .identidade
+            .0,
+        i
+    );
+    ancora::apagar(&mut tpm, GERACAO, &[]).unwrap();
+    match abrir_pela_area(&mut tpm, &mut a, &c, &m, &u) {
+        Err(FalhaDasCandidatas::Interrompida(Erro::Codigo(rc))) => {
+            assert_eq!(rc, codigo::INDICE_INEXISTENTE, "{rc:#x}")
+        }
+        outro => panic!("o indice apagado nao interrompeu a ordem: {outro:?}"),
     }
     c.fechar(&mut tpm);
 }

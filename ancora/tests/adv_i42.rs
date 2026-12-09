@@ -246,35 +246,49 @@ fn abrir_pela_area<T: Tpm>(
         |s1| {
             let mut a = a.borrow_mut();
             let mut tpm = tpm.borrow_mut();
-            let mut g = a
-                .abrir_s1(&mut **tpm, c, m, s1.selado(), GERACAO, &mut DoSistema)
-                .ok()?;
-            let k = a.ler_geracao(&mut **tpm, &mut g, &mut DoSistema).ok()?;
-            Some((g, k))
+            let Some(mut g) = area::descartar(a.abrir_s1(
+                &mut **tpm,
+                c,
+                m,
+                s1.selado(),
+                GERACAO,
+                &mut DoSistema,
+            ))?
+            else {
+                return Ok(None);
+            };
+            Ok::<_, Erro>(
+                area::descartar(a.ler_geracao(&mut **tpm, &mut g, &mut DoSistema))?.map(|k| (g, k)),
+            )
         },
         |s2, g| {
             let mut a = a.borrow_mut();
             let mut tpm = tpm.borrow_mut();
-            let i = a
-                .abrir_s2(
-                    &mut **tpm,
-                    c,
-                    m,
-                    g,
-                    s2.geracao(),
-                    s2.selado(),
-                    &mut DoSistema,
-                )
-                .ok()?;
+            let Some(i) = area::descartar(a.abrir_s2(
+                &mut **tpm,
+                c,
+                m,
+                g,
+                s2.geracao(),
+                s2.selado(),
+                &mut DoSistema,
+            ))?
+            else {
+                return Ok(None);
+            };
             let i = *i.como_bytes();
             let publica = publica_de(&i) == *uniao.publica;
             let ok = match conferencias {
                 Conferencias::SoAPublica => publica,
                 Conferencias::AsDuas => publica && g.tem_a_senha(&senha_de(&i)),
             };
-            ok.then_some(i)
+            Ok(ok.then_some(i))
         },
     )
+    .map_err(|f| match f {
+        area::FalhaDasCandidatas::Recusa(r) => r,
+        area::FalhaDasCandidatas::Interrompida(e) => panic!("a ordem parou: {e:?}"),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -646,7 +660,7 @@ fn resiste_a_ordem_das_candidatas_contra_as_propriedades() {
                         .collect();
                     antes
                 });
-                s1_le[i].map(|g| {
+                Ok::<_, ()>(s1_le[i].map(|g| {
                     (
                         Senha {
                             id: i,
@@ -654,14 +668,18 @@ fn resiste_a_ordem_das_candidatas_contra_as_propriedades() {
                         },
                         g,
                     )
-                })
+                }))
             },
             |e, s| {
                 let i = pos(e);
                 tentativas.borrow_mut().push((Tipo::S2, i, s.id));
-                s2_abre[i][s.id].then_some((s.id, i))
+                Ok(s2_abre[i][s.id].then_some((s.id, i)))
             },
-        );
+        )
+        .map_err(|f| match f {
+            area::FalhaDasCandidatas::Recusa(r) => r,
+            area::FalhaDasCandidatas::Interrompida(()) => unreachable!(),
+        });
         // A referência, escrita a partir da §2.3, passos 3 e 4.
         let mut ref_t = Vec::new();
         let mut ref_res = None;
@@ -743,11 +761,14 @@ fn s2_descartados_conta_candidatas_e_nao_tentativas() {
         &u,
         &D2,
         |g| Some(d3(g)),
-        |_| Some(((), 7)),
-        |_, _| None::<()>,
+        |_| Ok::<_, ()>(Some(((), 7))),
+        |_, _| Ok(None::<()>),
     );
     let s2_descartados = match r {
-        Err(RecusaDasCandidatas::NenhumS2 { s2_descartados, .. }) => s2_descartados,
+        Err(area::FalhaDasCandidatas::Recusa(RecusaDasCandidatas::NenhumS2 {
+            s2_descartados,
+            ..
+        })) => s2_descartados,
         outro => panic!("{outro:?}"),
     };
     assert_eq!(

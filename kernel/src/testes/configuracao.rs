@@ -862,3 +862,95 @@ pub fn os_limites_da_instantanea_sao_os_do_hospedeiro() -> Resultado {
     }
     Ok(())
 }
+
+/// Roda `f` com a instantânea de uma configuração com o estado 2 — o
+/// diretório `privado` que não se lista, com uma chave dentro —, e põe a do
+/// boot de volta.
+pub fn com_a_configuracao_ilegivel<R>(f: impl FnOnce() -> R) -> Result<R, &'static str> {
+    let mut plano = Plano::de(&[
+        ("politica", Some(&b"papel x\n"[..])),
+        ("privado", None),
+        ("privado/chave", Some(&b"00"[..])),
+    ]);
+    plano.listagem = Some(("privado", 0, crate::vfs::Erro::NaoEncontrado));
+    com_o_plano(plano, || {
+        let (guardado, _) = configuracao::trocar_de_teste();
+        let r = f();
+        configuracao::devolver_de_teste(guardado);
+        r
+    })
+}
+
+/// A chave em arquivo pela lista da instantânea, e não pelo erro do leitor
+/// (o B4 do lote 1 da R13-I4, e a A2 (a)): listada, ausente, ilegível por
+/// ela mesma, por um diretório acima ou pela raiz. Na compilação de
+/// produção, todo arquivo que não é ausente é recusa; nas de bancada, a
+/// listada se lê, e a ilegível recusa. E o estado 2 em qualquer lugar é o
+/// que o nascimento recusa (A11).
+pub fn a_chave_em_arquivo_pela_lista() -> Resultado {
+    use crate::configuracao::Presenca;
+    use crate::identidade::{CHAVE_EM_ARQUIVO_NA_PRODUCAO, DaChaveEmArquivo, decidir_a_chave};
+    // A decisão, a tabela inteira.
+    for (de_bancada, presenca, esperada) in [
+        (false, Presenca::Ausente, DaChaveEmArquivo::DoSelo),
+        (
+            false,
+            Presenca::Listada,
+            DaChaveEmArquivo::Recusar(CHAVE_EM_ARQUIVO_NA_PRODUCAO),
+        ),
+        (
+            false,
+            Presenca::Ilegivel,
+            DaChaveEmArquivo::Recusar(CHAVE_EM_ARQUIVO_NA_PRODUCAO),
+        ),
+        (true, Presenca::Ausente, DaChaveEmArquivo::DoSelo),
+        (true, Presenca::Listada, DaChaveEmArquivo::Ler),
+        (
+            true,
+            Presenca::Ilegivel,
+            DaChaveEmArquivo::Recusar("a chave da imagem nao foi lida"),
+        ),
+    ] {
+        if decidir_a_chave(de_bancada, presenca) != esperada {
+            crate::log_error!("teste", "{} {:?}", de_bancada, presenca);
+            return Err("a decisao da chave em arquivo nao e a da tabela");
+        }
+    }
+    // A presença, de quatro árvores.
+    let ver = |plano: Plano| {
+        com_o_plano(plano, || {
+            let (guardado, _) = configuracao::trocar_de_teste();
+            let r = (
+                configuracao::presenca(Arquivo::Chave),
+                configuracao::tem_estado_2(),
+            );
+            configuracao::devolver_de_teste(guardado);
+            r
+        })
+    };
+    let listada = Plano::de(&[("privado", None), ("privado/chave", Some(&b"00"[..]))]);
+    if ver(listada)? != (Presenca::Listada, false) {
+        return Err("a chave listada nao e listada");
+    }
+    let sem = Plano::de(&[("privado", None), ("privado/pessoas", Some(&b"x"[..]))]);
+    if ver(sem)? != (Presenca::Ausente, false) {
+        return Err("a chave que nao existe nao e ausente");
+    }
+    // O diretório acima no estado 2: a chave dentro dele não se listou, e
+    // não é ausente — o leitor veria `NaoEncontrado`.
+    let mut acima = Plano::de(&[("privado", None), ("privado/chave", Some(&b"00"[..]))]);
+    acima.listagem = Some(("privado", 0, crate::vfs::Erro::NaoEncontrado));
+    if ver(acima)? != (Presenca::Ilegivel, true) {
+        return Err("a chave sob um diretorio ilegivel nao e ilegivel");
+    }
+    let mut raiz = Plano::de(&[("politica", Some(&b"papel x\n"[..]))]);
+    raiz.listagem = Some(("", 0, crate::vfs::Erro::NaoEncontrado));
+    if ver(raiz)? != (Presenca::Ilegivel, true) {
+        return Err("a chave sob a raiz ilegivel nao e ilegivel");
+    }
+    // A do boot da suíte: a chave da imagem, listada, sem estado 2.
+    if configuracao::presenca(Arquivo::Chave) != Presenca::Listada || configuracao::tem_estado_2() {
+        return Err("a instantanea do boot nao tem a chave listada sem estado 2");
+    }
+    Ok(())
+}

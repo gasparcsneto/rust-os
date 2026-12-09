@@ -4560,6 +4560,11 @@ pub(crate) struct IdentidadeVista {
     pub(crate) origem: String,
     pub(crate) publica: Option<[u8; 32]>,
     pub(crate) erro: Option<String>,
+    /// O aviso (R13-I4, I4.3): "nascida neste boot", ou o da abertura sem
+    /// estado anterior.
+    pub(crate) aviso: Option<String>,
+    /// Aberta do selo com o journal (`true`) ou sem ele (`false`).
+    pub(crate) estado_anterior: Option<bool>,
 }
 
 /// O que o `system.info` de `m` diz da identidade do Duke.
@@ -4582,6 +4587,14 @@ pub(crate) fn identidade_vista(m: &mut Ligada) -> Result<IdentidadeVista, String
             .ok_or_else(|| format!("a identidade do system.info nao diz a origem\n  {r}"))?,
         publica: texto("key").and_then(|k| sigilo::de_hex(&k)),
         erro: texto("error"),
+        aviso: texto("notice"),
+        estado_anterior: if objeto.contains(r#""previous_state":true"#) {
+            Some(true)
+        } else if objeto.contains(r#""previous_state":false"#) {
+            Some(false)
+        } else {
+            None
+        },
     })
 }
 
@@ -5068,9 +5081,6 @@ pub(crate) mod ponto {
     pub const LIMPEZA_COMECOU: u8 = 21;
     pub const LIMPEZA_NO_MEIO: u8 = 22;
     pub const LIMPEZA_TERMINADA: u8 = 23;
-    pub const IDENTIDADE_SELADA: u8 = 27;
-    pub const PRIMEIRA_COPIA: u8 = 28;
-    pub const IDENTIDADE_GRAVADA: u8 = 29;
     pub const TROCA_DIGITADA: u8 = 30;
     pub const SENHA_CONFERIDA: u8 = 31;
     pub const TROCA_AUTORIZADA: u8 = 32;
@@ -5082,6 +5092,10 @@ pub(crate) mod ponto {
     pub const RESTAURACAO_GRAVADA: u8 = 38;
     pub const PANICO_ANTES_DO_FECHO: u8 = 39;
     pub const FATAL_ANTES_DO_FECHO: u8 = 40;
+    pub const INDICE_DEFINIDO: u8 = 41;
+    pub const SELOS_FEITOS: u8 = 42;
+    pub const PRIMEIRA_COPIA_V2: u8 = 43;
+    pub const SEGUNDA_COPIA_V2: u8 = 44;
 }
 
 /// Quanto esperar o aviso da queda depois do pedido que a provoca.

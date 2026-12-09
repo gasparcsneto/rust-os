@@ -1,15 +1,21 @@
 //! A bancada da identidade do Duke: `cargo xtask identidade`.
 //!
-//! A identidade de uma máquina de produção nasce no primeiro boot, selada
-//! no TPM dela — ver `kernel/src/selo.rs` e `ancora::identidade`. Esta
-//! bancada é uma máquina de produção de verdade — a imagem do
-//! `provisionar`, sem chave do Duke nenhuma, pelo firmware, nas duas
-//! arquiteturas —, num disco novo e num TPM novo a cada cenário, e confere
-//! o que acontece com a identidade em cada coisa que pode acontecer a uma
-//! máquina: o primeiro boot, os seguintes, a energia caindo em cada passo
-//! do nascimento, uma cópia do selo estragada e as duas, a máquina sem
-//! TPM, o disco clonado noutra máquina, e a reinstalação — com o TPM limpo
-//! e sem ele.
+//! A identidade de uma máquina nasce no primeiro boot, selada no TPM dela
+//! em dois estágios presos à medição do boot — ver `kernel/src/selo.rs`,
+//! `ancora::estagios` e `ancora::area` (R13-I4, I4.3). Esta bancada é a
+//! imagem do `provisionar`, sem chave do Duke nenhuma, pelo firmware com o
+//! TCG2, nas duas arquiteturas, num disco novo e num TPM novo a cada
+//! cenário, e confere o que acontece com a identidade em cada coisa que pode
+//! acontecer a uma máquina: o primeiro boot, os seguintes, a energia caindo
+//! em cada passo do nascimento, uma cópia do selo estragada e as duas, a
+//! máquina sem TPM, o disco clonado noutra máquina, e a reinstalação — com o
+//! TPM limpo e sem ele.
+//!
+//! **O kernel é o das imagens de bancada** (`quedas`): na compilação de
+//! produção nada nasce até a (g) do lote da C-4 (o desenho, §5). Os
+//! cenários da produção sobem o kernel sem feature nenhuma sobre o mesmo
+//! disco: ele recusa nascer, e recusa a chave em arquivo; o de bancada lê a
+//! chave em arquivo.
 //!
 //! O que a máquina mostra é lido como o operador o lê: o `system.info`,
 //! campo `identity`, pela serial — o console. O agente `sistema` do
@@ -31,7 +37,7 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
-use ancora::identidade::{Area, Leitura, Recusa, TAM_AREA};
+use ancora::area::{Area, Leitura, Recusa, SETORES_DA_COPIA, TAM_COPIA};
 
 use super::disco_hostil::{Corte, DiscoHostil, Gatilho};
 use super::persistencia::{self as p, Ligada, ponto};
@@ -40,6 +46,26 @@ use super::{AgenteNaPorta, Ambiente, Arquitetura, Artefato, disco, producao};
 /// Quanto esperar o aviso de uma queda no primeiro boot.
 const ESPERA_PELA_QUEDA: Duration = Duration::from_secs(120);
 
+/// O aviso da abertura sem estado anterior (R13-I4, A2 (b)), como o
+/// `system.info` e a auditoria o dizem — `kernel/src/selo.rs`.
+const SEM_ESTADO: &str = "aberta sem estado anterior: reinstalacao ou injecao";
+
+/// O aviso do nascimento.
+const NASCIDA: &str = "nascida neste boot";
+
+/// A recusa de todo nascimento na compilação de produção, até a (g) —
+/// `kernel/src/boot_medido.rs`.
+const SEM_A_G: &str =
+    "a conferencia do boot medido nao existe nesta versao: a identidade nao nasce";
+
+/// A recusa da chave em arquivo na compilação de produção (A2 (a)) —
+/// `kernel/src/identidade.rs`.
+const CHAVE_EM_ARQUIVO_NA_PRODUCAO: &str =
+    "a chave em arquivo nao vale nesta compilacao: a identidade e a do selo";
+
+/// A recusa das candidatas sem S1 que abra — `ancora::area`.
+const NENHUM_S1: &str = "a versao ou a configuracao nao sao as aprovadas para este selo";
+
 /// A bancada: o disco de produção recém-provisionado, que cada cenário
 /// copia, e a chave do agente do operador.
 struct Bancada {
@@ -47,6 +73,13 @@ struct Bancada {
     /// O disco como o `provisionar` o deixa: cada cenário começa de uma
     /// cópia dele — a imagem gravada numa máquina nova.
     molde: PathBuf,
+    /// O mesmo disco com o kernel de produção no slot A.
+    molde_de_producao: PathBuf,
+    /// O molde com a chave do Duke em arquivo, e o de produção com ela.
+    molde_com_a_chave: PathBuf,
+    molde_de_producao_com_a_chave: PathBuf,
+    /// A chave pública da chave em arquivo.
+    publica_do_arquivo: [u8; 32],
     /// O disco da máquina do cenário.
     disco: PathBuf,
     /// A chave do agente `sistema` do operador.
@@ -61,7 +94,7 @@ impl Bancada {
     /// política de `docs/exemplos/producao`, um agente `sistema`, três
     /// administradores, uma pessoa e a chave de atualização —, o kernel
     /// desta bancada no slot A, assinado por ela, e nenhuma chave do Duke.
-    fn preparar(arch: Arquitetura) -> Result<Bancada, String> {
+    fn preparar(arch: Arquitetura, kernel_de_producao: &[u8]) -> Result<Bancada, String> {
         let raiz = super::raiz_do_estado();
         let dir = raiz.join(format!("operador-identidade-{}", arch.nome()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -111,28 +144,53 @@ impl Bancada {
             &super::disco_de_testes()?,
             atualizacao::Slot::A,
         )?)?;
-        let slot = super::slots::imagem(
-            &super::slots::Pedido {
-                arch,
-                kernel: &kernel,
-                pacote: &producao::pacote_do_produto(arch)?,
-                versao: "bancada-identidade",
-                geracao: 1,
-                estado: (
-                    super::slots::FORMATO_DO_ESTADO,
-                    super::slots::FORMATO_DO_ESTADO,
-                ),
-            },
-            &producao::chave_de_atualizacao_de_texto(&publicador)?,
-        )?;
-        super::slots::conferir_imagem(&slot.bytes, &op.atualizacao, arch)?;
-        let molde = raiz.join(format!("identidade-molde-{}.img", arch.nome()));
-        let _ = std::fs::remove_file(&molde);
-        producao::montar_o_disco(arch, false, &molde, &arquivos, &slot.bytes)?;
+        let pacote = producao::pacote_do_produto(arch)?;
+        let assinar = |kernel: &[u8]| -> Result<Vec<u8>, String> {
+            let slot = super::slots::imagem(
+                &super::slots::Pedido {
+                    arch,
+                    kernel,
+                    pacote: &pacote,
+                    versao: "bancada-identidade",
+                    geracao: 1,
+                    estado: (
+                        super::slots::FORMATO_DO_ESTADO,
+                        super::slots::FORMATO_DO_ESTADO,
+                    ),
+                },
+                &producao::chave_de_atualizacao_de_texto(&publicador)?,
+            )?;
+            super::slots::conferir_imagem(&slot.bytes, &op.atualizacao, arch)?;
+            Ok(slot.bytes)
+        };
+        let de_bancada = assinar(&kernel)?;
+        let de_producao = assinar(kernel_de_producao)?;
+        // A chave do Duke em arquivo, como a do disco de testes.
+        let mut privada = [0u8; 32];
+        privada.copy_from_slice(&super::aleatorios()?[..32]);
+        let mut com_a_chave = arquivos.clone();
+        com_a_chave.push((
+            "etc/duke/privado/chave".to_string(),
+            format!("{}\n", sigilo::hex(&privada)).into_bytes(),
+        ));
+        let montar = |nome: &str, arquivos: &[(String, Vec<u8>)], slot: &[u8]| {
+            let molde = raiz.join(format!("identidade-{nome}-{}.img", arch.nome()));
+            let _ = std::fs::remove_file(&molde);
+            producao::montar_o_disco(arch, false, &molde, arquivos, slot).map(|_| molde)
+        };
+        let molde = montar("molde", &arquivos, &de_bancada)?;
+        let molde_de_producao = montar("molde-producao", &arquivos, &de_producao)?;
+        let molde_com_a_chave = montar("molde-chave", &com_a_chave, &de_bancada)?;
+        let molde_de_producao_com_a_chave =
+            montar("molde-producao-chave", &com_a_chave, &de_producao)?;
         let _ = std::fs::remove_dir_all(&dir);
         Ok(Bancada {
             arch,
             molde,
+            molde_de_producao,
+            molde_com_a_chave,
+            molde_de_producao_com_a_chave,
+            publica_do_arquivo: sigilo::publica_de(&privada),
             disco: raiz.join(format!("identidade-{}.img", arch.nome())),
             sistema: producao::chave_de_agente_de_texto(&sistema)?,
             tpm_guardado: raiz.join(format!("identidade-tpm-guardado-{}", arch.nome())),
@@ -141,9 +199,24 @@ impl Bancada {
 
     /// Um disco novo: a imagem de molde gravada de novo.
     fn disco_novo(&self) -> Result<(), String> {
-        std::fs::copy(&self.molde, &self.disco)
+        self.disco_novo_de(&self.molde)
+    }
+
+    /// Um disco novo, de outro molde.
+    fn disco_novo_de(&self, molde: &std::path::Path) -> Result<(), String> {
+        std::fs::copy(molde, &self.disco)
             .map(|_| ())
             .map_err(|e| format!("não foi possível copiar o molde: {e}"))
+    }
+
+    /// Os moldes, para apagar no fim.
+    fn moldes(&self) -> [&PathBuf; 4] {
+        [
+            &self.molde,
+            &self.molde_de_producao,
+            &self.molde_com_a_chave,
+            &self.molde_de_producao_com_a_chave,
+        ]
     }
 
     fn artefato(&self) -> Artefato {
@@ -195,21 +268,36 @@ impl Bancada {
         AgenteNaPorta::conectar_com_publica(self.arch, porta, &self.sistema, publica)
     }
 
+    /// O byte da cópia `copia` da área v2 do selo no estado do disco.
+    fn inicio_da_copia(copia: usize) -> usize {
+        (disco::ESTADO_SETORES - diario::RESERVA_NO_FIM) as usize * 512
+            + copia * SETORES_DA_COPIA * 512
+    }
+
     /// As duas cópias da área do selo, como estão no disco.
-    fn area(&self) -> Result<[[u8; TAM_AREA]; 2], String> {
+    fn area(&self) -> Result<[Vec<u8>; 2], String> {
         let estado = super::ler_o_estado(&self.disco)?;
-        let base = (disco::ESTADO_SETORES - diario::RESERVA_NO_FIM) as usize * TAM_AREA;
-        let mut copias = [[0u8; TAM_AREA]; 2];
-        for (i, c) in copias.iter_mut().enumerate() {
-            c.copy_from_slice(&estado[base + i * TAM_AREA..base + (i + 1) * TAM_AREA]);
-        }
-        Ok(copias)
+        let copia = |i: usize| {
+            let a = Self::inicio_da_copia(i);
+            estado[a..a + TAM_COPIA].to_vec()
+        };
+        Ok([copia(0), copia(1)])
+    }
+
+    /// As duas cópias lidas.
+    fn lidas(&self) -> Result<[Leitura; 2], String> {
+        let [a, b] = self.area()?;
+        let ler = |x: &[u8]| ancora::area::ler(x.try_into().expect("o tamanho da copia"));
+        Ok([ler(&a), ler(&b)])
     }
 
     /// A área inteira — as duas cópias iguais e válidas —, ou o que ela é.
     fn area_inteira(&self) -> Result<Area, String> {
         let [a, b] = self.area()?;
-        match (ancora::identidade::ler(&a), a == b) {
+        match (
+            ancora::area::ler(a.as_slice().try_into().expect("o tamanho da copia")),
+            a == b,
+        ) {
             (Leitura::Valida(area), true) => Ok(area),
             (l, iguais) => Err(format!(
                 "a area do selo nao esta inteira: a primeira copia {}, as duas {}",
@@ -220,10 +308,10 @@ impl Bancada {
     }
 
     /// Grava a cópia `copia` da área do selo no disco.
-    fn gravar_copia(&self, copia: usize, bytes: &[u8; TAM_AREA]) -> Result<(), String> {
+    fn gravar_copia(&self, copia: usize, bytes: &[u8]) -> Result<(), String> {
         let mut estado = super::ler_o_estado(&self.disco)?;
-        let base = (disco::ESTADO_SETORES - diario::RESERVA_NO_FIM) as usize * TAM_AREA;
-        estado[base + copia * TAM_AREA..base + (copia + 1) * TAM_AREA].copy_from_slice(bytes);
+        let a = Self::inicio_da_copia(copia);
+        estado[a..a + TAM_COPIA].copy_from_slice(bytes);
         super::escrever_no_estado(&self.disco, &estado)
     }
 }
@@ -235,6 +323,7 @@ fn descrever(l: &Leitura) -> &'static str {
         Leitura::Vazia => "vazia",
         Leitura::Estragada => "estragada",
         Leitura::Ilegivel => "ilegivel",
+        Leitura::SemMedicao => "do formato sem medicao",
     }
 }
 
@@ -264,7 +353,9 @@ fn recusa_na_auditoria(m: &mut Ligada, motivo: &str) -> Result<(), String> {
             ));
         }
     }
-    if !r.contains(&format!(r#""detail":"{motivo}""#)) {
+    // O detalhe começa pelo motivo; a recusa das candidatas leva as contas
+    // depois dele.
+    if !r.contains(&format!(r#""detail":"{motivo}"#)) {
         return Err(format!(
             "a auditoria nao diz por que a identidade foi recusada (`{motivo}`)\n  {r}"
         ));
@@ -322,6 +413,13 @@ fn nascer(b: &Bancada) -> Result<([u8; 32], Area), String> {
     let mut m = b.ligar()?;
     let r = (|| {
         let publica = p::identidade_com_origem(&mut m, "born")?;
+        let vista = p::identidade_vista(&mut m)?;
+        if vista.aviso.as_deref() != Some(NASCIDA) || vista.estado_anterior.is_some() {
+            return Err(format!(
+                "o nascimento nao disse \"{NASCIDA}\": {:?} {:?}",
+                vista.aviso, vista.estado_anterior
+            ));
+        }
         let estado = p::persistencia_de(&mut m)?;
         if estado.estado != "available" {
             return Err(format!(
@@ -390,7 +488,86 @@ const CENARIOS: &[Cenario] = &[
         nome: "concorrencia: quatro agentes entram ao mesmo tempo, fixando a identidade nascida, e ela nao muda",
         rodar: os_agentes_ao_mesmo_tempo,
     },
+    Cenario {
+        nome: "a compilacao de producao nao nasce ate a (g), pelo firmware com o TCG2: recusa, nada na area nem no TPM, e o fecho vem; a de bancada nasce no mesmo TPM",
+        rodar: a_producao_nao_nasce,
+    },
+    Cenario {
+        nome: "a chave em arquivo: a compilacao de producao a recusa antes do selo; a de bancada a usa",
+        rodar: a_chave_em_arquivo,
+    },
 ];
+
+/// A compilação de produção não nasce até a (g) (o desenho da R13-I4, §5),
+/// e o mínimo das compilações de bancada não é a (g): pelo firmware com o
+/// TCG2 — que mede de verdade, e o mínimo passaria —, a de produção recusa
+/// pelo gancho, antes de qualquer escrita, e o fecho vem. No mesmo TPM, sem
+/// limpar, a de bancada nasce: a recusa não definiu índice nenhum.
+fn a_producao_nao_nasce(b: &Bancada) -> Result<String, String> {
+    b.disco_novo_de(&b.molde_de_producao)?;
+    let mut m = b.ligar()?;
+    let r = (|| {
+        let vista = p::identidade_vista(&mut m)?;
+        if vista.origem != "none" || vista.erro.as_deref() != Some(SEM_A_G) {
+            return Err(format!(
+                "a compilacao de producao nao recusou nascer: {} ({:?})",
+                vista.origem, vista.erro
+            ));
+        }
+        recusa_na_auditoria(&mut m, SEM_A_G)?;
+        let (fecho, via) = p::fecho_visto(&mut m)?;
+        if (fecho.as_str(), via.as_str()) != ("done", "boot") {
+            return Err(format!(
+                "na producao que nao nasce, o fecho do PCR 8 e {fecho} ({via})"
+            ));
+        }
+        Ok(())
+    })();
+    m.cortar_a_energia()?;
+    r?;
+    if b.area()? != [vec![0; TAM_COPIA], vec![0; TAM_COPIA]] {
+        return Err("a recusa da producao gravou alguma coisa na area".into());
+    }
+    b.disco_novo()?;
+    let (publica, _) = nascer(b)?;
+    Ok(format!(
+        "a producao recusou ({SEM_A_G}); a de bancada, no mesmo TPM, nasceu {}",
+        &sigilo::hex(&publica)[..8]
+    ))
+}
+
+/// A chave em arquivo (A2 (a)): na compilação de produção, o arquivo
+/// presente é recusa, antes do selo e do nascimento — a variante barata da
+/// injeção, uma chave conhecida no arquivo, não passa; na de bancada, ela é
+/// a identidade.
+fn a_chave_em_arquivo(b: &Bancada) -> Result<String, String> {
+    b.disco_novo_de(&b.molde_de_producao_com_a_chave)?;
+    let mut m = b.ligar()?;
+    let r = (|| {
+        let vista = p::identidade_vista(&mut m)?;
+        if vista.origem != "none" || vista.erro.as_deref() != Some(CHAVE_EM_ARQUIVO_NA_PRODUCAO) {
+            return Err(format!(
+                "a producao nao recusou a chave em arquivo: {} ({:?})",
+                vista.origem, vista.erro
+            ));
+        }
+        recusa_na_auditoria(&mut m, CHAVE_EM_ARQUIVO_NA_PRODUCAO)
+    })();
+    m.cortar_a_energia()?;
+    r?;
+    if b.area()? != [vec![0; TAM_COPIA], vec![0; TAM_COPIA]] {
+        return Err("a recusa da chave em arquivo gravou alguma coisa na area".into());
+    }
+    super::zerar_o_tpm(b.arch)?;
+    b.disco_novo_de(&b.molde_com_a_chave)?;
+    let mut m = b.ligar()?;
+    let r = p::identidade_com_origem(&mut m, "image");
+    m.cortar_a_energia()?;
+    if r? != b.publica_do_arquivo {
+        return Err("a de bancada nao usou a chave do arquivo".into());
+    }
+    Ok("a producao recusou a chave em arquivo; a de bancada a usou".into())
+}
 
 fn o_primeiro_boot(b: &Bancada) -> Result<String, String> {
     let mut m = b.ligar()?;
@@ -463,24 +640,50 @@ fn os_boots_seguintes(b: &Bancada) -> Result<String, String> {
     ))
 }
 
+/// A recusa de um índice do Duke sem área e sem journal — o nascimento
+/// cortado depois de o índice de geração ser definido (o desenho da R13-I4,
+/// §8.3): reinstale, com o TPM limpo. Nada nasce por cima, e a área fica
+/// vazia.
+fn recusa_reinstale(b: &Bancada, nome: &str) -> Result<(), String> {
+    let mut m = b.ligar()?;
+    let motivo = Recusa::TpmDeOutraInstalacao.motivo();
+    let vista =
+        p::identidade_vista(&mut m).and_then(|v| recusa_na_auditoria(&mut m, motivo).map(|()| v));
+    m.cortar_a_energia()?;
+    let vista = vista?;
+    if vista.origem != "none" || vista.erro.as_deref() != Some(motivo) {
+        return Err(format!(
+            "{nome}: o indice sem area e sem journal nao recusou com reinstale: {} ({:?})",
+            vista.origem, vista.erro
+        ));
+    }
+    if b.area()? != [vec![0; TAM_COPIA], vec![0; TAM_COPIA]] {
+        return Err(format!("{nome}: a recusa gravou alguma coisa na area"));
+    }
+    Ok(())
+}
+
 fn as_quedas_no_nascimento(b: &Bancada) -> Result<String, String> {
     let mut feitos = Vec::new();
-    // O ponto, o que a área tem de ter depois da queda, e se o boot
-    // seguinte abre a mesma chave — com uma cópia a reparar — ou nasce de
-    // novo.
-    let pontos: [(u8, [bool; 2], &str); 4] = [
+    // O ponto, as cópias inteiras depois da queda, e o nome. Antes da
+    // primeira cópia, o índice de geração já está no TPM: o boot seguinte
+    // recusa, "reinstale". Com uma cópia, abre a mesma identidade pela
+    // união, sem estado anterior (o journal ainda não existia), e pede o
+    // reparo — que vem do journal, depois, e não aqui.
+    let pontos: [(u8, [bool; 2], &str); 5] = [
+        (ponto::INDICE_DEFINIDO, [false, false], "o indice definido"),
         (
-            ponto::IDENTIDADE_SELADA,
+            ponto::SELOS_FEITOS,
             [false, false],
-            "selada, sem copia",
+            "os dois selos feitos, sem copia",
         ),
         (
-            ponto::PRIMEIRA_COPIA,
+            ponto::PRIMEIRA_COPIA_V2,
             [true, false],
             "a primeira copia gravada",
         ),
         (
-            ponto::IDENTIDADE_GRAVADA,
+            ponto::SEGUNDA_COPIA_V2,
             [true, true],
             "as duas copias gravadas",
         ),
@@ -496,8 +699,7 @@ fn as_quedas_no_nascimento(b: &Bancada) -> Result<String, String> {
             b.disco_novo()?;
         }
         b.ate_cair_em(onde)?;
-        let [a, c] = b.area()?;
-        let lidas = [ancora::identidade::ler(&a), ancora::identidade::ler(&c)];
+        let lidas = b.lidas()?;
         for (copia, (lida, inteira)) in lidas.iter().zip(inteiras).enumerate() {
             let esperada = if inteira { "inteira" } else { "vazia" };
             if descrever(lida) != esperada {
@@ -507,30 +709,33 @@ fn as_quedas_no_nascimento(b: &Bancada) -> Result<String, String> {
                 ));
             }
         }
-        let antes = match &lidas[0] {
-            Leitura::Valida(area) => Some(area.publica),
-            _ => None,
+        let Leitura::Valida(antes) = &lidas[0] else {
+            recusa_reinstale(b, nome)?;
+            feitos.push(format!("{nome}: recusa, reinstale"));
+            continue;
         };
+        let antes = antes.publica;
         let mut m = b.ligar()?;
         let r = (|| {
             let vista = p::identidade_vista(&mut m)?;
             let publica = vista.publica.ok_or_else(|| {
                 format!("{nome}: sem identidade depois da queda: {:?}", vista.erro)
             })?;
-            match antes {
-                // Nada dependia da chave sorteada: nasce outra.
-                None if vista.origem == "born" => {}
-                // A cópia inteira abre a mesma — e a outra, se faltava,
-                // é reparada.
-                Some(p) if vista.origem == "sealed" && p == publica => {}
-                _ => {
-                    return Err(format!(
-                        "{nome}: depois da queda, a identidade e {} ({}), e a area tinha {:?}",
-                        vista.origem,
-                        sigilo::hex(&publica),
-                        antes.map(|p| sigilo::hex(&p))
-                    ));
-                }
+            if vista.origem != "sealed" || publica != antes {
+                return Err(format!(
+                    "{nome}: depois da queda, a identidade e {} ({}), e a area tinha {}",
+                    vista.origem,
+                    sigilo::hex(&publica),
+                    sigilo::hex(&antes)
+                ));
+            }
+            // A queda foi antes do primeiro registro do journal: a
+            // abertura não acha estado anterior, e diz (A2 (b)).
+            if vista.estado_anterior != Some(false) || vista.aviso.as_deref() != Some(SEM_ESTADO) {
+                return Err(format!(
+                    "{nome}: a abertura sem journal nao disse sem estado anterior: {:?} {:?}",
+                    vista.estado_anterior, vista.aviso
+                ));
             }
             let estado = p::persistencia_de(&mut m)?;
             if estado.estado != "available" {
@@ -541,33 +746,35 @@ fn as_quedas_no_nascimento(b: &Bancada) -> Result<String, String> {
             }
             let mut agente = b.agente(&publica, 1)?;
             let registros = da_identidade_na_auditoria(&mut agente)?;
-            let reparos = registros
+            let da_publica = registros
                 .iter()
                 .filter(|r| r.codigo == "ALLOW" && r.recurso == sigilo::hex(&publica))
                 .count();
-            let esperados = match onde {
-                // O nascimento do boot seguinte — o da queda não gravou
-                // nada no journal.
-                ponto::IDENTIDADE_SELADA => 1,
-                // O reparo da segunda cópia. O nascimento foi do boot que
-                // caiu, e não chegou a nenhum journal.
-                ponto::PRIMEIRA_COPIA => 1,
-                _ => 0,
-            };
-            if reparos != esperados {
+            // O aviso de sem estado anterior; com uma cópia só, também o do
+            // reparo. O nascimento foi do boot que caiu, e não chegou a
+            // nenhum journal.
+            let esperados = if inteiras[1] { 1 } else { 2 };
+            if da_publica != esperados {
                 return Err(format!(
-                    "{nome}: a auditoria tem {reparos} registros da identidade, e nao {esperados}: {registros:?}"
+                    "{nome}: a auditoria tem {da_publica} registros da identidade, e nao {esperados}: {registros:?}"
                 ));
             }
             Ok(publica)
         })();
         m.cortar_a_energia()?;
-        let publica = r?;
-        let area = b.area_inteira()?;
-        if area.publica != publica {
-            return Err(format!("{nome}: a area nao ficou com a identidade aberta"));
+        r?;
+        // A área não se repara no boot: a cópia que faltava continua.
+        let depois = b.lidas()?;
+        for (copia, (lida, inteira)) in depois.iter().zip(inteiras).enumerate() {
+            let esperada = if inteira { "inteira" } else { "vazia" };
+            if descrever(lida) != esperada {
+                return Err(format!(
+                    "{nome}: depois do boot, a copia {copia} esta {}, e nao {esperada}",
+                    descrever(lida)
+                ));
+            }
         }
-        feitos.push(nome);
+        feitos.push(format!("{nome}: abre sem estado anterior"));
     }
     Ok(feitos.join("; "))
 }
@@ -582,9 +789,12 @@ fn as_quedas_no_nascimento(b: &Bancada) -> Result<String, String> {
 /// âncora e o nascimento definidos no TPM, o journal — depois de uma cópia
 /// descarregada. O arquivo do disco sozinho não pega uma descarga que
 /// falta: o que o emulador escreveu está no cache do hospedeiro e
-/// sobrevive à morte dele. Aqui, sem ela, o corte levaria as duas cópias
-/// com os índices do Duke já no TPM, e a máquina ficaria recusada como a
-/// de outra instalação, para sempre.
+/// sobrevive à morte dele. O nascimento medido define o índice de geração
+/// antes das cópias (o `PolicyNV` do S2 precisa dele escrito): o corte na
+/// descarga da primeira cópia deixa o índice sem área e sem journal, e o
+/// boot seguinte recusa, "reinstale" — a janela de duas selagens e duas
+/// gravações do desenho da R13-I4, §8.3. Depois dela, a cópia descarregada
+/// abre.
 fn o_cache_do_disco_no_nascimento(b: &Bancada) -> Result<String, String> {
     let mut feitos = Vec::new();
     // A descarga em que a energia acaba, as cópias que o arquivo guarda
@@ -630,8 +840,7 @@ fn o_cache_do_disco_no_nascimento(b: &Bancada) -> Result<String, String> {
                 "{nome}: a maquina cortada teve o disco de volta: {contas:?}"
             ));
         }
-        let [a, c] = b.area()?;
-        let lidas = [ancora::identidade::ler(&a), ancora::identidade::ler(&c)];
+        let lidas = b.lidas()?;
         for (copia, (lida, inteira)) in lidas.iter().zip(inteiras).enumerate() {
             let esperada = if inteira { "inteira" } else { "vazia" };
             if descrever(lida) != esperada {
@@ -641,10 +850,17 @@ fn o_cache_do_disco_no_nascimento(b: &Bancada) -> Result<String, String> {
                 ));
             }
         }
-        let antes = match &lidas[0] {
-            Leitura::Valida(area) => Some(area.publica),
-            _ => None,
+        // Sem a primeira cópia, o índice de geração já estava no TPM: o
+        // boot seguinte recusa, "reinstale" (o desenho, §8.3).
+        let Leitura::Valida(antes) = &lidas[0] else {
+            recusa_reinstale(b, nome)?;
+            feitos.push(format!(
+                "{nome}: {} setores no cache no corte, recusa e reinstale",
+                contas.no_corte
+            ));
+            continue;
         };
+        let antes = Some(antes.publica);
         let mut m = b.ligar()?;
         let r = (|| {
             let vista = p::identidade_vista(&mut m)?;
@@ -652,7 +868,6 @@ fn o_cache_do_disco_no_nascimento(b: &Bancada) -> Result<String, String> {
                 format!("{nome}: sem identidade depois do corte: {:?}", vista.erro)
             })?;
             match antes {
-                None if vista.origem == "born" => {}
                 Some(p) if vista.origem == "sealed" && p == publica => {}
                 _ => {
                     return Err(format!(
@@ -674,7 +889,7 @@ fn o_cache_do_disco_no_nascimento(b: &Bancada) -> Result<String, String> {
         })();
         m.cortar_a_energia()?;
         let publica = r?;
-        if b.area_inteira()?.publica != publica {
+        if !matches!(&b.lidas()?[0], Leitura::Valida(a) if a.publica == publica) {
             return Err(format!("{nome}: a area nao ficou com a identidade aberta"));
         }
         feitos.push(format!(
@@ -697,34 +912,39 @@ fn as_copias_estragadas(b: &Bancada) -> Result<String, String> {
             if p::identidade_com_origem(&mut m, "sealed")? != publica {
                 return Err(format!("com a copia {copia} estragada, outra identidade"));
             }
+            // O nascimento, e o pedido de reparo de cada boot com uma
+            // cópia estragada: o reparo vem do journal, e não do boot.
             let mut agente = b.agente(&publica, 1)?;
-            let reparo = da_identidade_na_auditoria(&mut agente)?
+            let registros = da_identidade_na_auditoria(&mut agente)?
                 .into_iter()
                 .filter(|r| r.codigo == "ALLOW")
                 .count();
-            if reparo != copia + 2 {
+            if registros != copia + 2 {
                 return Err(format!(
-                    "o reparo da copia {copia} nao foi para a auditoria ({reparo} registros)"
+                    "o pedido de reparo da copia {copia} nao foi para a auditoria ({registros} registros)"
                 ));
             }
             Ok(())
         })();
         m.cortar_a_energia()?;
         r?;
-        if b.area()?[copia] != inteira {
-            return Err(format!("a copia {copia} nao foi reparada"));
+        if b.area()?[copia] != estragada {
+            return Err(format!(
+                "a copia {copia} mudou no boot: a area nao se repara nele"
+            ));
         }
+        b.gravar_copia(copia, &inteira)?;
     }
     let mut estragada = inteira;
     estragada[300] ^= 0x01;
     b.gravar_copia(0, &estragada)?;
-    b.gravar_copia(1, &[0x5A; TAM_AREA])?;
+    b.gravar_copia(1, &[0x5A; TAM_COPIA])?;
     let mut m = b.ligar()?;
     let r = sem_identidade(b, &mut m, Recusa::SemSelo.motivo(), &publica);
     m.cortar_a_energia()?;
     r?;
     // Nada nasceu por cima: as cópias estão como ficaram.
-    if b.area()? != [estragada, [0x5A; TAM_AREA]] {
+    if b.area()? != [estragada.to_vec(), vec![0x5A; TAM_COPIA]] {
         return Err("a recusa mexeu na area do selo".into());
     }
     b.gravar_copia(0, &inteira)?;
@@ -743,7 +963,7 @@ fn as_copias_estragadas(b: &Bancada) -> Result<String, String> {
     m.cortar_a_energia()?;
     r?;
     Ok(format!(
-        "{}: cada copia reparada pela outra; as duas estragadas recusam sem nascer; de volta, abre",
+        "{}: com cada copia estragada, a outra abre e o reparo vai para a auditoria; as duas estragadas recusam sem nascer; de volta, abre",
         &sigilo::hex(&publica)[..8]
     ))
 }
@@ -834,7 +1054,7 @@ fn reinstalar(b: &Bancada) -> Result<String, String> {
                 vista.origem, vista.erro
             ));
         }
-        if b.area()? != [[0; TAM_AREA]; 2] {
+        if b.area()? != [vec![0; TAM_COPIA], vec![0; TAM_COPIA]] {
             return Err("a recusa gravou alguma coisa na area do disco novo".into());
         }
         // O TPM limpo, como no firmware: nasce outra identidade.
@@ -843,16 +1063,12 @@ fn reinstalar(b: &Bancada) -> Result<String, String> {
         if nova == publica {
             return Err("a reinstalacao nasceu com a identidade de antes".into());
         }
-        // O disco velho no TPM limpo: a mesma EK, outro primário, e o selo
-        // de antes não abre.
+        // O disco velho no TPM limpo: a mesma EK, outro primário, e o S1
+        // de antes não carrega (`TPM_RC_INTEGRITY`, a recusa da candidata):
+        // nenhum S1 abre.
         std::fs::copy(&velho, &b.disco).map_err(|e| format!("o disco velho: {e}"))?;
         let mut m = b.ligar()?;
-        let r = sem_identidade(
-            b,
-            &mut m,
-            "o selo da identidade nao abre neste TPM: limpo depois do nascimento, ou o selo foi mexido",
-            &publica,
-        );
+        let r = sem_identidade(b, &mut m, NENHUM_S1, &publica);
         m.cortar_a_energia()?;
         r?;
         if b.area_inteira()? != area {
@@ -980,8 +1196,9 @@ fn limpar_o_tpm(arch: Arquitetura) -> Result<(), String> {
 }
 
 /// `cargo xtask identidade`: roda os cenários e diz quais passaram. O
-/// kernel é o de produção com os pontos de queda — os de todos os
-/// cenários, para a imagem ser uma só. `DUKE_CENARIOS` filtra pelo nome,
+/// kernel é o das imagens de bancada com os pontos de queda — os de todos
+/// os cenários, para a imagem ser uma só —, e o de produção, sem feature
+/// nenhuma, nos cenários dela. `DUKE_CENARIOS` filtra pelo nome,
 /// como nas outras bancadas.
 pub(crate) fn identidade(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
     let _ = p::SERIAL_DA_BANCADA
@@ -994,7 +1211,20 @@ pub(crate) fn identidade(arch: Arquitetura, release: bool) -> Result<ExitCode, S
     };
     let escolhidos: Vec<&Cenario> = CENARIOS.iter().filter(escolhido).collect();
     super::build_com(arch, release, &[p::FEATURE_DE_QUEDAS])?;
-    let b = Bancada::preparar(arch)?;
+    // E o kernel de produção, sem feature nenhuma, num diretório só dele,
+    // como o slot o leva.
+    let saida = super::raiz_do_projeto()
+        .join("kernel")
+        .join("target")
+        .join("identidade-producao");
+    let elf = super::compilar_o_kernel(arch, release, &[], Some(&saida))?;
+    let do_slot = match arch {
+        Arquitetura::X86_64 => super::para_a_esp(arch, release, &elf)?.1,
+        Arquitetura::Aarch64 => super::kernel_para_a_esp(&elf)?,
+    };
+    let kernel_de_producao = std::fs::read(&do_slot)
+        .map_err(|e| format!("não foi possível ler {}: {e}", do_slot.display()))?;
+    let b = Bancada::preparar(arch, &kernel_de_producao)?;
     println!(
         "[xtask] identidade: {} cenarios, cada um numa maquina de producao nova - o disco do provisionar e um TPM novo - pelo firmware ({})",
         escolhidos.len(),
@@ -1024,7 +1254,9 @@ pub(crate) fn identidade(arch: Arquitetura, release: bool) -> Result<ExitCode, S
         }
     }
     let _ = std::fs::remove_file(&b.disco);
-    let _ = std::fs::remove_file(&b.molde);
+    for molde in b.moldes() {
+        let _ = std::fs::remove_file(molde);
+    }
     let _ = std::fs::remove_dir_all(&b.tpm_guardado);
     super::zerar_o_tpm(arch)?;
     if falhas > 0 {

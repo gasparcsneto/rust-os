@@ -7,8 +7,8 @@
 use std::cell::RefCell;
 
 use ancora::area::{
-    self, Area, Decisao, Entrada, Leitura, MAIOR_CANDIDATAS, MAIOR_ENTRADAS, Recusa,
-    RecusaDasCandidatas, TAM_COPIA, Tipo,
+    self, Area, Decisao, Entrada, FalhaDasCandidatas, Leitura, MAIOR_CANDIDATAS, MAIOR_ENTRADAS,
+    Recusa, RecusaDasCandidatas, TAM_COPIA, Tipo,
 };
 use ancora::identidade;
 use ancora::medida::SeladoMedido;
@@ -408,7 +408,7 @@ fn rodar(
         |e| {
             let m = e.selado().unico()[0];
             tentativas.borrow_mut().push((Tipo::S1, m));
-            s1_abre(m).map(|g| {
+            Ok::<_, ()>(s1_abre(m).map(|g| {
                 (
                     Senha {
                         marca: m,
@@ -416,14 +416,18 @@ fn rodar(
                     },
                     g,
                 )
-            })
+            }))
         },
         |e, senha| {
             let m = e.selado().unico()[0];
             tentativas.borrow_mut().push((Tipo::S2, m));
-            s2_abre(m, senha.marca).then_some(m)
+            Ok(s2_abre(m, senha.marca).then_some(m))
         },
-    );
+    )
+    .map_err(|f| match f {
+        FalhaDasCandidatas::Recusa(r) => r,
+        FalhaDasCandidatas::Interrompida(()) => unreachable!("nenhuma tentativa interrompe"),
+    });
     (r, tentativas.into_inner(), soltas.into_inner())
 }
 
@@ -532,4 +536,127 @@ fn a_recusa_so_depois_de_todas() {
     ] {
         assert!(r.motivo().len() <= 96 && r.motivo().is_ascii());
     }
+}
+
+/// O B2 da revisão da I4.2: só a recusa da candidata a descarta. Um erro
+/// que não é dela — o índice que sumiu, o TPM ocupado, o transporte —
+/// interrompe a ordem com ele, no S1 e no S2, e nenhuma candidata depois
+/// dele se tenta: não vira "a versão ou a configuração não são as
+/// aprovadas".
+#[test]
+fn o_erro_que_nao_e_da_candidata_interrompe_a_ordem() {
+    use ancora::{Erro, codigo};
+    let a = area_com(&[s1(1), s1(2), s2(7, 10), s2(7, 11)]);
+    let copias = [valida(&a), Leitura::Vazia];
+    let u = area::unir(&copias).unwrap();
+    // No S1: o primeiro dá o índice apagado; o segundo nunca se tenta.
+    let tentados = RefCell::new(Vec::new());
+    let r = area::abrir_pelas_candidatas(
+        &u,
+        &D2,
+        |g| Some(d3(g)),
+        |e| {
+            let m = e.selado().unico()[0];
+            tentados.borrow_mut().push(m);
+            area::descartar::<((), u64)>(Err(Erro::Codigo(codigo::INDICE_INEXISTENTE)))
+        },
+        |_, _| Ok(Some(())),
+    );
+    assert_eq!(
+        r.err(),
+        Some(FalhaDasCandidatas::Interrompida(Erro::Codigo(
+            codigo::INDICE_INEXISTENTE
+        )))
+    );
+    assert_eq!(*tentados.borrow(), [1]);
+    // No S2: o primeiro S1 abre, o primeiro S2 dá o TPM ocupado; o segundo
+    // S2 e o segundo S1 nunca se tentam.
+    let tentados = RefCell::new(Vec::new());
+    let r = area::abrir_pelas_candidatas(
+        &u,
+        &D2,
+        |g| Some(d3(g)),
+        |e| {
+            tentados.borrow_mut().push(e.selado().unico()[0]);
+            Ok(Some(((), 7)))
+        },
+        |e, _| {
+            tentados.borrow_mut().push(e.selado().unico()[0]);
+            area::descartar::<()>(Err(Erro::Codigo(0x922)))
+        },
+    );
+    assert_eq!(
+        r.err(),
+        Some(FalhaDasCandidatas::Interrompida(Erro::Codigo(0x922)))
+    );
+    assert_eq!(*tentados.borrow(), [1, 10]);
+    // E as recusas da candidata descartam: a ordem segue até a última.
+    let r = area::abrir_pelas_candidatas(
+        &u,
+        &D2,
+        |g| Some(d3(g)),
+        |_| area::descartar(Ok(((), 7))),
+        |e, _| {
+            if e.selado().unico()[0] == 10 {
+                area::descartar::<u8>(Err(Erro::Codigo(codigo::SENHA_ERRADA)))
+            } else {
+                Ok(Some(11))
+            }
+        },
+    );
+    let aberta = r.unwrap();
+    assert_eq!((aberta.identidade, aberta.s2_descartados), (11, 1));
+}
+
+/// A tabela do que é da candidata: o código base, com qualquer número de
+/// parâmetro, de handle ou de sessão; e nada do resto.
+#[test]
+fn o_que_e_da_candidata() {
+    use ancora::{Erro, codigo};
+    for rc in [
+        codigo::SENHA_ERRADA,      // 0x9A2: BAD_AUTH na sessão 1
+        0x0A2,                     // BAD_AUTH sem número
+        0x8A2 | 0x200,             // BAD_AUTH noutra sessão
+        codigo::POLITICA_RECUSADA, // 0x126
+        codigo::MEDICAO_DIFERENTE, // 0x1C4: VALUE no parâmetro 1
+        0x2C4,                     // VALUE no parâmetro 2
+        codigo::INTEGRIDADE,       // 0x1DF: INTEGRITY no parâmetro 1
+        0x09F,
+    ] {
+        assert!(area::da_candidata(&Erro::Codigo(rc)), "{rc:#x}");
+    }
+    assert!(area::da_candidata(&Erro::SeladoEstranho));
+    for rc in [
+        codigo::INDICE_INEXISTENTE,  // 0x18B: o índice apagado
+        codigo::NV_NAO_INICIALIZADO, // 0x14A
+        0x922,                       // TPM_RC_RETRY
+        0x902,                       // TPM_RC_OBJECT_MEMORY
+        0x903,                       // TPM_RC_SESSION_MEMORY
+        0x908,                       // TPM_RC_YIELDED
+        0x101,                       // TPM_RC_FAILURE
+        0x98E,                       // TPM_RC_AUTH_FAIL: conta para o bloqueio
+        0x921,                       // TPM_RC_LOCKOUT
+    ] {
+        assert!(!area::da_candidata(&Erro::Codigo(rc)), "{rc:#x}");
+    }
+    for e in [
+        Erro::Transporte("x"),
+        Erro::RespostaNaoAutenticada,
+        Erro::RespostaMalformada("x"),
+        Erro::ChaveDoTpmTrocada,
+        Erro::SemEntropia,
+        Erro::IndiceEstranho,
+        Erro::SelecaoReiniciavel,
+    ] {
+        assert!(!area::da_candidata(&e), "{e:?}");
+    }
+    assert_eq!(area::descartar(Ok::<u8, Erro>(3)), Ok(Some(3)));
+    assert_eq!(
+        area::descartar::<u8>(Err(Erro::Codigo(codigo::SENHA_ERRADA))),
+        Ok(None)
+    );
+    assert_eq!(
+        area::descartar::<u8>(Err(Erro::Transporte("x"))),
+        Err(Erro::Transporte("x"))
+    );
 }

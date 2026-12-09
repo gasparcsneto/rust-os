@@ -51,6 +51,7 @@ mod rastro;
 mod recolhimento;
 mod residuais;
 mod sdk;
+mod selo_medido;
 mod trava_da_auditoria;
 mod vagas;
 mod zumbis;
@@ -10165,11 +10166,13 @@ fn atualizacao_a_compactacao_leva_o_estado() -> Resultado {
     crate::persistencia::compactar_de_teste()?;
     let registros = todos_do_journal()?;
     let mut achadas = alloc::vec::Vec::new();
+    let mut configuracoes = alloc::vec::Vec::new();
     for r in registros.iter().filter(|r| r.tipo == tipo::BASE) {
         for e in crate::persistencia::entradas_de_teste(r)? {
             let c = diario::estado::ler_campos(e)?;
             if c.first() == Some(&&tipo::ATUALIZACAO_ESTADO.to_le_bytes()[..]) {
                 achadas.push((c.get(1).map(|v| v.to_vec()), c.get(2).map(|v| v.to_vec())));
+                configuracoes.push(c.get(4).map(|v| v.to_vec()));
             }
         }
     }
@@ -10185,9 +10188,20 @@ fn atualizacao_a_compactacao_leva_o_estado() -> Resultado {
                 crate::log_error!("teste", "{} entradas na base", achadas.len());
                 return Err("a base nao levou o estado da atualizacao de agora");
             }
-            crate::slots::restaurar(&ativo, &candidato)?;
+            // As configurações aprovadas (R13-I4, §8.1) vão junto: as do
+            // journal, ou o `C` deste boot num journal sem elas.
+            let esperadas = crate::slots::campo_das_configuracoes();
+            if configuracoes != [Some(esperadas.clone())] {
+                return Err("a base nao levou as configuracoes aprovadas de agora");
+            }
+            crate::slots::restaurar(&ativo, &candidato, Some(&esperadas))?;
             if crate::slots::estado_do_journal() != Some(e) {
                 return Err("a entrada da base nao repoe o mesmo estado");
+            }
+            if crate::slots::campo_das_configuracoes() != esperadas
+                || (!esperadas.is_empty() && crate::slots::configuracoes_do_journal().is_none())
+            {
+                return Err("a entrada da base nao repoe as mesmas configuracoes");
             }
         }
     }
@@ -24260,40 +24274,6 @@ fn com_a_persistencia_fechada<R>(f: impl FnOnce() -> R) -> R {
     })
 }
 
-/// As duas cópias da área do selo da identidade, cruas, como estão no
-/// disco.
-fn area_do_selo_crua() -> Result<[[u8; 512]; 2], &'static str> {
-    let base = crate::persistencia::setores_do_estado_de_teste()? - diario::RESERVA_NO_FIM;
-    let v = crate::persistencia::setores_crus_de_teste(base, 2)?;
-    let mut a = [[0u8; 512]; 2];
-    a[0].copy_from_slice(&v[..512]);
-    a[1].copy_from_slice(&v[512..]);
-    Ok(a)
-}
-
-/// Roda `f` e põe a área do selo de volta como estava: a imagem da suíte
-/// não tem selo — a chave dela é a da imagem —, e o caso seguinte a acha
-/// como o boot a deixou.
-fn com_a_area_do_selo_de_volta(f: impl FnOnce() -> Resultado) -> Resultado {
-    let antes = area_do_selo_crua()?;
-    let r = f();
-    for (copia, bytes) in antes.iter().enumerate() {
-        crate::persistencia::gravar_a_area_da_identidade(copia, bytes)?;
-    }
-    if area_do_selo_crua()? != antes {
-        return Err("a area do selo nao voltou ao que era");
-    }
-    r
-}
-
-/// Grava as duas cópias da área do selo com `bytes`.
-fn gravar_as_duas_copias(bytes: &[u8; 512]) -> Resultado {
-    for copia in 0..2 {
-        crate::persistencia::gravar_a_area_da_identidade(copia, bytes)?;
-    }
-    Ok(())
-}
-
 /// A identidade da suíte é a da imagem, e a máquina a mostra igual no
 /// `system.info` e no `agent.registry`. Nada adota outra chave por cima da
 /// que está em uso, nem a tira.
@@ -24327,175 +24307,6 @@ fn identidade_a_da_imagem_e_a_que_a_maquina_mostra() -> Resultado {
     Ok(())
 }
 
-/// O selo no TPM de verdade, pela conexão da identidade: a chave vai e
-/// volta, sem passar pelo barramento; a EK fixada é a do TPM do journal; a
-/// EK de outro TPM é recusada antes de qualquer sessão; e o selado mexido
-/// não carrega.
-fn identidade_o_selo_no_tpm() -> Resultado {
-    com_o_registro_devolvido(identidade_o_selo_no_tpm_por_dentro)
-}
-
-/// O corpo de [`identidade_o_selo_no_tpm`], que termina com o registro de
-/// identidade como o journal o diz.
-fn identidade_o_selo_no_tpm_por_dentro() -> Resultado {
-    let ek_do_journal = crate::persistencia::ponto_da_ek().ok_or("sem a EK do journal")?;
-    let mut chave = [0u8; 32];
-    crate::aleatorio::preencher(&mut chave).map_err(|_| "sem entropia")?;
-    com_a_persistencia_fechada(|| -> Resultado {
-        crate::tpm::falhas::escutar(Some(chave));
-        let r = (|| -> Resultado {
-            let (ek, selado) =
-                crate::persistencia::selar_a_identidade(&chave).map_err(|e| e.motivo())?;
-            if ek != ek_do_journal {
-                return Err("o selo fixou outra EK que a do journal");
-            }
-            let aberta =
-                crate::persistencia::abrir_a_identidade(&ek, &selado).map_err(|e| e.motivo())?;
-            if aberta.como_bytes() != &chave {
-                return Err("o selo abriu outra chave");
-            }
-            let mut outra = ek;
-            outra[7] ^= 0x01;
-            if crate::persistencia::abrir_a_identidade(&outra, &selado).err()
-                != Some(ancora::Erro::ChaveDoTpmTrocada)
-            {
-                return Err("a EK de outro TPM nao foi recusada");
-            }
-            let mut privado = selado.privado().to_vec();
-            privado[3] ^= 0x01;
-            let mexido = ancora::cofre::SeladoDaIdentidade::de_partes(selado.unico(), &privado)
-                .map_err(|e| e.motivo())?;
-            if crate::persistencia::abrir_a_identidade(&ek, &mexido).err()
-                != Some(ancora::Erro::Codigo(ancora::codigo::INTEGRIDADE))
-            {
-                return Err("o selado mexido nao foi recusado pelo TPM");
-            }
-            Ok(())
-        })();
-        let visto = crate::tpm::falhas::visto();
-        crate::tpm::falhas::escutar(None);
-        r?;
-        if visto {
-            return Err("a chave da identidade passou pelo barramento");
-        }
-        Ok(())
-    })?;
-    if crate::persistencia::estado() != crate::persistencia::Estado::Disponivel {
-        return Err("a persistencia nao reabriu depois do selo");
-    }
-    Ok(())
-}
-
-/// O caminho do selo inteiro, sobre o disco e o TPM da suíte — com journal
-/// e com os índices do Duke —, sem adotar nada: sem selo, recusa e não
-/// nasce; nascida fora da decisão, abre; cada cópia estragada ou zerada, a
-/// outra abre e a repara; duas inteiras diferentes, a pública trocada, a
-/// EK de outro TPM, o selado mexido e as duas estragadas recusam.
-fn identidade_a_area_do_selo_e_a_decisao() -> Resultado {
-    com_o_registro_devolvido(identidade_a_area_do_selo_e_a_decisao_por_dentro)
-}
-
-/// O corpo de [`identidade_a_area_do_selo_e_a_decisao`], que termina com o
-/// registro de identidade como o journal o diz.
-fn identidade_a_area_do_selo_e_a_decisao_por_dentro() -> Resultado {
-    use crate::identidade::OrigemDaChave;
-    use ancora::identidade::{Area, Leitura, Recusa};
-    let recusa = |esperada: &str, qual: &'static str| -> Resultado {
-        match crate::selo::pelo_selo_de_teste() {
-            Err(m) if m == esperada => Ok(()),
-            outro => {
-                crate::log_error!("teste", "{}: {:?}", qual, outro.map(|(p, o, _)| (p, o)));
-                Err(qual)
-            }
-        }
-    };
-    com_a_persistencia_fechada(|| {
-        com_a_area_do_selo_de_volta(|| {
-            if !crate::persistencia::ha_journal()? {
-                return Err("a suite nao tem journal no disco");
-            }
-            recusa(
-                Recusa::SemSelo.motivo(),
-                "sem selo e com journal, o selo nao recusou",
-            )?;
-            let publica = crate::selo::nascer_de_teste()?;
-            let [a, b] = crate::persistencia::ler_a_area_da_identidade()?;
-            let Leitura::Valida(area) = a.clone() else {
-                return Err("o nascimento nao gravou uma copia inteira");
-            };
-            if b != a || area.publica != publica {
-                return Err("as duas copias do nascimento nao sao a mesma area");
-            }
-            let (aberta, origem, reparo) = crate::selo::pelo_selo_de_teste()?;
-            if aberta != publica || origem != OrigemDaChave::Selada || reparo.is_some() {
-                return Err("o selo inteiro nao abriu a chave nascida");
-            }
-            let inteira = area.em_bytes();
-            for copia in 0..2 {
-                for estrago in [None, Some(100usize), Some(480)] {
-                    let mut ruim = [0u8; 512];
-                    if let Some(i) = estrago {
-                        ruim = inteira;
-                        ruim[i] ^= 0x10;
-                    }
-                    crate::persistencia::gravar_a_area_da_identidade(copia, &ruim)?;
-                    let (aberta, _, reparo) = crate::selo::pelo_selo_de_teste()?;
-                    if aberta != publica || reparo != Some((copia, Ok(()))) {
-                        return Err("a copia inteira nao abriu e reparou a outra");
-                    }
-                    if area_do_selo_crua()?[copia] != inteira {
-                        return Err("a copia reparada nao ficou igual a inteira");
-                    }
-                }
-            }
-            // Duas inteiras e diferentes: uma segunda chave nascida numa
-            // cópia, a primeira na outra.
-            crate::selo::nascer_de_teste()?;
-            crate::persistencia::gravar_a_area_da_identidade(1, &inteira)?;
-            recusa(
-                Recusa::CopiasDivergem.motivo(),
-                "duas copias inteiras e diferentes nao recusaram",
-            )?;
-            let trocada = Area {
-                publica: sigilo::publica_de(&[0x3D; 32]),
-                ..area.clone()
-            };
-            gravar_as_duas_copias(&trocada.em_bytes())?;
-            recusa(
-                "a chave aberta do selo nao e a publica da area",
-                "a publica trocada nao recusou",
-            )?;
-            let mut ek = area.ek;
-            ek[9] ^= 0x01;
-            gravar_as_duas_copias(&Area { ek, ..area.clone() }.em_bytes())?;
-            recusa(
-                "o TPM nao e o do nascimento da identidade: outra chave de endosso",
-                "a EK de outro TPM nao recusou",
-            )?;
-            let mut privado = area.selado.privado().to_vec();
-            privado[11] ^= 0x01;
-            let mexida = Area {
-                selado: ancora::cofre::SeladoDaIdentidade::de_partes(area.selado.unico(), &privado)
-                    .map_err(|e| e.motivo())?,
-                ..area.clone()
-            };
-            gravar_as_duas_copias(&mexida.em_bytes())?;
-            recusa(
-                "o selo da identidade nao abre neste TPM: limpo depois do nascimento, ou o selo foi mexido",
-                "o selado mexido nao recusou",
-            )?;
-            let mut lixo = inteira;
-            lixo[0] ^= 0xFF;
-            gravar_as_duas_copias(&lixo)?;
-            recusa(
-                Recusa::SemSelo.motivo(),
-                "as duas copias estragadas, com journal, nao recusaram",
-            )?;
-            Ok(())
-        })
-    })
-}
-
 /// Sem a identidade do Duke, e com journal no disco — o da suíte —, a
 /// abertura recusa: o que o journal guarda pode ser uma revogação, e as
 /// credenciais fecham.
@@ -24507,151 +24318,6 @@ fn identidade_sem_ela_o_journal_recusa_a_persistencia() -> Resultado {
             Err("sem identidade e com journal, a persistencia nao foi recusada")
         }
     }
-}
-
-/// O barramento que mente no `TPM2_Unseal` da identidade — a resposta
-/// adulterada, repetida, perdida, ou o comando adulterado — não vira chave,
-/// e nada fica ocupado no TPM: a abertura seguinte abre. E o nascimento
-/// cujo `TPM2_Unseal` de volta se perde não grava a área do selo.
-fn identidade_o_unseal_que_mente_nao_vira_chave() -> Resultado {
-    com_o_registro_devolvido(identidade_o_unseal_que_mente_nao_vira_chave_por_dentro)
-}
-
-/// O corpo de [`identidade_o_unseal_que_mente_nao_vira_chave`], que termina com
-/// o registro de identidade como o journal o diz.
-fn identidade_o_unseal_que_mente_nao_vira_chave_por_dentro() -> Resultado {
-    use crate::tpm::falhas::{Falha, armar, desarmar};
-    const UNSEAL: u32 = 0x15E;
-    com_a_persistencia_fechada(|| -> Resultado {
-        let chave = [0x6C; 32];
-        let (ek, selado) =
-            crate::persistencia::selar_a_identidade(&chave).map_err(|e| e.motivo())?;
-        for falha in [
-            Falha::RespostaAdulterada,
-            Falha::RespostaRepetida,
-            Falha::RespostaPerdida,
-            Falha::ComandoAdulterado,
-        ] {
-            let boa =
-                crate::persistencia::abrir_a_identidade(&ek, &selado).map_err(|e| e.motivo())?;
-            if boa.como_bytes() != &chave {
-                return Err("a abertura sem falha nao abriu a chave");
-            }
-            drop(boa);
-            armar(UNSEAL, falha, 1);
-            let r = crate::persistencia::abrir_a_identidade(&ek, &selado).map(|_| ());
-            desarmar();
-            let esperado = matches!(
-                (falha, &r),
-                (
-                    Falha::RespostaAdulterada | Falha::RespostaRepetida,
-                    Err(ancora::Erro::RespostaNaoAutenticada),
-                ) | (Falha::RespostaPerdida, Err(ancora::Erro::Transporte(_)))
-                    | (Falha::ComandoAdulterado, Err(ancora::Erro::Codigo(_)))
-            );
-            if !esperado {
-                crate::log_error!("teste", "{:?}: {:?}", falha, r);
-                return Err("o unseal com o barramento mentindo nao foi recusado como devia");
-            }
-        }
-        let boa = crate::persistencia::abrir_a_identidade(&ek, &selado).map_err(|e| e.motivo())?;
-        if boa.como_bytes() != &chave {
-            return Err("depois das falhas, a abertura nao abriu a chave");
-        }
-        drop(boa);
-        // O nascimento cuja abertura de volta não se completa não grava
-        // nada: o selo que o disco guardaria não provou que abre.
-        com_a_area_do_selo_de_volta(|| {
-            let antes = area_do_selo_crua()?;
-            armar(UNSEAL, Falha::RespostaPerdida, 1);
-            let r = crate::selo::nascer_de_teste();
-            desarmar();
-            if r.is_ok() {
-                return Err("o nascimento cuja abertura de volta falhou foi aceito");
-            }
-            if area_do_selo_crua()? != antes {
-                return Err("o nascimento que falhou gravou a area do selo");
-            }
-            Ok(())
-        })
-    })
-}
-
-/// Concorrência: quatro fios leem a chave em uso — a pública, a privada
-/// emprestada, a situação — e tentam adotar outra por cima, enquanto este
-/// fio faz o caminho do selo inteiro, pela conexão própria com o TPM. A
-/// chave em uso não muda em momento nenhum, nenhuma adoção passa, e o selo
-/// abre igual com os fios rodando.
-fn identidade_concorrencia_com_a_chave_em_uso() -> Resultado {
-    com_o_registro_devolvido(identidade_concorrencia_com_a_chave_em_uso_por_dentro)
-}
-
-/// O corpo de [`identidade_concorrencia_com_a_chave_em_uso`], que termina com o
-/// registro de identidade como o journal o diz.
-fn identidade_concorrencia_com_a_chave_em_uso_por_dentro() -> Resultado {
-    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-    static PARAR: AtomicU32 = AtomicU32::new(0);
-    static PRONTOS: AtomicU32 = AtomicU32::new(0);
-    static LEITURAS: AtomicU64 = AtomicU64::new(0);
-    static ERROS: AtomicU32 = AtomicU32::new(0);
-    static EM_USO: crate::trava::Mutex<[u8; 32]> = crate::trava::Mutex::new([0; 32]);
-    extern "C" fn leitor(i: u64) -> ! {
-        let esperada = crate::arch::sem_interrupcoes(|| *EM_USO.lock());
-        while PARAR.load(Ordering::Acquire) == 0 {
-            let publica = crate::identidade::publica_do_duke();
-            let emprestada = crate::identidade::com_chave_do_duke(sigilo::publica_de);
-            if publica != Some(esperada) || emprestada != Some(esperada) {
-                ERROS.fetch_add(1, Ordering::AcqRel);
-            }
-            if crate::identidade::adotar_a_chave(
-                [i as u8 + 1; 32],
-                crate::identidade::OrigemDaChave::Nascida,
-            )
-            .is_ok()
-            {
-                ERROS.fetch_add(1, Ordering::AcqRel);
-            }
-            LEITURAS.fetch_add(1, Ordering::AcqRel);
-            crate::fios::ceder();
-        }
-        PRONTOS.fetch_add(1, Ordering::AcqRel);
-        crate::fios::terminar()
-    }
-    let em_uso = crate::identidade::publica_do_duke().ok_or("a suite nao tem chave do Duke")?;
-    crate::arch::sem_interrupcoes(|| *EM_USO.lock() = em_uso);
-    PARAR.store(0, Ordering::Release);
-    PRONTOS.store(0, Ordering::Release);
-    LEITURAS.store(0, Ordering::Release);
-    ERROS.store(0, Ordering::Release);
-    for i in 0..4 {
-        crate::fios::criar("teste-identidade", leitor, i)?;
-    }
-    let r = com_a_persistencia_fechada(|| {
-        com_a_area_do_selo_de_volta(|| {
-            for _ in 0..2 {
-                let publica = crate::selo::nascer_de_teste()?;
-                let (aberta, _, _) = crate::selo::pelo_selo_de_teste()?;
-                if aberta != publica {
-                    return Err("com os fios rodando, o selo abriu outra chave");
-                }
-            }
-            Ok(())
-        })
-    });
-    PARAR.store(1, Ordering::Release);
-    esperar_ate(|| PRONTOS.load(Ordering::Acquire) == 4, 400)
-        .map_err(|_| "os fios leitores nao terminaram")?;
-    r?;
-    if ERROS.load(Ordering::Acquire) != 0 {
-        return Err("um fio viu outra chave em uso, ou adotou uma por cima");
-    }
-    if LEITURAS.load(Ordering::Acquire) < 4 {
-        return Err("os fios leitores nao chegaram a ler");
-    }
-    if crate::identidade::publica_do_duke() != Some(em_uso) {
-        return Err("a chave em uso mudou");
-    }
-    Ok(())
 }
 
 /// O journal fixou uma EK, e o TPM da máquina tem outra: o journal foi
@@ -43565,10 +43231,6 @@ static CASOS: &[Caso] = &[
         nome: "identidade: a da imagem, e a maquina mostra a mesma; nenhuma outra por cima",
         f: identidade_a_da_imagem_e_a_que_a_maquina_mostra,
     },
-    Caso {
-        nome: "identidade: o selo no TPM abre a chave, que nao passa pelo barramento; a EK de outro TPM e o selado mexido recusam",
-        f: identidade_o_selo_no_tpm,
-    },
     // A configuração medida (R13-I4, I4.1): os dois que leem o PCR 8 do
     // boot vêm antes do par do selo descartável, que faz um segundo fecho.
     Caso {
@@ -43643,20 +43305,47 @@ static CASOS: &[Caso] = &[
         f: configuracao::os_limites_da_instantanea_sao_os_do_hospedeiro,
     },
     Caso {
-        nome: "identidade: a area do selo, as copias, o reparo e a decisao, sem nascer por cima do journal",
-        f: identidade_a_area_do_selo_e_a_decisao,
-    },
-    Caso {
         nome: "identidade: sem ela, o journal no disco recusa a persistencia",
         f: identidade_sem_ela_o_journal_recusa_a_persistencia,
     },
+    // O selo medido da identidade (R13-I4, I4.3): o nascimento e a abertura
+    // em dois estágios, nos boots simulados do PCR 23, com um índice de
+    // geração da suíte.
     Caso {
-        nome: "identidade: o unseal que mente no barramento nao vira chave, nem o nascimento que nao abriu de volta",
-        f: identidade_o_unseal_que_mente_nao_vira_chave,
+        nome: "identidade: o selo medido nasce com o indice definido, o S1 e o S2, e abre pela uniao; outra configuracao nao abre; sem journal diz sem estado anterior",
+        f: selo_medido::o_selo_medido_nasce_e_abre,
     },
     Caso {
-        nome: "identidade: concorrencia com a chave em uso e o selo trabalhando",
-        f: identidade_concorrencia_com_a_chave_em_uso,
+        nome: "identidade: o selo medido recusa cada coisa pelo que e: a EK, a publica, o S2 forjado (a segunda conferencia), a v1, o ev(C), e o indice apagado interrompe",
+        f: selo_medido::o_selo_medido_recusa_cada_coisa_pelo_que_e,
+    },
+    Caso {
+        nome: "identidade: a identidade injetada pelo dono do TPM abre e diz sem estado anterior: o residuo da C-ORIGEM, documentado e nao fechado",
+        f: selo_medido::a_identidade_injetada_abre_sem_estado_anterior,
+    },
+    Caso {
+        nome: "identidade: o nascimento medido recusa antes de escrever: o gancho, a formula do PCR 8, o estado 2; e o que nao abriu de volta nao grava a area",
+        f: selo_medido::o_nascimento_medido_recusa_antes_de_escrever,
+    },
+    Caso {
+        nome: "identidade: o unseal que mente no barramento nao abre o selo medido, nem vira a recusa das candidatas",
+        f: selo_medido::o_unseal_que_mente_no_selo_medido,
+    },
+    Caso {
+        nome: "identidade: concorrencia com a chave em uso e o selo medido nascendo e abrindo",
+        f: selo_medido::o_selo_medido_com_a_chave_em_uso,
+    },
+    Caso {
+        nome: "identidade: a EK deste boot: a medicao a fixou, e o evento da configuracao nao se estende para outra",
+        f: selo_medido::a_ek_do_boot_na_medicao,
+    },
+    Caso {
+        nome: "identidade: o gancho da C-4 e a formula do PCR 8 puros: o minimo pede o ev(C) e os PCR do firmware, a formula o M do slot e o C",
+        f: selo_medido::o_gancho_e_a_formula_puros,
+    },
+    Caso {
+        nome: "identidade: a chave em arquivo pela lista da instantanea: a producao recusa, a bancada le a listada, e a ilegivel nao e ausente",
+        f: configuracao::a_chave_em_arquivo_pela_lista,
     },
     Caso {
         nome: "compactacao: a regiao nova repoe o mesmo estado, e a velha nao confere mais",
