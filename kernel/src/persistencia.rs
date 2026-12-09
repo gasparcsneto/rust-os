@@ -3839,7 +3839,15 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Transicao, &'stat
         crate::slots::estado_do_journal().as_ref(),
         crate::slots::configuracoes_do_journal().as_ref(),
     );
-    let depois = depois_do_registro(entradas)?;
+    // Uma morte não depende do estado da atualização do registro: uma
+    // entrada dele que não se lê não a impede — o A2 sela, então, para o
+    // conjunto de agora, como antes do `L₁` do registro. Sem morte, ela é a
+    // recusa: o registro não iria ao journal.
+    let depois = match depois_do_registro(entradas) {
+        Ok(d) => d,
+        Err(_) if morte => None,
+        Err(m) => return Err(m),
+    };
     let encolhe = depois
         .as_ref()
         .is_some_and(|d| crate::selo::encolhe(&antes, &d.vivo));
