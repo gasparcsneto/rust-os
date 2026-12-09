@@ -618,10 +618,19 @@ struct Registro {
 /// segurança às tentativas de conexão do canal, para empurrar o registro
 /// dela para fora dos últimos 128.
 fn na_auditoria(m: &mut Ligada, metodo: &str) -> Result<Vec<Registro>, String> {
+    na_auditoria_por(|c, p| m.pedir(c, p), metodo)
+}
+
+/// [`na_auditoria`] por quem pede: a serial, ou um agente — a serial da
+/// imagem de produção é `observador`, sem `audit.read`.
+fn na_auditoria_por(
+    mut pedir: impl FnMut(&str, &str) -> Result<String, String>,
+    metodo: &str,
+) -> Result<Vec<Registro>, String> {
     let mut v = Vec::new();
     let mut depois = 0u64;
     loop {
-        let r = m.pedir(
+        let r = pedir(
             "audit.tail",
             &format!(r#"{{"count":128,"after":{depois}}}"#),
         )?;
@@ -657,7 +666,17 @@ fn na_auditoria(m: &mut Ligada, metodo: &str) -> Result<Vec<Registro>, String> {
 
 /// Um registro de `metodo` com o código `codigo` e `trecho` no detalhe.
 fn auditado(m: &mut Ligada, metodo: &str, codigo: &str, trecho: &str) -> Result<(), String> {
-    let registros = na_auditoria(m, metodo)?;
+    auditado_por(|c, p| m.pedir(c, p), metodo, codigo, trecho)
+}
+
+/// [`auditado`] por quem pede — ver [`na_auditoria_por`].
+fn auditado_por(
+    pedir: impl FnMut(&str, &str) -> Result<String, String>,
+    metodo: &str,
+    codigo: &str,
+    trecho: &str,
+) -> Result<(), String> {
+    let registros = na_auditoria_por(pedir, metodo)?;
     if registros
         .iter()
         .any(|r| r.codigo == codigo && r.detalhe.contains(trecho))
@@ -1968,7 +1987,11 @@ fn a_producao_com_a_energia_caindo(b: &Bancada) -> Result<String, String> {
         (AREA_ANTES_DA_LIMPEZA, SELAGEM, "entre A5 e A6"),
     ];
     let mut feitos = Vec::new();
-    for (ponto, caso) in na_instalacao {
+    for (i, (ponto, caso)) in na_instalacao.into_iter().enumerate() {
+        // Uma máquina nova a cada queda: o TPM e o disco de testes zerados.
+        if i > 0 {
+            zerar_o_estado(arch)?;
+        }
         let pr = Producao::montar(b, "corte-g")?;
         let r = (|| -> Result<(), String> {
             // O primeiro boot e a versão 2 escrita; a energia cortada.
@@ -2043,6 +2066,7 @@ fn a_producao_com_a_energia_caindo(b: &Bancada) -> Result<String, String> {
         feitos.push(caso);
     }
     for (ponto, tipo, caso) in na_confirmacao {
+        zerar_o_estado(arch)?;
         let pr = Producao::montar(b, "corte-a")?;
         let r = (|| -> Result<(), String> {
             let publica = pr.instalada_sem_reiniciar(arch)?;
@@ -2156,10 +2180,17 @@ fn a_revogacao_no_corte(b: &Bancada) -> Result<String, String> {
         let mut m = pr.subir(arch)?;
         let r = (|| -> Result<(), String> {
             pr.conferir(&mut m, "a ativa depois do boot fora", "a", 1, &publica)?;
-            // A auditoria do passo R foi no registro do boot fora (o A5).
-            auditado(&mut m, "system.identity", "ALLOW", "fora do conjunto vivo")?;
-            auditado(
-                &mut m,
+            // A auditoria do passo R foi no registro do boot fora (o A5); a
+            // serial da produção não a lê, e o agente do operador lê.
+            let mut a = AgenteNaPorta::conectar_com_publica(arch, 1, &pr.sistema, &publica)?;
+            auditado_por(
+                |c, p| a.pedir(c, p),
+                "system.identity",
+                "ALLOW",
+                "fora do conjunto vivo",
+            )?;
+            auditado_por(
+                |c, p| a.pedir(c, p),
                 "system.identity",
                 "ALLOW",
                 "o avanco da geracao completado neste boot",
