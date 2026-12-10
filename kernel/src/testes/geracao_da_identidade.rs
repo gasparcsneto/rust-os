@@ -1969,3 +1969,79 @@ pub fn o_passo_r_que_nao_grava_a_area_fora_fica_fora() -> Resultado {
 pub fn o_passo_r_sem_o_controle_fora_fica_fora() -> Resultado {
     o_r_que_falha_fora(FalhaNoR::Controle)
 }
+
+/// O G3 da instalação (o desenho da R13-I4, §3.3; o X5 da revisão
+/// adversarial da I5.1): depois do registro da armação, o controle de boot
+/// só aponta para a tentativa com a persistência disponível — a área já
+/// selada para a candidata. Com a escrita da área cortada, a persistência
+/// fica indisponível, e [`crate::slots::depois_da_gravacao`] não aponta o
+/// controle para a candidata: o boot seguinte, na versão de antes, refaz a
+/// área. Com a área gravada, o mesmo caminho aponta.
+pub fn o_controle_so_aponta_a_tentativa_com_a_area() -> Resultado {
+    if !crate::tpm::presente() || crate::slots::controle_de_teste().is_none() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (so_a, com_c, _) = os_estados()?;
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        let inicial = crate::slots::controle_cru_de_teste()?;
+        if crate::slots::controle_de_teste().is_some_and(|c| c.tentativa.is_some()) {
+            return Err("o controle da suite ja apontava para uma tentativa");
+        }
+        let conf = crate::slots::Configuracoes {
+            ativa: CONF,
+            candidata: None,
+        };
+        let r = com_o_estado(so_a, || {
+            for corte in [true, false] {
+                crate::slots::repor_o_controle_de_teste(&inicial)?;
+                selo::ativar_de_teste(Some((
+                    onde(),
+                    mu_a.clone(),
+                    alloc::vec![mu_a.clone(), mu_b.clone()],
+                )));
+                crate::slots::trocar_o_estado_de_teste(Some(so_a), Some(conf));
+                if corte {
+                    crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+                }
+                crate::slots::a_gravar_de_teste(com_c);
+                let gravada = crate::persistencia::gravar_a_operacao_de_teste(
+                    "system.update",
+                    &mut [entrada_do_estado(&com_c)],
+                );
+                desarmar();
+                let apontou = crate::slots::depois_da_gravacao(gravada.is_ok());
+                gravada?;
+                let tentativa = crate::slots::controle_de_teste().and_then(|c| c.tentativa);
+                let disponivel =
+                    crate::persistencia::estado() == crate::persistencia::Estado::Disponivel;
+                if corte {
+                    if disponivel {
+                        return Err("a area que nao gravou deixou a persistencia disponivel");
+                    }
+                    if apontou || tentativa.is_some() {
+                        crate::log_error!(
+                            "teste",
+                            "apontou {}, tentativa {:?}",
+                            apontou,
+                            tentativa
+                        );
+                        return Err(
+                            "sem a area selada, o controle apontou para a tentativa da candidata (G3)",
+                        );
+                    }
+                    // O boot seguinte, na versão de antes: o passo R refaz a
+                    // área do journal, e a persistência volta.
+                    abre()?;
+                } else if !disponivel || !apontou || tentativa != Some(Slot::B) {
+                    crate::log_error!("teste", "apontou {}, tentativa {:?}", apontou, tentativa);
+                    return Err("com a area selada, o controle nao apontou para a tentativa");
+                }
+            }
+            Ok(())
+        });
+        de_volta_ao_boot_a()?;
+        r
+    })
+}

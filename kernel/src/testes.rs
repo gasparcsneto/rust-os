@@ -43439,6 +43439,10 @@ static CASOS: &[Caso] = &[
         f: geracao_da_identidade::o_passo_r_sem_o_controle_fora_fica_fora,
     },
     Caso {
+        nome: "versao: a instalacao com a area que nao grava nao aponta o controle para a tentativa (G3); com a area, aponta",
+        f: geracao_da_identidade::o_controle_so_aponta_a_tentativa_com_a_area,
+    },
+    Caso {
         nome: "compactacao: a regiao nova repoe o mesmo estado, e a velha nao confere mais",
         f: compactacao_preserva_o_estado,
     },

@@ -1176,6 +1176,14 @@ pub fn repor_o_controle_de_teste(cru: &[u8]) -> Result<(), &'static str> {
     bloco::com_o_disco(|d| d.descarregar_disco()).unwrap_or(Err("nao ha disco"))
 }
 
+/// Só na suíte: o estado que uma operação de quórum vai gravar, como a
+/// instalação o anota ([`armar`]), para o caso que grava o registro por
+/// conta própria e chama [`depois_da_gravacao`] em seguida.
+#[cfg(feature = "modo-teste")]
+pub fn a_gravar_de_teste(novo: Estado) {
+    com(|s| s.a_gravar = Some(novo));
+}
+
 /// Só na suíte: a vez do slot, tomada como o cancelamento a toma — antes da
 /// ordem das gravações —, para o caso que grava um avanço pelo registro.
 #[cfg(feature = "modo-teste")]
