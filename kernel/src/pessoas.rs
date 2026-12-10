@@ -272,9 +272,31 @@ pub(crate) fn puladas_do_arquivo() -> Option<(usize, &'static str)> {
 /// da conferência de uma configuração nova (R13-I4, I5.2), o mesmo: as
 /// pessoas resumidas — a conferência não guarda credencial —, e as linhas
 /// puladas, o número e o porquê.
+///
+/// As `Pessoa` que ele monta levam o sal e o verificador de cada uma: se
+/// zeram no lugar ao sair (a revisão adversarial do lote da troca, I-3; o
+/// padrão do B-2 da I5.2) — não é a senha, mas é material de dicionário
+/// que não fica no heap.
 pub(crate) fn interpretar(texto: &str) -> (Vec<Resumida>, Vec<(usize, &'static str)>) {
-    let (pessoas, puladas) = interpretar_pessoas(texto);
-    (pessoas.iter().map(Resumida::de).collect(), puladas)
+    let (mut pessoas, puladas) = interpretar_pessoas(texto);
+    let resumidas = pessoas.iter().map(Resumida::de).collect();
+    for p in &mut pessoas {
+        zerar_a_credencial(&mut p.credencial);
+    }
+    (resumidas, puladas)
+}
+
+/// Zera no lugar o sal e o verificador de `c`. O formato não muda: só os
+/// bytes desta cópia, antes de ela sair.
+pub(crate) fn zerar_a_credencial(c: &mut Credencial) {
+    match c {
+        Credencial::Senha {
+            sal, verificador, ..
+        } => {
+            sigilo::zeroize::Zeroize::zeroize(sal);
+            sigilo::zeroize::Zeroize::zeroize(verificador);
+        }
+    }
 }
 
 fn interpretar_pessoas(texto: &str) -> (Vec<Pessoa>, Vec<(usize, &'static str)>) {
@@ -282,12 +304,14 @@ fn interpretar_pessoas(texto: &str) -> (Vec<Pessoa>, Vec<(usize, &'static str)>)
     let mut puladas = Vec::new();
     for (i, linha) in texto.lines().enumerate() {
         match sigilo::pessoas::ler_linha(linha) {
-            Ok(Some(p)) => {
+            Ok(Some(mut p)) => {
                 if pessoas.len() >= MAIOR_REGISTRO {
+                    zerar_a_credencial(&mut p.credencial);
                     puladas.push((i + 1, "mais pessoas que o teto do registro"));
                     break;
                 }
                 if pessoas.iter().any(|q| q.id == p.id || q.nome == p.nome) {
+                    zerar_a_credencial(&mut p.credencial);
                     puladas.push((i + 1, "identificador ou nome repetido"));
                     continue;
                 }
