@@ -255,7 +255,9 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
    encenado trocado depois da aprovação dá outro `C`, e o quórum sobre o de
    antes é recusado.
 3. **Escrever a raiz e reiniciar**: `cargo xtask configuracao escrever`
-   confere o `C` aprovado antes e depois da escrita. O boot sob a `C_c`
+   confere o `C` aprovado antes e depois da escrita, e recusa um link em
+   `etc` ou em `etc/duke` da raiz montada — a escrita sairia dela, no
+   hospedeiro. O boot sob a `C_c`
    abre a identidade; uma raiz meio escrita não abre nada — o operador
    termina a escrita, ou volta aos bytes de `C_a`, e os dois continuam
    selados até a confirmação.
@@ -264,7 +266,10 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
    condição da operação, como a confirmação da versão só roda na tentativa
    dela. A conferência se refaz sobre o efetivo de agora: o que o journal
    gravou depois do `configure` e tocou o que a `C_c` traz recusa, e o
-   operador cancela ou configura de novo. Então `C_a := C_c`, e a geração
+   operador cancela ou configura de novo. Se o journal foi compactado
+   depois do `configure`, a confirmação recusa sempre — na base, a ordem do
+   que ele citou depois se perdeu —: o operador cancela e configura de
+   novo. Então `C_a := C_c`, e a geração
    avança: a raiz de antes não abre mais nada, nem com uma cópia da área.
    Não há confirmação automática: a configuração nova não fica
    irreversível antes de se provar governável.
@@ -283,10 +288,13 @@ silêncio); a configuração alvo com um estado 2 (ilegível); um caminho que a
 versão ativa não lê, fora do pedido conjunto; a mudança que o journal
 desfaria — a `politica` com uma `POLITICA` no journal ("mude-a pelo
 `policy.write`"), a entrada de agente ou de pessoa que o journal cita, a
-chave de administrador com lápide —; a política que vai vigorar sem a
-linha `quorum system.update`, o grupo sem o N dela, ou menos de M
-administradores com `system.update`; e o registro de atualização que não
-confere as versões do conjunto vivo.
+chave de administrador com lápide —; a política que vai vigorar — também
+a do journal — que, com os papéis do grupo novo, dá o teto de um
+administrador à serial, à autoridade local, a um serviço ou ao `remoto`,
+ou deixa outro papel alcançá-lo; a política que vai vigorar sem a linha
+`quorum system.update`, o grupo sem o N dela, ou menos de M
+administradores ativos com `system.update`; e o registro de atualização
+que não confere as versões do conjunto vivo.
 
 **O limite da (b1)**: depois de uma `POLITICA` no journal, a política em
 vigor é a dele, e a linha do quórum não muda mais pela raiz; o N conta o

@@ -2633,9 +2633,13 @@ nada do índice do ICP-5 muda.
     — comparadas pelo resumo da linha na forma do registro, guardado no
     boot sem a credencial (`pessoas::resumidas_do_arquivo`);
   - **a governança que vai vigorar**: a política — a do journal, quando
-    ele tem uma `POLITICA`; senão, a dos arquivos — com a linha `quorum
-    system.update`, o grupo que vai vigorar com o N dela (o cenário A da
-    A5) e pelo menos M administradores sem lápide com `system.update`;
+    ele tem uma `POLITICA`; senão, a dos arquivos —, com o alcance aos
+    administradores e os tetos conferidos contra os papéis do grupo que
+    vai vigorar (`autorizacao::conferir_diante_dos_administradores`, a
+    função do boot; também na do journal, que o boot repõe sem conferir —
+    a revisão adversarial, M-2), a linha `quorum system.update`, o grupo
+    que vai vigorar com o N dela (o cenário A da A5) e pelo menos M
+    administradores sem lápide com `system.update`;
   - o registro de atualização que vai vigorar com a chave que assinou cada
     versão do conjunto vivo (A9) — a deste boot, que a conferência do slot
     guardou (`slots::assinada_por_publica`), e a da candidata no pedido
@@ -2653,9 +2657,16 @@ nada do índice do ICP-5 muda.
   `configure` (a posição dele na sobreposição): uma `POLITICA`, ou um
   agente ou uma pessoa que a `C_c` traz, recusa — a conta é conservadora,
   porque a instantânea da `C_a` não está neste boot para dizer se a mudança
-  aprovada os tocava —, e o operador cancela ou configura de novo. Então
-  `C_a := C_c`, e o conjunto vivo encolhe pelo avanço. Não há confirmação
-  automática.
+  aprovada os tocava —, e o operador cancela ou configura de novo. O
+  journal compactado depois do `configure` recusa sempre: a base leva as
+  entradas de autoridade na ordem da história e o estado da atualização
+  no fim, e na leitura dela o que o journal citou entre o `configure` e a
+  compactação fica na posição dele ou antes — "depois" não se sabe mais.
+  A sobreposição anota que o `configure` veio de uma parte de base
+  (`Sobreposicao::configure_na_base`), e o operador cancela e configura de
+  novo: o `configure` novo confere o journal inteiro (a revisão
+  adversarial, M-1). Então `C_a := C_c`, e o conjunto vivo encolhe pelo
+  avanço. Não há confirmação automática.
 - **`L` = o produto** (`selo::selados_de` sela o conjunto vivo inteiro): o
   `configure` cresce (G1–G2, a área com a `C_c` na geração de agora, sem
   controle), a confirmação e o cancelamento encolhem (A1–A6, com o A3
@@ -2698,7 +2709,9 @@ nada do índice do ICP-5 muda.
   diz o `C_c`), e `cargo xtask configuracao escrever <dir> <raiz> --c <C>`
   (troca o `/etc/duke` da raiz montada, as exceções intocadas, conferindo o
   `C` antes e depois). Um link, um caminho fora da forma ou uma exceção no
-  diretório recusam antes de escrever.
+  diretório recusam antes de escrever; um link em `etc` ou em `etc/duke`
+  da raiz montada também — a escrita sairia dela, no hospedeiro (a
+  revisão adversarial, M-3).
 - **O X5 da revisão da I5.1**: a guarda do G3 em
   `slots::depois_da_gravacao` ganhou o caso que a mata ("versao: a
   instalacao com a area que nao grava nao aponta o controle para a
@@ -2748,16 +2761,83 @@ nada do índice do ICP-5 muda.
   uma decisão que compara a raiz com o `C_a` do journal (a invariante da
   8.1); aceitar o estado 2; o A2 antes do A3, a regressão da M-1 da I5.1
   (o caso da confirmação com o controle antes da área); e o X5.
-- **O que fica para a I4.5** (a consolidação): a ordem entre as citações
-  do journal e o registro do `configure` é a posição na leitura do boot;
-  uma compactação que dobre os dois na mesma base os deixa na mesma
-  posição, e uma citação feita entre o `configure` e a compactação deixa
-  de contar como "depois" na confirmação — a consolidação leva a marca, ou
-  guarda a ordem. A confirmação recusa de forma conservadora a citação
-  nova do que a `C_c` traz.
+- **A ordem na base, proposta ao dono** (com a P-HISTORIA e a
+  C-COMPACTA): a compactação de hoje já dobra o journal — a C-COMPACTA
+  (a), pelo coletor e por quem toma a ordem, quando a região passa do
+  ponto —, e não uma consolidação futura. Levar o estado da atualização,
+  na base, para o lugar do `configure` na história, numa parte só dele,
+  guardaria a ordem e dispensaria a recusa da confirmação depois de uma
+  compactação; a revisão adversarial a fez e a validou (duas compactações
+  seguidas, e as da compactação da suíte). Mas é uma ordem nova de
+  persistência, que a C-COMPACTA não autoriza sem a validação e a decisão
+  correspondentes: não entrou, e vai ao dono com a P-HISTORIA (3). Até lá,
+  a recusa só de leitura (acima, na confirmação).
 - **O que não se fez**: a medida do custo de selar de novo a cada
   transição (§8.4); as mutações no ARM; a (b2) do adversário (a
   confirmação gravando a `POLITICA` da raiz nova) não se adota.
+- **A revisão adversarial da I5.2** (10/12/2026; Opus, esforço máximo):
+  três médios, corrigidos; dois baixos, um corrigido e um registrado; as
+  lacunas de teste; nenhum alto, nenhuma decisão fechada reaberta.
+  - **M-1** — a compactação automática dobrava a citação feita depois do
+    `configure` para antes dele: com uma `POLITICA` gravada depois do
+    `configure` (um `policy.write` de um administrador sozinho) e o
+    journal compactado antes do boot sob a `C_c`, a confirmação passava, e
+    a política aprovada não vigorava — vigorava a do journal, com a linha
+    do quórum de antes. A correção é só de leitura (a recusa da
+    confirmação, acima); a compactação e a base não mudam. Os casos: a
+    confirmação depois de duas compactações recusa, e o `C_c` continua
+    candidato; sem compactação, com o journal lido de novo, ela passa.
+  - **M-2** — com uma `POLITICA` no journal, a conferência usava a
+    política da memória sem conferir o alcance aos administradores nem os
+    tetos: um administrador novo com o papel da serial — um teto exercido
+    — passava, e o boot sob a `C_c` repunha a do journal sem conferir
+    nada. Agora a governança aplica as duas invariantes à política que vai
+    vigorar, qualquer que seja (acima).
+  - **M-3** — `cargo xtask configuracao escrever` seguia um link em `etc`
+    ou `etc/duke` da raiz montada: esvaziava um diretório do hospedeiro do
+    operador e escrevia a configuração nele. Recusado, com o teste do
+    hospedeiro.
+  - **B-1** (registrado) — a confirmação só olha o que a `C_c` traz: uma
+    entrada que a `C_c` tirou e que o journal registra de novo depois do
+    `configure` — um `agent.register`, um `person.register`, a rotação da
+    credencial da pessoa tirada — volta pelo journal, e a confirmação
+    passa. Quem o faz tem a permissão, e o mesmo estado se alcança depois
+    da confirmação. A recusa precisaria da primeira posição de cada
+    citação (a entrada tirada nunca foi citada antes do `configure`, ou
+    ele a teria recusado), e não da marca da M-1: fica registrada.
+  - **B-2** — o anexo do `configuration.stage` (o registro de pessoas
+    inteiro, quando é ele) e a cópia das pessoas na conferência agora se
+    zeram, como o encenado.
+  - **B-3** — as lacunas de teste: a auditoria sob `privado/` sem o
+    tamanho e o resumo; o M dos administradores ativos e as lápides fora
+    dele; o agente citado depois e a `C_c` interpretada inteira, na
+    confirmação. Ganharam casos. A recusa da instalação sozinha com uma
+    configuração armada segue sem caso: só a bancada instala, e nenhum
+    cenário a pede.
+  - **Os informativos**: a invariante da 8.1 é uma heurística de texto
+    (uma função que lê a medida e as aprovadas) — um ajudante, um `use` ou
+    a `vista_com(&[])` a contornariam, e nenhum caminho de hoje o faz; um
+    caminho sem leitor aprovado no pedido conjunto se confirma pela `M_a`
+    se a `M_c` sai (o resíduo de toda versão nova que passa a ler um
+    arquivo da `C_a`; o quórum aprovou os bytes); a auditoria por arquivo
+    sai antes do registro — no pedido conjunto, antes da anotação —, e
+    numa enxurrada pode sair do anel antes da fotografia, com a lacuna
+    dita (a execução guarda o `C_c`); a ferramenta e o kernel divergem num
+    diretório vazio (o `configure` recusa: negação de serviço).
+  - **As mutações**, uma de cada vez, restauradas e conferidas pelo
+    SHA-256, no x86: o `privado/` com o tamanho e o resumo na auditoria, o
+    M dos ativos sem conferir, as lápides contando no quórum, a
+    confirmação sem o agente citado depois e sem interpretar a `C_c` — as
+    cinco sobreviviam aos casos da I5.2 e morrem pelos novos —; os pares
+    do pedido conjunto sem o conjunto vivo, morta pelo caso da I5.2; a
+    recusa da compactação tirada, morta pelo caso da compactação; e a
+    marca da base também ao vivo, morta pelo caso sem compactação, pelo da
+    compactação e pelo da confirmação.
+  - **A validação** (o compilador oficial): a suíte filtrada — a lista
+    da I5.2, os casos novos e os 18 da compactação — passou inteira no x86
+    e no ARM (lá sem slot: os casos da configuração nova voltam cedo); o
+    Clippy do kernel nas duas arquiteturas, com e sem `modo-teste`, o
+    `invariantes` e o `cargo doc`, limpos.
 
 #### A proposta nova (1/12/2026)
 
