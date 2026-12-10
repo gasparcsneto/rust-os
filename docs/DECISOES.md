@@ -1997,6 +1997,9 @@ configuração medida ainda: isso é a I4.2 e a I4.3.
   auditoria gravada, e no teto só fica pendente a da última compactação.
   Uma sonda local, com o laço forçado a começar abaixo da base, reprovou o
   caso antigo com a partição cheia e passou o novo.
+- **A CI 626 (9/12/2026).** Verde no `ae1f7df`, com a correção acima: os 48
+  jobs passaram, entre eles `Testes (x86_64, suite 1/3)`, o do caso da base
+  no teto.
 
 ##### I4.2, os blocos do selo em dois estágios (feitos, 8/12/2026)
 
