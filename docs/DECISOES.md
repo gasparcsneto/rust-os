@@ -3134,6 +3134,15 @@ uma:
   só da suíte: os casos da configuração nova usam um grupo próprio, de
   chaves que nenhum caso revoga, e o ajudante reprova o caso, com o
   motivo, se uma delas tiver lápide. A conta da governança não mudou.
+  Com eles consertados, a suíte inteira mostrou o segundo acoplamento do
+  mesmo tipo: os cenários da janela usavam as sementes `0x61` a `0x64`
+  para o agente novo da `C_c`, que são as dos agentes de teste das portas
+  (`teste-1` a `teste-4`); um caso anterior grava o `teste-2` no journal
+  da suíte, e a conferência recusava — com razão — o `configure` que
+  mudava a entrada de um agente citado. Os agentes dos casos da
+  configuração nova passaram a sementes que nenhum outro caso usa, e o
+  ajudante do `configure` reprova o caso, com o motivo, se o journal já
+  cita o agente dele.
 
 #### A proposta nova (1/12/2026)
 
