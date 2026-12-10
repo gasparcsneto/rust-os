@@ -603,9 +603,10 @@ pub fn o_configure_pelo_quorum() -> Resultado {
 /// A confirmação (§3.2): só num boot que roda sob a `C_c` — fora dele, a
 /// recusa —, e com a conferência refeita sobre o efetivo de agora: a
 /// `POLITICA` que o journal gravou depois do `configure` a recusa, um agente
-/// da `C_c` que ele citou depois também, e um arquivo da `C_c` que não se
-/// interpreta inteiro também; sem eles, `C_a := C_c`. O boot sob a `C_c` é
-/// a instantânea com o encenado aplicado e a medida dela.
+/// da `C_c` que ele citou depois também, uma pessoa da `C_c` que ele citou
+/// depois — pelo identificador ou pelo nome — também, e um arquivo da `C_c`
+/// que não se interpreta inteiro também; sem eles, `C_a := C_c`. O boot sob
+/// a `C_c` é a instantânea com o encenado aplicado e a medida dela.
 pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
     if !de_um_slot() {
         return Ok(());
@@ -671,6 +672,33 @@ pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
                     return Err(
                         "a confirmacao nao recusou o agente que o journal citou depois do configure",
                     );
+                }
+                // Uma pessoa que a `C_c` traz, citada pelo journal depois do
+                // `configure` — pelo identificador ou pelo nome —: recusada.
+                // A credencial trocada num boot da `C_a` depois do
+                // `configure` desfaria a troca dela que o quórum aprovou (a
+                // revisão adversarial do lote da troca: o ramo das pessoas
+                // da confirmação não tinha caso).
+                if let Some(pessoa) = crate::pessoas::resumidas_do_arquivo().first() {
+                    let pelo_id = com(j.clone(), |s| {
+                        s.ids_de_pessoas.push((pessoa.id.0, p + 1));
+                    });
+                    let pelo_nome = com(j.clone(), |s| {
+                        s.nomes_de_pessoas.push((pessoa.nome.clone(), p + 1));
+                    });
+                    for depois in [pelo_id, pelo_nome] {
+                        crate::persistencia::trocar_a_sobreposicao_de_teste(Some(depois));
+                        let r = acao("confirm-configuration", &c_c)?;
+                        crate::persistencia::trocar_a_sobreposicao_de_teste(None);
+                        if !r.contains(r#""executed":false"#)
+                            || !r.contains("uma pessoa que a configuracao nova traz")
+                        {
+                            crate::log_error!("teste", "{}", r);
+                            return Err(
+                                "a confirmacao nao recusou a pessoa que o journal citou depois do configure",
+                            );
+                        }
+                    }
                 }
                 // A configuração deste boot que não se interpreta inteira:
                 // recusada, antes de qualquer outra conta (a revisão
