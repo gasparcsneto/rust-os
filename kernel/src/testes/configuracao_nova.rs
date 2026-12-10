@@ -654,6 +654,9 @@ pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
                 c: c_c,
                 evento: medida.evento,
             }));
+            // O registro de pessoas de agora: o caso põe nele pessoas que a
+            // `C_c` não tem, e o devolve no fim.
+            let registro = crate::pessoas::todas();
             let r = (|| {
                 // Uma política gravada depois do `configure`: recusada.
                 let depois = com(j.clone(), |s| s.politica = Some(p + 1));
@@ -708,6 +711,40 @@ pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
                         }
                     }
                 }
+                // Uma pessoa ativa de fora do arquivo da `C_c`, citada pela
+                // primeira vez depois do `configure` e que o journal nunca
+                // registrou: a que a `C_c` tirou e que trocou a própria senha
+                // num boot da `C_a` depois dele — o replay a repõe por cima do
+                // arquivo —: recusada (a revisão adversarial das correções do
+                // lote da troca).
+                let nova = |nome: &str| {
+                    crate::pessoas::registrar(
+                        nome,
+                        "observador",
+                        crate::pessoas::credencial_de_teste(b"a senha do caso"),
+                    )
+                    .map(|id| id.0)
+                    .map_err(|_| "a pessoa do caso nao se registrou")
+                };
+                let tirada = nova("caso-adv-tirada")?;
+                let antiga = nova("caso-adv-antiga")?;
+                let registrada = nova("caso-adv-registrada")?;
+                let depois = com(j.clone(), |s| {
+                    s.ids_de_pessoas.push((tirada, p + 1));
+                    s.primeiras_pessoas.push((tirada, p + 1));
+                });
+                crate::persistencia::trocar_a_sobreposicao_de_teste(Some(depois));
+                let r = acao("confirm-configuration", &c_c);
+                crate::persistencia::trocar_a_sobreposicao_de_teste(None);
+                let r = r?;
+                if !r.contains(r#""executed":false"#)
+                    || !r.contains("uma pessoa ativa que a configuracao nova nao tem")
+                {
+                    crate::log_error!("teste", "{}", r);
+                    return Err(
+                        "a confirmacao nao recusou a pessoa tirada que o journal trouxe de volta depois do configure",
+                    );
+                }
                 // A configuração deste boot que não se interpreta inteira:
                 // recusada, antes de qualquer outra conta (a revisão
                 // adversarial da I5.2).
@@ -719,7 +756,21 @@ pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
                     crate::log_error!("teste", "{}", r);
                     return Err("a confirmacao nao interpretou a configuracao deste boot inteira");
                 }
-                let r = acao("confirm-configuration", &c_c)?;
+                // Sem nada disso, `C_a := C_c` — com as pessoas de fora do
+                // arquivo que não recusam: a citada antes do `configure` e de
+                // novo depois (nada se tirou), a que o journal registrou
+                // depois dele (só do journal), e a ativa sem citação depois.
+                let sem_tirar = com(j.clone(), |s| {
+                    s.ids_de_pessoas.push((antiga, p + 1));
+                    s.primeiras_pessoas.push((antiga, p));
+                    s.ids_de_pessoas.push((registrada, p + 1));
+                    s.primeiras_pessoas.push((registrada, p + 1));
+                    s.pessoas_registradas.push(registrada);
+                });
+                crate::persistencia::trocar_a_sobreposicao_de_teste(Some(sem_tirar));
+                let r = acao("confirm-configuration", &c_c);
+                crate::persistencia::trocar_a_sobreposicao_de_teste(None);
+                let r = r?;
                 if !r.contains(r#""executed":true"#)
                     || crate::slots::configuracoes_do_journal()
                         != Some(crate::slots::Configuracoes {
@@ -732,6 +783,10 @@ pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
                 }
                 Ok(())
             })();
+            crate::pessoas::restaurar(&registro);
+            for mut q in registro {
+                crate::pessoas::zerar_a_credencial(&mut q.credencial);
+            }
             configuracao::trocar_a_medida_de_teste(Some(medida));
             configuracao::devolver_de_teste(guardado);
             r
@@ -831,6 +886,76 @@ fn a_sobreposicao_de_verdade() -> Resultado {
     });
     if !citado(&crate::persistencia::sobreposicao()) {
         return Err("o replay nao citou o que a gravacao citou");
+    }
+    Ok(())
+}
+
+/// A primeira citação de cada pessoa e as registradas pelo journal (a
+/// revisão adversarial das correções do lote da troca), pela mesma
+/// classificação na gravação e no replay: a linha de agora da primeira
+/// pessoa do arquivo — que nada muda — gravada como a troca da credencial
+/// e depois como o registro fica com a primeira citação antes da última, e
+/// registrada.
+pub fn a_primeira_citacao_pela_gravacao_e_pelo_replay() -> Resultado {
+    super::com_o_registro_devolvido(a_primeira_citacao_de_verdade)
+}
+
+fn a_primeira_citacao_de_verdade() -> Resultado {
+    use diario::estado::tipo::{CREDENCIAL_ROTACIONADA, PESSOA_REGISTRADA};
+    let id = crate::pessoas::resumidas_do_arquivo()
+        .first()
+        .map(|r| r.id)
+        .ok_or("o arquivo de pessoas da imagem nao tem ninguem")?;
+    let mut p = crate::pessoas::todas()
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("a pessoa do arquivo nao esta no registro")?;
+    let mut linha = sigilo::pessoas::linha(&p);
+    crate::pessoas::zerar_a_credencial(&mut p.credencial);
+    let mut gravado = Ok(());
+    for (tipo, nome) in [
+        (CREDENCIAL_ROTACIONADA, "credential.change_self"),
+        (PESSOA_REGISTRADA, "person.register"),
+    ] {
+        let mut entradas = alloc::vec![crate::persistencia::entrada_de_teste(
+            tipo,
+            &[linha.as_bytes()]
+        )];
+        gravado = gravado.and(crate::persistencia::gravar_a_operacao_de_teste(
+            nome,
+            &mut entradas,
+        ));
+        for e in &mut entradas {
+            sigilo::zeroize::Zeroize::zeroize(e);
+        }
+    }
+    sigilo::zeroize::Zeroize::zeroize(&mut linha);
+    gravado?;
+    let confere = |s: &Sobreposicao| {
+        let ultima = s
+            .ids_de_pessoas
+            .iter()
+            .find(|(x, _)| *x == id.0)
+            .map(|c| c.1);
+        let primeira = s
+            .primeiras_pessoas
+            .iter()
+            .find(|(x, _)| *x == id.0)
+            .map(|c| c.1);
+        matches!((primeira, ultima), (Some(a), Some(b)) if a < b)
+            && s.pessoas_registradas.contains(&id.0)
+    };
+    if !confere(&crate::persistencia::sobreposicao()) {
+        return Err("a gravacao nao guardou a primeira citacao da pessoa, ou o registro dela");
+    }
+    crate::persistencia::em_ordem(|| {
+        crate::persistencia::fechar_de_teste();
+        super::de_volta_a_imagem();
+        crate::mensagens::como_na_imagem_de_teste();
+        crate::persistencia::abrir();
+    });
+    if !confere(&crate::persistencia::sobreposicao()) {
+        return Err("o replay nao guardou a primeira citacao da pessoa, ou o registro dela");
     }
     Ok(())
 }

@@ -6152,6 +6152,16 @@ pub struct Sobreposicao {
     pub ids_de_pessoas: Vec<([u8; 8], u64)>,
     /// Os nomes de pessoa citados.
     pub nomes_de_pessoas: Vec<(String, u64)>,
+    /// A posição da **primeira** citação de cada identificador de pessoa
+    /// (a revisão adversarial das correções do lote da troca). Uma pessoa
+    /// que a `C_c` tira nunca foi citada antes do `configure` — ele a teria
+    /// recusado —, e a primeira citação dela depois dele, a troca da
+    /// credencial, a traz de volta pelo journal, por cima da aprovada.
+    pub primeiras_pessoas: Vec<([u8; 8], u64)>,
+    /// Os identificadores de pessoa que o journal registrou
+    /// (`PESSOA_REGISTRADA`): pessoas só do journal, que nenhum arquivo traz
+    /// e que uma configuração nova não tira.
+    pub pessoas_registradas: Vec<[u8; 8]>,
     /// A posição do registro que armou a configuração candidata de agora —
     /// o `configure` —, se há uma: a confirmação confere o que o journal
     /// citou **depois** dele.
@@ -6169,6 +6179,13 @@ pub struct Sobreposicao {
     candidata: Option<[u8; 32]>,
     /// A posição do próximo registro.
     posicao: u64,
+}
+
+/// Anota `x` com a posição `p` em `v`, se ainda não está: a menor fica.
+fn citar_a_primeira_em<T: PartialEq>(v: &mut Vec<(T, u64)>, x: T, p: u64) {
+    if !v.iter().any(|(y, _)| *y == x) {
+        v.push((x, p));
+    }
 }
 
 /// Anota `x` com a posição `p` em `v`: a maior fica.
@@ -6207,6 +6224,18 @@ impl Sobreposicao {
     ) -> bool {
         cita(&self.ids_de_pessoas, &id.0, depois_de)
             || cita::<str, String>(&self.nomes_de_pessoas, nome, depois_de)
+    }
+
+    /// Os identificadores de pessoa que o journal citou pela **primeira**
+    /// vez depois da posição `depois_de`.
+    pub fn pessoas_citadas_primeiro_depois(
+        &self,
+        depois_de: u64,
+    ) -> impl Iterator<Item = [u8; 8]> + '_ {
+        self.primeiras_pessoas
+            .iter()
+            .filter(move |(_, p)| *p > depois_de)
+            .map(|(id, _)| *id)
     }
 
     /// Um registro novo começa: a posição das citações dele.
@@ -6249,18 +6278,25 @@ impl Sobreposicao {
                 }
             }
             (tipo::POLITICA, [_]) => self.politica = Some(p),
-            (tipo::PESSOA_REGISTRADA | tipo::CREDENCIAL_ROTACIONADA, [linha]) => {
+            (de @ (tipo::PESSOA_REGISTRADA | tipo::CREDENCIAL_ROTACIONADA), [linha]) => {
                 if let Ok(Some(pessoa)) = texto(linha)
                     .map(sigilo::pessoas::ler_linha)
                     .unwrap_or(Ok(None))
                 {
                     citar_em(&mut self.ids_de_pessoas, pessoa.id.0, p);
                     citar_em(&mut self.nomes_de_pessoas, pessoa.nome.clone(), p);
+                    citar_a_primeira_em(&mut self.primeiras_pessoas, pessoa.id.0, p);
+                    if de == tipo::PESSOA_REGISTRADA
+                        && !self.pessoas_registradas.contains(&pessoa.id.0)
+                    {
+                        self.pessoas_registradas.push(pessoa.id.0);
+                    }
                 }
             }
             (tipo::PESSOA_REVOGADA, [id]) => {
                 if let Ok(id) = <[u8; 8]>::try_from(*id) {
                     citar_em(&mut self.ids_de_pessoas, id, p);
+                    citar_a_primeira_em(&mut self.primeiras_pessoas, id, p);
                 }
             }
             (tipo::LAPIDE, [k, _]) => {

@@ -521,13 +521,32 @@ fn contra_o_journal_depois(
             ));
         }
     }
-    if crate::pessoas::resumidas_do_arquivo()
+    let do_arquivo = crate::pessoas::resumidas_do_arquivo();
+    if do_arquivo
         .iter()
         .any(|q| j.cita_a_pessoa(&q.id, &q.nome, Some(p)))
     {
         return Err(falha(
             Codigo::DenyPolicy,
             "o journal mudou depois do configure uma pessoa que a configuracao nova traz; cancele, ou configure de novo",
+        ));
+    }
+    // A pessoa de um arquivo que a `C_c` não tem e que o journal citou pela
+    // primeira vez depois do `configure`, ativa neste boot: a que a `C_c`
+    // tirou e que o journal trouxe de volta — a troca da própria senha num
+    // boot da `C_a` grava a linha inteira dela, e o replay a repõe por cima
+    // do arquivo (a revisão adversarial das correções do lote da troca).
+    // Tirada, ela nunca foi citada antes do `configure`: ele teria recusado.
+    // A citada antes, e a que o journal registrou — só dele, que nenhum
+    // arquivo traz —, não contam.
+    if j.pessoas_citadas_primeiro_depois(p).any(|id| {
+        !j.pessoas_registradas.contains(&id)
+            && !do_arquivo.iter().any(|q| q.id.0 == id)
+            && crate::pessoas::papel_ativo(sigilo::pessoas::IdPessoa(id)).is_some()
+    }) {
+        return Err(falha(
+            Codigo::DenyPolicy,
+            "o journal trouxe depois do configure uma pessoa ativa que a configuracao nova nao tem: ela ficaria por cima da aprovada; cancele, ou configure de novo",
         ));
     }
     Ok(())

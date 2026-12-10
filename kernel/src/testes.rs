@@ -43537,6 +43537,10 @@ static CASOS: &[Caso] = &[
         f: configuracao_nova::a_sobreposicao_pela_gravacao_e_pelo_replay,
     },
     Caso {
+        nome: "configuracao nova: a primeira citacao de cada pessoa e as registradas, as mesmas pela gravacao e pelo replay",
+        f: configuracao_nova::a_primeira_citacao_pela_gravacao_e_pelo_replay,
+    },
+    Caso {
         nome: "configuracao nova: depois da compactacao entre o configure e a confirmacao, a confirmacao recusa: a ordem se perdeu na base",
         f: configuracao_nova::a_compactacao_entre_o_configure_e_a_confirmacao_recusa,
     },
