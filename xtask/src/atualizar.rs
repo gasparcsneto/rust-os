@@ -346,6 +346,10 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
         nome: "a copia da area de antes da confirmacao, na versao superada: o S1 velho abre e da so P, e nenhum S2 abre",
         rodar: a_copia_na_versao_superada,
     },
+    Cenario {
+        nome: "a confirmacao na ultima tentativa com a energia caindo em cada passo do avanco: a maquina termina na versao 2 com a identidade, e nao fica na 1 sem ela",
+        rodar: a_confirmacao_na_ultima_tentativa,
+    },
 ];
 
 /// `cargo xtask atualizacao`: roda os cenários e diz quais passaram.
@@ -2102,6 +2106,89 @@ fn a_producao_com_a_energia_caindo(b: &Bancada) -> Result<String, String> {
     }
     Ok(format!(
         "{} quedas ({}): a versao 2 confirmada em todas, com a identidade nascida na 1",
+        feitos.len(),
+        feitos.join("; ")
+    ))
+}
+
+/// A confirmação na última tentativa (o adversário da I5.1): duas
+/// tentativas da versão 2 caíram antes de se confirmar — o controle com uma
+/// só —, e a terceira se confirma com a energia caindo num passo do avanço.
+/// Depois da queda o iniciador não tenta mais a 2: boota o slot bom do
+/// controle. Com a área do A2 só com a 2 e o controle ainda dizendo a 1, a 1
+/// não abriria a identidade, e nada regravaria o controle: a máquina ficaria
+/// na 1, sem identidade, a cada boot. Em cada ponto, ela tem de terminar na
+/// versão 2, com a identidade nascida.
+fn a_confirmacao_na_ultima_tentativa(b: &Bancada) -> Result<String, String> {
+    use p::ponto::{AREA_ANTES_DO_CONTROLE, AREA_DA_PROXIMA_NA_COPIA_0, GERACAO_PENDENTE};
+    let arch = b.arch;
+    let pontos: [(u8, &str); 3] = [
+        (AREA_ANTES_DO_CONTROLE, "o ponto 49"),
+        (AREA_DA_PROXIMA_NA_COPIA_0, "no meio da area"),
+        (GERACAO_PENDENTE, "antes do avanco do indice"),
+    ];
+    let mut feitos = Vec::new();
+    for (i, (ponto, caso)) in pontos.into_iter().enumerate() {
+        if i > 0 {
+            zerar_o_estado(arch)?;
+        }
+        let pr = Producao::montar(b, "ultima")?;
+        let r = (|| -> Result<(), String> {
+            let publica = pr.instalada_sem_reiniciar(arch)?;
+            // As duas primeiras tentativas caíram antes de se confirmar.
+            forjar(&pr.disco, |c| c.restantes = 1)?;
+            p::plano(
+                &pr.disco,
+                p::Plano {
+                    ponto,
+                    tipo: ATUALIZACAO,
+                    gravacao: 1,
+                    ..p::Plano::default()
+                },
+            )?;
+            let caiu = p::subir_ate_cair_com(
+                arch,
+                &Artefato::Disco(pr.disco.clone()),
+                Ambiente::ligar(arch, None)?.com_disco(pr.disco.clone()),
+                espera(arch),
+            );
+            p::sem_plano(&pr.disco)?;
+            match caiu? {
+                c if c == ponto => {}
+                outro => return Err(format!("caiu no ponto {outro}, e nao no {ponto}")),
+            }
+            // O boot seguinte, e mais um: a máquina na 2, com a identidade.
+            let mut erros = Vec::new();
+            for boot in 1..=2 {
+                let mut m = pr.subir(arch)?;
+                let r = pr
+                    .conferir(&mut m, "depois da queda na ultima tentativa", "b", 2, &publica)
+                    .map_err(|e| {
+                        let vista = p::identidade_vista(&mut m)
+                            .map(|v| format!("{} ({:?})", v.origem, v.erro))
+                            .unwrap_or_else(|e| e);
+                        let persistencia = p::persistencia_de(&mut m)
+                            .map(|e| format!("{} ({})", e.estado, e.motivo))
+                            .unwrap_or_else(|e| e);
+                        format!(
+                            "boot {boot}: {e}\n  a identidade: {vista}\n  a persistencia: {persistencia}"
+                        )
+                    });
+                m.cortar_a_energia()?;
+                match r {
+                    Ok(()) if erros.is_empty() => return Ok(()),
+                    Ok(()) => break,
+                    Err(e) => erros.push(e),
+                }
+            }
+            Err(erros.join("\n"))
+        })();
+        pr.apagar();
+        r.map_err(|e| format!("a confirmacao na ultima tentativa, {caso}: {e}"))?;
+        feitos.push(caso);
+    }
+    Ok(format!(
+        "{} quedas na ultima tentativa ({}): a versao 2 confirmada em todas, com a identidade",
         feitos.len(),
         feitos.join("; ")
     ))
