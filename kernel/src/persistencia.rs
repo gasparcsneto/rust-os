@@ -4997,6 +4997,10 @@ fn passo_r_depois_do_avanco(
     match r {
         Ok(()) => crate::selo::area_refeita(),
         Err(m) => {
+            // A reconciliação deste boot não aponta o controle para uma
+            // tentativa sem a área (a revisão adversarial do lote da troca,
+            // B-5).
+            crate::selo::area_nao_refeita();
             crate::log_warn!(
                 "persistencia",
                 "o passo R nao refez a area do selo: {} — o proximo boot tenta de novo",

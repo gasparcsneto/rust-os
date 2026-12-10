@@ -43444,6 +43444,10 @@ static CASOS: &[Caso] = &[
         f: geracao_da_identidade::o_controle_so_aponta_a_tentativa_com_a_area,
     },
     Caso {
+        nome: "versao: a reconciliacao do boot so aponta o controle para a tentativa com a area refeita pelo passo R",
+        f: geracao_da_identidade::a_reconciliacao_so_aponta_a_tentativa_com_a_area,
+    },
+    Caso {
         nome: "configuracao nova: o cancel da C_c no boot dela completa o avanco e forca o reinicio, com o C_a a escrever (A4 (c))",
         f: geracao_da_identidade::o_cancel_da_configuracao_no_boot_dela_reinicia,
     },

@@ -2078,6 +2078,97 @@ pub fn o_controle_so_aponta_a_tentativa_com_a_area() -> Resultado {
     })
 }
 
+/// O G3 completado pela reconciliação do boot (a revisão adversarial do
+/// lote da troca, B-5): a instalação gravou o registro (G1) e a área não
+/// recebeu a candidata (G2 cortado); no boot seguinte, na versão de antes,
+/// o passo R que não refaz a área deixa a reconciliação **sem** apontar o
+/// controle para a tentativa — o critério de
+/// [`crate::slots::depois_da_gravacao`] ao vivo —, sem reinício; no boot
+/// depois, o passo R refaz a área, e a reconciliação completa o controle.
+pub fn a_reconciliacao_so_aponta_a_tentativa_com_a_area() -> Resultado {
+    if !crate::tpm::presente() || crate::slots::controle_de_teste().is_none() {
+        return Ok(());
+    }
+    let Some(real) = o_estado_deste_boot()? else {
+        return Ok(());
+    };
+    com_o_selo_ativo(|| {
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        if crate::slots::controle_de_teste().is_some_and(|c| c.tentativa.is_some()) {
+            return Err("o controle da suite ja apontava para uma tentativa");
+        }
+        let candidata = Imagem::nova(real.inativo(), real.ativo.geracao + 1, [0xC9; 32], "2.0")
+            .ok_or("a imagem do caso")?;
+        let com_c = Estado::novo(real.ativo, Some(candidata)).ok_or("o estado do caso")?;
+        let conf = crate::slots::Configuracoes {
+            ativa: CONF,
+            candidata: None,
+        };
+        let r = com_o_estado(real, || {
+            selo::ativar_de_teste(Some((
+                onde(),
+                mu_a.clone(),
+                alloc::vec![mu_a.clone(), mu_b.clone()],
+            )));
+            crate::slots::trocar_o_estado_de_teste(Some(real), Some(conf));
+            // O G1 gravado, o G2 cortado: a persistência indisponível, e o
+            // controle sem a tentativa.
+            crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+            crate::slots::a_gravar_de_teste(com_c);
+            let gravada = crate::persistencia::gravar_a_operacao_de_teste(
+                "system.update",
+                &mut [entrada_do_estado(&com_c)],
+            );
+            desarmar();
+            let apontou = crate::slots::depois_da_gravacao(gravada.is_ok());
+            gravada?;
+            if apontou || crate::slots::controle_de_teste().is_some_and(|c| c.tentativa.is_some()) {
+                return Err("sem a area selada, o controle apontou para a tentativa (G3)");
+            }
+            // O boot seguinte, na versão de antes, com o passo R que não grava
+            // a área: a identidade abre, a persistência também, e a
+            // reconciliação não aponta a tentativa nem reinicia.
+            crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+            let aberta = boot_de_teste();
+            desarmar();
+            aberta?;
+            if crate::persistencia::estado() != crate::persistencia::Estado::Disponivel {
+                return Err("o passo R que nao grava a area impediu o boot");
+            }
+            let pendente = selo::area_por_refazer();
+            let _ = crate::slots::reinicio_pedido_de_teste();
+            crate::slots::reconciliar();
+            let reinicio = crate::slots::reinicio_pedido_de_teste();
+            let tentativa = crate::slots::controle_de_teste().and_then(|c| c.tentativa);
+            if !pendente || tentativa.is_some() || reinicio {
+                crate::log_error!(
+                    "teste",
+                    "pendente {}, tentativa {:?}, reinicio {}",
+                    pendente,
+                    tentativa,
+                    reinicio
+                );
+                return Err(
+                    "com o passo R sem refazer a area, a reconciliacao apontou o controle para a tentativa",
+                );
+            }
+            // O boot depois: o passo R refaz a área, e a reconciliação
+            // completa o controle.
+            abre()?;
+            crate::slots::reconciliar();
+            let tentativa = crate::slots::controle_de_teste().and_then(|c| c.tentativa);
+            if selo::area_por_refazer() || tentativa != Some(candidata.slot) {
+                crate::log_error!("teste", "tentativa {:?}", tentativa);
+                return Err("com a area refeita, a reconciliacao nao completou o controle");
+            }
+            Ok(())
+        });
+        de_volta_ao_boot_a()?;
+        r
+    })
+}
+
 // ---------------------------------------------------------------------------
 // A dimensão da configuração (a I5.2)
 // ---------------------------------------------------------------------------

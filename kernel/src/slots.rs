@@ -678,7 +678,27 @@ fn gravar_se_ha(gravar: Option<Controle>) -> bool {
     };
     // O A3 de um avanço (a confirmação, o desfazimento) já pode tê-lo
     // gravado, antes do índice: então não há o que gravar.
-    if ler_o_controle().is_some_and(|(_, atual)| atual.mesmo_que(&c)) {
+    let atual = ler_o_controle().map(|(_, a)| a);
+    if atual.is_some_and(|a| a.mesmo_que(&c)) {
+        return false;
+    }
+    // O G3 completado pela reconciliação (a revisão adversarial do lote da
+    // troca, B-5): o controle não passa a apontar para uma tentativa sem a
+    // área selada para ela — o critério de [`depois_da_gravacao`] ao vivo
+    // (o desenho da R13-I4, §3.3). Com o passo R deste boot sem refazer a
+    // área para o conjunto vivo do journal, o controle fica como está, e o
+    // boot seguinte refaz o passo R e completa.
+    if acrescenta_uma_tentativa(&c, atual.as_ref()) && crate::selo::area_por_refazer() {
+        crate::log_warn!(
+            "slots",
+            "a area do selo nao confere com o conjunto vivo: o controle nao aponta para a tentativa; o proximo boot completa"
+        );
+        crate::autorizacao::auditar_do_kernel(
+            "system.update.control",
+            "",
+            Codigo::Error,
+            "a area do selo nao confere: o controle nao aponta a tentativa; o proximo boot completa",
+        );
         return false;
     }
     match gravar_o_controle(&c) {
@@ -704,6 +724,18 @@ fn gravar_se_ha(gravar: Option<Controle>) -> bool {
             false
         }
     }
+}
+
+/// Se gravar `novo` acrescenta uma tentativa ao controle `atual`: aponta
+/// para um slot em tentativa que o de agora não aponta com o mesmo
+/// manifesto. Continuar a conta de uma tentativa que já está no controle
+/// não acrescenta nada.
+fn acrescenta_uma_tentativa(novo: &Controle, atual: Option<&Controle>) -> bool {
+    novo.tentativa.is_some_and(|s| {
+        !atual.is_some_and(|a| {
+            a.tentativa == Some(s) && a.manifestos[s.indice()] == novo.manifestos[s.indice()]
+        })
+    })
 }
 
 /// O controle passa a dizer `novo`, se ainda não diz.

@@ -626,6 +626,26 @@ pub(crate) fn area_refeita() {
     });
 }
 
+/// O passo R deste boot não refez a área para o conjunto vivo do journal
+/// (a revisão adversarial do lote da troca, B-5): ela ainda pede o passo R,
+/// e a reconciliação não aponta o controle para uma tentativa nova
+/// ([`area_por_refazer`]). O boot seguinte tenta de novo.
+pub(crate) fn area_nao_refeita() {
+    crate::arch::sem_interrupcoes(|| {
+        if let Some(a) = ATIVO.lock().as_mut() {
+            a.refazer = true;
+        }
+    });
+}
+
+/// Se a área deste boot ainda pede o passo R: o selo medido ativo, e a
+/// área que não confere com o conjunto vivo do journal — ou com candidatas
+/// descartadas — sem o passo R a ter refeito. Sem o selo, nenhuma área: a
+/// geração anda sem ela.
+pub(crate) fn area_por_refazer() -> bool {
+    ativo().is_some_and(|a| a.refazer)
+}
+
 /// Um membro do conjunto vivo `L` (o desenho da R13-I4, §3.1): a versão —
 /// o resumo do manifesto — e a configuração aprovada.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
