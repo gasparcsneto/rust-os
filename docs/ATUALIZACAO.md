@@ -242,13 +242,16 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
    `system.update` e sem quórum): cada arquivo que muda — os bytes no
    anexo, em `path` relativo a `/etc/duke`, ou `absent` para tirá-lo —
    fica **só em memória**; `clear` descarta. Recusado com uma versão ou uma
-   configuração novas armadas, sem persistência, nas exceções da medida
+   configuração novas armadas, sem persistência, num caminho fora da forma
+   da medida (relativo, sem `.` nem `..`, até 4 níveis), com arquivos
+   encenados demais (o teto de entradas da medida), nas exceções da medida
    (`rede`, `imagem`) e em `privado/chave` (a origem da identidade não se
-   troca por um arquivo).
+   troca por um arquivo) — `configuracao_nova::encenar`.
 2. **Aprovar** (`{"action":"configure","configuration":"<C_c>"}`): o
    kernel calcula o `C_c` da instantânea medida com o encenado por cima —
    pelo resumo de cada arquivo, sem reler o disco e sem os segredos já
-   tomados —, confere que é o assinado, e confere a configuração **sobre o
+   tomados —, confere que é o assinado (e, se o pedido traz `paths`, que é
+   a lista das trocas), e confere a configuração **sobre o
    efetivo**: os interpretadores do boot sobre os arquivos trocados, o
    journal por cima. O `C_c` entra no estado da atualização do registro, ao
    lado do `C_a`, e a área do selo passa a selar `{M_a} × {C_a, C_c}`. O
@@ -296,6 +299,26 @@ ou deixa outro papel alcançá-lo; a política que vai vigorar sem a linha
 administradores ativos com `system.update`; e o registro de atualização
 que não confere as versões do conjunto vivo.
 
+**A configuração efetiva e a precedência do journal.** A configuração que
+vigora é `f(M, C, J)`: os interpretadores da versão (`M`) sobre os bytes
+medidos da raiz (`C`), com os padrões da versão para o que falta, e depois
+o journal (`J`) por cima, no replay de `persistencia::abrir`. O journal não
+se mede: é cifrado com a identidade e ancorado no TPM, e quem só tem o disco
+não o escreve nem o devolve antigo. **Nos registros que guarda, ele
+prevalece sobre a raiz** — por isso a conferência recusa a mudança que ele
+desfaria (`persistencia::Sobreposicao`, a mesma classificação no replay e
+na gravação):
+
+| Arquivo | O que o journal sobrepõe | O `configure` |
+|---|---|---|
+| `politica` | a política inteira, com as linhas `quorum` (`POLITICA`, gravada pelo `policy.write`) | recusa mudar o arquivo enquanto o journal tem uma `POLITICA`: "mude-a pelo `policy.write`"; sem ela, aceita, conferida |
+| `agentes` | a entrada, pela chave ou pelo nome; o papel; a remoção (`AGENTE_REGISTRADO`, `AGENTE_REVOGADO`, `PAPEL_ATRIBUIDO`) | recusa mudar, acrescentar ou tirar a entrada que o journal cita; as outras, aceita |
+| `administradores` | só as lápides (o R1) | recusa acrescentar uma chave com lápide; trocar e tirar, aceita, sob a conferência do N |
+| `privado/pessoas` | a pessoa, pelo id ou pelo nome; a credencial; a revogação (`PESSOA_REGISTRADA`, `CREDENCIAL_ROTACIONADA`, `PESSOA_REVOGADA`) | recusa mudar a entrada que o journal cita; uma pessoa nova, aceita |
+| `atualizacao`, `editores`, `dominios`, `tempo` | nada | aceita, conferido |
+| `privado/chave` | nada | recusa sempre |
+| um caminho que a versão ativa não lê | nada | só no pedido conjunto |
+
 **O limite da (b1)**: depois de uma `POLITICA` no journal, a política em
 vigor é a dele, e a linha do quórum não muda mais pela raiz; o N conta o
 grupo inteiro, as revogadas também, e então o tamanho do grupo fica fixo —
@@ -316,13 +339,19 @@ uma configuração armada, a instalação sozinha de uma versão é recusada.
 ## O estado e a reconciliação
 
 O journal guarda duas coisas: a **ativa** (slot, manifesto, versão,
-geração) e, se há, a **candidata**. O piso é a geração da ativa. As
+geração) e, se há, a **candidata**; e, ao lado delas, no quarto campo da
+mesma entrada (`ATUALIZACAO_ESTADO`), as configurações aprovadas — o `C_a`
+e, se há, o `C_c` (R13-I4) —, que só servem para selar a identidade. O piso
+é a geração da ativa. As
 transições: linha de base (o primeiro boot de um slot numa máquina sem
 estado), armar, cancelar (pelo quórum), confirmar e desfazer (pelo kernel,
 no boot). A instalação e a desistência entram no registro da operação de
 quórum; a linha de base, a confirmação e o desfazimento, num registro
 próprio (`ATUALIZACAO`), que avança o contador e não a geração
-administrativa. A base da compactação leva o estado.
+administrativa. A base da compactação leva o estado, com as configurações;
+não leva a ordem entre o `configure` e o que o journal gravou depois dele, e
+por isso a confirmação da configuração recusa depois de uma compactação
+(acima).
 
 A cada boot, com a persistência aberta e antes de qualquer serviço, o
 kernel confere o que o iniciador contou — o slot, o modo, o resumo do
@@ -356,6 +385,13 @@ de formato 2. Uma migração entra como uma imagem que lê o formato velho e o
 novo, e só passa a gravar o novo depois da confirmação, o ponto sem volta:
 antes dele, a velha, numa volta, ainda lê tudo o que a nova deixou.
 
+A identidade também não migra: uma instalação de antes do selo medido (a
+área `DUKEIDT1`) é recusada com "reinstale" — a (e2), ver [A instalação de
+antes do selo medido](OPERACAO.md#a-instalação-de-antes-do-selo-medido-a-e2).
+E trocar o firmware, o iniciador ou o Secure Boot não é uma atualização: tranca
+a identidade até a C-3 — ver [a regra de
+operação](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3).
+
 ## Quedas de energia, passo a passo
 
 O journal decide primeiro; o controle segue. Em cada fronteira:
@@ -379,6 +415,17 @@ O journal decide primeiro; o controle segue. Em cada fronteira:
   estragadas: o iniciador sintetiza um controle pelos cabeçalhos dos slots
   e alterna entre eles, e o kernel o regrava pelo journal.
 
+**Com a identidade do selo**, a instalação e o `configure` crescem o
+conjunto vivo (G1 o registro, G2 a área, G3 o controle) e a confirmação, a
+volta e o cancelamento o encolhem (A1 o registro, A3 o controle, A2 a área,
+A4 o índice, A5 a confirmação, A6 a limpeza). Nenhuma queda tranca: o boot
+seguinte completa pelo passo R, e uma versão ou uma configuração revogadas
+só abrem no boot em que o passo R completa o avanço, sem as sementes e sem
+subir nada. A tabela, ponto a ponto, está em [PERSISTENCIA, as
+quedas](PERSISTENCIA.md#as-quedas-em-cada-ponto); a bancada corta em cada
+passo da instalação e da confirmação, na confirmação da última tentativa,
+no cancelamento da versão e no da `C_c`.
+
 A simulação do crate (`atualizacao/tests/simulacao.rs`) corta a energia em
 cada escrita de cada sequência — o journal, as duas cópias do controle, o
 slot — e confere, depois de cada corte, que a máquina tem um slot bootável
@@ -399,6 +446,11 @@ emulador, em cada fronteira acima.
   das gravações da persistência: um de cada vez. Com um reinício a caminho,
   nada da atualização começa.
 - A confirmação acontece uma vez por boot, pelo kernel, no fim dele.
+- Com a identidade do selo, quem grava o controle no avanço (A3) toma a vez
+  do slot **antes** da ordem das gravações, nunca dentro dela — a
+  instalação, o cancelamento pelo quórum, a confirmação da configuração e
+  o registro do kernel no boot; a conferência da ordem das travas a vigia
+  (`VEZ_DO_SLOT`). Há um avanço pendente por vez.
 
 ## O que o operador faz
 
@@ -435,6 +487,12 @@ cargo xtask operar maquina:7070 system.update '{"action":"configure","configurat
 cargo xtask configuracao escrever etc-novo /mnt/raiz --c <C>
 cargo xtask operar maquina:7070 system.update '{"action":"confirm-configuration","configuration":"<C>"}' \
     --chave sistema-1 --duke duke.publica --assinatura adm-a --assinatura adm-b
+
+# A versão e a configuração juntas: a versão escrita e a configuração
+# encenada, e a instalação com os quatro pares {M_a, M_c} x {C_a, C_c}.
+cargo xtask operar maquina:7070 system.update \
+    '{"action":"install","manifest":"<M_c>","configuration":"<C_c>","pairs":["<M_a>:<C_a>","<M_a>:<C_c>","<M_c>:<C_a>","<M_c>:<C_c>"]}' \
+    --chave sistema-1 --duke duke.publica --assinatura adm-a --assinatura adm-b
 ```
 
 O `update.status` diz o boot (o slot, o modo, a imagem conferida, a
@@ -454,6 +512,8 @@ sequência, o bom, a tentativa, as restantes, a falha).
 | `system.update.rollback` | o desfazimento | o manifesto da desfeita | o motivo: a carga recusada, a recusa de si mesma, as tentativas que acabaram |
 | `system.update.refuse` | um boot recusado | o manifesto do boot | o motivo, o slot e o modo |
 | `system.update.control` | o controle regravado pelo journal | o manifesto do boot | o modo |
+| `system.update.configuration` | cada arquivo trocado no `configure` e no pedido conjunto | o caminho | o tamanho e o resumo; sob `privado/`, só "trocado"; o ausente, "ausente" |
+| `system.identity` | o nascimento, a abertura sem estado anterior, as candidatas descartadas, o reparo pedido, a recusa, e o passo R — a área reconstruída, o avanço completado, o boot fora do conjunto vivo | a pública da identidade; vazio na recusa | o que aconteceu, ou o motivo |
 
 Os registros do kernel entram no journal no mesmo registro da transição.
 A recusa de um boot, que não muda o estado, vai ao journal num registro só
@@ -496,6 +556,17 @@ não a autoridade que o boot recusado acabou de perder.
   link, o caminho fundo demais —, a escrita que só vai com o `C` aprovado e
   guarda as exceções da raiz, e o que a máquina mediu lido do
   `system.info`); e a invariante da 8.1.
+- A versão com a identidade do selo (R13-I4, I4.4 e I5.1): a suíte (os
+  casos `geracao:` e `versao:` — a ordem A1–A6 com o controle antes da área,
+  o corte em cada passo e o passo R, a instalação que sela a candidata, a
+  cópia da área de antes da confirmação, a revogação no corte, o `cancel` na
+  versão do boot e a vez do slot antes da ordem) e a bancada: a imagem de
+  produção cuja versão nova se confirma e a que entra em pânico e volta, a
+  energia caindo em cada passo da instalação (G1–G3) e da confirmação
+  (A1–A6), a confirmação na última tentativa, a revogação no corte e a cópia
+  da área de antes na versão superada. Nesses cenários a imagem de produção
+  leva o kernel de bancada (`imagem-de-bancada`): o de produção não faz
+  nascer a identidade até a (g) da C-4.
 - A configuração nova (R13-I4, I5.2): a suíte (os casos `configuracao nova:`
   — a vista pelos resumos, a encenação e as recusas, a conferência sobre o
   efetivo contra o journal e a governança, o `configure` pelo quórum e o
