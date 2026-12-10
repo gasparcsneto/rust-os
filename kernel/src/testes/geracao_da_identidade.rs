@@ -1724,3 +1724,248 @@ pub fn o_cancel_na_versao_do_boot_forca_o_reinicio() -> Resultado {
         r
     })
 }
+
+/// Onde o passo R falha num boot fora do conjunto vivo (o adversário da
+/// I5.1).
+#[derive(Clone, Copy, PartialEq)]
+enum FalhaNoR {
+    /// A escrita da primeira cópia da área do passo R.
+    Area,
+    /// O A3 do passo R: a vez do slot com outro — a suíte a segura.
+    Controle,
+}
+
+/// O passo R que falha num boot fora do conjunto vivo (A4 (b); o adversário
+/// da I5.1): o cancelamento cortado entre o A1 e o A2, e o boot na versão
+/// cancelada com o passo R que falha — na escrita da área, ou no A3. A
+/// geração não avança e as sementes não abrem; e o boot fica fora do
+/// conjunto vivo — a chave sai da memória, a reconciliação recusa — em todo
+/// caminho: a falha do R não deixa a identidade da versão cancelada no ar,
+/// com o boot subindo. A ativa, depois, completa o avanço.
+fn o_r_que_falha_fora(falha: FalhaNoR) -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (so_a, com_c, _) = os_estados()?;
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        let terminal = if falha == FalhaNoR::Area { 272 } else { 273 };
+        let (s, _) = pessoa(terminal, "versao-r-que-falha-fora")?;
+        duas_chaves(s)?;
+        let r = com_o_estado(com_c, || {
+            // A área da instalação: a ativa e a candidata em `k`.
+            selo::ativar_de_teste(Some((
+                onde(),
+                mu_a.clone(),
+                alloc::vec![mu_a.clone(), mu_b.clone()],
+            )));
+            reabrir();
+            o_estado_em_memoria(com_c);
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            // O cancelamento cortado entre o A1 e o A2.
+            crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+            let r = crate::slots::vez_de_teste().and_then(|_vez| {
+                crate::persistencia::gravar_a_operacao_de_teste(
+                    "system.update",
+                    &mut [entrada_do_estado(&so_a)],
+                )
+            });
+            desarmar();
+            r?;
+            if crate::persistencia::geracao_no_tpm_de_teste()? != k {
+                return Err("o corte entre A1 e A2 do cancelamento avancou o indice");
+            }
+            // O boot na versão cancelada, com o passo R que falha.
+            simular_boot(&BOOT_B).map_err(|e| e.motivo())?;
+            selo::ativar_de_teste(Some((onde(), mu_b.clone(), alloc::vec![mu_a.clone()])));
+            let aberta = match falha {
+                FalhaNoR::Area => {
+                    crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+                    boot_de_teste()
+                }
+                FalhaNoR::Controle => crate::slots::vez_de_teste().and_then(|_vez| boot_de_teste()),
+            };
+            desarmar();
+            let estado = crate::persistencia::estado();
+            let (seladas, abertas) = crate::chaves::seladas_e_abertas_de_teste();
+            let fora = selo::sair_de_fora_de_teste();
+            aberta?;
+            // A persistência com o motivo da falha do R: o avanço não se
+            // completou — completado, o registro de boot a deixaria com o
+            // motivo do boot fora. Fora, a âncora sai, e o índice só se lê
+            // de novo no boot seguinte.
+            let motivo = match falha {
+                FalhaNoR::Area => "o passo R nao reconstruiu a area do selo: a geracao nao avancou",
+                FalhaNoR::Controle => {
+                    "o passo R nao fez o controle de boot dizer o journal: a geracao nao avancou"
+                }
+            };
+            if estado != crate::persistencia::Estado::Indisponivel(motivo) {
+                crate::log_error!("teste", "a persistencia: {:?}", estado);
+                return Err(
+                    "o passo R que falhou num boot fora do conjunto vivo completou o avanco, ou deixou a persistencia de pe",
+                );
+            }
+            if seladas == 0 || abertas != 0 {
+                crate::log_error!("teste", "seladas {}, abertas {}", seladas, abertas);
+                return Err(
+                    "o boot fora do conjunto vivo com o passo R que falhou abriu as sementes",
+                );
+            }
+            // A reprovação vem depois da volta à ativa: o caso termina o
+            // avanço de todo jeito.
+            let ficou_dentro = fora.is_none();
+            if ficou_dentro {
+                crate::log_error!("teste", "a persistencia: {:?}", estado);
+            }
+            // A ativa: o passo R completa o avanço, e ela abre, com as
+            // sementes, na geração nova.
+            selo::sair_de_fora_de_teste();
+            de_volta_ao_boot_a()?;
+            reabrir();
+            abre()?;
+            a_geracao_e(k + 1)?;
+            a_area_e_a_de(k + 1)?;
+            let (seladas, abertas) = crate::chaves::seladas_e_abertas_de_teste();
+            if seladas == 0 || abertas != seladas {
+                return Err("na ativa, depois do boot fora, as sementes nao abriram");
+            }
+            if ficou_dentro {
+                return Err(
+                    "o passo R que falhou num boot fora do conjunto vivo nao deixou o boot fora: a chave da versao cancelada fica na memoria, e o boot sobe",
+                );
+            }
+            Ok(())
+        });
+        de_volta_ao_boot_a()?;
+        r
+    })
+}
+
+/// O controle antes da área (o adversário da I5.1): a confirmação cuja área
+/// (o A2) não grava já fez o controle dizer a nova (o A3), e o índice não
+/// avançou; o boot seguinte completa. Com a área antes do controle, uma
+/// queda entre os dois deixava o controle dizendo a versão velha — o slot
+/// bom do iniciador — com a área só da nova: na última tentativa, a máquina
+/// ficava na velha, sem identidade, a cada boot.
+pub fn a_confirmacao_grava_o_controle_antes_da_area() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (_, com_c, confirmado) = os_estados()?;
+        let (s, _) = pessoa(274, "versao-controle-antes")?;
+        duas_chaves(s)?;
+        com_o_estado(com_c, || {
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+            let volta = crate::slots::confirmar_de_teste(confirmado);
+            desarmar();
+            volta();
+            let tpm = crate::persistencia::geracao_no_tpm_de_teste()?;
+            if crate::persistencia::estado() == crate::persistencia::Estado::Disponivel || tpm != k
+            {
+                return Err(
+                    "a confirmacao com a area que nao grava avancou, ou deixou a persistencia disponivel",
+                );
+            }
+            if codigo_do_controle(crate::slots::controle_de_teste()) != codigo_de(&confirmado) {
+                crate::log_error!(
+                    "teste",
+                    "o controle: {:x}, esperado {:x}",
+                    codigo_do_controle(crate::slots::controle_de_teste()),
+                    codigo_de(&confirmado)
+                );
+                return Err(
+                    "a confirmacao escreveu a area antes de o controle dizer a nova: o A3 nao veio antes do A2",
+                );
+            }
+            // O boot seguinte completa o avanço.
+            abre()?;
+            a_geracao_e(k + 1)?;
+            a_area_e_a_de(k + 1)
+        })
+    })
+}
+
+/// O A3 do passo R antes da área (o adversário da I5.1): com um avanço por
+/// completar, o passo R faz o controle dizer o journal antes de reconstruir
+/// a área — sem o A3, a área fica como estava, e a geração não avança. Com
+/// a área antes, uma queda entre os dois deixava o controle numa medição que
+/// a área nova já não sela: na confirmação da última tentativa, a versão
+/// velha, que o iniciador boota.
+pub fn o_passo_r_grava_o_controle_antes_da_area() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    com_o_selo_ativo(|| {
+        let (so_a, com_c, _) = os_estados()?;
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        let (s, _) = pessoa(275, "versao-r-controle-antes")?;
+        duas_chaves(s)?;
+        let r = com_o_estado(com_c, || {
+            // A área da instalação: a ativa e a candidata em `k`.
+            selo::ativar_de_teste(Some((
+                onde(),
+                mu_a.clone(),
+                alloc::vec![mu_a.clone(), mu_b.clone()],
+            )));
+            reabrir();
+            o_estado_em_memoria(com_c);
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            // O cancelamento cortado entre o A1 e o A2.
+            crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+            let r = crate::slots::vez_de_teste().and_then(|_vez| {
+                crate::persistencia::gravar_a_operacao_de_teste(
+                    "system.update",
+                    &mut [entrada_do_estado(&so_a)],
+                )
+            });
+            desarmar();
+            r?;
+            // O boot na ativa, com a vez do slot com outro: o A3 do passo R
+            // falha.
+            selo::ativar_de_teste(Some((onde(), mu_a.clone(), alloc::vec![mu_a.clone()])));
+            let antes = area_crua()?;
+            let aberta = crate::slots::vez_de_teste().and_then(|_vez| boot_de_teste());
+            let estado = crate::persistencia::estado();
+            let depois = area_crua()?;
+            aberta?;
+            if estado
+                != crate::persistencia::Estado::Indisponivel(
+                    "o passo R nao fez o controle de boot dizer o journal: a geracao nao avancou",
+                )
+            {
+                crate::log_error!("teste", "a persistencia: {:?}", estado);
+                return Err("o passo R sem o controle avancou, ou deixou a persistencia de pe");
+            }
+            // A ativa, depois: o passo R completa.
+            reabrir();
+            abre()?;
+            a_geracao_e(k + 1)?;
+            a_area_e_a_de(k + 1)?;
+            if depois != antes {
+                return Err(
+                    "o passo R reconstruiu a area antes de o controle dizer o journal: o A3 nao veio antes da area",
+                );
+            }
+            Ok(())
+        });
+        de_volta_ao_boot_a()?;
+        r
+    })
+}
+
+/// O passo R que não grava a área num boot fora do conjunto vivo: o boot
+/// fica fora mesmo assim (o adversário da I5.1).
+pub fn o_passo_r_que_nao_grava_a_area_fora_fica_fora() -> Resultado {
+    o_r_que_falha_fora(FalhaNoR::Area)
+}
+
+/// O passo R sem o A3 num boot fora do conjunto vivo: o boot fica fora, e a
+/// geração não avança (o adversário da I5.1; o `hardening:` da I5.1).
+pub fn o_passo_r_sem_o_controle_fora_fica_fora() -> Resultado {
+    o_r_que_falha_fora(FalhaNoR::Controle)
+}

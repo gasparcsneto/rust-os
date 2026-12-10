@@ -43423,6 +43423,22 @@ static CASOS: &[Caso] = &[
         f: geracao_da_identidade::o_cancel_na_versao_do_boot_forca_o_reinicio,
     },
     Caso {
+        nome: "versao: a confirmacao grava o controle antes da area: com a area que nao grava, o controle ja diz a nova e o indice nao avancou",
+        f: geracao_da_identidade::a_confirmacao_grava_o_controle_antes_da_area,
+    },
+    Caso {
+        nome: "versao: o passo R grava o controle antes da area: sem o controle, a area fica como estava e o indice nao avanca",
+        f: geracao_da_identidade::o_passo_r_grava_o_controle_antes_da_area,
+    },
+    Caso {
+        nome: "versao: o passo R que nao grava a area num boot fora do conjunto vivo deixa o boot fora, sem avancar e sem as sementes",
+        f: geracao_da_identidade::o_passo_r_que_nao_grava_a_area_fora_fica_fora,
+    },
+    Caso {
+        nome: "versao: o passo R sem o controle num boot fora do conjunto vivo deixa o boot fora, sem avancar e sem as sementes",
+        f: geracao_da_identidade::o_passo_r_sem_o_controle_fora_fica_fora,
+    },
+    Caso {
         nome: "compactacao: a regiao nova repoe o mesmo estado, e a velha nao confere mais",
         f: compactacao_preserva_o_estado,
     },
@@ -45161,6 +45177,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "chaves: a montagem que falha deixa a execucao da morte na auditoria",
         f: chaves_a_montagem_que_falha_deixa_a_execucao_da_morte_na_auditoria,
+    },
+    Caso {
+        nome: "chaves: a morte com o estado da atualizacao ilegivel na fila nao grava um registro que o boot nao reaplica",
+        f: chaves_a_morte_com_o_estado_ilegivel_nao_grava_o_que_o_boot_recusa,
     },
     Caso {
         nome: "persistencia: a recusada nao e rebaixada por uma gravacao que falha",
@@ -55343,6 +55363,99 @@ fn chaves_a_montagem_que_falha_deixa_a_execucao_da_morte_na_auditoria() -> Resul
     }
     concessao(anterior, PONTO_DAS_ENTRADAS, 0x5E)?;
     concessao(anterior, PONTO_DO_CONTEUDO, 0x5F)
+}
+
+/// O `e6ba118` (o adversário da I5.1): uma morte com uma entrada do estado
+/// da atualização que não se lê na fila — a anulação pela administração,
+/// cujo registro leva a fila — não grava um registro que o boot não
+/// reaplica. A entrada que não se lê é uma entrada que não se monta: o
+/// registro inteiro é recusado antes do disco (`falhou_antes_da_gravacao`,
+/// na persistência), como na montagem que falha — a persistência
+/// indisponível, a morte valendo até o boot, a resposta dizendo que não
+/// ficou gravada, a fila vazia. Gravado, o registro com a entrada que nenhum
+/// boot lê faria o boot seguinte recusar o journal inteiro ("um registro
+/// autentico do journal nao se reaplica"): a persistência perdida por um
+/// registro que o próprio kernel escreveu.
+fn chaves_a_morte_com_o_estado_ilegivel_nao_grava_o_que_o_boot_recusa() -> Resultado {
+    use crate::autorizacao::Chamador;
+    use crate::pessoas::Console;
+    use diario::estado::tipo;
+    let anterior = crate::persistencia::estado();
+    com_chaves(|| {
+        crate::identidade::registrar_administrador_de_teste(
+            sigilo::publica_de(&ADMIN_DE_TESTE),
+            "administrador",
+        );
+        let sessao =
+            crate::pessoas::sessao_de_teste(Console::Terminal(202), "estado-ilegivel", "operador");
+        let dono = crate::pessoas::dona_da_sessao(sessao)
+            .ok_or("a sessao de teste nao tem dona")?
+            .texto();
+        let quem = Chamador::Pessoa(sessao);
+        let r = (|| -> Resultado {
+            for nome in ["chave:bancada", "chave:bancada-2"] {
+                if !fs_verdade(&criar_chave(quem, nome), "created") {
+                    return Err("uma chave do caso nao nasceu");
+                }
+            }
+            crate::persistencia::anotar(crate::persistencia::entrada_da_atualizacao(
+                b"a", b"b", "ilegivel",
+            ));
+            if crate::persistencia::pendentes_de_teste() != 1 {
+                return Err("a entrada do caso nao ficou na fila");
+            }
+            let params = alloc::format!(r#"{{"owner":"{dono}","key":"chave:bancada"}}"#);
+            let resposta = executar_admin_com(0, &ADMIN_DE_TESTE, "key.revoke", &params, &params)?;
+            // O journal: nenhum registro com a lápide e a entrada que não se
+            // lê — e, se há um, ele não se reaplica.
+            let registros = crate::persistencia::ler_de_teste()?;
+            let gravado = registros.iter().rev().find(|reg| {
+                let es = crate::persistencia::entradas_de_teste(reg).unwrap_or_default();
+                let tem = |t: u16| {
+                    es.iter().any(|e| {
+                        diario::estado::ler_campos(e)
+                            .ok()
+                            .and_then(|c| c.first().copied())
+                            == Some(&t.to_le_bytes()[..])
+                    })
+                };
+                tem(tipo::CHAVE_MORTA) && tem(tipo::ATUALIZACAO_ESTADO)
+            });
+            if let Some(reg) = gravado {
+                let reaplicado =
+                    crate::persistencia::em_ordem(|| crate::persistencia::reaplicar_de_teste(reg));
+                crate::log_error!(
+                    "teste",
+                    "o registro da morte com a entrada ilegivel foi ao journal; reaplicado: {:?}",
+                    reaplicado
+                );
+                return Err(
+                    "a morte com a entrada do estado que nao se le gravou um registro que o boot nao reaplica: o boot seguinte recusaria o journal",
+                );
+            }
+            if !(resposta.contains(r#""executed":false"#)
+                && resposta.contains("a operacao nao ficou gravada no journal"))
+            {
+                crate::log_error!("teste", "{}", sem_segredo(&resposta, &[]));
+                return Err("a morte recusada antes do disco nao se disse");
+            }
+            if crate::persistencia::estado() == anterior {
+                return Err("a recusa antes do disco deixou a persistencia de pe");
+            }
+            if crate::chaves::ler(&dono, "bancada").map(|v| v.estado).ok()
+                != Some(crate::chaves::Estado::Anulada)
+            {
+                return Err("a morte que nao ficou gravada nao vale ate o boot");
+            }
+            if crate::persistencia::pendentes_de_teste() != 0 {
+                return Err("a entrada que nao se le ficou na fila");
+            }
+            Ok(())
+        })();
+        crate::persistencia::esvaziar_pendentes_de_teste();
+        persistencia_de_volta(anterior);
+        r
+    })
 }
 
 /// O A1 do adversário do AUD-JUNTO-3: uma persistência `Recusada` — o
