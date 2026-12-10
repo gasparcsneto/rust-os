@@ -2839,6 +2839,105 @@ nada do índice do ICP-5 muda.
     Clippy do kernel nas duas arquiteturas, com e sem `modo-teste`, o
     `invariantes` e o `cargo doc`, limpos.
 
+##### I4.5, a consolidação do lote da troca (10/12/2026)
+
+A última parte do lote da troca (I4.3 a I5.2), pelo desenho da R13-I4, §6
+(o bloco I4.5). Só texto e medidas: nenhum código mudou. O lote vai à linha
+oficial inteiro, depois da validação dele, com a CI completa.
+
+- **A documentação consolidada**, o estado final e não a história:
+  - [PERSISTENCIA, Como ficou
+    (R13-I4)](PERSISTENCIA.md#como-ficou-r13-i4-o-selo-medido-da-identidade-e-a-geração):
+    a área v2, os dois estágios, o conjunto vivo e a previsão, o
+    crescimento (G1–G3), a ordem A1–A6 com o A3 antes do A2, a revogação no
+    A4, o passo R, o boot fora do conjunto vivo, as quedas ponto a ponto e o
+    que a compactação leva; o texto do I1, do fecho e do B2, que dizia a
+    identidade sem política, aponta para ela;
+  - [ATUALIZACAO](ATUALIZACAO.md#a-configuração-nova-pelo-quórum),
+    conferida contra o código: a precedência do journal arquivo por arquivo
+    (`f(M, C, J)`), as recusas da encenação e o `paths`, as configurações no
+    estado e na base, as quedas e a concorrência com o selo, o
+    `system.update.configuration` e o `system.identity` na auditoria, e o
+    pedido conjunto no caminho do operador;
+  - o documento das classes, a C-4 (a), em [PLATAFORMAS](PLATAFORMAS.md): o
+    QEMU com o `swtpm` (o mecanismo, nenhuma garantia física), o TPM
+    discreto e o do firmware; o interpositor ativo (A1), o firmware que
+    repete as medições e o limite da abertura (A3 (c)), o iniciador que
+    boota sem medir (A16), a identidade injetada (A2 (d), até a C-ORIGEM) e
+    a memória sem IOMMU, cada um com o código ou o caso; e a produção, que
+    hoje não faz nascer identidade nenhuma até a (g);
+  - em [OPERACAO](OPERACAO.md#a-identidade-do-duke), a identidade no estado
+    do lote (o selo medido, as recusas novas, o reparo pelo passo R, o boot
+    fora do conjunto vivo), a **(e2)** — a área `DUKEIDT1` recusada com
+    "reinstale", sem migração, com os casos que a provam — e **a regra de
+    operação até a C-3**: trocar o firmware, o iniciador ou as variáveis do
+    Secure Boot tranca a identidade e as sementes; voltar ao que era (o
+    mesmo arquivo do iniciador, não o mesmo commit) abre de novo; sem volta,
+    reinstalar.
+- **As medidas** (o compilador oficial, `nightly-2026-11-15`, `rustc
+  1.102.0-nightly (5f4effd57 2026-11-13)`; cada uma por script, no
+  `flock` da máquina):
+  - **o kernel**, sem símbolos (o `--strip-all` do slot, contra o
+    `MAIOR_KERNEL` de 32 MiB), o lote (`bb65d80`) contra a linha oficial
+    (`ae1f7df`), cada um compilado de um `git archive` num diretório de
+    nome do mesmo tamanho — os caminhos entram nas localizações de pânico:
+
+    | | release (produção) | depuração |
+    |---|---|---|
+    | x86_64 | 5 625 128 → 5 895 432 (+270 304, +4,81%) | 10 393 064 → 10 848 128 (+455 064, +4,38%) |
+    | aarch64 | 4 768 000 → 4 982 296 (+214 296, +4,49%) | 7 950 600 → 8 324 640 (+374 040, +4,70%) |
+
+    Nas dez configurações da CI, na worktree do lote, o maior é o da suíte
+    do x86 em depuração, 25 472 408 bytes, 75,9% do teto (o aviso é aos
+    90%); o de produção em release fica em 17,6% (x86) e 14,8% (ARM).
+    Nenhuma instrução de ponto flutuante ou SIMD no x86, nas cinco
+    configurações;
+  - **o iniciador**: os mesmos bytes nos quatro (x86 e ARM, depuração e
+    release: 280 576, 97 280, 230 912 e 79 360), no mesmo comprimento de
+    caminho — o lote só acrescentou uma função de `atualizacao::configuracao`
+    que ele não usa. O SHA-256 difere, pela hora da ligação no PE
+    (`CLAUDE.md`, 4.4);
+  - **os programas**: nenhum fonte deles nem das dependências mudou (`git
+    diff ae1f7df bb65d80` vazio em `programas/`, `protocolo/`, `toolkit/`,
+    `tls/`, `http/`, `web3/`, `tipografia/`, `aparencia/` e `sigilo/`). Dos
+    118 contra a proveniência da CI 626, 26 têm o mesmo SHA-256 — o `ola`
+    do x86, `96c4e32a…`, o `eco` do ARM, `abf99af9…` —, os que não guardam
+    o caminho do checkout; nos outros, a diferença é esse caminho
+    (`/home/user/rust-os` contra o da worktree), e 115 têm o mesmo tamanho
+    (os três outros, uma página a mais);
+  - **a pilha da rodada da hora** ("hora: a rodada cabe na pilha de um
+    fio", a suíte filtrada a ele, restaurada e conferida pelo SHA-256): 42 016
+    (x86) e 43 888 (ARM) bytes dos 61 440 em depuração, os mesmos da CI 626;
+    em release, 19 968 (x86; a CI 626 mediu 21 120) e 20 384 (ARM, o mesmo);
+  - **o custo de selar de novo (§8.4)**, da serial da bancada da atualização
+    no x86 (depuração, `swtpm`), pelas marcas de tempo do log (10 ms de
+    resolução), sem código novo: a confirmação da versão — da linha "N de M
+    nucleo(s) ligado(s)" até "a versao nova e a ativa" — leva 90 ms com a
+    chave da imagem (o registro, o índice e a confirmação) e de 100 a 120 ms
+    com o selo (o A3, o A2 com três selos e duas cópias, e o A6 a mais), em
+    quatro confirmações; a abertura do cofre ("cofre aberto … em N ms") leva
+    de 10 a 30 ms num boot comum, de 50 a 80 ms com o passo R que só
+    reconstrói a área, e de 80 a 110 ms com o passo R que completa um avanço
+    (as duas gerações na área, o controle e o índice), em quatro boots. Sem
+    chave de assinatura viva nesses cenários: cada uma soma um
+    `TPM2_Create`, que estas medidas não pegam. Um TPM de verdade é mais
+    lento por comando que o `swtpm`.
+- **O que precisaria de código**: medir o A1–A6 de uma morte de chave com N
+  sementes vivas, ou o custo por passo, pediria uma marca de tempo do
+  kernel no fim de `concluir_a_proxima` (hoje o caminho feliz não escreve
+  no log). E dois textos do código ficaram para trás, para quem pode mexer
+  nele: o cabeçalho de `kernel/src/selo.rs` ("a área sela `{M_a, M_c?} ×
+  {C_a}` … o `C_c` é da (b1) da configuração (a I5.2)": desde a I5.2 ela
+  sela o produto); o nome do cenário "uma copia do selo estragada … sem
+  mexer na area" de `xtask/src/identidade.rs`, que desde a I4.4 confere o
+  reparo pelo passo R.
+- **O que não rodou**: a CI completa e as mutações do lote inteiro (a
+  validação do coordenador); a suíte inteira (só a filtrada da pilha); a
+  bancada da atualização no ARM e os outros cenários (só os três do custo);
+  e nenhuma medida num TPM físico.
+- `cargo xtask invariantes` passou no fim, com a árvore do README e a
+  tabela dos comandos.
+
 #### A proposta nova (1/12/2026)
 
 > **Decidida em 7/12/2026** — ver [a fechada](#a-persistência-a-p-historia-e-a-c-compacta-fechadas). O texto
@@ -7004,6 +7103,15 @@ em [As demonstrações e as [C] novas](#as-demonstrações-e-as-c-novas).
   PCR e as condições da plataforma. A falta da IOMMU e as limitações físicas
   ficam como riscos explícitos. Nenhuma garantia de hardware físico
   declarada só pelo QEMU ou pelo `swtpm`.
+- **O estado (10/12/2026).** A C-1 (b) e a C-2 (b') com a (e2) estão
+  feitas no **lote da troca** — a I4.3, a I4.4, a I5.1 e a I5.2, cada uma
+  com a revisão adversarial dela, e a consolidação (a
+  [I4.5](#i45-a-consolidação-do-lote-da-troca-10122026)) —, à espera da
+  validação do lote inteiro e da integração na linha oficial. Da C-4, a
+  (a) está escrita em [PLATAFORMAS](PLATAFORMAS.md), e a produção recusa
+  todo nascimento até a (f1) e a (g), trabalho seguinte, como a C-3 (p). A
+  C-ORIGEM (a prova de origem do selado) e a ordem do `configure` na base
+  compactada estão com o dono.
 
 #### R15-HANDOFF: a DH-4 e o que se decide com ela (fechadas)
 **De onde vem o aceite, e as restrições dele.** Decididas em 7/12/2026; as

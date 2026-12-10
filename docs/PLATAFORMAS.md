@@ -43,13 +43,14 @@ o iniciador o satisfaz.
 | A escuta passiva do barramento | o `swtpm` é um processo do hospedeiro: quem tem o hospedeiro tem o estado do TPM, e não há barramento a escutar | fechada pelo mecanismo: `P`, `I` e os blocos privados só andam cifrados pela sessão salgada (abaixo, A1) | não há barramento externo |
 | O interpositor **ativo** no barramento (A1) | — | **aberto**: ver abaixo | sem barramento externo; vale o que o firmware garante da partida (não verificado pelo Duke) |
 | O firmware que repete as medições (A3 (c)) | **aberto**: o firmware do QEMU é um arquivo do hospedeiro | aberto se o firmware se regrava sem uma raiz de medição em hardware | idem |
-| O iniciador que boota sem medir (A16) | o `-kernel` do ARM e o AAVMF `no-secboot` não medem o iniciador | depende do firmware medir a imagem no PCR 4 | idem |
+| O iniciador que boota sem medir (A16) | o OVMF e o AAVMF `secboot` medem o iniciador no PCR 4; o AAVMF `no-secboot` não (e a suíte do ARM nem passa por ele: sobe pelo `-kernel`) | depende do firmware medir a imagem no PCR 4 | idem |
 | A identidade injetada pelo dono do TPM (A2 (d)) | **aberto** | **aberto** | **aberto** |
 | A memória (sem IOMMU) | o hospedeiro lê a memória da VM | **aberto**: o Duke não programa a IOMMU | **aberto** |
 
 O QEMU e o `swtpm` **provam o mecanismo, não a garantia de hardware
-físico**. A suíte do ARM sobe pelo `-kernel`, sem firmware, e simula os
-boots no PCR 23 (`kernel/src/testes/boots_simulados.rs`); as bancadas que
+físico**. A suíte simula os boots no PCR 23
+(`kernel/src/testes/boots_simulados.rs`) — a do ARM sobe pelo `-kernel`,
+sem firmware —; as bancadas que
 sobem pelo firmware usam o OVMF e a variante `secboot` do AAVMF
 (`FIRMWARES_ARM`, `xtask/src/main.rs`), com as variáveis sem chaves. O
 positivo de ponta a ponta da (g) pede o hardware da classe, fora da CI.

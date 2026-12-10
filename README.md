@@ -86,7 +86,8 @@ os pacotes do emulador para as arquiteturas desejadas e o `swtpm`, que é o TPM
 2.0 das máquinas de teste — a âncora da persistência, ver
 [`docs/PERSISTENCIA.md`](docs/PERSISTENCIA.md). Para pôr uma máquina de pé e
 operá-la — o hardware de referência, a imagem, a rede, a recuperação —, ver
-[`docs/OPERACAO.md`](docs/OPERACAO.md).
+[`docs/OPERACAO.md`](docs/OPERACAO.md); o que a identidade selada garante em
+cada classe de máquina, em [`docs/PLATAFORMAS.md`](docs/PLATAFORMAS.md).
 
 O compilador é um só, o do `rust-toolchain.toml`. O `cargo xtask` recusa
 rodar com outro — e com um apelido do cargo além do oficial, ou com um
@@ -770,7 +771,7 @@ diario/src/          o journal da persistência: registros cifrados, encadeados 
 
 ancora/src/          a âncora da persistência: um contador monotônico num TPM 2.0 — o cofre das sementes e o selo da identidade do Duke
 ├── lib.rs           os comandos do TPM byte a byte, a sessão HMAC salgada pela EK, e o que um contador ausente ou estranho quer dizer
-├── cofre.rs         as sementes seladas no TPM: o primário que todo boot recria, o selado preso ao índice de geração pelo TPM2_PolicyNV, e o Unseal com a resposta cifrada; e o selado da identidade, só deste TPM, sem política
+├── cofre.rs         as sementes seladas no TPM: o primário que todo boot recria, o selado preso ao índice de geração pelo TPM2_PolicyNV, e o Unseal com a resposta cifrada; e o selado da identidade do B2, só deste TPM, sem política — o da área v1, que o kernel não usa mais desde a R13-I4
 ├── identidade.rs    a área v1 do selo da identidade, sem medição — duas cópias, um setor cada —: o kernel não a usa mais (a I4.3); a v2 a reconhece para a recusa "reinstale"
 ├── estagios.rs      os selos em dois estágios (R13-BOOT, C-2 (b'), I4.2): o S1, a senha do índice de geração presa só à medição, e o S2, a identidade presa à medição e à geração pelo PolicyNV igual autorizado pela senha — as políticas pela lista de passos, selar e abrir; o nascimento e a abertura do kernel os usam (a I4.3)
 ├── area.rs          a área v2 do selo (I4.2): duas cópias de 16 setores, a versão que fixa o tamanho da entrada, as cópias unidas, a decisão v2 — a área DUKEIDT1 é recusa, reinstalar — e a ordem das candidatas, todas antes da recusa, como função pura, e só a recusa da candidata a descarta (o B2); é a área do boot desde a I4.3
@@ -921,7 +922,7 @@ xtask/src/
 ├── disponibilidade.rs a bancada da disponibilidade: a máquina de produção, a serial e o TCP sondados de 50 em 50 ms enquanto o `incansavel` de outro titular — ou de dois — pede sem parar, ou só gira — a ida e volta, o maior silêncio, o agente novo que tenta entrar, os contadores do kernel, a conta dos filhos contra a do kernel, o atraso do pulso e o do relógio da barra; não reprova pelo número: só a máquina que não sobe e a carga que não é lançada, não acaba ou não confere
 ├── firmware.rs      onde parou a máquina que não atendeu: o módulo de cada processador — a imagem PE abaixo do endereço, lida pelo QMP, com o nome do CodeView dela ou do módulo de mesmo cabeçalho no arquivo do firmware, aberto pelo `xz` — e os valores da pilha que caem no código de uma imagem
 ├── enlace.rs       a bancada do enlace entre dispositivos: duas máquinas de pé ao mesmo tempo, cada uma com o disco, o TPM e a chave do Duke dela, ligadas pela ponte da bancada — o registro com prova nos dois, a pessoa no Terminal, o `carteiro` de uma manda ao `correio` da outra, a auditoria dos dois lados, a suspensão, o corte e a revogação com lápide, nas quatro combinações de x86_64 e aarch64
-├── producao.rs      a máquina de verdade: a imagem de produção montada do material do operador, sem chave do Duke — ela nasce no primeiro boot —, as chaves de quem a opera, e o cliente com que se fala com ela; o kernel do `publicar` só pela compilação de produção, conferida antes — sem feature, com o config do cargo exato, sem os rustflags do ambiente — e depois, no ELF, sem símbolo da compilação de teste (R13-I4, A14)
+├── producao.rs      a máquina de verdade: a imagem de produção montada do material do operador, sem chave do Duke — ela nasce no primeiro boot, e o kernel de produção só a faz nascer depois da (g) da C-4 —, as chaves de quem a opera, e o cliente com que se fala com ela; o kernel do `publicar` só pela compilação de produção, conferida antes — sem feature, com o config do cargo exato, sem os rustflags do ambiente — e depois, no ELF, sem símbolo da compilação de teste (R13-I4, A14)
 ├── proveniencia.rs a proveniência de cada artefato compilado — o kernel, o iniciador, os programas, o modelo do SDK —, em `target/proveniencia/`: os bytes ligados ao `rustc -Vv`, ao `cargo -V`, ao alvo, ao perfil, às features, ao commit, ao `Cargo.lock` e à execução da CI
 ├── identidade.rs    a bancada da identidade do Duke: a imagem do `provisionar` pelo firmware, num disco e num TPM novos por cenário — o nascimento medido, as quedas em cada passo dele, o cache do disco que se perde no corte, as cópias do selo, sem TPM, o clone, a reinstalação; e a compilação de produção que não nasce e recusa a chave em arquivo
 ├── incidente.rs     o incidente de uma máquina que parou de andar: o estado de cada CPU guardado em `target/incidentes/` e simbolizado com o ELF desta execução — o que está na memória, conferido nela —, pelo `llvm-nm` e o `llvm-objdump` do toolchain: a função e a linha, as interrupções, o `hlt`, os retornos na pilha, alguns estáticos, o APIC e a UART pelo monitor, e onde o boot estava pela serial
@@ -16305,7 +16306,8 @@ recuperação e o que o Duke ainda não faz — está em
   material do operador — as chaves de `cargo xtask chave`, a política, as
   pessoas, a rede —, com a marca `/etc/duke/imagem` e só os programas do
   produto, e sem chave do Duke nenhuma: desde o B2 ela nasce no primeiro
-  boot, selada no TPM; recusa qualquer chave da bancada. A imagem, que
+  boot, selada no TPM — desde a R13-I4, pela medição do boot, e no kernel
+  de produção só depois da (g) da C-4 —; recusa qualquer chave da bancada. A imagem, que
   leva os verificadores das senhas, sai só para o dono, e a montagem dela é
   apagada mesmo quando algo falha no meio. O `system.info` diz de onde
   veio a imagem e a identidade, e `cargo xtask operar` é o cliente de uma
@@ -16444,6 +16446,18 @@ ler o controle, a GPT e os slots e a conferir o BLAKE2s do kernel, foi de
 programas não mudaram, e o teto de 1 MiB do executável também não.
 
 ### A identidade do Duke nasce no primeiro boot
+
+> **Desde o lote da R13-I4** o selo é **medido**: dois estágios presos aos
+> PCR 0, 2, 4, 7 e 8 e ao índice de geração, na área v2, só abrem na versão
+> e na configuração que o journal aprova, e a atualização A/B os sela de
+> novo e revoga os que saem; a área v1 deste texto é recusada, "reinstale",
+> e o kernel de produção não faz nascer identidade nenhuma até a (g) da
+> C-4. O estado de agora está em [Como ficou
+> (R13-I4)](docs/PERSISTENCIA.md#como-ficou-r13-i4-o-selo-medido-da-identidade-e-a-geração),
+> o que ele garante em cada classe de máquina em
+> [`docs/PLATAFORMAS.md`](docs/PLATAFORMAS.md), e a operação em [A
+> identidade do Duke](docs/OPERACAO.md#a-identidade-do-duke). O que segue é
+> o B2 como ele foi feito.
 
 Numa máquina de produção, a chave do Duke — a estática X25519 que os
 agentes fixam, e de que a persistência deriva a cifra do journal, as
@@ -21540,11 +21554,15 @@ memória, o `configure` sobre o `C_c` com a conferência sobre o efetivo e a
 sobreposição do journal, a confirmação no boot sob a `C_c`, o `cancel`, a
 atualização conjunta com os pares assinados, a área com o produto
 `{M_a, M_c} × {C_a, C_c}`, o boot fora na dimensão C que para com o `C` a
-escrever, e a ferramenta do operador) estão feitas no lote da troca, que
-vai à linha oficial depois da validação do lote inteiro.
+escrever, e a ferramenta do operador) estão feitas no lote da troca, com
+a I4.5 (a consolidação: o estado final na persistência, na atualização e na
+operação, o documento das classes da C-4 (a) em `docs/PLATAFORMAS.md`, a
+(e2) e a regra de operação até a C-3 escritas, e as medidas — os tamanhos,
+a pilha da rodada e o custo de selar de novo); o lote vai à linha oficial
+depois da validação do lote inteiro.
 **Decididas em 7/12/2026, a fazer**
 ([as decididas](docs/DECISOES.md#as-decididas-em-7122026)), à frente a
-consolidação da R13-I4 (a I4.5) e a validação do lote da troca
+validação e a integração do lote da troca (a R13-I4, I4.3 a I5.2 e a I4.5)
 e a validação comportamental da sequência de atenção segura (SAS-VAL); e
 depois a C-3 e a C-4 da R13, o aceite do handoff pelo console seguro (a
 DH-4 (b), depois da SAS-VAL) com a HO-A3, a HO-B3, a I-4a, a HO-D1, a
