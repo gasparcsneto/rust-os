@@ -425,8 +425,14 @@ fn contra_o_journal(
     // As pessoas: a entrada cujo id ou nome o journal cita não muda.
     if let Some(novo) = os_que_vigoram(encenados, Arquivo::Pessoas) {
         let antes = crate::pessoas::resumidas_do_arquivo();
+        // A cópia do registro de pessoas encenado se zera, como o encenado
+        // (a revisão adversarial da I5.2, B-2).
         let depois = match novo {
-            Some(b) => pessoas_inteiras(&b)?,
+            Some(mut b) => {
+                let lidas = pessoas_inteiras(&b);
+                b.zeroize();
+                lidas?
+            }
             None => Vec::new(),
         };
         let citada = |p: &crate::pessoas::Resumida| j.cita_a_pessoa(&p.id, &p.nome, None);

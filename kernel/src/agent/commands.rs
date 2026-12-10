@@ -3897,7 +3897,7 @@ fn update_stage(params: Json, w: &mut JsonWriter) -> fmt::Result {
 fn configuration_stage(params: Json, w: &mut JsonWriter) -> fmt::Result {
     use politica::Codigo;
     w.begin_object()?;
-    let anexo = crate::autorizacao::tirar_anexo();
+    let mut anexo = crate::autorizacao::tirar_anexo();
     let limpar = params.member("clear").and_then(|v| v.as_bool()) == Some(true);
     let ausente = params.member("absent").and_then(|v| v.as_bool()) == Some(true);
     let caminho = params.member("path").and_then(|v| v.as_str());
@@ -3940,6 +3940,9 @@ fn configuration_stage(params: Json, w: &mut JsonWriter) -> fmt::Result {
             })
         }
     };
+    // O anexo pode ser o registro de pessoas: a cópia encenada se zera ao
+    // sair, e esta também (a revisão adversarial da I5.2, B-2).
+    politica::sigiloso::zerar_bloco(&mut anexo);
     match feito {
         Ok((o_que, n)) => {
             crate::autorizacao::auditar_execucao(caminho.unwrap_or(""), Codigo::Allow, &o_que);
