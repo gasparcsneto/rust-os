@@ -3839,15 +3839,13 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Transicao, &'stat
         crate::slots::estado_do_journal().as_ref(),
         crate::slots::configuracoes_do_journal().as_ref(),
     );
-    // Uma morte não depende do estado da atualização do registro: uma
-    // entrada dele que não se lê não a impede — o A2 sela, então, para o
-    // conjunto de agora, como antes do `L₁` do registro. Sem morte, ela é a
-    // recusa: o registro não iria ao journal.
-    let depois = match depois_do_registro(entradas) {
-        Ok(d) => d,
-        Err(_) if morte => None,
-        Err(m) => return Err(m),
-    };
+    // Uma entrada do estado da atualização que não se lê é a recusa do
+    // registro inteiro, também com uma morte (o adversário da I5.1): o boot
+    // não a reaplicaria — `slots::restaurar` lê como [`depois_do_registro`]
+    // —, e gravada ela faria o boot seguinte recusar o journal. É a recusa
+    // de toda entrada que não se monta antes do disco: a morte vale até o
+    // boot, e a resposta diz que não ficou gravada.
+    let depois = depois_do_registro(entradas)?;
     let encolhe = depois
         .as_ref()
         .is_some_and(|d| crate::selo::encolhe(&antes, &d.vivo));
@@ -3930,7 +3928,8 @@ fn concluir_a_proxima(p: Proxima) {
 }
 
 /// O A2–A6 de [`concluir_a_proxima`]. Devolve se a medição deste boot ficou
-/// fora de `L₁` (A4 (c)), em todo caminho.
+/// fora de `L₁` (A4 (c)), em todo caminho em que ela já se sabe: a previsão
+/// de `L₁` vem antes de qualquer escrita.
 fn os_passos_da_proxima(p: Proxima) -> bool {
     for (dono, nome, s) in p.selados {
         // Viva há pouco, com a ordem das gravações na mão: o erro não
@@ -3938,12 +3937,11 @@ fn os_passos_da_proxima(p: Proxima) -> bool {
         let _ = crate::chaves::guardar_selado(&dono, &nome, s);
     }
     marcar_o_pendente(Some(p.valor));
-    // A2: a área com o S2 da identidade na geração seguinte, nas duas
-    // cópias relidas, antes do avanço (A10), para o `L₁` do registro. Uma
-    // escrita que falha não deixa seguir: o boot seguinte refaz pelo passo R.
-    let (area, fora) = match area_da_proxima(p.valor, &p.vivos) {
-        Ok(Some((a, fora))) => (Some(a), fora),
-        Ok(None) => (None, false),
+    // A previsão do A2 — as medições de `L₁`, o do registro — e se a deste
+    // boot está fora delas, antes de qualquer escrita: uma falha daqui em
+    // diante já sabe se o boot sai (A4 (c)).
+    let previsao = match vivas_da_proxima(&p.vivos) {
+        Ok(v) => v,
         Err(m) => {
             rebaixar_a_indisponivel(
                 "a area do selo nao recebeu a geracao seguinte: o proximo boot completa",
@@ -3957,6 +3955,7 @@ fn os_passos_da_proxima(p: Proxima) -> bool {
             return false;
         }
     };
+    let fora = previsao.as_ref().is_some_and(|(_, f)| *f);
     // A4 (c): o avanço revoga a medição em que este boot roda — o `cancel`
     // da candidata na própria candidata. A auditoria vai no registro do A5.
     if fora {
@@ -3964,13 +3963,19 @@ fn os_passos_da_proxima(p: Proxima) -> bool {
             "o avanco revoga a medicao deste boot: o boot fica fora do conjunto vivo",
         );
     }
-    // A3: com o selo, o controle de boot passa a dizer o estado do registro
-    // antes do avanço — não aponta para uma medição que sai —, com a vez do
-    // slot tomada antes da ordem (A13). Uma falha não deixa avançar: o boot
-    // seguinte faz o A3 pelo passo R.
-    if area.is_some() {
+    if previsao.is_some() {
         #[cfg(feature = "quedas")]
         crate::quedas::aqui(crate::quedas::Ponto::AreaAntesDoControle);
+        // A3, antes do A2 (o adversário da I5.1): com o selo, o controle de
+        // boot passa a dizer o estado do registro antes de a área perder o
+        // S2 de `k` das medições que saem. `L₁` está contido em `L₀`: toda
+        // medição para que o controle passa a apontar abre a área de antes
+        // em `k`. Com a área primeiro, uma queda entre os dois deixaria o
+        // controle numa medição sem selo — a versão velha de uma
+        // confirmação na última tentativa, que o iniciador boota e que não
+        // abre mais nada. Com a vez do slot tomada antes da ordem (A13).
+        // Uma falha não deixa avançar: o boot seguinte faz o A3 pelo passo
+        // R.
         if let Some(e) = &p.estado
             && let Err(m) = crate::slots::controle_do_avanco(e)
         {
@@ -3986,6 +3991,27 @@ fn os_passos_da_proxima(p: Proxima) -> bool {
             return fora;
         }
     }
+    // A2: a área com o S2 da identidade na geração seguinte, nas duas
+    // cópias relidas, antes do avanço (A10), para o `L₁` do registro. Uma
+    // escrita que falha não deixa seguir: o boot seguinte refaz pelo passo R.
+    let area = match previsao {
+        Some((vivas, _)) => match area_da_proxima(p.valor, &vivas) {
+            Ok(a) => Some(a),
+            Err(m) => {
+                rebaixar_a_indisponivel(
+                    "a area do selo nao recebeu a geracao seguinte: o proximo boot completa",
+                );
+                crate::log_error!(
+                    "persistencia",
+                    "a area do selo nao recebeu a geracao {}, e o indice nao avancou: {}",
+                    p.valor,
+                    m
+                );
+                return fora;
+            }
+        },
+        None => None,
+    };
     #[cfg(feature = "quedas")]
     crate::quedas::aqui(crate::quedas::Ponto::GeracaoPendente);
     #[cfg(feature = "modo-teste")]
@@ -4043,10 +4069,17 @@ fn ficar_fora_do_conjunto_vivo() {
         if matches!(p.estado, Estado::Disponivel | Estado::Fechada) {
             p.estado = Estado::Indisponivel(crate::selo::FORA_DO_CONJUNTO_VIVO);
         }
+        // Zeradas no lugar, antes de a aberta sair da tabela (o adversário
+        // da I5.1): o `take` move os bytes e deixa a cópia velha onde
+        // estavam. A cifra do journal, e a senha do índice de geração, que a
+        // selagem guarda — o `Drop` da geração a zera onde ela está.
+        if let Some(a) = p.aberta.as_mut() {
+            sigilo::zeroize::Zeroize::zeroize(&mut a.chave);
+            a.selagem = None;
+        }
         p.aberta.take()
     });
-    if let Some(mut velha) = velha {
-        sigilo::zeroize::Zeroize::zeroize(&mut velha.chave);
+    if let Some(velha) = velha {
         crate::tpm::com_o_tpm(|t| velha.ancora.encerrar(t));
     }
     crate::selo::largar_a_chave_fora();
@@ -4186,31 +4219,13 @@ fn abrir_a_selagem(lida: SelagemLida) -> Result<(), Estado> {
         // Os selados novos estão no journal e o índice não andou: a morte
         // que o registro diz aconteceu, e o avanço se completa agora.
         (Some(c), Some(p)) if seguinte(c) == Some(p) && no_tpm == c => {
-            // O passo R: antes do avanço, a área com o S2 de `p` para o
-            // conjunto vivo, nas duas cópias relidas (A10). Sem ela, não se
+            // O passo R, antes do avanço: o boot fora do conjunto vivo
+            // anotado, o A3 e a área com o S2 de `p` para o conjunto vivo,
+            // nas duas cópias relidas (A10) — nessa ordem. Sem eles, não se
             // avança: o boot seguinte tenta de novo.
             if let Some((area, f)) = passo_r_antes_do_avanco(c, p).map_err(Estado::Indisponivel)? {
                 refeita = Some(area);
                 fora = f;
-                // Fora do conjunto vivo, anotado já: se o A3 ou o A4 falham
-                // daqui em diante, a chave sai da memória do mesmo jeito
-                // (ver [`abrir_em_ordem`]).
-                if fora {
-                    crate::selo::ficar_fora(&conjunto_vivo_do_journal());
-                }
-                // O A3 do passo R: o controle de boot diz o journal — não
-                // aponta para a medição que sai — antes do avanço. Sem ele,
-                // não se avança.
-                crate::slots::controle_do_passo_r().map_err(|m| {
-                    crate::log_error!(
-                        "persistencia",
-                        "o passo R nao fez o controle de boot dizer o journal: {} — a geracao nao avanca",
-                        m
-                    );
-                    Estado::Indisponivel(
-                        "o passo R nao fez o controle de boot dizer o journal: a geracao nao avancou",
-                    )
-                })?;
             }
             let novo =
                 com_a_geracao(|a, g, t| a.avancar_geracao(t, g, &mut Sorteio)).map_err(recusa)?;
@@ -4748,26 +4763,35 @@ enum QuedaNoMeio {
     DaLimpeza,
 }
 
-/// O A2: com o selo medido ativo, a área com o S1 e o S2 de `valor - 1` e
-/// de `valor` para cada medição de `vivos` — os membros de `L₁`, o conjunto
-/// vivo depois do registro —, nas duas cópias. Devolve a área gravada, para
-/// a limpeza (A6), e se a medição deste boot ficou fora de `L₁` (A4 (c));
-/// `None` sem o selo — a chave da imagem —, e nada se grava.
+/// A previsão do A2: com o selo medido ativo, as medições de `vivos` — os
+/// membros de `L₁`, o conjunto vivo depois do registro —, e se a medição
+/// deste boot ficou fora delas (A4 (c)); `None` sem o selo — a chave da
+/// imagem —, e nada se grava.
 #[allow(clippy::type_complexity)]
-fn area_da_proxima(
-    valor: u64,
+fn vivas_da_proxima(
     vivos: &[crate::selo::Membro],
-) -> Result<Option<(alloc::boxed::Box<ancora::area::Area>, bool)>, &'static str> {
+) -> Result<Option<(Vec<ancora::medida::Medicao>, bool)>, &'static str> {
     let Some(ativo) = crate::selo::ativo() else {
         return Ok(None);
     };
     let vivas = crate::selo::medicoes_de(vivos)?;
+    let fora = !vivas.contains(&ativo.medicao);
+    Ok(Some((vivas, fora)))
+}
+
+/// O A2: a área com o S1 e o S2 de `valor - 1` e de `valor` para cada
+/// medição de `vivas` — a previsão de `L₁` ([`vivas_da_proxima`]) —, nas
+/// duas cópias. Devolve a área gravada, para a limpeza (A6).
+fn area_da_proxima(
+    valor: u64,
+    vivas: &[ancora::medida::Medicao],
+) -> Result<alloc::boxed::Box<ancora::area::Area>, &'static str> {
     let atual = valor.checked_sub(1).ok_or("a geracao seguinte e zero")?;
-    let area = area_para(&vivas, &[atual, valor])?;
+    let area = area_para(vivas, &[atual, valor])?;
     #[cfg(feature = "quedas")]
     crate::quedas::aqui(crate::quedas::Ponto::AreaDaProximaSelada);
     gravar_a_area(&area, QuedaNoMeio::DaProxima)?;
-    Ok(Some((area, !vivas.contains(&ativo.medicao))))
+    Ok(area)
 }
 
 /// O G2 da instalação de uma versão (o desenho da R13-I4, §3.3 e §3.5):
@@ -4859,12 +4883,22 @@ fn a_area_confere(vivas: &[ancora::medida::Medicao], valor: u64) -> bool {
     achadas == esperadas
 }
 
-/// O passo R antes de completar um avanço (o desenho, §2.4): com o selo
-/// medido ativo, a área reconstruída a partir do conjunto vivo e do
-/// journal — o S1 e os S2 de `atual` e de `pendente` —, nas duas cópias
-/// relidas. Uma queda pode ter deixado o A2 pela metade, ou nem começado:
-/// sem isto, o avanço mataria o único S2 que abre. Devolve a área gravada,
-/// ou `None` sem o selo ativo. Uma falha é o boot sem avançar.
+/// O passo R antes de completar um avanço (o desenho, §2.4), com o selo
+/// medido ativo, nesta ordem (o adversário da I5.1):
+///
+/// - o boot fora do conjunto vivo anotado logo que se sabe: se o A3 ou a
+///   área falham daqui em diante, a chave sai da memória do mesmo jeito, e
+///   o boot não sobe (ver [`abrir_em_ordem`]);
+/// - o A3: o controle de boot diz o journal antes de a área perder o S2 de
+///   `atual` das medições que saem — uma queda entre os dois não deixa o
+///   controle numa medição sem selo;
+/// - a área reconstruída a partir do conjunto vivo e do journal — o S1 e os
+///   S2 de `atual` e de `pendente` —, nas duas cópias relidas. Uma queda
+///   pode ter deixado o A2 pela metade, ou nem começado: sem isto, o avanço
+///   mataria o único S2 que abre.
+///
+/// Devolve a área gravada e se este boot está fora, ou `None` sem o selo
+/// ativo. Uma falha é o boot sem avançar.
 #[allow(clippy::type_complexity)]
 fn passo_r_antes_do_avanco(
     atual: u64,
@@ -4873,27 +4907,33 @@ fn passo_r_antes_do_avanco(
     let Some(ativo) = crate::selo::ativo() else {
         return Ok(None);
     };
-    let r = vivas_do_passo_r(&ativo).and_then(|(vivas, fora)| {
-        let area = area_para(&vivas, &[atual, pendente])?;
-        gravar_a_area(&area, QuedaNoMeio::DaProxima)?;
-        Ok((area, fora))
-    });
-    match r {
-        Ok((area, fora)) => {
-            crate::selo::auditar_o_passo_r(&alloc::format!(
-                "o passo R: a area do selo reconstruida do journal nas geracoes {atual} e {pendente}"
-            ));
-            Ok(Some((area, fora)))
-        }
-        Err(m) => {
-            crate::log_error!(
-                "persistencia",
-                "o passo R nao reconstruiu a area do selo: {} — a geracao nao avanca",
-                m
-            );
-            Err("o passo R nao reconstruiu a area do selo: a geracao nao avancou")
-        }
+    let nao_reconstruiu = |m: &str| {
+        crate::log_error!(
+            "persistencia",
+            "o passo R nao reconstruiu a area do selo: {} — a geracao nao avanca",
+            m
+        );
+        "o passo R nao reconstruiu a area do selo: a geracao nao avancou"
+    };
+    let (vivas, fora) = vivas_do_passo_r(&ativo).map_err(nao_reconstruiu)?;
+    if fora {
+        crate::selo::ficar_fora(&conjunto_vivo_do_journal());
     }
+    crate::slots::controle_do_passo_r().map_err(|m| {
+        crate::log_error!(
+            "persistencia",
+            "o passo R nao fez o controle de boot dizer o journal: {} — a geracao nao avanca",
+            m
+        );
+        "o passo R nao fez o controle de boot dizer o journal: a geracao nao avancou"
+    })?;
+    let area = area_para(&vivas, &[atual, pendente])
+        .and_then(|area| gravar_a_area(&area, QuedaNoMeio::DaProxima).map(|()| area))
+        .map_err(nao_reconstruiu)?;
+    crate::selo::auditar_o_passo_r(&alloc::format!(
+        "o passo R: a area do selo reconstruida do journal nas geracoes {atual} e {pendente}"
+    ));
+    Ok(Some((area, fora)))
 }
 
 /// O conjunto vivo do passo R, e se a medição deste boot está fora dele —

@@ -189,10 +189,12 @@ pub enum Ponto {
     /// O A6 pela metade: a cópia 0 limpa, e a 1 não. Também no passo R do
     /// boot. Conta como da última gravação.
     AreaLimpaNaCopia0 = 48,
-    /// A (b1) da versão (R13-I4, I5.1): a área gravada nas duas cópias — o
-    /// A2 de um avanço, ou o G2 da instalação de uma versão —, e o controle
-    /// de boot (o A3, ou o G3) ainda não gravado. Conta como da gravação do
-    /// registro (o A1 ou o G1).
+    /// A (b1) da versão (R13-I4, I5.1): na instalação de uma versão, a área
+    /// gravada nas duas cópias (o G2) e o controle de boot (o G3) não; num
+    /// avanço com o selo, nem o controle (o A3) nem a área (o A2) — o
+    /// controle vem antes da área nas transições que encolhem o conjunto
+    /// vivo (o adversário da I5.1). Conta como da gravação do registro (o
+    /// A1 ou o G1).
     AreaAntesDoControle = 49,
 }
 

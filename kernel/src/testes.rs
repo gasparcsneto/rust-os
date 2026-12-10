@@ -55229,8 +55229,20 @@ fn chaves_a_montagem_que_falha_deixa_a_execucao_da_morte_na_auditoria() -> Resul
                 }
                 // Uma entrada anotada para o próximo registro, como a de
                 // uma atualização A/B: sem execução, não pode ir ao disco.
+                // Legível: a que não se lê é a recusa da selagem, antes da
+                // montagem (ver o caso da morte com o estado ilegível).
+                let ativo = atualizacao::estado::Imagem::nova(
+                    atualizacao::Slot::A,
+                    1,
+                    [0x5a; 32],
+                    "0.0.1-caso",
+                )
+                .ok_or("a imagem do caso nao se monta")?;
+                let estado = atualizacao::estado::Estado::novo(ativo, None)
+                    .ok_or("o estado do caso nao se monta")?;
+                let (a, c) = crate::slots::campos(&estado);
                 crate::persistencia::anotar(crate::persistencia::entrada_da_atualizacao(
-                    b"a", b"b", "montagem",
+                    &a, &c, "montagem",
                 ));
                 if crate::persistencia::pendentes_de_teste() != 1 {
                     return Err("a entrada do caso nao ficou na fila");

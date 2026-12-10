@@ -1981,12 +1981,13 @@ fn a_producao_com_a_energia_caindo(b: &Bancada) -> Result<String, String> {
         (AREA_DA_PROXIMA_NA_COPIA_0, "no meio do G2"),
         (AREA_ANTES_DO_CONTROLE, "entre G2 e G3"),
     ];
-    // A confirmação: o ponto, o tipo do registro que ele conta, e o nome.
+    // A confirmação: o ponto, o tipo do registro que ele conta, e o nome. O
+    // controle (A3) vem antes da área (A2) — o adversário da I5.1.
     let na_confirmacao: [(u8, u16, &str); 6] = [
-        (AREA_DA_PROXIMA_SELADA, ATUALIZACAO, "entre A1 e A2"),
+        (AREA_ANTES_DO_CONTROLE, ATUALIZACAO, "entre A1 e A3"),
+        (AREA_DA_PROXIMA_SELADA, ATUALIZACAO, "entre A3 e A2"),
         (AREA_DA_PROXIMA_NA_COPIA_0, ATUALIZACAO, "no meio do A2"),
-        (AREA_ANTES_DO_CONTROLE, ATUALIZACAO, "entre A2 e A3"),
-        (GERACAO_PENDENTE, ATUALIZACAO, "entre A3 e A4"),
+        (GERACAO_PENDENTE, ATUALIZACAO, "entre A2 e A4"),
         (GERACAO_AVANCADA, ATUALIZACAO, "entre A4 e A5"),
         (AREA_ANTES_DA_LIMPEZA, SELAGEM, "entre A5 e A6"),
     ];
@@ -2213,12 +2214,13 @@ fn a_revogacao_no_corte(b: &Bancada) -> Result<String, String> {
         m.cortar_a_energia()?;
         let publica = escrita?;
         // No boot seguinte, na 1: a instalação (a operação 1) e o
-        // cancelamento (a 2), cortado entre o A1 e o A2. O ponto 45 vale
+        // cancelamento (a 2), cortado entre o A1 e o A3 — o controle ainda
+        // na tentativa da 2, e a área com o S2 de `k` dela. O ponto 49 vale
         // também no G2 da instalação, que é da operação 1: não cai ali.
         p::plano(
             &pr.disco,
             p::Plano {
-                ponto: p::ponto::AREA_DA_PROXIMA_SELADA,
+                ponto: p::ponto::AREA_ANTES_DO_CONTROLE,
                 tipo: OPERACAO,
                 gravacao: 2,
                 ..p::Plano::default()
@@ -2251,8 +2253,8 @@ fn a_revogacao_no_corte(b: &Bancada) -> Result<String, String> {
         let caiu = m.esperar_a_queda();
         let _ = cancelar.join();
         p::sem_plano(&pr.disco)?;
-        if caiu? != p::ponto::AREA_DA_PROXIMA_SELADA {
-            return Err("o cancelamento nao caiu entre o A1 e o A2".into());
+        if caiu? != p::ponto::AREA_ANTES_DO_CONTROLE {
+            return Err("o cancelamento nao caiu entre o A1 e o A3".into());
         }
         // A área da instalação, com o S2 de `k` da 1 e da 2: a cópia de
         // antes, guardada por quem tem o disco.
