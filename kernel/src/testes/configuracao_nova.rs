@@ -206,9 +206,12 @@ pub fn a_vista_do_encenado_pelos_resumos() -> Resultado {
 /// A encenação (`configuration.stage`): pelo Gate, com `system.update` —
 /// o observador é recusado pela permissão; o sistema chega ao comando, que
 /// recusa o pedido sem caminho pelo que ele é. Recusados pelo que são: um
-/// caminho fora da forma, uma exceção da medida (`rede`, `imagem`) e a
-/// chave do Duke em arquivo (`privado/chave`); com uma versão nova armada,
-/// a encenação inteira. O `clear` descarta.
+/// caminho fora da forma, uma exceção da medida (`rede`, `imagem`), a chave
+/// do Duke em arquivo (`privado/chave`) e todo caminho abaixo dela — que
+/// faria de `privado/chave` um diretório, que a lista da instantânea traz, e
+/// o boot decide a chave pela presença na lista (a revisão adversarial do
+/// lote da troca) —; com uma versão nova armada, a encenação inteira. O
+/// `clear` descarta.
 pub fn a_encenacao_pelo_gate_e_as_recusas() -> Resultado {
     super::com_agentes_de_teste(|| {
         let (mut agente, mut sessao) = super::conectado(1)?;
@@ -240,6 +243,12 @@ pub fn a_encenacao_pelo_gate_e_as_recusas() -> Resultado {
             ("imagem", Codigo::InvalidArgument),
             ("rede/outra", Codigo::InvalidArgument),
             ("privado/chave", Codigo::DenyPolicy),
+            // Abaixo da chave em arquivo: o pedido conjunto aceita um
+            // caminho sem leitor, e a raiz escrita teria o diretório
+            // `privado/chave` — presente para o boot, que recusa a
+            // identidade na compilação de produção.
+            ("privado/chave/x", Codigo::DenyPolicy),
+            ("privado/chave/a/b", Codigo::DenyPolicy),
         ] {
             match configuracao_nova::encenar(caminho, Some(b"x\n")) {
                 Err((c, _)) if c == codigo => {}
