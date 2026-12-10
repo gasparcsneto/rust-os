@@ -59,7 +59,8 @@ positivo de ponta a ponta da (g) pede o hardware da classe, fora da CI.
 
 - **Só a versão e a configuração aprovadas abrem.** O S1 e o S2 pedem os
   PCR {0, 2, 4, 7, 8} de um membro do conjunto vivo
-  (`selo::PCRS_DOS_SELOS`, `ancora/src/estagios.rs`); outra versão, outra
+  (`selo::PCRS_DOS_SELOS`, `kernel/src/selo.rs`; as políticas, em
+  `ancora/src/estagios.rs`); outra versão, outra
   configuração ou uma raiz meio escrita não abrem nada ("identidade: o selo
   medido nasce com o indice definido, o S1 e o S2, e abre pela uniao; outra
   configuracao nao abre"). A recusa diz "a versao ou a configuracao nao sao
@@ -116,7 +117,8 @@ continua sendo o da classe. Ver o cabeçalho de `kernel/src/boot_medido.rs`
 Sem o `EFI_TCG2_PROTOCOL`, ou com o `HashLogExtendEvent` falhando, o
 iniciador **não recusa**: diz na serial e no estado da entrega, e boota
 (`iniciador/src/medida.rs`, "Sem TPM, boota e relata"; o caso `sem-tpm` de
-`cargo xtask medicao medida`). O kernel também não recusa por isso: a
+`cargo xtask medicao medida` — o do `HashLogExtendEvent` que falha, com o TPM
+presente, não tem caso: o `swtpm` não o faz falhar). O kernel também não recusa por isso: a
 conferência do registro de eventos é informação (a I3). Num firmware
 honesto, o PCR 8 sem o `ev(M)` não é o de membro nenhum, e a identidade não
 abre: é negação de serviço. O que fica é que o iniciador não é uma barreira:
@@ -163,4 +165,6 @@ Os selos pedem os PCR 0, 2, 4 e 7 que o firmware mede, e nada os prevê numa
 troca: **atualizar o firmware, o iniciador ou as variáveis do Secure Boot
 tranca a identidade e as sementes**. A regra para o operador está em
 [OPERACAO](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3);
-a previsão é a C-3 (p), só para o PCR 0, trabalho seguinte.
+a previsão é a C-3 (p), para o iniciador (PCR 4) e o Secure Boot (PCR 7), e o
+estudo da (j), só para o firmware (PCR 0) — trabalho seguinte; o PCR 2 não
+tem janela.

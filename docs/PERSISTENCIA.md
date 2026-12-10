@@ -2335,7 +2335,7 @@ revoga ainda abre `I`. Os números são os pontos de `kernel/src/quedas.rs`.
 | entre o A5 e o A6 (47), no meio do A6 (48) | abre em `k+1`; o R limpa as sobras | não | não |
 | no G2 (45, 46) e entre o G2 e o G3 (49) | o controle ainda na versão de antes; o R refaz a área | não | — |
 | no nascimento, antes da cópia 0 (41, 42) | o índice sem área e sem journal: recusa, "reinstale" | — (nada estava em uso) | — |
-| no nascimento, entre as cópias (43, 44) | abre a cópia inteira, sem estado anterior, e pede o reparo | não | — |
+| no nascimento, com a cópia 0 (43) ou com as duas (44) | abre a cópia inteira, sem estado anterior, e pede o reparo | não | — |
 
 O único boot numa medição fora de `L₁` depois do A4 é o de um controle ou
 uma raiz reescritos por quem tem o disco: negação de serviço, que ele já
@@ -2368,8 +2368,9 @@ P-HISTORIA, e **não** decidida.
 
 ### O que fica fora
 
-- a previsão dos PCR 0, 2, 4 e 7 numa troca de firmware, de iniciador ou de
-  Secure Boot: a C-3 (p), trabalho seguinte;
+- a previsão dos PCR de uma troca de iniciador (4) e de Secure Boot (7) — a
+  C-3 (p) — e o estudo da (j) para o firmware (PCR 0), trabalho seguinte; o
+  PCR 2 não tem janela;
 - a (f1) e a (g) da C-4: a compilação de produção não faz nascer
   identidade nenhuma até elas;
 - a prova de origem do selado (a C-ORIGEM, A2 (d)): pendente com o dono;

@@ -389,8 +389,9 @@ Os selos da identidade pedem os PCR 0, 2, 4 e 7 que o firmware mede — o
 código do firmware (0), as ROMs das placas e os drivers que ele carrega
 (2), o iniciador na ESP (4) e as variáveis do Secure Boot (7) —, e o
 kernel, a cada selagem, os sela com os valores **de agora**: nada prevê os
-de depois de uma troca. Por isso, até a C-3 (p) — a previsão, só para o PCR
-0, trabalho seguinte —:
+de depois de uma troca. Por isso, até a C-3 — a previsão (p) do iniciador, PCR 4,
+e do Secure Boot, PCR 7, e o estudo da (j), só para o firmware, PCR 0:
+trabalho seguinte —:
 
 - **Atualizar o firmware, trocar o iniciador ou mudar as variáveis do
   Secure Boot tranca a identidade e as chaves de assinatura.** O boot
