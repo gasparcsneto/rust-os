@@ -469,9 +469,17 @@ pub fn a_conferencia_sobre_o_efetivo() -> Resultado {
     })
 }
 
+/// O grupo de administradores dos casos daqui no registro, com os papéis
+/// dados: o da configuração nova, com chaves que nenhum caso revoga — a
+/// governança da confirmação conta os ativos pelas lápides do journal da
+/// suíte ([`super::com_o_grupo_da_configuracao`]).
+fn com_o_grupo(papeis: [&str; 3], f: impl FnOnce() -> Resultado) -> Resultado {
+    super::com_o_grupo_da_configuracao(papeis, f)
+}
+
 /// Um pedido de quórum de `system.update` com `params`, pelas duas
-/// primeiras credenciais do grupo de teste; o alvo é o que a operação nomeia
-/// — o `C_c`, nas ações da configuração.
+/// primeiras credenciais do grupo de [`com_o_grupo`]; o alvo é o que a
+/// operação nomeia — o `C_c`, nas ações da configuração.
 fn pelo_quorum(params: &str, alvo: &str) -> Result<String, &'static str> {
     let r = super::com_sessao_de_teste(0, || {
         super::chamar("admin.challenge", r#"{"for":"system.update"}"#)
@@ -527,7 +535,7 @@ pub fn o_configure_pelo_quorum() -> Resultado {
     }
     let original = crate::slots::configuracoes_do_journal();
     let c_a = crate::slots::configuracao_ativa().ok_or("sem a configuracao ativa")?;
-    let r = super::com_grupo(["administrador", "administrador", "administrador"], || {
+    let r = com_o_grupo(["administrador", "administrador", "administrador"], || {
         com_o_encenado(Some(nada()), || {
             let agentes = medidos(Arquivo::Agentes);
             let mais = format!(
@@ -613,7 +621,7 @@ pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
     }
     let original = crate::slots::configuracoes_do_journal();
     let medida = configuracao::medida().ok_or("sem medida")?;
-    let r = super::com_grupo(["administrador", "administrador", "administrador"], || {
+    let r = com_o_grupo(["administrador", "administrador", "administrador"], || {
         com_o_encenado(None, || {
             let agentes = medidos(Arquivo::Agentes);
             let mais = format!(
@@ -841,7 +849,7 @@ fn configurar_com_o_agente(k: u8, nome: &str) -> Result<(String, [u8; 32]), &'st
         agente(k, nome)
     );
     let mut c_c = [0u8; 32];
-    super::com_grupo(["administrador", "administrador", "administrador"], || {
+    com_o_grupo(["administrador", "administrador", "administrador"], || {
         com_o_encenado(None, || {
             encenar("agentes", Some(mais.as_bytes()))?;
             c_c = configuracao_nova::c_do_encenado_de_teste()?;
@@ -867,8 +875,8 @@ fn ler_o_journal_de_novo() {
 }
 
 /// Roda `f` no boot sob a `C_c` — a instantânea com o arquivo de agentes
-/// `agentes` aplicado e a medida `c_c` —, com o grupo de teste no registro
-/// para o quórum, e devolve a instantânea e a medida de antes.
+/// `agentes` aplicado e a medida `c_c` —, com o grupo de [`com_o_grupo`]
+/// no registro para o quórum, e devolve a instantânea e a medida de antes.
 fn no_boot_sob_a_c_c(agentes: &str, c_c: [u8; 32], f: impl FnOnce() -> Resultado) -> Resultado {
     let medida = configuracao::medida().ok_or("sem medida")?;
     let (guardado, _) = configuracao::trocar_de_teste();
@@ -877,7 +885,7 @@ fn no_boot_sob_a_c_c(agentes: &str, c_c: [u8; 32], f: impl FnOnce() -> Resultado
         c: c_c,
         evento: medida.evento,
     }));
-    let r = super::com_grupo(["administrador", "administrador", "administrador"], f);
+    let r = com_o_grupo(["administrador", "administrador", "administrador"], f);
     configuracao::trocar_a_medida_de_teste(Some(medida));
     configuracao::devolver_de_teste(guardado);
     r
@@ -1165,7 +1173,7 @@ pub fn o_cancel_da_c_c_sob_ela_com_uma_versao_armada_recusa() -> Resultado {
             Ok(())
         })?;
         // Num boot da `C_a`, sem a versão: o `cancel` passa, como sempre.
-        super::com_grupo(["administrador", "administrador", "administrador"], || {
+        com_o_grupo(["administrador", "administrador", "administrador"], || {
             let r = acao("cancel", &c_c)?;
             if !r.contains(r#""executed":true"#) {
                 crate::log_error!("teste", "{}", r);
@@ -1220,7 +1228,7 @@ pub fn os_parametros_que_a_acao_nao_usa_recusam() -> Resultado {
             "`paths` so vai no `configure`",
         ),
     ];
-    super::com_grupo(["administrador", "administrador", "administrador"], || {
+    com_o_grupo(["administrador", "administrador", "administrador"], || {
         for (params, alvo, motivo) in &casos {
             let antes = (
                 crate::slots::estado_do_journal(),
@@ -1309,7 +1317,7 @@ pub fn a_auditoria_do_privado_so_o_caminho_e_o_estado() -> Resultado {
     }
     let original = crate::slots::configuracoes_do_journal();
     let novo = b"# o registro de pessoas do caso adversario\n";
-    let r = super::com_grupo(["administrador", "administrador", "administrador"], || {
+    let r = com_o_grupo(["administrador", "administrador", "administrador"], || {
         com_o_encenado(Some(nada()), || {
             encenar("privado/pessoas", Some(&novo[..]))?;
             let c_c = configuracao_nova::c_do_encenado_de_teste()?;

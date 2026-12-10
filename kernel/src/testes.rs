@@ -10111,7 +10111,7 @@ fn assinaturas_de_quorum(
             alloc::format!(
                 "{}:{}",
                 sigilo::hex(&publica_do_grupo(i)),
-                sigilo::hex_de(&sigilo::quorum::assinar(&GRUPO_DE_TESTE[i].1, &conteudo))
+                sigilo::hex_de(&sigilo::quorum::assinar(&grupo_em_uso()[i].1, &conteudo))
             )
         })
         .collect();
@@ -23370,13 +23370,43 @@ const GRUPO_DE_TESTE: [([u8; 32], [u8; 32], &str); 3] = [
     ([0xA3; 32], [0xB3; 32], "adm-3"),
 ];
 
+/// O grupo dos casos da configuração nova: três credenciais como as do
+/// [`GRUPO_DE_TESTE`], com chaves que **nenhum caso revoga**. A governança
+/// da confirmação conta os administradores ativos pelas lápides do journal
+/// (`configuracao_nova::governanca`), e o journal da suíte guarda para
+/// sempre as que os casos do `admin.revoke` gravam — as de `adm-2` e
+/// `adm-3`: com o grupo de teste, a confirmação que rodava depois deles na
+/// suíte inteira via um ativo só, e o quórum pede dois (o que a suíte
+/// inteira expôs na rodada da integração da troca, 10/12/2026). Nas rodadas
+/// filtradas, sem os casos do `admin.revoke` antes, o acoplamento não
+/// aparecia.
+const GRUPO_DA_CONFIGURACAO: [([u8; 32], [u8; 32], &str); 3] = [
+    ([0xD1; 32], [0xE1; 32], "adm-conf-1"),
+    ([0xD2; 32], [0xE2; 32], "adm-conf-2"),
+    ([0xD3; 32], [0xE3; 32], "adm-conf-3"),
+];
+
+/// Se o grupo no registro é o da configuração nova
+/// ([`com_o_grupo_da_configuracao`]); fora dele, o de teste.
+static GRUPO_DA_CONFIGURACAO_EM_USO: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// O grupo que está no registro: o de cada membro que assina, pelo índice.
+fn grupo_em_uso() -> &'static [([u8; 32], [u8; 32], &'static str); 3] {
+    if GRUPO_DA_CONFIGURACAO_EM_USO.load(core::sync::atomic::Ordering::SeqCst) {
+        &GRUPO_DA_CONFIGURACAO
+    } else {
+        &GRUPO_DE_TESTE
+    }
+}
+
 fn publica_do_grupo(i: usize) -> [u8; 32] {
-    sigilo::publica_de(&GRUPO_DE_TESTE[i].0)
+    sigilo::publica_de(&grupo_em_uso()[i].0)
 }
 
 /// A chave pública de assinatura do membro `i`: a que vai para o registro.
 fn assinatura_publica_do_grupo(i: usize) -> [u8; 32] {
-    sigilo::quorum::publica_de_assinatura(&GRUPO_DE_TESTE[i].1)
+    sigilo::quorum::publica_de_assinatura(&grupo_em_uso()[i].1)
 }
 
 /// Roda `f` com o grupo de teste no registro, cada um com o papel dado, e
@@ -23386,7 +23416,7 @@ fn com_grupo(papeis: [&str; 3], f: impl FnOnce() -> Resultado) -> Resultado {
         .map(|i| {
             (
                 publica_do_grupo(i),
-                GRUPO_DE_TESTE[i].2,
+                grupo_em_uso()[i].2,
                 papeis[i],
                 Some(assinatura_publica_do_grupo(i)),
             )
@@ -23406,6 +23436,29 @@ fn com_grupo(papeis: [&str; 3], f: impl FnOnce() -> Resultado) -> Resultado {
     registro_da_imagem();
     crate::autorizacao::carregar();
     let _ = crate::identidade::descartar_desafios();
+    resultado
+}
+
+/// [`com_grupo`] com o [`GRUPO_DA_CONFIGURACAO`]: o dos casos da
+/// configuração nova, que dependem de o grupo inteiro estar ativo no
+/// journal. Antes, confere que nenhuma chave dele tem lápide no journal da
+/// suíte — um caso que a revogasse reprova aqui, com o motivo, e não na
+/// conta da governança —; e a governança continua contando: um grupo com
+/// menos ativos que o M recusa a confirmação, e o caso reprova.
+fn com_o_grupo_da_configuracao(papeis: [&str; 3], f: impl FnOnce() -> Resultado) -> Resultado {
+    use core::sync::atomic::Ordering::SeqCst;
+    let lapides = crate::persistencia::sobreposicao().lapides;
+    if GRUPO_DA_CONFIGURACAO
+        .iter()
+        .any(|m| lapides.contains(&sigilo::publica_de(&m.0)))
+    {
+        return Err(
+            "uma chave do grupo da configuracao tem lapide no journal da suite: a governanca da confirmacao contaria menos ativos",
+        );
+    }
+    let antes = GRUPO_DA_CONFIGURACAO_EM_USO.swap(true, SeqCst);
+    let resultado = com_grupo(papeis, f);
+    GRUPO_DA_CONFIGURACAO_EM_USO.store(antes, SeqCst);
     resultado
 }
 
@@ -23521,7 +23574,7 @@ fn assinaturas_de(
         todas.push(assinatura_de(
             d,
             &publica_do_grupo(i),
-            &GRUPO_DE_TESTE[i].1,
+            &grupo_em_uso()[i].1,
             alvo,
             params,
         )?);
