@@ -43488,6 +43488,10 @@ static CASOS: &[Caso] = &[
         f: configuracao_nova::sem_compactacao_a_confirmacao_passa_com_o_journal_lido_de_novo,
     },
     Caso {
+        nome: "configuracao nova: a confirmacao confere contra o replay: o que o boot sob a C_c citou nao a tranca, o que um boot da C_a citou depois do configure sim",
+        f: configuracao_nova::a_citacao_do_boot_sob_a_c_c_nao_tranca_a_confirmacao,
+    },
+    Caso {
         nome: "configuracao nova: com uma POLITICA no journal, os tetos e o alcance valem com os papeis do grupo que vai vigorar",
         f: configuracao_nova::a_politica_do_journal_confere_os_tetos_do_grupo_novo,
     },

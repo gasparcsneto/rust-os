@@ -1287,7 +1287,13 @@ fn abrir_de_fato() -> Result<Estado, &'static str> {
         }),
     };
     let lido = match lido {
-        Ok(l) => l,
+        Ok(l) => {
+            // O replay terminou: a fotografia do que ele citou, antes de
+            // qualquer gravação deste boot (a revisão adversarial do lote
+            // da troca, M-1) — ver [`sobreposicao_do_replay`].
+            fotografar_a_sobreposicao();
+            l
+        }
         Err(diario::Interrompido::Meio(m)) => return Err(m),
         Err(diario::Interrompido::Recusado { sequencia, motivo }) => {
             crate::log_error!(
@@ -6301,15 +6307,51 @@ fn citar_o_registro<'a>(tipo_do_registro: u16, entradas: impl IntoIterator<Item 
     });
 }
 
-/// A leitura do journal começa: nada citado.
+/// A leitura do journal começa: nada citado, e nenhuma fotografia.
 fn esquecer_a_sobreposicao() {
     let velha =
         crate::arch::sem_interrupcoes(|| SOBREPOSICAO.lock().replace(Sobreposicao::default()));
     drop(velha);
+    let velha = crate::arch::sem_interrupcoes(|| DO_REPLAY.lock().take());
+    drop(velha);
+}
+
+/// A sobreposição como o replay a deixou, ou nenhuma, se o journal deste
+/// boot não terminou de se ler.
+static DO_REPLAY: Mutex<Option<Sobreposicao>> = Mutex::new(None);
+
+/// O replay terminou: guarda a sobreposição dele.
+fn fotografar_a_sobreposicao() {
+    let agora = crate::arch::sem_interrupcoes(|| SOBREPOSICAO.lock().clone()).unwrap_or_default();
+    let velha = crate::arch::sem_interrupcoes(|| DO_REPLAY.lock().replace(agora));
+    drop(velha);
+}
+
+/// O que o journal sobrepõe à configuração como o **replay** deste boot o
+/// deixou — antes de qualquer gravação deste boot —, ou `None`, se o
+/// journal deste boot não terminou de se ler (a revisão adversarial do lote
+/// da troca, M-1).
+///
+/// A confirmação da configuração nova confere contra ela, e não contra a
+/// de agora ([`sobreposicao`]): ela só roda num boot sob a `C_c`, e o que
+/// este boot citou parte do efetivo `f(M, C_c, J)` — não desfaz nenhuma
+/// mudança aprovada. A de agora guarda só a **última** posição de cada
+/// chave, nome ou política, e uma citação deste boot esconderia, por cima,
+/// a de um boot da `C_a` depois do `configure`, que desfaz; a fotografia
+/// guarda a posição de toda citação até o fim do replay — a de um boot da
+/// `C_a`, mesmo citada de novo depois por um boot sob a `C_c`, fica nela
+/// depois do `configure`. Na suíte, a sobreposição de teste
+/// ([`trocar_a_sobreposicao_de_teste`]) vale para as duas.
+pub fn sobreposicao_do_replay() -> Option<Sobreposicao> {
+    #[cfg(feature = "modo-teste")]
+    if let Some(s) = crate::arch::sem_interrupcoes(|| SOBREPOSICAO_DE_TESTE.lock().clone()) {
+        return Some(s);
+    }
+    crate::arch::sem_interrupcoes(|| DO_REPLAY.lock().clone())
 }
 
 /// Só para a suíte: o que a conferência lê no lugar da sobreposição do
-/// journal ([`sobreposicao`]), ou nenhum.
+/// journal ([`sobreposicao`] e [`sobreposicao_do_replay`]), ou nenhum.
 #[cfg(feature = "modo-teste")]
 static SOBREPOSICAO_DE_TESTE: Mutex<Option<Sobreposicao>> = Mutex::new(None);
 
@@ -7290,6 +7332,7 @@ pub unsafe fn destravar() {
         SELAGEM_LIDA.force_unlock();
         NA_EXECUCAO.force_unlock();
         SOBREPOSICAO.force_unlock();
+        DO_REPLAY.force_unlock();
     }
     NA_EXECUCAO_DE.store(0, Ordering::Release);
     DONO_DA_ORDEM.store(0, Ordering::Release);

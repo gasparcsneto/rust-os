@@ -988,6 +988,138 @@ pub fn sem_compactacao_a_confirmacao_passa_com_o_journal_lido_de_novo() -> Resul
     devolver_as_configuracoes(original).and(r)
 }
 
+// ---------------------------------------------------------------------------
+// A revisão adversarial do lote da troca
+// ---------------------------------------------------------------------------
+
+/// Grava a citação da primeira pessoa do arquivo deste boot como a troca
+/// da própria senha a grava (`CREDENCIAL_ROTACIONADA`, com a linha
+/// inteira), com a credencial de agora — o journal a cita pelo
+/// identificador e pelo nome, e nada muda.
+fn citar_a_pessoa_do_arquivo() -> Resultado {
+    let r = crate::pessoas::resumidas_do_arquivo()
+        .into_iter()
+        .next()
+        .ok_or("o arquivo de pessoas da imagem nao tem ninguem")?;
+    let mut p = crate::pessoas::todas()
+        .into_iter()
+        .find(|p| p.id == r.id)
+        .ok_or("a pessoa do arquivo nao esta no registro")?;
+    let mut linha = sigilo::pessoas::linha(&p);
+    let mut entradas = alloc::vec![crate::persistencia::entrada_de_teste(
+        diario::estado::tipo::CREDENCIAL_ROTACIONADA,
+        &[linha.as_bytes()]
+    )];
+    sigilo::zeroize::Zeroize::zeroize(&mut linha);
+    let gravado =
+        crate::persistencia::gravar_a_operacao_de_teste("credential.change_self", &mut entradas);
+    for e in &mut entradas {
+        sigilo::zeroize::Zeroize::zeroize(e);
+    }
+    // A cópia da credencial se zera no lugar, como a conferência zera a
+    // dela (a revisão adversarial do lote da troca, I-3).
+    crate::pessoas::zerar_a_credencial(&mut p.credencial);
+    let sigilo::credencial::Credencial::Senha {
+        sal, verificador, ..
+    } = &p.credencial;
+    if sal.iter().chain(verificador.iter()).any(|b| *b != 0) {
+        return Err("a credencial da copia nao se zerou");
+    }
+    gravado
+}
+
+/// Grava a política de agora, como o `policy.write` a grava.
+fn gravar_a_politica() -> Resultado {
+    let politica = crate::autorizacao::com_politica(|p| p.texto());
+    let mut entradas = alloc::vec![crate::persistencia::entrada_de_teste(
+        diario::estado::tipo::POLITICA,
+        &[politica.as_bytes()]
+    )];
+    crate::persistencia::gravar_a_operacao_de_teste("policy.write", &mut entradas)
+}
+
+/// O que cada boot grava antes da confirmação, num cenário de
+/// [`a_citacao_do_boot_sob_a_c_c_nao_tranca_a_confirmacao`].
+#[derive(Clone, Copy)]
+enum Gravar {
+    Nada,
+    APessoa,
+    APolitica,
+}
+
+impl Gravar {
+    fn fazer(self) -> Resultado {
+        match self {
+            Gravar::Nada => Ok(()),
+            Gravar::APessoa => citar_a_pessoa_do_arquivo(),
+            Gravar::APolitica => gravar_a_politica(),
+        }
+    }
+}
+
+/// Um cenário: o `configure` (num boot da `C_a`), o que esse boot grava
+/// depois dele (`no_c_a`), o journal lido de novo — o boot sob a `C_c`, e a
+/// fotografia do replay —, o que este boot grava (`no_c_c`), e a
+/// confirmação: passa, ou recusa com `recusa` no motivo e o `C_c` ainda
+/// candidato.
+fn cenario_da_janela(k: u8, no_c_a: Gravar, no_c_c: Gravar, recusa: Option<&str>) -> Resultado {
+    let original = crate::slots::configuracoes_do_journal();
+    let r = super::com_o_registro_devolvido(|| {
+        let nome = format!("caso-lote-janela-{k:02x}");
+        let (agentes, c_c) = configurar_com_o_agente(k, &nome)?;
+        no_c_a.fazer()?;
+        ler_o_journal_de_novo();
+        no_boot_sob_a_c_c(&agentes, c_c, || {
+            no_c_c.fazer()?;
+            let r = acao("confirm-configuration", &c_c)?;
+            let confirmada = crate::slots::configuracoes_do_journal()
+                == Some(crate::slots::Configuracoes {
+                    ativa: c_c,
+                    candidata: None,
+                });
+            match recusa {
+                None if r.contains(r#""executed":true"#) && confirmada => Ok(()),
+                None => {
+                    crate::log_error!("teste", "{:02x}: {}", k, r);
+                    Err("o que o boot sob a C_c gravou trancou a confirmacao: so o replay conta")
+                }
+                Some(m)
+                    if r.contains(r#""executed":false"#)
+                        && r.contains(m)
+                        && crate::slots::configuracoes_do_journal().and_then(|c| c.candidata)
+                            == Some(c_c) =>
+                {
+                    Ok(())
+                }
+                Some(_) => {
+                    crate::log_error!("teste", "{:02x}: {}", k, r);
+                    Err("a confirmacao nao recusou o que um boot da C_a citou depois do configure")
+                }
+            }
+        })
+    });
+    devolver_as_configuracoes(original).and(r)
+}
+
+/// A confirmação confere contra a **fotografia** da sobreposição tirada
+/// quando o replay termina, e não contra a de agora (a revisão adversarial
+/// do lote da troca, M-1): o que o próprio boot sob a `C_c` grava — a troca
+/// da senha de uma pessoa da `C_c`, um `policy.write` — parte do efetivo e
+/// não desfaz nada, e não tranca a confirmação; a pessoa citada num boot
+/// da `C_a` depois do `configure` a recusa, e citada lá e de novo no boot
+/// sob a `C_c` também — a fotografia guarda a citação do boot da `C_a`, que
+/// a de agora esconderia sob a nova, se só a deste boot se tirasse dela.
+pub fn a_citacao_do_boot_sob_a_c_c_nao_tranca_a_confirmacao() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let pessoa = "uma pessoa que a configuracao nova traz";
+    cenario_da_janela(0x61, Gravar::Nada, Gravar::APessoa, None)?;
+    cenario_da_janela(0x62, Gravar::Nada, Gravar::APolitica, None)?;
+    cenario_da_janela(0x63, Gravar::APessoa, Gravar::Nada, Some(pessoa))?;
+    cenario_da_janela(0x64, Gravar::APessoa, Gravar::APessoa, Some(pessoa))
+}
+
 /// O arquivo de administradores de agora com o último trocado por um novo,
 /// das privadas `[k; 32]`, com o papel `papel`.
 fn com_o_ultimo_administrador(k: u8, nome: &str, papel: &str) -> Result<String, &'static str> {

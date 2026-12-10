@@ -471,20 +471,34 @@ fn contra_o_journal(
 /// está mais neste boot, e uma citação nova do que a `C_c` traz recusa sem
 /// saber se a mudança aprovada a tocava.
 ///
+/// `j` é a sobreposição **do replay** deste boot
+/// ([`crate::persistencia::sobreposicao_do_replay`]), e não a de agora (a
+/// revisão adversarial do lote da troca, M-1): a confirmação só roda num
+/// boot sob a `C_c`, e o que ele mesmo citou — a troca da própria senha de
+/// uma pessoa da `C_c`, um `policy.write` — parte do efetivo `f(M, C_c, J)`
+/// e não desfaz nenhuma mudança aprovada; contado, trancaria a confirmação
+/// para sempre. O que um boot da `C_a` citou depois do `configure` está na
+/// fotografia, mesmo que um boot sob a `C_c` o tenha citado de novo: a
+/// posição só cresce, e continua depois do `configure`. Um boot anterior
+/// sob a `C_c` também está nela: a conta é conservadora, e a recusa pede
+/// confirmar logo no primeiro boot sob a `C_c`.
+///
 /// E o journal compactado depois do `configure` recusa sempre (a revisão
 /// adversarial da I5.2, M-1): na leitura da base, o que ele citou entre o
 /// `configure` e a compactação fica na posição do `configure` ou antes, e
 /// "depois" não se sabe mais ([`crate::persistencia::Sobreposicao`]). O
 /// operador cancela e configura de novo: o `configure` novo confere todo o
-/// journal, a base inteira.
+/// journal, a base inteira. A marca vale na fotografia e na de agora
+/// (`na_base_agora`).
 fn contra_o_journal_depois(
     j: &crate::persistencia::Sobreposicao,
     depois_de: Option<u64>,
+    na_base_agora: bool,
 ) -> Result<(), Falha> {
     let Some(p) = depois_de else {
         return Ok(());
     };
-    if j.configure_na_base {
+    if j.configure_na_base || na_base_agora {
         return Err(falha(
             Codigo::DenyPolicy,
             "o journal foi compactado depois do configure, e a ordem do que ele citou depois se perdeu: cancele e configure de novo",
@@ -754,7 +768,16 @@ fn conferir_com(
         Modo::Configurar { .. } => contra_o_journal(encenados, j)?,
         Modo::Confirmar { depois_de } => {
             interpretar_os_medidos()?;
-            contra_o_journal_depois(j, *depois_de)?
+            // Contra o que o replay deste boot citou, e não contra o de
+            // agora: este boot roda sob a `C_c`, e o que ele citou não
+            // desfaz nada (a revisão adversarial do lote da troca, M-1). Sem
+            // a fotografia, a de agora — que é mais.
+            let do_replay = crate::persistencia::sobreposicao_do_replay();
+            contra_o_journal_depois(
+                do_replay.as_ref().unwrap_or(j),
+                *depois_de,
+                j.configure_na_base,
+            )?
         }
     }
     governanca(encenados, j, modo)?;
