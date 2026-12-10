@@ -302,6 +302,10 @@ const CENARIOS: &[Cenario] = &[
         nome: "a configuracao nova pelo quorum na imagem de producao: a politica de exemplo encenada, o encenado trocado recusado, a raiz escrita pela ferramenta, o boot sob a C_c abre, a confirmacao, e a raiz de antes nao abre mais",
         rodar: a_configuracao_nova_pelo_quorum,
     },
+    Cenario {
+        nome: "a atualizacao conjunta pelo quorum: a versao e a configuracao num pedido so, com os quatro pares; os quatro boots (M_a|M_c) x (C_a|C_c) abrem; a versao confirmada e depois a configuracao, e so a final abre; o configure que tira a chave de M_a recusado",
+        rodar: a_atualizacao_conjunta,
+    },
 ];
 
 /// Os cenários que precisam do kernel com os pontos de queda.
@@ -357,6 +361,10 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
     Cenario {
         nome: "o cancelamento da C_c cortado entre o A1 e o A4 com a raiz em C_c: o boot seguinte completa o avanco e para com o C_a a escrever, sem laco; outro boot em C_c nao abre; C_a abre",
         rodar: o_cancelamento_da_configuracao_no_corte,
+    },
+    Cenario {
+        nome: "a volta da tentativa da atualizacao conjunta com a raiz nova: a versao 2 em panico nas tentativas volta para a 1 sob a C_c, com a identidade; a configuracao se confirma, e a C_a nao abre mais",
+        rodar: a_volta_da_conjunta_com_a_raiz_nova,
     },
 ];
 
@@ -2150,6 +2158,258 @@ fn o_cancelamento_da_configuracao_no_corte(b: &Bancada) -> Result<String, String
             "o cancelamento de C_c {} cortado; o boot seguinte completou e parou dizendo C_a {}; C_c nao abre mais; C_a abre",
             &sigilo::hex(&c_c)[..8],
             &sigilo::hex(&c_a)[..8]
+        ))
+    })();
+    pr.apagar();
+    r
+}
+
+/// A máquina no slot `slot`, conferida, com a autoridade e a identidade
+/// `publica` aberta do selo e a persistência disponível — com a versão ou a
+/// configuração nova ainda armadas, que [`Producao::conferir`] não aceita.
+fn abre_armada(m: &mut Ligada, o_que: &str, slot: &str, publica: &[u8; 32]) -> Result<(), String> {
+    let s = situacao(m)?;
+    s.exigir(
+        o_que,
+        s.slot == slot && s.conferida && s.autoridade == "granted",
+    )?;
+    if p::identidade_com_origem(m, "sealed")? != *publica {
+        return Err(format!("{o_que}: abriu outra identidade que a nascida"));
+    }
+    let estado = p::persistencia_de(m)?;
+    if estado.estado != "available" {
+        return Err(format!(
+            "{o_que}: a persistencia {} ({})",
+            estado.estado, estado.motivo
+        ));
+    }
+    Ok(())
+}
+
+/// O que o pedido conjunto armou: a identidade nascida, os dois `M` e os
+/// dois `C`, e o `/etc/duke` de antes e o novo.
+struct Conjunta {
+    publica: [u8; 32],
+    c_a: [u8; 32],
+    c_c: [u8; 32],
+    velho: PathBuf,
+    novo: PathBuf,
+}
+
+/// O primeiro boot da imagem de produção `(M_a, C_a)`, com a identidade
+/// nascida: a versão 2 escrita pelo agente do operador; um `configure` que
+/// tira do registro de atualização a chave que assinou `M_a`, recusado
+/// (A9); a configuração nova — a política de exemplo com uma linha a mais
+/// — encenada pela ferramenta do operador; e o pedido conjunto
+/// `install`+`configuration` pelo quórum, com os quatro pares
+/// `(M_a|M_c) × (C_a|C_c)` enumerados (o desenho da R13-I4, §3.4, A9). A
+/// energia cortada sem reiniciar: o controle aponta para a tentativa.
+fn armar_a_conjunta(pr: &Producao, arch: Arquitetura) -> Result<Conjunta, String> {
+    let m_a = manifesto_no_slot(&pr.disco, Slot::A)?;
+    let m_c = pr.v2.resumo;
+    let velho = pr.etc_duke_em("conjunta-velha")?;
+    let c_a = super::configuracao::c_do_diretorio(&velho)?;
+    let novo = pr.etc_duke_em("conjunta-nova")?;
+    let mut politica =
+        std::fs::read(novo.join("politica")).map_err(|e| format!("a politica: {e}"))?;
+    politica.extend_from_slice(b"# a configuracao nova da atualizacao conjunta\n");
+    std::fs::write(novo.join("politica"), &politica).map_err(|e| format!("{e}"))?;
+    let c_c = super::configuracao::c_do_diretorio(&novo)?;
+    let sem_a_chave = pr.etc_duke_em("conjunta-sem-a-chave")?;
+    let (_, linha, _) = producao::chave_nova("atualizacao", "publicador-2", None)?;
+    std::fs::write(sem_a_chave.join("atualizacao"), linha).map_err(|e| format!("{e}"))?;
+    let mut m = pr.subir(arch)?;
+    let r = (|| -> Result<[u8; 32], String> {
+        let (publica, mut agente) = pr.escrever_a_versao_2(arch, &mut m)?;
+        // O `configure` que tira a chave de `M_a`: recusado (A9).
+        let (c_x, _) = super::configuracao::encenar(&mut agente, &sem_a_chave)?;
+        let r = pr.quorum_da_configuracao(&mut agente, "configure", &c_x)?;
+        if p::executou(&r) || !r.contains("que assinou uma versao do conjunto vivo") {
+            return Err(format!(
+                "o configure que tira a chave de M_a do registro de atualizacao nao foi recusado (A9)\n  {r}"
+            ));
+        }
+        let (encenado, _) = super::configuracao::encenar(&mut agente, &novo)?;
+        if encenado != c_c {
+            return Err("o C encenado pela ferramenta nao e o do diretorio novo".into());
+        }
+        let par =
+            |m: &[u8; 32], c: &[u8; 32]| format!(r#""{}:{}""#, sigilo::hex(m), sigilo::hex(c));
+        let pares = [
+            par(&m_a, &c_a),
+            par(&m_a, &c_c),
+            par(&m_c, &c_a),
+            par(&m_c, &c_c),
+        ];
+        let r = super::quorum_pelo_operador(
+            &mut agente,
+            "system.update",
+            &format!(
+                r#"{{"action":"install","manifest":"{}","configuration":"{}","pairs":[{}]}}"#,
+                sigilo::hex(&m_c),
+                sigilo::hex(&c_c),
+                pares.join(",")
+            ),
+            &pr.administradores[..2],
+        )?;
+        if !p::executou(&r) {
+            return Err(format!(
+                "o pedido conjunto install+configuration com os quatro pares nao executou\n  {r}"
+            ));
+        }
+        Ok(publica)
+    })();
+    m.cortar_a_energia()?;
+    Ok(Conjunta {
+        publica: r?,
+        c_a,
+        c_c,
+        velho,
+        novo,
+    })
+}
+
+/// O controle de boot sem a tentativa, como quem tem o disco o deixa: o
+/// boot seguinte é a versão ativa, e a reconciliação o aponta de volta
+/// para a tentativa pelo journal.
+fn sem_a_tentativa(disco: &Path) -> Result<(), String> {
+    forjar(disco, |c| {
+        c.tentativa = None;
+        c.restantes = 0;
+    })
+}
+
+/// A atualização conjunta (o desenho da R13-I4, §3.4 e o plano da §7; a
+/// I-5 da revisão adversarial do lote da troca), na imagem de produção com
+/// a identidade nascida: o pedido conjunto pelo quórum, com os quatro
+/// pares — e antes dele o `configure` que tira a chave de `M_a`, recusado
+/// —; os quatro boots `(M_a|M_c) × (C_a|C_c)` abrem a identidade do selo —
+/// os dois de `M_a` com o controle sem a tentativa, e os de `M_c` pela
+/// tentativa, que confirma a versão —; a configuração confirmada pelo
+/// quórum no boot `(M_c, C_c)`; e então só a final abre: a raiz de antes
+/// não abre mais nada.
+fn a_atualizacao_conjunta(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let pr = Producao::montar(b, "conjunta")?;
+    let r = (|| -> Result<String, String> {
+        let a = armar_a_conjunta(&pr, arch)?;
+        let publica = a.publica;
+        // `(M_a, C_a)` e `(M_a, C_c)`, com a versão e a configuração armadas.
+        for (dir, c, o_que) in [
+            (&a.velho, &a.c_a, "(M_a, C_a) com a conjunta armada"),
+            (&a.novo, &a.c_c, "(M_a, C_c) com a conjunta armada"),
+        ] {
+            pr.escrever_a_raiz(dir, c)?;
+            sem_a_tentativa(&pr.disco)?;
+            let mut m = pr.subir(arch)?;
+            let r = abre_armada(&mut m, o_que, "a", &publica);
+            m.cortar_a_energia()?;
+            r?;
+        }
+        // `(M_c, C_a)`: a tentativa abre e confirma a versão; a configuração
+        // continua armada.
+        pr.escrever_a_raiz(&a.velho, &a.c_a)?;
+        let mut m = pr.subir(arch)?;
+        let r = pr.conferir(&mut m, "(M_c, C_a): a versao confirmada", "b", 2, &publica);
+        m.cortar_a_energia()?;
+        r?;
+        // `(M_c, C_c)`: abre, e a configuração se confirma pelo quórum.
+        pr.escrever_a_raiz(&a.novo, &a.c_c)?;
+        let mut m = pr.subir(arch)?;
+        let r = (|| -> Result<(), String> {
+            pr.conferir(&mut m, "(M_c, C_c) antes da confirmacao", "b", 2, &publica)?;
+            let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &pr.sistema, &publica)?;
+            let r = pr.quorum_da_configuracao(&mut agente, "confirm-configuration", &a.c_c)?;
+            if !p::executou(&r) {
+                return Err(format!(
+                    "a confirmacao da configuracao no boot (M_c, C_c) nao executou\n  {r}"
+                ));
+            }
+            Ok(())
+        })();
+        m.cortar_a_energia()?;
+        r?;
+        // Só a final abre: a raiz de antes não abre mais nada.
+        pr.escrever_a_raiz(&a.velho, &a.c_a)?;
+        nao_abre(&pr, arch, "(M_c, C_a) depois das duas confirmacoes")?;
+        pr.escrever_a_raiz(&a.novo, &a.c_c)?;
+        let mut m = pr.subir(arch)?;
+        let r = pr.conferir(&mut m, "(M_c, C_c) confirmada", "b", 2, &publica);
+        m.cortar_a_energia()?;
+        r?;
+        Ok(format!(
+            "producao-1 -> producao-2 e C_a {} -> C_c {} num pedido so, com os quatro pares; os quatro boots abriram; so (M_c, C_c) abre depois; o configure sem a chave de M_a recusado; identidade {}",
+            &sigilo::hex(&a.c_a)[..8],
+            &sigilo::hex(&a.c_c)[..8],
+            &sigilo::hex(&publica)[..8]
+        ))
+    })();
+    pr.apagar();
+    r
+}
+
+/// A volta da tentativa da atualização conjunta com a raiz nova (o plano da
+/// R13-I4, §7; a I-5 da revisão adversarial do lote da troca): o pedido
+/// conjunto armado, a raiz escrita na `C_c`, e a versão 2 em pânico antes
+/// de se confirmar em toda tentativa. O iniciador conta três, e a versão 1
+/// volta e desfaz **sob a `C_c`** — `(M_a, C_c)`, do conjunto vivo —, com a
+/// identidade nascida; a configuração continua armada e se confirma pelo
+/// quórum nesse boot. Depois, a raiz de antes não abre mais, e a nova abre
+/// na versão 1.
+fn a_volta_da_conjunta_com_a_raiz_nova(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let pr = Producao::montar(b, "conjunta-volta")?;
+    let r = (|| -> Result<String, String> {
+        let a = armar_a_conjunta(&pr, arch)?;
+        let publica = a.publica;
+        pr.escrever_a_raiz(&a.novo, &a.c_c)?;
+        p::plano(
+            &pr.disco,
+            p::Plano {
+                ponto: ponto::ANTES_DA_CONFIRMACAO,
+                bandeiras: PANICO_NA_CONFIRMACAO,
+                ..p::Plano::default()
+            },
+        )?;
+        let mut m = pr.subir(arch)?;
+        let r = (|| -> Result<(), String> {
+            let s = situacao(&mut m)?;
+            s.na_versao("a volta da conjunta sob a C_c", "a", 1)?;
+            s.exigir(
+                "a velha, desfeita",
+                s.modo == "desfeita" && s.reconciliacao == "desfazer",
+            )?;
+            if p::identidade_com_origem(&mut m, "sealed")? != publica {
+                return Err("a versao 1 de volta sob a C_c abriu outra identidade".into());
+            }
+            let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &pr.sistema, &publica)?;
+            let r = pr.quorum_da_configuracao(&mut agente, "confirm-configuration", &a.c_c)?;
+            if !p::executou(&r) {
+                return Err(format!(
+                    "a confirmacao da configuracao depois da volta da versao nao executou\n  {r}"
+                ));
+            }
+            Ok(())
+        })();
+        m.cortar_a_energia()?;
+        r?;
+        p::sem_plano(&pr.disco)?;
+        pr.escrever_a_raiz(&a.velho, &a.c_a)?;
+        nao_abre(
+            &pr,
+            arch,
+            "(M_a, C_a) depois da confirmacao da configuracao",
+        )?;
+        pr.escrever_a_raiz(&a.novo, &a.c_c)?;
+        let mut m = pr.subir(arch)?;
+        let r = pr.conferir(&mut m, "(M_a, C_c) confirmada", "a", 1, &publica);
+        m.cortar_a_energia()?;
+        r?;
+        Ok(format!(
+            "a conjunta armada, a raiz em C_c {}; a versao 2 em panico nas {TENTATIVAS} tentativas voltou para a 1 sob a C_c, com a identidade {}; a configuracao confirmada; C_a {} nao abre",
+            &sigilo::hex(&a.c_c)[..8],
+            &sigilo::hex(&publica)[..8],
+            &sigilo::hex(&a.c_a)[..8]
         ))
     })();
     pr.apagar();
