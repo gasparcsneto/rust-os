@@ -794,60 +794,93 @@ fn a_sobreposicao_de_verdade() -> Resultado {
 // A revisão adversarial da I5.2
 // ---------------------------------------------------------------------------
 
+/// O `configure` pelo quórum de uma configuração com o agente novo das
+/// privadas `[k; 32]` acrescentado: o arquivo de agentes dela e o `C_c`.
+fn configurar_com_o_agente(k: u8, nome: &str) -> Result<(String, [u8; 32]), &'static str> {
+    let agentes = medidos(Arquivo::Agentes);
+    let mais = format!(
+        "{}{}",
+        core::str::from_utf8(&agentes).unwrap_or(""),
+        agente(k, nome)
+    );
+    let mut c_c = [0u8; 32];
+    super::com_grupo(["administrador", "administrador", "administrador"], || {
+        com_o_encenado(None, || {
+            encenar("agentes", Some(mais.as_bytes()))?;
+            c_c = configuracao_nova::c_do_encenado_de_teste()?;
+            let r = acao("configure", &c_c)?;
+            if !r.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{}", r);
+                return Err("o configure pelo quorum nao executou");
+            }
+            Ok(())
+        })
+    })?;
+    Ok((mais, c_c))
+}
+
+/// O journal lido de novo, como no boot seguinte.
+fn ler_o_journal_de_novo() {
+    crate::persistencia::em_ordem(|| {
+        crate::persistencia::fechar_de_teste();
+        super::de_volta_a_imagem();
+        crate::mensagens::como_na_imagem_de_teste();
+        crate::persistencia::abrir();
+    });
+}
+
+/// Roda `f` no boot sob a `C_c` — a instantânea com o arquivo de agentes
+/// `agentes` aplicado e a medida `c_c` —, com o grupo de teste no registro
+/// para o quórum, e devolve a instantânea e a medida de antes.
+fn no_boot_sob_a_c_c(agentes: &str, c_c: [u8; 32], f: impl FnOnce() -> Resultado) -> Resultado {
+    let medida = configuracao::medida().ok_or("sem medida")?;
+    let (guardado, _) = configuracao::trocar_de_teste();
+    configuracao::aplicar_de_teste(&[("agentes", Some(agentes.as_bytes()))]);
+    configuracao::trocar_a_medida_de_teste(Some(configuracao::Medida {
+        c: c_c,
+        evento: medida.evento,
+    }));
+    let r = super::com_grupo(["administrador", "administrador", "administrador"], f);
+    configuracao::trocar_a_medida_de_teste(Some(medida));
+    configuracao::devolver_de_teste(guardado);
+    r
+}
+
 /// A compactação entre o `configure` e a confirmação (a revisão adversarial
-/// da I5.2, M-1): a `POLITICA` que o journal gravou **depois** do
-/// `configure` continua depois dele na leitura do journal compactado — a do
-/// boot seguinte, o da confirmação. Dobrada antes dele, a confirmação
-/// refeita não a vê, e confirma uma configuração cuja política não vigora.
-pub fn a_compactacao_guarda_a_ordem_do_configure() -> Resultado {
+/// da I5.2, M-1). A base leva as entradas de autoridade na ordem da
+/// história e o estado da atualização no fim: na leitura dela, a `POLITICA`
+/// que o journal gravou **depois** do `configure` fica na posição dele ou
+/// antes, e "depois" não se sabe mais. A confirmação no boot sob a `C_c`,
+/// com o journal compactado e lido de novo, **recusa** — o journal foi
+/// compactado depois do `configure`: o operador configura de novo —, e o
+/// `C_c` continua candidato; duas vezes, a segunda compactando a base da
+/// primeira. A compactação e a base não mudam (a ordem na base é proposta
+/// ao dono, P-HISTORIA e C-COMPACTA).
+pub fn a_compactacao_entre_o_configure_e_a_confirmacao_recusa() -> Resultado {
     if !de_um_slot() {
         return Ok(());
     }
     let original = crate::slots::configuracoes_do_journal();
-    let depois_do_configure =
-        |s: &Sobreposicao| matches!((s.politica, s.configure), (Some(q), Some(p)) if q > p);
     let r = super::com_o_registro_devolvido(|| {
-        super::com_grupo(["administrador", "administrador", "administrador"], || {
-            com_o_encenado(None, || {
-                let agentes = medidos(Arquivo::Agentes);
-                let mais = format!(
-                    "{}{}",
-                    core::str::from_utf8(&agentes).unwrap_or(""),
-                    agente(0x5f, "caso-adv-compactacao")
-                );
-                encenar("agentes", Some(mais.as_bytes()))?;
-                let c_c = configuracao_nova::c_do_encenado_de_teste()?;
-                let r = acao("configure", &c_c)?;
-                if !r.contains(r#""executed":true"#) {
-                    crate::log_error!("teste", "{}", r);
-                    return Err("o configure pelo quorum nao executou");
-                }
-                Ok(())
-            })
-        })?;
+        let (agentes, c_c) = configurar_com_o_agente(0x5f, "caso-adv-compactacao")?;
         // Uma política gravada depois do `configure`, como o `policy.write`
-        // a grava.
+        // a grava: ao vivo, a sobreposição a vê depois dele.
         let politica = crate::autorizacao::com_politica(|p| p.texto());
         let mut entradas = alloc::vec![crate::persistencia::entrada_de_teste(
             diario::estado::tipo::POLITICA,
             &[politica.as_bytes()]
         )];
         crate::persistencia::gravar_a_operacao_de_teste("policy.write", &mut entradas)?;
-        if !depois_do_configure(&crate::persistencia::sobreposicao()) {
-            return Err("a gravacao nao citou a politica depois do configure");
+        let j = crate::persistencia::sobreposicao();
+        if !matches!((j.politica, j.configure), (Some(q), Some(p)) if q > p) || j.configure_na_base
+        {
+            return Err("ao vivo, a sobreposicao nao viu a politica depois do configure");
         }
-        // A compactação, e o journal lido de novo, como no boot seguinte —
-        // duas vezes: a segunda compacta a base da primeira.
         for vez in ["primeira", "segunda"] {
             crate::persistencia::compactar_de_teste()?;
-            crate::persistencia::em_ordem(|| {
-                crate::persistencia::fechar_de_teste();
-                super::de_volta_a_imagem();
-                crate::mensagens::como_na_imagem_de_teste();
-                crate::persistencia::abrir();
-            });
+            ler_o_journal_de_novo();
             let j = crate::persistencia::sobreposicao();
-            if !depois_do_configure(&j) {
+            if !j.configure_na_base {
                 crate::log_error!(
                     "teste",
                     "{} compactacao: politica {:?}, configure {:?}",
@@ -855,12 +888,65 @@ pub fn a_compactacao_guarda_a_ordem_do_configure() -> Resultado {
                     j.politica,
                     j.configure
                 );
-                return Err(
-                    "a compactacao pos a politica gravada depois do configure antes dele: a confirmacao refeita nao a ve",
-                );
+                return Err("o journal compactado nao diz que o configure veio de uma base");
             }
+            no_boot_sob_a_c_c(&agentes, c_c, || {
+                let r = acao("confirm-configuration", &c_c)?;
+                if !r.contains(r#""executed":false"#)
+                    || !r.contains("compactado depois do configure")
+                {
+                    crate::log_error!("teste", "{} compactacao: {}", vez, r);
+                    return Err(
+                        "a confirmacao depois da compactacao nao recusou: o journal citou uma politica depois do configure",
+                    );
+                }
+                if crate::slots::configuracoes_do_journal().and_then(|c| c.candidata) != Some(c_c) {
+                    return Err("a confirmacao recusada mudou a configuracao candidata");
+                }
+                Ok(())
+            })?;
         }
         Ok(())
+    });
+    devolver_as_configuracoes(original).and(r)
+}
+
+/// Sem compactação, o journal lido de novo guarda a ordem (a revisão
+/// adversarial da I5.2, M-1): o `configure` vem do registro dele, e não de
+/// uma base, e a confirmação no boot sob a `C_c` passa — `C_a := C_c`. A
+/// recusa da compactação não alcança o fluxo de sempre.
+pub fn sem_compactacao_a_confirmacao_passa_com_o_journal_lido_de_novo() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let original = crate::slots::configuracoes_do_journal();
+    let r = super::com_o_registro_devolvido(|| {
+        let (agentes, c_c) = configurar_com_o_agente(0x60, "caso-adv-sem-compactacao")?;
+        ler_o_journal_de_novo();
+        let j = crate::persistencia::sobreposicao();
+        if j.configure.is_none() || j.configure_na_base {
+            crate::log_error!(
+                "teste",
+                "configure {:?}, da base {}",
+                j.configure,
+                j.configure_na_base
+            );
+            return Err("sem compactacao, o configure lido de novo nao veio do registro dele");
+        }
+        no_boot_sob_a_c_c(&agentes, c_c, || {
+            let r = acao("confirm-configuration", &c_c)?;
+            if !r.contains(r#""executed":true"#)
+                || crate::slots::configuracoes_do_journal()
+                    != Some(crate::slots::Configuracoes {
+                        ativa: c_c,
+                        candidata: None,
+                    })
+            {
+                crate::log_error!("teste", "{}", r);
+                return Err("sem compactacao, a confirmacao com o journal lido de novo nao passou");
+            }
+            Ok(())
+        })
     });
     devolver_as_configuracoes(original).and(r)
 }

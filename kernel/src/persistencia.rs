@@ -3613,7 +3613,7 @@ fn gravar_um(tipo_do_registro: u16, dados: &[u8]) -> Result<(), &'static str> {
     })?;
     // O que o registro sobrepõe à configuração, como o replay o citaria.
     if let Ok(es) = entradas_de(tipo_do_registro, dados) {
-        citar_o_registro(es);
+        citar_o_registro(tipo_do_registro, es);
     }
     Ok(())
 }
@@ -6006,7 +6006,7 @@ fn reaplicar(r: &diario::Registro) -> Result<(), &'static str> {
     for e in &es {
         reaplicar_entrada(e)?;
     }
-    citar_o_registro(es);
+    citar_o_registro(r.tipo, es);
     Ok(())
 }
 
@@ -6146,6 +6146,15 @@ pub struct Sobreposicao {
     /// o `configure` —, se há uma: a confirmação confere o que o journal
     /// citou **depois** dele.
     pub configure: Option<u64>,
+    /// Se a candidata de agora veio de uma parte de base — o journal foi
+    /// compactado depois do `configure` (a revisão adversarial da I5.2,
+    /// M-1). A base leva as entradas de autoridade na ordem da história e o
+    /// estado da atualização no fim, e cada parte dela é uma posição: o que
+    /// o journal citou entre o `configure` e a compactação fica, na leitura
+    /// dela, na posição do `configure` ou antes, e a ordem se perde. A
+    /// confirmação recusa, e o operador configura de novo. A compactação e a
+    /// base não mudam: só esta leitura.
+    pub configure_na_base: bool,
     /// A candidata de agora, para saber quando ela muda.
     candidata: Option<[u8; 32]>,
     /// A posição do próximo registro.
@@ -6196,9 +6205,10 @@ impl Sobreposicao {
         self.posicao
     }
 
-    /// Cita a entrada `e`, de um registro na posição `p`. Uma entrada que
-    /// não se lê não cita nada: o replay a recusa de todo jeito.
-    fn citar(&mut self, e: &[u8], p: u64) {
+    /// Cita a entrada `e`, de um registro na posição `p` — uma parte de
+    /// base, com `da_base`. Uma entrada que não se lê não cita nada: o
+    /// replay a recusa de todo jeito.
+    fn citar(&mut self, e: &[u8], p: u64, da_base: bool) {
         let Ok(campos) = estado::ler_campos(e) else {
             return;
         };
@@ -6257,6 +6267,7 @@ impl Sobreposicao {
                     .and_then(|c| c.candidata);
                 if candidata != self.candidata {
                     self.configure = candidata.map(|_| p);
+                    self.configure_na_base = da_base && candidata.is_some();
                     self.candidata = candidata;
                 }
             }
@@ -6276,15 +6287,16 @@ pub fn sobreposicao() -> Sobreposicao {
     crate::arch::sem_interrupcoes(|| SOBREPOSICAO.lock().clone()).unwrap_or_default()
 }
 
-/// Cita as `entradas` de um registro novo — o replay de um registro lido,
-/// ou um gravado agora.
-fn citar_o_registro<'a>(entradas: impl IntoIterator<Item = &'a [u8]>) {
+/// Cita as `entradas` de um registro novo do tipo `tipo_do_registro` — o
+/// replay de um registro lido, ou um gravado agora.
+fn citar_o_registro<'a>(tipo_do_registro: u16, entradas: impl IntoIterator<Item = &'a [u8]>) {
+    let da_base = tipo_do_registro == tipo::BASE;
     crate::arch::sem_interrupcoes(|| {
         let mut g = SOBREPOSICAO.lock();
         let s = g.get_or_insert_with(Sobreposicao::default);
         let p = s.proximo_registro();
         for e in entradas {
-            s.citar(e, p);
+            s.citar(e, p, da_base);
         }
     });
 }

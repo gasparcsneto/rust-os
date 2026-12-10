@@ -454,6 +454,13 @@ fn contra_o_journal(
 /// configura de novo. A conta é conservadora: a instantânea da `C_a` não
 /// está mais neste boot, e uma citação nova do que a `C_c` traz recusa sem
 /// saber se a mudança aprovada a tocava.
+///
+/// E o journal compactado depois do `configure` recusa sempre (a revisão
+/// adversarial da I5.2, M-1): na leitura da base, o que ele citou entre o
+/// `configure` e a compactação fica na posição do `configure` ou antes, e
+/// "depois" não se sabe mais ([`crate::persistencia::Sobreposicao`]). O
+/// operador cancela e configura de novo: o `configure` novo confere todo o
+/// journal, a base inteira.
 fn contra_o_journal_depois(
     j: &crate::persistencia::Sobreposicao,
     depois_de: Option<u64>,
@@ -461,6 +468,12 @@ fn contra_o_journal_depois(
     let Some(p) = depois_de else {
         return Ok(());
     };
+    if j.configure_na_base {
+        return Err(falha(
+            Codigo::DenyPolicy,
+            "o journal foi compactado depois do configure, e a ordem do que ele citou depois se perdeu: cancele e configure de novo",
+        ));
+    }
     if j.politica.is_some_and(|q| q > p) {
         return Err(falha(
             Codigo::DenyPolicy,

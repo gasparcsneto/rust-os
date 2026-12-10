@@ -43480,8 +43480,12 @@ static CASOS: &[Caso] = &[
         f: configuracao_nova::a_sobreposicao_pela_gravacao_e_pelo_replay,
     },
     Caso {
-        nome: "configuracao nova: a compactacao entre o configure e a confirmacao guarda a ordem: a politica gravada depois continua depois",
-        f: configuracao_nova::a_compactacao_guarda_a_ordem_do_configure,
+        nome: "configuracao nova: depois da compactacao entre o configure e a confirmacao, a confirmacao recusa: a ordem se perdeu na base",
+        f: configuracao_nova::a_compactacao_entre_o_configure_e_a_confirmacao_recusa,
+    },
+    Caso {
+        nome: "configuracao nova: sem compactacao, a confirmacao com o journal lido de novo passa",
+        f: configuracao_nova::sem_compactacao_a_confirmacao_passa_com_o_journal_lido_de_novo,
     },
     Caso {
         nome: "configuracao nova: com uma POLITICA no journal, os tetos e o alcance valem com os papeis do grupo que vai vigorar",
