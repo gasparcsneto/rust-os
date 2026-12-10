@@ -1,0 +1,758 @@
+//! A configuração nova pelo quórum (R13-I4, I5.2: a (b1) da configuração e
+//! a atualização conjunta): a vista da instantânea com o encenado — o `C_c`
+//! pelos resumos, sem reler o disco —, a encenação e as recusas dela, a
+//! conferência sobre o efetivo `f(M_a, C_c, J)` com a sobreposição do
+//! journal, o `configure`, a confirmação e o cancelamento pelo quórum, o
+//! pedido conjunto e o boot fora do conjunto vivo na dimensão da
+//! configuração.
+//!
+//! A sobreposição do journal dos casos é a de teste
+//! ([`crate::persistencia::trocar_a_sobreposicao_de_teste`]): o journal da
+//! suíte tem o que os casos de antes gravaram, e cada caso diz o que o
+//! journal cita. Um caso confere a de verdade — a gravação e o replay citam
+//! a mesma coisa. A encenação e a conferência pedem o kernel de um slot (o
+//! estado da atualização no journal, a chave que assinou o boot): fora de
+//! um, os casos só conferem o que não depende disso.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use atualizacao::configuracao::Estado as DaEntrada;
+use politica::Codigo;
+
+use super::Resultado;
+use crate::agent::json::Json;
+use crate::configuracao::{self, Arquivo, Troca};
+use crate::configuracao_nova;
+use crate::persistencia::Sobreposicao;
+
+/// O resumo de uns bytes, como a forma o guarda.
+fn resumo(b: &[u8]) -> [u8; 32] {
+    atualizacao::configuracao::resumo_do_arquivo(b)
+}
+
+/// Os bytes medidos de um arquivo que não é segredo, ou vazio.
+fn medidos(a: Arquivo) -> Vec<u8> {
+    configuracao::bytes(a).unwrap_or_default()
+}
+
+/// Se o kernel veio de um slot: a encenação e a conferência pedem o estado
+/// da atualização no journal e a chave que assinou o boot.
+fn de_um_slot() -> bool {
+    crate::slots::arranque().is_some() && crate::slots::estado_do_journal().is_some()
+}
+
+/// Roda `f` com o encenado vazio antes e depois, e `j` no lugar da
+/// sobreposição do journal (`None`: a de verdade).
+fn com_o_encenado(j: Option<Sobreposicao>, f: impl FnOnce() -> Resultado) -> Resultado {
+    configuracao_nova::descartar();
+    let antes = crate::persistencia::trocar_a_sobreposicao_de_teste(j);
+    let r = f();
+    crate::persistencia::trocar_a_sobreposicao_de_teste(antes);
+    configuracao_nova::descartar();
+    r
+}
+
+/// Encena `b` em `c` — ou a ausência, com `None` —, e o caso reprova se a
+/// encenação recusa.
+fn encenar(c: &str, b: Option<&[u8]>) -> Resultado {
+    configuracao_nova::encenar(c, b)
+        .map(drop)
+        .map_err(|(_, m)| {
+            crate::log_error!("teste", "{}: {}", c, m);
+            "a encenacao recusou"
+        })
+}
+
+/// A conferência de agora passa.
+fn passa(conjunto: bool, candidata: Option<[u8; 32]>) -> Result<[u8; 32], &'static str> {
+    configuracao_nova::conferir_de_teste(conjunto, candidata).map_err(|(_, m)| {
+        crate::log_error!("teste", "a conferencia recusou: {}", m);
+        "a conferencia recusou uma configuracao que vigora"
+    })
+}
+
+/// A conferência de agora recusa, com `trecho` no motivo.
+fn recusa(trecho: &str, conjunto: bool, candidata: Option<[u8; 32]>) -> Resultado {
+    match configuracao_nova::conferir_de_teste(conjunto, candidata) {
+        Err((_, m)) if m.contains(trecho) => Ok(()),
+        outro => {
+            crate::log_error!("teste", "esperado `{}`: {:?}", trecho, outro);
+            Err("a conferencia nao recusou pelo motivo")
+        }
+    }
+}
+
+/// Uma sobreposição de teste: nada citado.
+fn nada() -> Sobreposicao {
+    Sobreposicao::default()
+}
+
+/// Uma sobreposição de teste: `s` com `f` aplicada.
+fn com(mut s: Sobreposicao, f: impl FnOnce(&mut Sobreposicao)) -> Sobreposicao {
+    f(&mut s);
+    s
+}
+
+/// Uma linha de agente nova, da pública da privada `[k; 32]`.
+fn agente(k: u8, nome: &str) -> String {
+    sigilo::registro::linha(&sigilo::publica_de(&[k; 32]), nome, Some("observador"))
+}
+
+/// As entradas de um arquivo de chaves, como o boot as lê.
+fn chaves(b: &[u8], administradores: bool) -> Vec<crate::identidade::EntradaDeChave> {
+    crate::identidade::interpretar_chaves(core::str::from_utf8(b).unwrap_or(""), administradores)
+        .entradas
+}
+
+/// Um administrador novo, das privadas `[k; 32]`, papel `administrador`:
+/// a linha e a chave dele.
+fn administrador(k: u8, nome: &str) -> (String, [u8; 32]) {
+    let chave = sigilo::publica_de(&[k; 32]);
+    (
+        sigilo::registro::linha_de_administrador(
+            &chave,
+            nome,
+            "administrador",
+            &sigilo::quorum::publica_de_assinatura(&[k; 32]),
+        ),
+        chave,
+    )
+}
+
+/// A vista da instantânea com o encenado (A6, A7): o `C` pelos resumos, sem
+/// reler o disco. Sem trocas, o `C` medido; um arquivo novo, num diretório
+/// novo, muda o `C` e é a troca; o ausente do que não existe e o arquivo
+/// igual ao de agora não mudam nada; o ausente do que existe muda. Um
+/// caminho que é diretório, ou abaixo de um arquivo, é recusado. Os
+/// segredos já tomados entram pelo resumo: a instantânea relida do disco,
+/// com eles, dá o mesmo `C` com o mesmo encenado. E uma entrada ilegível
+/// fica dita na vista (o estado 2, A11).
+pub fn a_vista_do_encenado_pelos_resumos() -> Resultado {
+    let medida = configuracao::medida()
+        .ok_or("sem a medida da configuracao")?
+        .c;
+    let vista = |t: &[Troca]| configuracao::vista_com(t).map_err(|_| "a vista recusou");
+    let v = vista(&[])?;
+    if v.c != medida || !v.trocadas.is_empty() || v.ilegivel.is_some() {
+        return Err("sem trocas, a vista nao e a medida");
+    }
+    let novo = b"uma linha\n";
+    let t = [Troca {
+        caminho: "caso-i52/novo",
+        arquivo: Some((novo.len() as u32, resumo(novo))),
+    }];
+    let v1 = vista(&t)?;
+    if v1.c == medida
+        || v1.trocadas.len() != 1
+        || v1.trocadas[0].0 != "caso-i52/novo"
+        || vista(&t)?.c != v1.c
+    {
+        return Err("o arquivo novo nao mudou a vista, ou nao e a troca");
+    }
+    let ausente = vista(&[Troca {
+        caminho: "caso-i52/nao-existe",
+        arquivo: None,
+    }])?;
+    let politica = medidos(Arquivo::Politica);
+    let igual = vista(&[Troca {
+        caminho: "politica",
+        arquivo: Some((politica.len() as u32, resumo(&politica))),
+    }])?;
+    if ausente.c != medida
+        || !ausente.trocadas.is_empty()
+        || igual.c != medida
+        || !igual.trocadas.is_empty()
+    {
+        return Err("o ausente do que nao existe, ou o igual ao de agora, mudou a vista");
+    }
+    let sem = vista(&[Troca {
+        caminho: "politica",
+        arquivo: None,
+    }])?;
+    if sem.c == medida || sem.trocadas.len() != 1 || sem.trocadas[0].1.is_some() {
+        return Err("o ausente do que existe nao mudou a vista");
+    }
+    for ruim in ["privado", "politica/abaixo"] {
+        if configuracao::vista_com(&[Troca {
+            caminho: ruim,
+            arquivo: Some((1, [0; 32])),
+        }])
+        .is_ok()
+        {
+            return Err("a vista aceitou um diretorio, ou um caminho abaixo de um arquivo");
+        }
+    }
+    // A7: a instantânea relida do disco tem os segredos; a do boot, só os
+    // resumos deles. O mesmo encenado dá o mesmo `C`.
+    let (guardado, c_disco) = configuracao::trocar_de_teste();
+    let relida = configuracao::vista_com(&t);
+    configuracao::devolver_de_teste(guardado);
+    if c_disco != medida || relida.map(|v| v.c) != Ok(v1.c) {
+        return Err("o C da vista depende dos segredos ainda em memoria (A7)");
+    }
+    // O estado 2: uma entrada ilegível fica dita.
+    let velho = configuracao::estado_de_teste("politica", DaEntrada::Ilegivel(7))
+        .ok_or("a instantanea nao tem a politica")?;
+    let ilegivel = configuracao::vista_com(&[]);
+    configuracao::estado_de_teste("politica", velho);
+    match ilegivel {
+        Ok(v) if v.ilegivel.as_deref() == Some("politica") => Ok(()),
+        _ => Err("a vista com a politica ilegivel nao diz o estado 2"),
+    }
+}
+
+/// A encenação (`configuration.stage`): pelo Gate, com `system.update` —
+/// o observador é recusado pela permissão; o sistema chega ao comando, que
+/// recusa o pedido sem caminho pelo que ele é. Recusados pelo que são: um
+/// caminho fora da forma, uma exceção da medida (`rede`, `imagem`) e a
+/// chave do Duke em arquivo (`privado/chave`); com uma versão nova armada,
+/// a encenação inteira. O `clear` descarta.
+pub fn a_encenacao_pelo_gate_e_as_recusas() -> Resultado {
+    super::com_agentes_de_teste(|| {
+        let (mut agente, mut sessao) = super::conectado(1)?;
+        let nome = super::nome_de_teste(1);
+        crate::identidade::atribuir(&nome, "observador").map_err(|_| "a atribuicao falhou")?;
+        let r = super::pela_porta(
+            &mut agente,
+            &mut sessao,
+            "configuration.stage",
+            r#"{"path":"agentes","absent":true}"#,
+        )?;
+        if !super::recusado_com(&r, "DENY_PERMISSION") {
+            crate::log_error!("teste", "{}", r);
+            return Err("um papel sem system.update encenou a configuracao");
+        }
+        crate::identidade::atribuir(&nome, "sistema").map_err(|_| "a atribuicao falhou")?;
+        let r = super::pela_porta(&mut agente, &mut sessao, "configuration.stage", "{}")?;
+        if super::recusado_com(&r, "DENY_PERMISSION") || !r.contains("falta path") {
+            crate::log_error!("teste", "{}", r);
+            return Err("o sistema nao chegou ao configuration.stage");
+        }
+        Ok(())
+    })?;
+    com_o_encenado(Some(nada()), || {
+        for (caminho, codigo) in [
+            ("/politica", Codigo::InvalidArgument),
+            ("a/../b", Codigo::InvalidArgument),
+            ("rede", Codigo::InvalidArgument),
+            ("imagem", Codigo::InvalidArgument),
+            ("rede/outra", Codigo::InvalidArgument),
+            ("privado/chave", Codigo::DenyPolicy),
+        ] {
+            match configuracao_nova::encenar(caminho, Some(b"x\n")) {
+                Err((c, _)) if c == codigo => {}
+                outro => {
+                    crate::log_error!("teste", "{}: {:?}", caminho, outro);
+                    return Err(
+                        "um caminho que nao se encena foi aceito, ou recusado por outro motivo",
+                    );
+                }
+            }
+        }
+        if !de_um_slot() {
+            return Ok(());
+        }
+        encenar("caso-i52/a", Some(b"a\n"))?;
+        let r = super::chamar("configuration.stage", r#"{"clear":true}"#)?;
+        if !r.contains("descartado")
+            || configuracao_nova::c_do_encenado_de_teste()
+                != Ok(configuracao::medida().ok_or("sem medida")?.c)
+        {
+            crate::log_error!("teste", "{}", r);
+            return Err("o clear nao descartou o encenado");
+        }
+        // Com uma versão nova armada, nada se encena.
+        let e = crate::slots::estado_do_journal().ok_or("sem estado")?;
+        let candidata =
+            atualizacao::estado::Imagem::nova(e.inativo(), e.ativo.geracao + 1, [0xC5; 32], "2.0")
+                .ok_or("a imagem do caso")?;
+        let com_c = atualizacao::estado::Estado::novo(e.ativo, Some(candidata))
+            .ok_or("o estado do caso")?;
+        let antes = crate::slots::trocar_o_estado_de_teste(
+            Some(com_c),
+            crate::slots::configuracoes_do_journal(),
+        );
+        let armada = configuracao_nova::encenar("caso-i52/a", Some(b"a\n"));
+        crate::slots::trocar_o_estado_de_teste(antes.0, antes.1);
+        match armada {
+            Err((Codigo::Conflict, m)) if m.contains("versao nova armada") => Ok(()),
+            outro => {
+                crate::log_error!("teste", "{:?}", outro);
+                Err("com uma versao nova armada, a encenacao foi aceita")
+            }
+        }
+    })
+}
+
+/// A conferência sobre o efetivo `f(M_a, C_c, J)` (o desenho, §1.5 e §3.2)
+/// recusa, com o motivo, o que o journal desfaria e o que trancaria a
+/// governança: a `politica` com uma `POLITICA` no journal (e, sem ela, a
+/// mesma troca passa); a entrada de agente que o journal cita (e o agente
+/// novo passa); a chave de administrador com lápide; a pessoa que o journal
+/// cita; o cenário A da A5 — a política do journal com o N de agora, e o
+/// grupo crescido —; a política que muda o N junto com o grupo, que só a
+/// raiz deixaria passar; o estado 2; o caminho sem leitor fora do pedido
+/// conjunto; o arquivo que não se interpreta inteiro; e o registro de
+/// atualização sem a chave do `M_a` (A9).
+pub fn a_conferencia_sobre_o_efetivo() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let politica = medidos(Arquivo::Politica);
+    let mut comentada = politica.clone();
+    comentada.extend_from_slice(b"# um comentario do caso\n");
+    let com_politica = com(nada(), |s| s.politica = Some(1));
+    // A política com uma `POLITICA` no journal: a do arquivo não vigora.
+    com_o_encenado(Some(com_politica.clone()), || {
+        encenar("politica", Some(&comentada))?;
+        recusa("a politica em vigor e a do journal", false, None)
+    })?;
+    com_o_encenado(Some(nada()), || {
+        encenar("politica", Some(&comentada))?;
+        passa(false, None).map(drop)
+    })?;
+    // Os agentes: tirar um que o journal cita, recusado; acrescentar um
+    // novo, aceito.
+    let agentes = medidos(Arquivo::Agentes);
+    let primeiro = chaves(&agentes, false)
+        .into_iter()
+        .next()
+        .ok_or("o arquivo de agentes da suite esta vazio")?;
+    let sem_o_primeiro: String = core::str::from_utf8(&agentes)
+        .unwrap_or("")
+        .lines()
+        .filter(|l| !l.contains(&sigilo::hex(&primeiro.0)))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let cita_o_primeiro = com(nada(), |s| {
+        s.chaves_de_agentes = alloc::vec![(primeiro.0, 1)]
+    });
+    com_o_encenado(Some(cita_o_primeiro.clone()), || {
+        encenar("agentes", Some(sem_o_primeiro.as_bytes()))?;
+        recusa("uma entrada de agente que o journal cita", false, None)
+    })?;
+    com_o_encenado(Some(cita_o_primeiro), || {
+        let mais = format!(
+            "{}{}",
+            core::str::from_utf8(&agentes).unwrap_or(""),
+            agente(0x5a, "caso-i52-agente")
+        );
+        encenar("agentes", Some(mais.as_bytes()))?;
+        passa(false, None).map(drop)
+    })?;
+    // Os administradores: trocar um pela chave com lápide, recusado (o R1);
+    // sem a lápide, a troca passa — o N é o mesmo.
+    let administradores = medidos(Arquivo::Administradores);
+    let linhas: Vec<&str> = core::str::from_utf8(&administradores)
+        .unwrap_or("")
+        .lines()
+        .filter(|l| chaves(l.as_bytes(), true).len() == 1)
+        .collect();
+    if linhas.len() < 2 {
+        return Err("o arquivo de administradores da suite tem menos de dois");
+    }
+    let (novo_adm, chave_nova) = administrador(0x6b, "caso-i52-adm");
+    let trocado: String = linhas[..linhas.len() - 1]
+        .iter()
+        .map(|l| format!("{l}\n"))
+        .chain(core::iter::once(novo_adm))
+        .collect();
+    let lapide = com(nada(), |s| s.lapides = alloc::vec![chave_nova]);
+    com_o_encenado(Some(lapide), || {
+        encenar("administradores", Some(trocado.as_bytes()))?;
+        recusa("tem lapide no journal", false, None)
+    })?;
+    com_o_encenado(Some(nada()), || {
+        encenar("administradores", Some(trocado.as_bytes()))?;
+        passa(false, None).map(drop)
+    })?;
+    // O cenário A da A5: a política do journal, com o N de agora, e o grupo
+    // com um a mais — recusado na conferência, pelo N.
+    let crescido = format!(
+        "{}{}",
+        core::str::from_utf8(&administradores).unwrap_or(""),
+        administrador(0x6c, "caso-i52-quarto").0
+    );
+    com_o_encenado(Some(com_politica.clone()), || {
+        encenar("administradores", Some(crescido.as_bytes()))?;
+        recusa(
+            "o grupo de administradores que vai vigorar tem",
+            false,
+            None,
+        )
+    })?;
+    // A política do arquivo com o N do grupo crescido — e o M, pelo piso da
+    // operação —, junto: só a raiz o
+    // deixaria passar — com a `POLITICA` no journal, recusado; sem, passa.
+    let texto = core::str::from_utf8(&politica).unwrap_or("");
+    let q = crate::autorizacao::com_politica(|p| p.quorum("system.update"))
+        .ok_or("a politica da suite nao tem o quorum de system.update")?;
+    let n_mais = texto.replace(
+        &format!("quorum system.update {} {}", q.m, q.n),
+        &format!("quorum system.update {} {}", q.m + 1, q.n + 1),
+    );
+    if n_mais == texto {
+        return Err("a politica da suite nao tem a linha do quorum de system.update");
+    }
+    com_o_encenado(Some(com_politica), || {
+        encenar("politica", Some(n_mais.as_bytes()))?;
+        encenar("administradores", Some(crescido.as_bytes()))?;
+        recusa("a politica em vigor e a do journal", false, None)
+    })?;
+    com_o_encenado(Some(nada()), || {
+        encenar("politica", Some(n_mais.as_bytes()))?;
+        encenar("administradores", Some(crescido.as_bytes()))?;
+        passa(false, None).map(drop)
+    })?;
+    // A política sem a linha do quórum: a governança trancada.
+    let sem_quorum: String = texto
+        .lines()
+        .filter(|l| !l.starts_with("quorum system.update"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    com_o_encenado(Some(nada()), || {
+        encenar("politica", Some(sem_quorum.as_bytes()))?;
+        recusa("nao tem a linha quorum system.update", false, None)
+    })?;
+    // As pessoas: a que o journal cita não muda.
+    let pessoas = crate::pessoas::resumidas_do_arquivo();
+    if let Some(p) = pessoas.first() {
+        let cita = com(nada(), |s| s.ids_de_pessoas = alloc::vec![(p.id.0, 1)]);
+        com_o_encenado(Some(cita), || {
+            encenar("privado/pessoas", Some(b"# ninguem\n"))?;
+            recusa("uma pessoa que o journal cita", false, None)
+        })?;
+    }
+    // O estado 2 (A11): uma entrada que fica ilegível.
+    com_o_encenado(Some(nada()), || {
+        encenar("agentes", Some(sem_o_primeiro.as_bytes()))?;
+        let velho = configuracao::estado_de_teste("editores", DaEntrada::Ilegivel(7))
+            .ok_or("a instantanea nao tem os editores")?;
+        let r = recusa("estado 2", false, None);
+        configuracao::estado_de_teste("editores", velho);
+        r
+    })?;
+    // O caminho sem leitor, fora do pedido conjunto; no conjunto, passa.
+    com_o_encenado(Some(nada()), || {
+        encenar("caso-i52/sem-leitor", Some(b"x\n"))?;
+        recusa("nao tem leitor nesta versao", false, None)?;
+        passa(true, crate::slots::assinada_por_publica()).map(drop)
+    })?;
+    // O arquivo que não se interpreta inteiro.
+    com_o_encenado(Some(nada()), || {
+        let torto = format!(
+            "{}isto nao e uma linha\n",
+            core::str::from_utf8(&agentes).unwrap_or("")
+        );
+        encenar("agentes", Some(torto.as_bytes()))?;
+        recusa("nao se interpreta inteiro", false, None)
+    })?;
+    // O registro de atualização sem a chave que assinou o `M_a` (A9).
+    com_o_encenado(Some(nada()), || {
+        let outra = sigilo::registro::linha_de_editor(
+            &sigilo::codigo::publica_do_editor(&[0x7c; 32]),
+            "caso-i52-publicador",
+        );
+        encenar("atualizacao", Some(outra.as_bytes()))?;
+        recusa("(A9)", false, None)
+    })
+}
+
+/// Um pedido de quórum de `system.update` com `params`, pelas duas
+/// primeiras credenciais do grupo de teste; o alvo é o que a operação nomeia
+/// — o `C_c`, nas ações da configuração.
+fn pelo_quorum(params: &str, alvo: &str) -> Result<String, &'static str> {
+    let r = super::com_sessao_de_teste(0, || {
+        super::chamar("admin.challenge", r#"{"for":"system.update"}"#)
+    })?;
+    let d = super::ler_desafio_da_operacao(Json(r.as_bytes()), 0, "system.update")?;
+    let assinaturas = super::assinaturas_de_quorum(&d, "system.update", alvo, &[0, 1], params);
+    let pedido = format!(
+        r#"{{"challenge":{},"command":"system.update","params":"{}","signatures":"{assinaturas}"}}"#,
+        d.id,
+        super::como_string_json(params)
+    );
+    super::com_sessao_de_teste(0, || super::chamar("admin.execute", &pedido))
+}
+
+/// O `system.update` de `acao` com `configuration` = `c`.
+fn acao(acao: &str, c: &[u8; 32]) -> Result<String, &'static str> {
+    let hex = crate::slots::hex(c);
+    pelo_quorum(
+        &format!(r#"{{"action":"{acao}","configuration":"{hex}"}}"#),
+        &hex,
+    )
+}
+
+/// As configurações aprovadas do journal de volta a `original`, num
+/// registro — como o caso que mexe no estado da atualização as devolve.
+fn devolver_as_configuracoes(original: Option<crate::slots::Configuracoes>) -> Resultado {
+    if crate::slots::configuracoes_do_journal() == original {
+        return Ok(());
+    }
+    let e = crate::slots::estado_do_journal().ok_or("sem estado")?;
+    let (a, c) = crate::slots::campos(&e);
+    let campo = original.map_or(Vec::new(), |o| o.em_bytes());
+    let mut entrada = alloc::vec![crate::persistencia::entrada_de_teste(
+        diario::estado::tipo::ATUALIZACAO_ESTADO,
+        &[&a, &c, b"de volta", &campo],
+    )];
+    let _vez = crate::slots::vez_de_teste()?;
+    crate::persistencia::gravar_a_operacao_de_teste("system.update", &mut entrada)?;
+    crate::slots::trocar_o_estado_de_teste(Some(e), original);
+    Ok(())
+}
+
+/// O `configure` pelo quórum (§3.2, A6): o encenado aprovado pelo `C_c`
+/// vira a candidata no registro — o `C_c` ao lado do `C_a` no estado da
+/// atualização, sem confirmação automática —; o encenado trocado depois da
+/// aprovação dá outro `C`, e o quórum sobre o de antes é recusado; outro
+/// `C` que o encenado, também. Com a configuração armada, nada mais se
+/// encena, e a instalação sozinha de uma versão é recusada. O `cancel` da
+/// configuração a tira.
+pub fn o_configure_pelo_quorum() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let original = crate::slots::configuracoes_do_journal();
+    let c_a = crate::slots::configuracao_ativa().ok_or("sem a configuracao ativa")?;
+    let r = super::com_grupo(["administrador", "administrador", "administrador"], || {
+        com_o_encenado(Some(nada()), || {
+            let agentes = medidos(Arquivo::Agentes);
+            let mais = format!(
+                "{}{}",
+                core::str::from_utf8(&agentes).unwrap_or(""),
+                agente(0x5b, "caso-i52-configure")
+            );
+            encenar("agentes", Some(mais.as_bytes()))?;
+            let c_c = configuracao_nova::c_do_encenado_de_teste()?;
+            // O encenado trocado depois da aprovação: outro `C`.
+            let depois = format!("{mais}{}", agente(0x5e, "caso-i52-depois"));
+            encenar("agentes", Some(depois.as_bytes()))?;
+            let r = acao("configure", &c_c)?;
+            if !r.contains(r#""executed":false"#) || !r.contains("o C assinado nao e o do encenado")
+            {
+                crate::log_error!("teste", "{}", r);
+                return Err("o quorum sobre o encenado de antes foi aceito (A6)");
+            }
+            encenar("agentes", Some(mais.as_bytes()))?;
+            // Outro `C` que o do encenado.
+            let r = acao("configure", &[0x11; 32])?;
+            if !r.contains(r#""executed":false"#) {
+                return Err("o quorum sobre outro C que o encenado foi aceito");
+            }
+            let r = acao("configure", &c_c)?;
+            if !r.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{}", r);
+                return Err("o configure pelo quorum nao executou");
+            }
+            let agora = crate::slots::configuracoes_do_journal();
+            if agora
+                != Some(crate::slots::Configuracoes {
+                    ativa: c_a,
+                    candidata: Some(c_c),
+                })
+            {
+                crate::log_error!("teste", "{:?}", agora);
+                return Err("o configure nao deixou o C_c candidato ao lado do C_a");
+            }
+            if super::registros_depois(0, |e| {
+                e.metodo == "system.update.configuration" && e.recurso == "agentes"
+            })
+            .is_empty()
+            {
+                return Err("o arquivo trocado nao foi para a auditoria do configure");
+            }
+            // Com a configuração armada, nada mais se encena.
+            match configuracao_nova::encenar("caso-i52/x", Some(b"x\n")) {
+                Err((Codigo::Conflict, m)) if m.contains("configuracao nova armada") => {}
+                outro => {
+                    crate::log_error!("teste", "{:?}", outro);
+                    return Err("com a configuracao armada, a encenacao foi aceita");
+                }
+            }
+            // O cancelamento a tira.
+            let r = acao("cancel", &c_c)?;
+            if !r.contains(r#""executed":true"#)
+                || crate::slots::configuracoes_do_journal()
+                    != Some(crate::slots::Configuracoes {
+                        ativa: c_a,
+                        candidata: None,
+                    })
+            {
+                crate::log_error!("teste", "{}", r);
+                return Err("o cancel da configuracao nao a tirou");
+            }
+            Ok(())
+        })
+    });
+    devolver_as_configuracoes(original).and(r)
+}
+
+/// A confirmação (§3.2): só num boot que roda sob a `C_c` — fora dele, a
+/// recusa —, e com a conferência refeita sobre o efetivo de agora: a
+/// `POLITICA` que o journal gravou depois do `configure` a recusa; sem ela,
+/// `C_a := C_c`. O boot sob a `C_c` é a instantânea com o encenado
+/// aplicado e a medida dela.
+pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let original = crate::slots::configuracoes_do_journal();
+    let medida = configuracao::medida().ok_or("sem medida")?;
+    let r = super::com_grupo(["administrador", "administrador", "administrador"], || {
+        com_o_encenado(None, || {
+            let agentes = medidos(Arquivo::Agentes);
+            let mais = format!(
+                "{}{}",
+                core::str::from_utf8(&agentes).unwrap_or(""),
+                agente(0x5c, "caso-i52-confirmacao")
+            );
+            encenar("agentes", Some(mais.as_bytes()))?;
+            let c_c = configuracao_nova::c_do_encenado_de_teste()?;
+            if !acao("configure", &c_c)?.contains(r#""executed":true"#) {
+                return Err("o configure pelo quorum nao executou");
+            }
+            // A gravação citou o registro do `configure`.
+            let j = crate::persistencia::sobreposicao();
+            let Some(p) = j.configure else {
+                return Err("a gravacao do configure nao ficou citada na sobreposicao");
+            };
+            // Fora do boot sob a `C_c`: recusada.
+            let r = acao("confirm-configuration", &c_c)?;
+            if !r.contains(r#""executed":false"#)
+                || !r.contains("nao roda sob a configuracao armada")
+            {
+                crate::log_error!("teste", "{}", r);
+                return Err("a confirmacao fora do boot sob a C_c foi aceita");
+            }
+            // O boot sob a `C_c`.
+            let (guardado, _) = configuracao::trocar_de_teste();
+            configuracao::aplicar_de_teste(&[("agentes", Some(mais.as_bytes()))]);
+            configuracao::trocar_a_medida_de_teste(Some(configuracao::Medida {
+                c: c_c,
+                evento: medida.evento,
+            }));
+            let r = (|| {
+                // Uma política gravada depois do `configure`: recusada.
+                let depois = com(j.clone(), |s| s.politica = Some(p + 1));
+                crate::persistencia::trocar_a_sobreposicao_de_teste(Some(depois));
+                let r = acao("confirm-configuration", &c_c)?;
+                crate::persistencia::trocar_a_sobreposicao_de_teste(None);
+                if !r.contains(r#""executed":false"#) || !r.contains("depois do configure") {
+                    crate::log_error!("teste", "{}", r);
+                    return Err("a confirmacao nao refez a conferencia sobre o efetivo de agora");
+                }
+                let r = acao("confirm-configuration", &c_c)?;
+                if !r.contains(r#""executed":true"#)
+                    || crate::slots::configuracoes_do_journal()
+                        != Some(crate::slots::Configuracoes {
+                            ativa: c_c,
+                            candidata: None,
+                        })
+                {
+                    crate::log_error!("teste", "{}", r);
+                    return Err("a confirmacao nao fez C_a := C_c");
+                }
+                Ok(())
+            })();
+            configuracao::trocar_a_medida_de_teste(Some(medida));
+            configuracao::devolver_de_teste(guardado);
+            r
+        })
+    });
+    devolver_as_configuracoes(original).and(r)
+}
+
+/// O pedido conjunto (§3.4, A9): os pares assinados são o conjunto vivo
+/// que o registro grava, `{M_a, M_c} × {C_a, C_c}`, sem tirar nem pôr; um a
+/// menos ou um trocado é recusado. O registro de atualização que vai
+/// vigorar confere as duas versões.
+pub fn o_pedido_conjunto_confere_os_pares() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let publica = crate::slots::assinada_por_publica().ok_or("sem a chave do boot")?;
+    let e = crate::slots::estado_do_journal().ok_or("sem estado")?;
+    let candidata =
+        atualizacao::estado::Imagem::nova(e.inativo(), e.ativo.geracao + 1, [0xC6; 32], "2.0")
+            .ok_or("a imagem do caso")?;
+    let novo =
+        atualizacao::estado::Estado::novo(e.ativo, Some(candidata)).ok_or("o estado do caso")?;
+    let c_a = crate::slots::configuracao_ativa().ok_or("sem a configuracao ativa")?;
+    com_o_encenado(Some(nada()), || {
+        encenar("caso-i52/so-a-nova-le", Some(b"x\n"))?;
+        let c_c = configuracao_nova::c_do_encenado_de_teste()?;
+        let hex = crate::slots::hex(&c_c);
+        let (ma, mc) = (e.ativo.manifesto, candidata.manifesto);
+        let todos = [(ma, c_a), (ma, c_c), (mc, c_a), (mc, c_c)];
+        for (pares, bom) in [
+            (&todos[..], true),
+            (&todos[..3], false),
+            (
+                &[(ma, c_a), (ma, c_c), (mc, c_a), (mc, [0x22; 32])][..],
+                false,
+            ),
+        ] {
+            let r = configuracao_nova::armar_junto(&novo, publica, &hex, pares);
+            match (r, bom) {
+                (Ok(c), true) if c.candidata == Some(c_c) && c.ativa == c_a => {}
+                (Err((_, m)), false) if m.contains("(A9)") => {}
+                (outro, _) => {
+                    crate::log_error!("teste", "{:?}", outro.map(|_| ()));
+                    return Err(
+                        "os pares assinados nao foram conferidos contra o conjunto vivo (A9)",
+                    );
+                }
+            }
+        }
+        // A versão nova assinada por uma chave fora do registro: recusada.
+        match configuracao_nova::armar_junto(&novo, [0x33; 32], &hex, &todos) {
+            Err((_, m)) if m.contains("(A9)") => Ok(()),
+            outro => {
+                crate::log_error!("teste", "{:?}", outro.map(|_| ()));
+                Err("o registro que vai vigorar nao conferiu a versao nova (A9)")
+            }
+        }
+    })
+}
+
+/// A sobreposição de verdade: a gravação de um registro cita o que ele
+/// sobrepõe, e o replay cita o mesmo — a mesma classificação nos dois. Um
+/// registro com uma `POLITICA` e um agente: depois da gravação, a
+/// sobreposição os cita numa posição nova; depois de reabrir, também.
+pub fn a_sobreposicao_pela_gravacao_e_pelo_replay() -> Resultado {
+    let antes = crate::persistencia::sobreposicao();
+    let politica = crate::autorizacao::com_politica(|p| p.texto());
+    let mut entradas = alloc::vec![
+        crate::persistencia::entrada_de_teste(
+            diario::estado::tipo::POLITICA,
+            &[politica.as_bytes()]
+        ),
+        crate::persistencia::entrada_de_teste(
+            diario::estado::tipo::AGENTE_REVOGADO,
+            &[&[0x5d; 32]]
+        ),
+    ];
+    crate::persistencia::gravar_a_operacao_de_teste("policy.write", &mut entradas)?;
+    let depois = crate::persistencia::sobreposicao();
+    let citado = |s: &Sobreposicao| {
+        s.politica.is_some() && s.chaves_de_agentes.iter().any(|(k, _)| *k == [0x5d; 32])
+    };
+    if !citado(&depois) || depois.politica <= antes.politica {
+        crate::log_error!("teste", "{:?}", depois.politica);
+        return Err("a gravacao nao citou a politica e o agente");
+    }
+    crate::persistencia::em_ordem(|| {
+        crate::persistencia::fechar_de_teste();
+        super::de_volta_a_imagem();
+        crate::mensagens::como_na_imagem_de_teste();
+        crate::persistencia::abrir();
+    });
+    if !citado(&crate::persistencia::sobreposicao()) {
+        return Err("o replay nao citou o que a gravacao citou");
+    }
+    Ok(())
+}

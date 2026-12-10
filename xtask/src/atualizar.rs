@@ -298,6 +298,10 @@ const CENARIOS: &[Cenario] = &[
         nome: "o kernel fora de um slot nao tem autoridade quando o journal ja tem a atualizacao",
         rodar: o_kernel_fora_de_um_slot,
     },
+    Cenario {
+        nome: "a configuracao nova pelo quorum na imagem de producao: a politica de exemplo encenada, o encenado trocado recusado, a raiz escrita pela ferramenta, o boot sob a C_c abre, a confirmacao, e a raiz de antes nao abre mais",
+        rodar: a_configuracao_nova_pelo_quorum,
+    },
 ];
 
 /// Os cenários que precisam do kernel com os pontos de queda.
@@ -349,6 +353,10 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
     Cenario {
         nome: "a confirmacao na ultima tentativa com a energia caindo em cada passo do avanco: a maquina termina na versao 2 com a identidade, e nao fica na 1 sem ela",
         rodar: a_confirmacao_na_ultima_tentativa,
+    },
+    Cenario {
+        nome: "o cancelamento da C_c cortado entre o A1 e o A4 com a raiz em C_c: o boot seguinte completa o avanco e para com o C_a a escrever, sem laco; outro boot em C_c nao abre; C_a abre",
+        rodar: o_cancelamento_da_configuracao_no_corte,
     },
 ];
 
@@ -1677,6 +1685,9 @@ fn a_concorrencia(b: &Bancada) -> Result<String, String> {
 struct Producao {
     dir: PathBuf,
     disco: PathBuf,
+    /// Os arquivos da raiz, como o `provisionar` a monta: a configuração
+    /// nova troca o `/etc/duke` deles e regrava a raiz (a I5.2).
+    arquivos: Vec<(String, Vec<u8>)>,
     sistema: [u8; 32],
     administradores: Vec<PathBuf>,
     v2: slots::Imagem,
@@ -1731,6 +1742,7 @@ impl Producao {
         Ok(Producao {
             dir,
             disco,
+            arquivos,
             sistema: producao::chave_de_agente_de_texto(&sistema)?,
             administradores: arquivos_dos_administradores,
             v2,
@@ -1852,10 +1864,291 @@ impl Producao {
         Ok(())
     }
 
+    /// O `/etc/duke` da raiz montada — sem as exceções da medida —, num
+    /// diretório `nome` do operador: o ponto de partida da configuração
+    /// nova, e a de antes para escrever de volta.
+    fn etc_duke_em(&self, nome: &str) -> Result<PathBuf, String> {
+        let destino = self.dir.join(nome);
+        let _ = std::fs::remove_dir_all(&destino);
+        std::fs::create_dir_all(&destino).map_err(|e| format!("{}: {e}", destino.display()))?;
+        for (caminho, bytes) in &self.arquivos {
+            let Some(relativo) = caminho.strip_prefix("etc/duke/") else {
+                continue;
+            };
+            if atualizacao::configuracao::e_excecao(relativo.as_bytes()) {
+                continue;
+            }
+            super::escrever_na_arvore(&destino, relativo, bytes)?;
+        }
+        Ok(destino)
+    }
+
+    /// O operador escreve a raiz, com a máquina desligada: a árvore dela
+    /// com o `/etc/duke` trocado pelo de `novo` pela ferramenta
+    /// (`configuracao::escrever`, que confere o `c` aprovado antes e
+    /// depois), e a partição de dados regravada.
+    fn escrever_a_raiz(&self, novo: &Path, c: &[u8; 32]) -> Result<(), String> {
+        let arvore = self.dir.join("arvore-da-raiz");
+        let _ = std::fs::remove_dir_all(&arvore);
+        std::fs::create_dir_all(&arvore).map_err(|e| format!("{}: {e}", arvore.display()))?;
+        for (caminho, bytes) in &self.arquivos {
+            super::escrever_na_arvore(&arvore, caminho, bytes)?;
+        }
+        super::configuracao::escrever(novo, &arvore, c)?;
+        let r = super::regravar_a_raiz(&self.disco, &arvore);
+        let _ = std::fs::remove_dir_all(&arvore);
+        r
+    }
+
+    /// `system.update` com a `acao` da configuração nova de `C` = `c`, pelo
+    /// quórum dos administradores do operador: a resposta.
+    fn quorum_da_configuracao(
+        &self,
+        agente: &mut AgenteNaPorta,
+        acao: &str,
+        c: &[u8; 32],
+    ) -> Result<String, String> {
+        super::quorum_pelo_operador(
+            agente,
+            "system.update",
+            &format!(
+                r#"{{"action":"{acao}","configuration":"{}"}}"#,
+                sigilo::hex(c)
+            ),
+            &self.administradores[..2],
+        )
+    }
+
     fn apagar(&self) {
         let _ = std::fs::remove_dir_all(&self.dir);
         let _ = std::fs::remove_file(&self.disco);
     }
+}
+
+/// Um arquivo da configuração nova encenado pelo agente: a resposta tem de
+/// dizer que encenou.
+fn encenar_um(agente: &mut AgenteNaPorta, caminho: &str, bytes: &[u8]) -> Result<(), String> {
+    let r = agente.pedir_com_anexo(
+        "configuration.stage",
+        &format!(r#"{{"path":"{caminho}"}}"#),
+        bytes,
+    )?;
+    if !r.contains(r#""staged""#) {
+        return Err(format!("o configuration.stage recusou {caminho}\n  {r}"));
+    }
+    Ok(())
+}
+
+/// A raiz com a configuração de `o_que` não abre a identidade: nenhum selo
+/// confere — o S2 dela morreu no avanço.
+fn nao_abre(pr: &Producao, arch: Arquitetura, o_que: &str) -> Result<(), String> {
+    let mut m = pr.subir(arch)?;
+    let vista = p::identidade_vista(&mut m);
+    m.cortar_a_energia()?;
+    let vista = vista?;
+    if vista.origem != "none" || vista.erro.as_deref() != Some("nenhum selo da identidade confere")
+    {
+        return Err(format!(
+            "{o_que} abriu, ou recusou por outro motivo: {} ({:?})",
+            vista.origem, vista.erro
+        ));
+    }
+    Ok(())
+}
+
+/// A configuração nova pelo quórum na imagem de produção com a identidade
+/// nascida (R13-I4, I5.2; o desenho, §3.2): a política de exemplo inteira
+/// encenada pelo agente do operador, com uma linha a mais — e o registro
+/// de pessoas, segredo já tomado, não encenado: o `C_c` do kernel, pelo
+/// resumo guardado, é o que o `xtask` calcula dos arquivos (A7) —; o
+/// encenado trocado depois da aprovação é recusado (A6); o `configure`
+/// arma a `C_c`; a raiz escrita pela ferramenta do operador; o boot sob a
+/// `C_c` abre a identidade do selo; a confirmação pelo quórum; e então a
+/// raiz de antes não abre mais nada, e a nova abre.
+fn a_configuracao_nova_pelo_quorum(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let pr = Producao::montar(b, "configuracao")?;
+    let r = (|| -> Result<String, String> {
+        let velho = pr.etc_duke_em("configuracao-velha")?;
+        let c_a = super::configuracao::c_do_diretorio(&velho)?;
+        let novo = pr.etc_duke_em("configuracao-nova")?;
+        let mut politica =
+            std::fs::read(novo.join("politica")).map_err(|e| format!("a politica: {e}"))?;
+        politica.extend_from_slice(b"# a configuracao nova da bancada\n");
+        std::fs::write(novo.join("politica"), &politica).map_err(|e| format!("{e}"))?;
+        let c_c = super::configuracao::c_do_diretorio(&novo)?;
+        let mut m = pr.subir(arch)?;
+        let armada = (|| -> Result<[u8; 32], String> {
+            let publica = p::identidade_com_origem(&mut m, "born")?;
+            let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &pr.sistema, &publica)?;
+            // O encenado trocado depois da aprovação: outro `C` (A6).
+            let mut outra = politica.clone();
+            outra.extend_from_slice(b"# outra linha, depois da aprovacao\n");
+            encenar_um(&mut agente, "politica", &outra)?;
+            let r = pr.quorum_da_configuracao(&mut agente, "configure", &c_c)?;
+            if p::executou(&r) || !r.contains("o C assinado nao e o do encenado") {
+                return Err(format!(
+                    "o encenado trocado depois da aprovacao foi aceito (A6)\n  {r}"
+                ));
+            }
+            encenar_um(&mut agente, "politica", &politica)?;
+            let r = pr.quorum_da_configuracao(&mut agente, "configure", &c_c)?;
+            if !p::executou(&r) {
+                return Err(format!(
+                    "o configure com o C que o xtask calcula dos arquivos, sem o registro de pessoas, nao executou (A7)\n  {r}"
+                ));
+            }
+            Ok(publica)
+        })();
+        m.cortar_a_energia()?;
+        let publica = armada?;
+        pr.escrever_a_raiz(&novo, &c_c)?;
+        // O boot sob a `C_c`: a identidade abre do selo; a confirmação.
+        let mut m = pr.subir(arch)?;
+        let r = (|| -> Result<(), String> {
+            pr.conferir(&mut m, "o boot sob a configuracao nova", "a", 1, &publica)?;
+            let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &pr.sistema, &publica)?;
+            let r = pr.quorum_da_configuracao(&mut agente, "confirm-configuration", &c_c)?;
+            if !p::executou(&r) {
+                return Err(format!(
+                    "a confirmacao da configuracao nova nao executou\n  {r}"
+                ));
+            }
+            Ok(())
+        })();
+        m.cortar_a_energia()?;
+        r?;
+        // A raiz de antes não abre mais nada; a nova abre.
+        pr.escrever_a_raiz(&velho, &c_a)?;
+        nao_abre(&pr, arch, "a raiz de antes da confirmacao")?;
+        pr.escrever_a_raiz(&novo, &c_c)?;
+        let mut m = pr.subir(arch)?;
+        let r = pr.conferir(&mut m, "a configuracao confirmada", "a", 1, &publica);
+        m.cortar_a_energia()?;
+        r?;
+        Ok(format!(
+            "C_a {} -> C_c {} pelo quorum do operador, com a politica de exemplo inteira encenada; a raiz de antes nao abre; identidade {}",
+            &sigilo::hex(&c_a)[..8],
+            &sigilo::hex(&c_c)[..8],
+            &sigilo::hex(&publica)[..8]
+        ))
+    })();
+    pr.apagar();
+    r
+}
+
+/// O cancelamento da `C_c` cortado entre o A1 e o A4 com a raiz em `C_c`
+/// (o desenho da R13-I4, §6, I5.2; A4 (b)): a configuração nova encenada
+/// pela ferramenta do operador e armada pelo quórum, a raiz escrita, e no
+/// boot sob ela o `cancel` cai entre o registro e a área. O boot seguinte,
+/// com a raiz ainda em `C_c`, completa o avanço e **para** — sem laço —,
+/// dizendo o `C_a` a escrever; outro boot em `C_c` não abre nada; com a raiz
+/// de volta em `C_a`, a máquina abre, e a auditoria diz o boot fora.
+fn o_cancelamento_da_configuracao_no_corte(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let pr = Producao::montar(b, "configuracao-corte")?;
+    let r = (|| -> Result<String, String> {
+        let velho = pr.etc_duke_em("configuracao-velha")?;
+        let c_a = super::configuracao::c_do_diretorio(&velho)?;
+        let novo = pr.etc_duke_em("configuracao-nova")?;
+        let mut agentes = std::fs::read_to_string(novo.join("agentes"))
+            .map_err(|e| format!("os agentes: {e}"))?;
+        let (_, linha, _) = producao::chave_nova("agente", "bancada-c", Some("observador"))?;
+        agentes.push_str(&linha);
+        std::fs::write(novo.join("agentes"), agentes).map_err(|e| format!("{e}"))?;
+        let mut m = pr.subir(arch)?;
+        let armada = (|| -> Result<([u8; 32], [u8; 32]), String> {
+            let publica = p::identidade_com_origem(&mut m, "born")?;
+            let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &pr.sistema, &publica)?;
+            let (c_c, _) = super::configuracao::encenar(&mut agente, &novo)?;
+            let r = pr.quorum_da_configuracao(&mut agente, "configure", &c_c)?;
+            if !p::executou(&r) {
+                return Err(format!(
+                    "o configure pela ferramenta do operador nao executou\n  {r}"
+                ));
+            }
+            Ok((publica, c_c))
+        })();
+        m.cortar_a_energia()?;
+        let (publica, c_c) = armada?;
+        pr.escrever_a_raiz(&novo, &c_c)?;
+        // No boot sob a `C_c`, o cancelamento cai entre o A1 e o A4: nem o
+        // controle (o A3) nem a área (o A2).
+        p::plano(
+            &pr.disco,
+            p::Plano {
+                ponto: p::ponto::AREA_ANTES_DO_CONTROLE,
+                tipo: OPERACAO,
+                gravacao: 1,
+                ..p::Plano::default()
+            },
+        )?;
+        let m = pr.subir(arch)?;
+        let cancelar = {
+            let (sistema, administradores) = (pr.sistema, pr.administradores.clone());
+            std::thread::spawn(move || {
+                AgenteNaPorta::conectar_com_publica(arch, 1, &sistema, &publica).and_then(
+                    |mut a| {
+                        super::quorum_pelo_operador(
+                            &mut a,
+                            "system.update",
+                            &format!(
+                                r#"{{"action":"cancel","configuration":"{}"}}"#,
+                                sigilo::hex(&c_c)
+                            ),
+                            &administradores[..2],
+                        )
+                    },
+                )
+            })
+        };
+        let caiu = m.esperar_a_queda();
+        let _ = cancelar.join();
+        p::sem_plano(&pr.disco)?;
+        if caiu? != p::ponto::AREA_ANTES_DO_CONTROLE {
+            return Err("o cancelamento da configuracao nao caiu entre o A1 e o A4".into());
+        }
+        // O boot seguinte, com a raiz ainda em `C_c`: completa o avanço e
+        // para, com o `C_a` a escrever.
+        let mut m = pr.subir(arch)?;
+        let info = m.pedir("system.info", "{}");
+        let segunda = m.pedir("system.info", "{}");
+        m.cortar_a_energia()?;
+        let info = info?;
+        let escrever = format!(r#""write_configuration":"{}""#, sigilo::hex(&c_a));
+        if !info.contains(r#""outside_live_set":true"#) || !info.contains(&escrever) {
+            return Err(format!(
+                "o boot sob a configuracao cancelada nao ficou fora com o C_a a escrever\n  {info}"
+            ));
+        }
+        if !segunda?.contains(&escrever) {
+            return Err("o boot fora na dimensao da configuracao nao ficou parado".into());
+        }
+        // Outro boot em `C_c`: nada abre.
+        nao_abre(&pr, arch, "a configuracao cancelada")?;
+        // A raiz de volta em `C_a`: a máquina abre, e a auditoria diz.
+        pr.escrever_a_raiz(&velho, &c_a)?;
+        let mut m = pr.subir(arch)?;
+        let r = (|| -> Result<(), String> {
+            pr.conferir(&mut m, "a configuracao de antes escrita", "a", 1, &publica)?;
+            let mut a = AgenteNaPorta::conectar_com_publica(arch, 1, &pr.sistema, &publica)?;
+            auditado_por(
+                |c, p| a.pedir(c, p),
+                "system.identity",
+                "ALLOW",
+                "fora do conjunto vivo",
+            )
+        })();
+        m.cortar_a_energia()?;
+        r?;
+        Ok(format!(
+            "o cancelamento de C_c {} cortado; o boot seguinte completou e parou dizendo C_a {}; C_c nao abre mais; C_a abre",
+            &sigilo::hex(&c_c)[..8],
+            &sigilo::hex(&c_a)[..8]
+        ))
+    })();
+    pr.apagar();
+    r
 }
 
 /// O byte do começo da área do selo na partição de estado.

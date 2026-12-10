@@ -770,33 +770,65 @@ pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
             return Err("o encolhimento do conjunto vivo nao e o da transicao");
         }
     }
-    // A (b1) da versão (a I5.1): a área sela a ativa e a candidata, na
-    // configuração ativa; o `C_c` é da I5.2.
-    if selo::selados(Some(&com_c), Some(&com_cc)) != [membro(0xA1), membro(0xC1)]
-        || selo::selados(Some(&so_a), Some(&com_cc)) != [membro(0xA1)]
+    // A (b1) da versão (a I5.1) e a da configuração (a I5.2): a área sela
+    // o produto inteiro, a ativa e a candidata em cada configuração
+    // aprovada.
+    let par = |v: u8, c: u8| Membro {
+        versao: [v; 32],
+        configuracao: [c; 32],
+    };
+    if selo::selados(Some(&com_c), Some(&com_cc))
+        != [
+            par(0xA1, 0xCA),
+            par(0xA1, 0xCC),
+            par(0xC1, 0xCA),
+            par(0xC1, 0xCC),
+        ]
+        || selo::selados(Some(&so_a), Some(&com_cc)) != [par(0xA1, 0xCA), par(0xA1, 0xCC)]
     {
-        return Err("a area nao sela {M_a, M_c} x {C_a} nesta versao");
+        return Err("a area nao sela o produto {M_a, M_c} x {C_a, C_c}");
     }
-    // O crescimento: armar faz a área selar a candidata; cancelar, não.
+    // O crescimento: armar uma versão ou uma configuração faz a área
+    // selar a candidata; cancelar, não. A configuração que sai encolhe.
+    let so_conf = selo::conjunto_vivo(Some(&so_a), Some(&conf));
+    let com_conf = selo::conjunto_vivo(Some(&so_a), Some(&com_cc));
+    let confirmada = crate::slots::Configuracoes {
+        ativa: [0xCC; 32],
+        candidata: None,
+    };
     if !selo::cresce(&l(&so_a), &l(&com_c))
         || selo::cresce(&l(&com_c), &l(&so_a))
         || selo::cresce(&l(&so_a), &l(&so_a))
-        || selo::cresce(
-            &selo::conjunto_vivo(Some(&so_a), Some(&conf)),
-            &selo::conjunto_vivo(Some(&so_a), Some(&com_cc)),
+        || !selo::cresce(&so_conf, &com_conf)
+        || selo::cresce(&com_conf, &so_conf)
+        || !selo::encolhe(&com_conf, &so_conf)
+        || !selo::encolhe(
+            &com_conf,
+            &selo::conjunto_vivo(Some(&so_a), Some(&confirmada)),
         )
     {
-        return Err("o crescimento da area nao e o da armacao de uma versao");
+        return Err(
+            "o crescimento da area nao e o da armacao de uma versao ou de uma configuracao",
+        );
     }
     // A dimensão do boot fora do conjunto vivo: a versão do boot que saiu
     // reinicia; a que ficou — a configuração saiu —, ou fora de um slot, não.
-    let fora = |v: Option<u8>, e: &Estado| selo::dimensao_de(v.map(|v| [v; 32]), &l(e));
+    let fora = |v: Option<u8>, e: &Estado| selo::dimensao_de(v.map(|v| [v; 32]), None, &l(e));
     if fora(Some(0xC1), &so_a) != selo::Dimensao::Versao
         || fora(Some(0xA1), &so_a) != selo::Dimensao::Outra
         || fora(None, &so_a) != selo::Dimensao::Outra
         || fora(Some(0xA1), &confirmado) != selo::Dimensao::Versao
     {
         return Err("a dimensao do boot fora do conjunto vivo nao e a da versao do boot");
+    }
+    // A dimensão da configuração (a I5.2): a versão do boot ficou, e a
+    // configuração medida não está com ela em `L₁` — a raiz é a que saiu.
+    let na = |v: u8, c: [u8; 32], e: &Estado| selo::dimensao_de(Some([v; 32]), Some(c), &l(e));
+    if na(0xA1, [0xEE; 32], &so_a) != selo::Dimensao::Configuracao
+        || na(0xC1, [0xEE; 32], &so_a) != selo::Dimensao::Versao
+        || na(0xA1, [0xCA; 32], &so_a) != selo::Dimensao::Outra
+    {
+        return Err("a dimensao da configuracao nao e a da raiz que saiu");
     }
     // O gatilho pelas entradas do registro: o estado que ele grava contra o
     // conjunto de antes, e não o tipo da entrada.
@@ -2040,6 +2072,224 @@ pub fn o_controle_so_aponta_a_tentativa_com_a_area() -> Resultado {
                 }
             }
             Ok(())
+        });
+        de_volta_ao_boot_a()?;
+        r
+    })
+}
+
+// ---------------------------------------------------------------------------
+// A dimensão da configuração (a I5.2)
+// ---------------------------------------------------------------------------
+//
+// A versão é a deste boot — a do slot de onde a suíte bootou —, e a
+// configuração deste boot é a candidata `C_c` (a medida de teste): o
+// cancelamento dela tira a medição do boot do conjunto vivo pela dimensão
+// C. A raiz é do operador: o boot fora para, com o `C` a escrever.
+
+/// O `C_c` dos casos da dimensão da configuração.
+const CONF_CANDIDATA: [u8; 32] = [0xCC; 32];
+
+/// O estado da atualização com a versão deste boot como a ativa, ou nenhum
+/// fora de um slot.
+fn o_estado_deste_boot() -> Result<Option<Estado>, &'static str> {
+    let Some(a) = crate::slots::arranque() else {
+        return Ok(None);
+    };
+    let ativa = Imagem::nova(a.slot, 4, a.manifesto, "1.0").ok_or("a imagem do caso")?;
+    Ok(Some(Estado::novo(ativa, None).ok_or("o estado do caso")?))
+}
+
+/// A entrada do estado da atualização `e` com as configurações `c`.
+fn entrada_com(e: &Estado, c: crate::slots::Configuracoes) -> Vec<u8> {
+    let (a, d) = crate::slots::campos(e);
+    crate::persistencia::entrada_de_teste(
+        diario::estado::tipo::ATUALIZACAO_ESTADO,
+        &[&a, &d, b"teste", &c.em_bytes()],
+    )
+}
+
+/// A medida deste boot com o `C` dado, no lugar da de verdade; devolve a de
+/// antes.
+fn medido_em(c: [u8; 32]) -> Option<crate::configuracao::Medida> {
+    let m = crate::configuracao::medida()?;
+    crate::configuracao::trocar_a_medida_de_teste(Some(crate::configuracao::Medida {
+        c,
+        evento: m.evento,
+    }))
+}
+
+/// O registro de recusa do boot fora na dimensão C: o recurso é o `C` a
+/// escrever, e o detalhe diz se a máquina reinicia ou para.
+fn a_recusa_diz_o_c(c: &[u8; 32], trecho: &str) -> Resultado {
+    let hex = crate::slots::hex(c);
+    if super::registros_depois(0, |e| {
+        e.metodo == "system.update.refuse" && e.recurso == hex && e.detalhe.contains(trecho)
+    })
+    .is_empty()
+    {
+        return Err("a recusa do boot fora na dimensao da configuracao nao diz o C a escrever");
+    }
+    Ok(())
+}
+
+/// O `cancel` da configuração candidata num boot que roda sob ela (A4 (c),
+/// o desenho da R13-I4, §2.4 e §3.2): o avanço revoga a medição deste boot
+/// pela dimensão da configuração — a versão ficou —; a persistência fica
+/// fora, e o reinício é forçado depois do A5, com o `C_a` a escrever no
+/// motivo. A ativa, depois, abre na geração nova.
+pub fn o_cancel_da_configuracao_no_boot_dela_reinicia() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    let Some(real) = o_estado_deste_boot()? else {
+        return Ok(());
+    };
+    com_o_selo_ativo(|| {
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        let com_cc = crate::slots::Configuracoes {
+            ativa: CONF,
+            candidata: Some(CONF_CANDIDATA),
+        };
+        let so_ca = crate::slots::Configuracoes {
+            ativa: CONF,
+            candidata: None,
+        };
+        let r = com_o_estado(real, || {
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            crate::slots::trocar_o_estado_de_teste(Some(real), Some(com_cc));
+            // Este boot roda sob a `C_c`; depois do cancelamento, a medição
+            // viva é a da `C_a`.
+            let antes = medido_em(CONF_CANDIDATA);
+            simular_boot(&BOOT_B).map_err(|e| e.motivo())?;
+            selo::ativar_de_teste(Some((onde(), mu_b.clone(), alloc::vec![mu_a.clone()])));
+            let _ = crate::slots::reinicio_pedido_de_teste();
+            let r = crate::slots::vez_de_teste().and_then(|_vez| {
+                crate::persistencia::gravar_a_operacao_de_teste(
+                    "system.update",
+                    &mut [entrada_com(&real, so_ca)],
+                )
+            });
+            crate::configuracao::trocar_a_medida_de_teste(antes);
+            let estado = crate::persistencia::estado();
+            let reinicio = crate::slots::reinicio_pedido_de_teste();
+            let escrever = selo::configuracao_a_escrever();
+            let fora = selo::sair_de_fora_de_teste();
+            r?;
+            if estado != crate::persistencia::Estado::Indisponivel(selo::FORA_DO_CONJUNTO_VIVO)
+                || fora != Some(selo::Dimensao::Configuracao)
+            {
+                crate::log_error!("teste", "{:?} {:?}", estado, fora);
+                return Err(
+                    "o cancel da configuracao do boot nao deixou o boot fora pela dimensao C",
+                );
+            }
+            if !reinicio || escrever != Some(CONF) {
+                return Err(
+                    "o cancel da configuracao do boot nao forcou o reinicio com o C_a a escrever",
+                );
+            }
+            a_recusa_diz_o_c(&CONF, "reiniciando")?;
+            de_volta_ao_boot_a()?;
+            reabrir();
+            abre()?;
+            a_geracao_e(k + 1)
+        });
+        de_volta_ao_boot_a()?;
+        r
+    })
+}
+
+/// O passo R fora do conjunto vivo na dimensão da configuração (A4 (b)): o
+/// cancelamento da `C_c` cortado entre o A1 e o A2, e o boot seguinte com
+/// a raiz ainda nela. A identidade abre pelo S2 de `k`; o passo R completa
+/// o avanço sem abrir as sementes; a reconciliação **para** — sem reiniciar
+/// —, com o `C_a` a escrever no motivo e no `system.info`. Sem laço: a
+/// ativa, depois, abre na geração nova.
+pub fn o_passo_r_fora_na_configuracao_para_com_o_motivo() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    let Some(real) = o_estado_deste_boot()? else {
+        return Ok(());
+    };
+    com_o_selo_ativo(|| {
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        let com_cc = crate::slots::Configuracoes {
+            ativa: CONF,
+            candidata: Some(CONF_CANDIDATA),
+        };
+        let so_ca = crate::slots::Configuracoes {
+            ativa: CONF,
+            candidata: None,
+        };
+        let r = com_o_estado(real, || {
+            // A área do `configure`: a medição da `C_a` e a da `C_c` em `k`.
+            selo::ativar_de_teste(Some((
+                onde(),
+                mu_a.clone(),
+                alloc::vec![mu_a.clone(), mu_b.clone()],
+            )));
+            reabrir();
+            crate::slots::trocar_o_estado_de_teste(Some(real), Some(com_cc));
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            // O cancelamento cortado entre o A1 e o A2.
+            crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+            let r = crate::slots::vez_de_teste().and_then(|_vez| {
+                crate::persistencia::gravar_a_operacao_de_teste(
+                    "system.update",
+                    &mut [entrada_com(&real, so_ca)],
+                )
+            });
+            desarmar();
+            r?;
+            if crate::persistencia::geracao_no_tpm_de_teste()? != k
+                || crate::persistencia::estado() == crate::persistencia::Estado::Disponivel
+            {
+                return Err("o corte entre A1 e A2 do cancelamento avancou, ou nao parou");
+            }
+            // O boot seguinte, com a raiz ainda na `C_c`.
+            let antes = medido_em(CONF_CANDIDATA);
+            simular_boot(&BOOT_B).map_err(|e| e.motivo())?;
+            selo::ativar_de_teste(Some((onde(), mu_b.clone(), alloc::vec![mu_a.clone()])));
+            let aberta = boot_de_teste();
+            let estado = crate::persistencia::estado();
+            let (seladas, abertas) = crate::chaves::seladas_e_abertas_de_teste();
+            let _ = crate::slots::reinicio_pedido_de_teste();
+            crate::slots::reconciliar();
+            let reinicio = crate::slots::reinicio_pedido_de_teste();
+            let escrever = selo::configuracao_a_escrever();
+            let mut info = String::new();
+            {
+                let mut w = crate::agent::json::JsonWriter::new(&mut info);
+                let _ = w.begin_object();
+                if let Some(c) = escrever {
+                    let _ = w.field_str("write_configuration", &crate::slots::hex(&c));
+                }
+                let _ = w.end_object();
+            }
+            crate::configuracao::trocar_a_medida_de_teste(antes);
+            let fora = selo::sair_de_fora_de_teste();
+            aberta?;
+            if estado != crate::persistencia::Estado::Indisponivel(selo::FORA_DO_CONJUNTO_VIVO)
+                || fora != Some(selo::Dimensao::Configuracao)
+            {
+                crate::log_error!("teste", "{:?} {:?}", estado, fora);
+                return Err("o boot sob a configuracao cancelada nao ficou fora pela dimensao C");
+            }
+            if abertas != 0 && seladas != 0 {
+                return Err("o boot fora na dimensao C abriu as sementes");
+            }
+            if reinicio || escrever != Some(CONF) {
+                return Err("o boot fora na dimensao C reiniciou, ou nao diz o C_a a escrever");
+            }
+            a_recusa_diz_o_c(&CONF, "a maquina para aqui")?;
+            // Sem laço: o avanço se completou, e a ativa abre em `k+1`.
+            de_volta_ao_boot_a()?;
+            abre()?;
+            a_geracao_e(k + 1)
         });
         de_volta_ao_boot_a()?;
         r

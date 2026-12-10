@@ -34,6 +34,7 @@ mod boots_simulados;
 mod caminho;
 mod coleta;
 mod configuracao;
+mod configuracao_nova;
 mod contador;
 mod cota;
 mod enlace;
@@ -43441,6 +43442,42 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "versao: a instalacao com a area que nao grava nao aponta o controle para a tentativa (G3); com a area, aponta",
         f: geracao_da_identidade::o_controle_so_aponta_a_tentativa_com_a_area,
+    },
+    Caso {
+        nome: "configuracao nova: o cancel da C_c no boot dela completa o avanco e forca o reinicio, com o C_a a escrever (A4 (c))",
+        f: geracao_da_identidade::o_cancel_da_configuracao_no_boot_dela_reinicia,
+    },
+    Caso {
+        nome: "configuracao nova: o passo R fora na dimensao da configuracao completa o avanco e para, com o C_a a escrever, sem laco (A4 (b))",
+        f: geracao_da_identidade::o_passo_r_fora_na_configuracao_para_com_o_motivo,
+    },
+    Caso {
+        nome: "configuracao nova: a vista do encenado pelos resumos, sem reler o disco: o C_c, as trocas, os segredos pelo resumo (A7) e o estado 2",
+        f: configuracao_nova::a_vista_do_encenado_pelos_resumos,
+    },
+    Caso {
+        nome: "configuracao nova: a encenacao pelo gate com system.update, e as recusas: as excecoes, a chave em arquivo, a versao armada",
+        f: configuracao_nova::a_encenacao_pelo_gate_e_as_recusas,
+    },
+    Caso {
+        nome: "configuracao nova: a conferencia sobre o efetivo recusa o que o journal desfaria e o que trancaria a governanca (A5, A9, A11)",
+        f: configuracao_nova::a_conferencia_sobre_o_efetivo,
+    },
+    Caso {
+        nome: "configuracao nova: o configure pelo quorum arma o C_c sem confirmar; o encenado trocado depois e outro C sao recusados; o cancel a tira",
+        f: configuracao_nova::o_configure_pelo_quorum,
+    },
+    Caso {
+        nome: "configuracao nova: a confirmacao so no boot sob a C_c, com a conferencia refeita sobre o efetivo de agora",
+        f: configuracao_nova::a_confirmacao_refaz_a_conferencia,
+    },
+    Caso {
+        nome: "configuracao nova: o pedido conjunto confere os pares assinados contra o conjunto vivo, e o registro as duas versoes (A9)",
+        f: configuracao_nova::o_pedido_conjunto_confere_os_pares,
+    },
+    Caso {
+        nome: "configuracao nova: a sobreposicao do journal, a mesma pela gravacao e pelo replay",
+        f: configuracao_nova::a_sobreposicao_pela_gravacao_e_pelo_replay,
     },
     Caso {
         nome: "compactacao: a regiao nova repoe o mesmo estado, e a velha nao confere mais",
