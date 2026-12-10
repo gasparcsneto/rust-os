@@ -53207,7 +53207,10 @@ fn chaves_a_declaracao_ancorada_na_assinatura() -> Resultado {
                     alloc::format!("decisao {n} {resto}"),
                     alloc::format!("decisao {n}"),
                 ),
-                None => (resto.into(), resto.into()),
+                // Sem número pedido, o essencial é o começo do motivo: com o
+                // fio do processo e a decisão de seis dígitos de uma rodada
+                // longa, o motivo inteiro não cabe mais no teto.
+                None => (resto.into(), "uma ancora so:".into()),
             };
             let antes = crate::autorizacao::ultimo_registro();
             let r = declarar(quem, &params);
