@@ -304,6 +304,17 @@ Mudar `/etc/duke` por fora do quórum, ou bootar outro kernel, deixa a
 máquina sem identidade até a raiz ou a versão aprovadas voltarem. Trocar o
 firmware, o iniciador ou o Secure Boot a tranca: ver [abaixo](#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3).
 
+**Escrever a configuração nova** (`cargo xtask configuracao escrever`, o
+passo 3 de [ATUALIZACAO](ATUALIZACAO.md#a-configuração-nova-pelo-quórum)):
+a ferramenta guarda a `C_a` — o `/etc/duke` de antes — em
+`<diretório>.antes-<C>`, ao lado do diretório novo, e o operador a mantém
+até a confirmação: toda volta antes dela pede os bytes exatos dela. Até a
+decisão do dono sobre a janela entre o `configure` e a confirmação, a
+operação é: confirmar logo, no primeiro boot sob a `C_c`; não gravar
+política nem trocar credencial de pessoa da `C_c` num boot da `C_a` depois
+do `configure` — o journal tranca a confirmação, e a saída é o `cancel`
+com a `C_a` guardada escrita de volta.
+
 Uma queda de energia no nascimento: antes da primeira cópia descarregada,
 o índice já está no TPM, e o boot seguinte recusa — reinstalar; depois
 dela, abre a cópia inteira, sem estado anterior, e refaz a outra. Vale
@@ -325,7 +336,7 @@ e que a serial lê se o papel dela tem `audit.read`:
 | O que aconteceu | O motivo | O que fazer |
 |---|---|---|
 | O kernel de produção, num disco novo | a conferência do boot medido não existe nesta versão: a identidade não nasce | esperar a (g) da C-4; hoje, só as compilações de bancada nascem |
-| `/etc/duke` mudado por fora do quórum, a raiz meio escrita, outro kernel | a versão ou a configuração não são as aprovadas para este selo | os bytes aprovados de volta na raiz (`cargo xtask configuracao escrever`), ou a versão aprovada |
+| `/etc/duke` mudado por fora do quórum, a raiz meio escrita, outro kernel | a versão ou a configuração não são as aprovadas para este selo | os bytes aprovados de volta na raiz (`cargo xtask configuracao escrever`; a `C_a` que a ferramenta guardou em `<diretório>.antes-<C>`), ou a versão aprovada |
 | O firmware, o iniciador ou as variáveis do Secure Boot trocados | o mesmo | os de antes de volta; senão, reinstalar — ver [abaixo](#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3) |
 | A área do formato de antes do lote (`DUKEIDT1`) | a identidade é do formato sem medição: reinstale | reinstalar — ver [abaixo](#a-instalação-de-antes-do-selo-medido-a-e2) |
 | O nascimento cortado antes da primeira cópia | o TPM guarda o estado de outra instalação | reinstalar |

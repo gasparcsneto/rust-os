@@ -2938,6 +2938,99 @@ oficial inteiro, depois da validação dele, com a CI completa.
 - `cargo xtask invariantes` passou no fim, com a árvore do README e a
   tabela dos comandos.
 
+##### A revisão adversarial do lote da troca (10/12/2026)
+
+O adversário do lote inteiro (I4.3 a I5.2; Opus, esforço máximo) mirou as
+interações entre os incrementos: a versão e a configuração juntas, a morte
+de chave contra a confirmação, as quedas cruzadas, a sobreposição do
+journal, a Policy e o quórum, a custódia, a auditoria e a ferramenta do
+operador. Dois médios, cinco baixos e cinco informativos; nenhum alto,
+nenhuma decisão fechada reaberta. As correções, uma por commit, com o
+caso de cada uma:
+
+- **M-1, a parte [B]** — qualquer pessoa da `C_c` trancava a confirmação
+  para sempre trocando a própria senha no boot sob a `C_c`: a
+  confirmação conferia contra a sobreposição de agora, e o que o próprio
+  boot sob a `C_c` cita parte do efetivo `f(M, C_c, J)` e não desfaz
+  nada. Agora `persistencia::abrir` guarda a fotografia da sobreposição
+  quando o replay termina (`persistencia::sobreposicao_do_replay`), e
+  `contra_o_journal_depois` confere contra ela. A fotografia guarda a
+  última posição de cada citação até o fim do replay: a de um boot da
+  `C_a` depois do `configure` — que desfaz de verdade uma troca aprovada —
+  fica nela, mesmo citada de novo depois sob a `C_c` (tirar da de agora
+  só as citações deste boot a esconderia). A marca da compactação
+  (`configure_na_base`) continua, na fotografia e na de agora; o que um
+  boot anterior sob a `C_c` citou também conta (conservador: confirme no
+  primeiro). O caso grava de verdade e lê o journal de novo: a senha no
+  boot sob a `C_c` passa; o `policy.write` nele passa; a senha num boot da
+  `C_a` depois do `configure` recusa; a mesma pessoa citada nos dois
+  recusa. O ramo das pessoas da confirmação, que não tinha caso (B-2),
+  ganhou o do adversário (a citação pelo id e pelo nome).
+- **M-2 e o resto da janela — [C], com o dono**: uma `POLITICA` gravada
+  por um administrador sozinho depois do `configure` tranca o quórum
+  inteiro no boot sob uma `C_c` que muda o grupo (o `admin.revoke`
+  inclusive), e a troca de credencial de uma pessoa da `C_c` num boot da
+  `C_a` depois do `configure` tranca a confirmação — esta recusa é
+  necessária, porque ali a troca aprovada se desfaria. A proposta (a
+  recusa do `policy.write`/`policy.assign` com uma `C_c` armada, a (a)) é
+  da autorização: não se implementou. Até a decisão, a limitação está
+  escrita em [ATUALIZACAO](ATUALIZACAO.md#a-configuração-nova-pelo-quórum)
+  e em [OPERACAO](OPERACAO.md#a-identidade-do-duke): confirmar logo no
+  boot sob a `C_c`, não gravar política nem trocar credencial de pessoa da
+  `C_c` num boot da `C_a` depois do `configure`, e a volta pela `C_a`
+  guardada.
+- **B-1** — o pedido conjunto aprovava `privado/chave/<x>`: a raiz escrita
+  teria o diretório `privado/chave`, que a lista da instantânea traz, e a
+  produção recusaria a identidade em todo boot sob a `C_c`.
+  `caminho_encenavel` recusa todo caminho abaixo de `privado/chave`, e a
+  conferência do pedido conjunto passa por ela.
+- **B-3** — `cargo xtask configuracao escrever` apagava a `C_a` sem
+  cópia, e toda volta antes da confirmação pede os bytes exatos dela. Ele
+  guarda agora o `/etc/duke` de antes em `<diretório>.antes-<C>`
+  (`privado/` só para o dono, conferido pelo `C`), e diz como voltar.
+- **B-4** — o `cancel` da `C_c` num boot sob ela, com a tentativa de uma
+  versão no controle, forçava o reinício na tentativa fora do conjunto
+  vivo, e a volta desfazia a versão. Recusa, com o motivo ("cancele a
+  versão antes, ou escreva a `C_a` e cancele num boot sob ela"), como a
+  confirmação. A invariante da 8.1 (`cargo xtask invariantes`) ganhou
+  `cancelar` ao lado de `confirmar` na lista das funções que leem a medida
+  e as aprovadas: as duas a comparam para aceitar ou recusar a
+  **operação**, e nenhuma para decidir autoridade pela raiz.
+- **B-5** — a reconciliação do boot apontava o controle para a tentativa
+  mesmo com o passo R deste boot sem refazer a área para ela. O critério é
+  o do G3 ao vivo (`slots::depois_da_gravacao`): a falha do passo R deixa
+  o selo pedindo o passo R (`selo::area_nao_refeita`, o mesmo `refazer`
+  da abertura), e o controle que **acrescenta** uma tentativa não se grava
+  enquanto ele pede; o boot seguinte refaz e completa. O caso corta o G2,
+  falha o passo R do boot seguinte, e confere a reconciliação sem a
+  tentativa e sem reinício, e a do boot depois completando.
+- **I-2** — os parâmetros assinados que a ação não usa (`pairs` fora da
+  instalação conjunta, `configuration` num `cancel` com `manifest`,
+  `paths` fora do `configure`) eram ignorados em silêncio; o pedido os
+  recusa, com o motivo, antes de qualquer efeito, pelo mesmo Gate.
+- **I-3** — `pessoas::interpretar` zera no lugar o sal e o verificador das
+  `Pessoa` que monta (e das linhas que descarta), sem mudar o formato.
+- **I-5** — a bancada da atualização conjunta (o plano da §7) existe:
+  "a atualizacao conjunta pelo quorum" — o pedido com os quatro pares, o
+  `configure` que tira a chave de `M_a` recusado, os quatro boots
+  `(M_a|M_c) × (C_a|C_c)` abrindo (os de `M_a` com o controle sem a
+  tentativa; os de `M_c` pela tentativa, que confirma a versão), a
+  configuração confirmada no `(M_c, C_c)`, e então a raiz de antes não
+  abre —; e "a volta da tentativa da atualizacao conjunta com a raiz
+  nova" — a versão 2 em pânico nas três tentativas volta para a 1 sob a
+  `C_c`, com a identidade, e a configuração se confirma nesse boot.
+- **Os resíduos escritos**: o **I-1** — a auditoria do pedido conjunto não
+  diz o `C_c` no detalhe (o teto de 96 bytes; ele está nos parâmetros
+  assinados e no estado do journal) —; e o **I-4** — a previsão do A2
+  sela para os PCR do firmware lidos agora, sem conferir que são os deste
+  boot: um TPM reiniciado em execução (o resíduo físico da C-4 (a))
+  selaria para uma medição que nenhum boot reproduz; conferir os PCR 0,
+  2, 4 e 7 contra os do boot antes do A2 trocaria a perda por um "não
+  avança". Não implementado.
+- **O texto do código**: o cabeçalho de `kernel/src/selo.rs` diz o produto
+  inteiro, e o cenário das cópias estragadas de `xtask/src/identidade.rs`,
+  o reparo pelo passo R.
+
 #### A proposta nova (1/12/2026)
 
 > **Decidida em 7/12/2026** — ver [a fechada](#a-persistência-a-p-historia-e-a-c-compacta-fechadas). O texto

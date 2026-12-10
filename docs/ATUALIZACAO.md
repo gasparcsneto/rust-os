@@ -245,8 +245,10 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
    configuração novas armadas, sem persistência, num caminho fora da forma
    da medida (relativo, sem `.` nem `..`, até 4 níveis), com arquivos
    encenados demais (o teto de entradas da medida), nas exceções da medida
-   (`rede`, `imagem`) e em `privado/chave` (a origem da identidade não se
-   troca por um arquivo) — `configuracao_nova::encenar`.
+   (`rede`, `imagem`) e em `privado/chave` ou abaixo dele (a origem da
+   identidade não se troca por um arquivo; um caminho abaixo faria dela um
+   diretório, que a lista da instantânea traz, e a produção recusaria a
+   identidade) — `configuracao_nova::encenar`.
 2. **Aprovar** (`{"action":"configure","configuration":"<C_c>"}`): o
    kernel calcula o `C_c` da instantânea medida com o encenado por cima —
    pelo resumo de cada arquivo, sem reler o disco e sem os segredos já
@@ -260,16 +262,32 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
 3. **Escrever a raiz e reiniciar**: `cargo xtask configuracao escrever`
    confere o `C` aprovado antes e depois da escrita, e recusa um link em
    `etc` ou em `etc/duke` da raiz montada — a escrita sairia dela, no
-   hospedeiro. O boot sob a `C_c`
-   abre a identidade; uma raiz meio escrita não abre nada — o operador
-   termina a escrita, ou volta aos bytes de `C_a`, e os dois continuam
-   selados até a confirmação.
+   hospedeiro. Antes de trocar, **guarda o `/etc/duke` de antes** — a
+   `C_a`, sem as exceções da medida — ao lado do diretório novo, em
+   `<diretório>.antes-<16 dígitos do C de antes>`, com `privado/` só para
+   o dono, conferido pelo `C`, e diz no fim como voltar (`cargo xtask
+   configuracao escrever <diretório>.antes-<…> <raiz> --c <C_a>`); a
+   escrita repetida não guarda de novo, e um guardado de outro `C`
+   recusa. **O operador mantém esse diretório até a confirmação**: toda
+   volta antes dela — a raiz meio escrita, o cancelamento, o boot fora do
+   conjunto vivo na dimensão da configuração, a confirmação recusada —
+   pede os bytes exatos da `C_a`, e o kernel não os tem. O boot sob a
+   `C_c` abre a identidade; uma raiz meio escrita não abre nada — o
+   operador termina a escrita, ou volta aos bytes de `C_a`, e os dois
+   continuam selados até a confirmação.
 4. **Confirmar** (`{"action":"confirm-configuration","configuration":"<C_c>"}`),
    outra execução do quórum, só num boot que roda sob a `C_c` — a
    condição da operação, como a confirmação da versão só roda na tentativa
    dela. A conferência se refaz sobre o efetivo de agora: o que o journal
    gravou depois do `configure` e tocou o que a `C_c` traz recusa, e o
-   operador cancela ou configura de novo. Se o journal foi compactado
+   operador cancela ou configura de novo. Conta o journal como o replay
+   **deste** boot o leu — a fotografia da sobreposição no fim do replay
+   (`persistencia::sobreposicao_do_replay`) —, e não o que este boot
+   gravou: ele roda sob a `C_c`, e o que cita — a troca da própria senha
+   de uma pessoa da `C_c`, um `policy.write` — parte do efetivo dela e não
+   desfaz nada. O que um boot da `C_a` citou depois do `configure` conta,
+   mesmo citado de novo depois sob a `C_c`; o que um boot anterior sob a
+   `C_c` citou também — por isso, confirme no primeiro boot sob ela. Se o journal foi compactado
    depois do `configure`, a confirmação recusa sempre — na base, a ordem do
    que ele citou depois se perdeu —: o operador cancela e configura de
    novo. Então `C_a := C_c`, e a geração
@@ -283,7 +301,25 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
    do avanço, o boot seguinte sob a `C_c` completa o avanço sem abrir as
    sementes e **para**, dizendo o `C` a escrever no log, na auditoria (o
    recurso do `system.update.refuse`) e no `system.info`
-   (`identity.write_configuration`).
+   (`identity.write_configuration`). Num boot sob a `C_c` com uma versão
+   nova armada — a tentativa no controle —, o cancelamento recusa: o
+   reinício bootaria a tentativa com a raiz na configuração que saiu, sem
+   identidade, e a volta desfaria a versão; cancele a versão antes, ou
+   escreva a `C_a` e cancele num boot sob ela.
+
+**A janela entre o `configure` e a confirmação** — até a decisão do dono
+sobre ela (a [C] da janela, em [DECISOES](DECISOES.md#a-revisão-adversarial-do-lote-da-troca-10122026)):
+o journal continua aceitando, nessa janela, o que tranca a confirmação
+para sempre — a troca de credencial de uma pessoa da `C_c` ou um agente
+dela num boot da `C_a` depois do `configure`, e qualquer `policy.write` ou
+`policy.assign` antes da confirmação; com uma `POLITICA` gravada na
+janela e uma `C_c` que muda o grupo de administradores, nem o quórum roda
+no boot sob ela. Enquanto a `C_c` está armada, nenhuma versão nova se
+instala. A saída é o `cancel` e os bytes exatos da `C_a` (o diretório
+guardado no passo 3). A regra de operação: **confirme logo, no primeiro
+boot sob a `C_c`**; desligue a máquina logo depois do `configure`, sem
+gravar política nem trocar credencial de pessoa da `C_c` num boot da
+`C_a`; e guarde a `C_a` até a confirmação.
 
 **O que a conferência recusa** — com o motivo, e sempre depois do quórum:
 o arquivo trocado que não se interpreta inteiro (nada cai num padrão em
@@ -483,7 +519,8 @@ cargo xtask operar maquina:7070 configuration.stage --configuracao etc-novo \
     --chave sistema-1 --duke duke.publica
 cargo xtask operar maquina:7070 system.update '{"action":"configure","configuration":"<C>"}' \
     --chave sistema-1 --duke duke.publica --assinatura adm-a --assinatura adm-b
-# (a máquina desligada, a raiz montada em /mnt/raiz)
+# (a máquina desligada, a raiz montada em /mnt/raiz; a de antes fica em
+# etc-novo.antes-<C_a>, a guardar até a confirmação)
 cargo xtask configuracao escrever etc-novo /mnt/raiz --c <C>
 cargo xtask operar maquina:7070 system.update '{"action":"confirm-configuration","configuration":"<C>"}' \
     --chave sistema-1 --duke duke.publica --assinatura adm-a --assinatura adm-b
