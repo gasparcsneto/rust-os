@@ -1668,6 +1668,13 @@ passo 2 ou 3 que falha deixa a persistência indisponível: o registro da
 operação está no journal, e o boot seguinte completa o avanço, ou o
 confirma.
 
+Com o selo medido da identidade (R13-I4), os três passos são o A1, o A4 e
+o A5 de uma ordem maior: entre o registro e o avanço, o controle de boot e a
+área do selo com o S2 da identidade na geração seguinte, e depois da
+confirmação a limpeza da área — e a mesma ordem vale para a confirmação, a
+volta e o cancelamento de uma versão ou de uma configuração. Ver [Como
+ficou (R13-I4)](#como-ficou-r13-i4-o-selo-medido-da-identidade-e-a-geração).
+
 ### O boot
 
 Com o journal confirmado pela âncora, o boot abre o cofre: recria o
@@ -1882,6 +1889,7 @@ continua com 160 MiB.
 | ICP-5 | A semente selada no TPM, presa ao índice de geração: a morte em três passos, a migração das antigas | feita |
 | B1 | O estado da atualização A/B: a ativa, a candidata e o piso de geração, no journal | feita |
 | B2 | A identidade do Duke nascida no primeiro boot, selada no TPM, antes do journal | feita |
+| R13-I4 | O selo medido da identidade em dois estágios (a área v2), a geração com a identidade (A1–A6, o passo R) e a (b1) da versão e da configuração — o lote da troca, I4.3 a I5.2, com a consolidação (I4.5) | feita no lote; à espera da validação e da integração |
 
 ## A atualização A/B
 
@@ -1939,11 +1947,11 @@ função pura da seleção de PCR e dos valores esperados — o `PolicyPCR` e o
 `PolicyCommandCode(Unseal)`, nesta ordem —; e selar, abrir e conferir pelo
 nome, sem abrir, um objeto preso a ela, sob o mesmo primário do cofre.
 
-São só blocos. A seleção é um parâmetro, e a forma da política dos selos
-de produção depende das C-1 e C-2 da R13-BOOT, não decididas: do kernel, só
-o fecho e a conferência do registro de eventos (a I3, abaixo) usam o evento
-e a leitura autenticada, e nenhum selo daqui muda — o das sementes continua
-preso ao índice de geração, e o da identidade, sem política. Os casos contra
+São só blocos, e a seleção é um parâmetro. Na I1 nenhum selo do kernel os
+usava; desde o lote da R13-I4 o selo da identidade é feito deles — os dois
+estágios de `ancora/src/estagios.rs`, ver [Como ficou
+(R13-I4)](#como-ficou-r13-i4-o-selo-medido-da-identidade-e-a-geração) —, e
+as sementes continuam presas ao índice de geração. Os casos contra
 o `swtpm` estão em `ancora/tests/medida.rs`; o registro, em
 [DECISOES](DECISOES.md#i1--as-políticas-medidas-no-ancora).
 
@@ -1977,9 +1985,13 @@ do TPM, nenhuma política que espere o PCR 8 deste boot se satisfaz.
   SHA-256, com o mesmo valor de antes.
 - **Sem TPM**, não se faz — não há o que fechar —, e o kernel diz isso no
   log e no `system.info` (`measured_boot.closure`: `no_tpm`).
-- **Nada muda nos selos.** O cofre (ICP-5) continua preso ao índice de
-  geração, e a identidade (B2), sem política: nenhum depende do PCR 8, e o
-  fecho só o afasta. Os selos medidos são a I4, que espera a C-1 e a C-2.
+- **Os selos.** O cofre (ICP-5) continua preso ao índice de geração, sem o
+  PCR 8. Desde o lote da R13-I4, o S1 e o S2 da identidade pedem o PCR 8
+  deste boot, e a abertura vem antes do fecho: depois dele, nenhum abre até
+  o próximo reset do TPM. Selar não pede o PCR de agora — a área se sela
+  para a previsão de cada membro do conjunto vivo —, e por isso a
+  confirmação, a volta e o cancelamento selam depois do fecho (ver [Como
+  ficou (R13-I4)](#como-ficou-r13-i4-o-selo-medido-da-identidade-e-a-geração)).
 
 Depois do fecho — e só depois: o leitor do registro não é TCB enquanto um
 selo medido ainda abre —, o kernel confere o registro de eventos da entrega
@@ -1989,6 +2001,12 @@ e ao `system.info` (`measured_boot`), e nada recusa nem rebaixa por ela. O
 registro, em [DECISOES](DECISOES.md#i3--o-kernel-fecha-o-pcr-8-e-confere-o-registro-de-eventos-feito).
 
 ## A identidade do Duke (B2)
+
+> **Desde o lote da R13-I4**, o selo desta seção — sem política, na área
+> v1 — saiu do kernel: a identidade mora no selo medido em dois estágios,
+> na área v2, e uma área v1 é recusada, "reinstale". O que segue é o B2
+> como ele foi feito; o estado de agora está em [Como ficou
+> (R13-I4)](#como-ficou-r13-i4-o-selo-medido-da-identidade-e-a-geração).
 
 Tudo o que a persistência guarda é cifrado ou autorizado por derivações da
 chave do Duke — a cifra do journal, a senha da âncora, a do índice de
@@ -2097,6 +2115,265 @@ reinstalação e a ordem do boot: a chave em claro no `TPM2_Create`, a
 recusa sem auditoria, o TPM fora da decisão, a área sem descarga e a
 persistência antes da identidade. O controle passou; as cinco reprovaram
 pelos mesmos casos e cenários do x86.
+
+## Como ficou (R13-I4): o selo medido da identidade e a geração
+
+O lote da troca — a I4.3, a I4.4, a I5.1 e a I5.2, na C-1 (b) e na C-2 (b')
+com a (e2), fechadas em 7/12/2026 (ver [a
+fechada](DECISOES.md#r13-boot-a-c-1-a-c-2-a-c-3-e-a-c-4-fechadas)) — troca o
+selo da identidade do B2, sem política (acima), por um selo **medido**, em
+dois estágios, que só abre na versão e na configuração que o journal aprova,
+e que se revoga pelo índice de geração do ICP-5. Esta seção é o estado
+final; a história de cada incremento e as revisões adversariais estão nos
+blocos dele, em [DECISOES](DECISOES.md#i43-o-nascimento-e-a-abertura-medidos-no-kernel-feitos-8122026-lote-da-troca).
+O que cada classe de máquina garante com ele está em
+[`PLATAFORMAS.md`](PLATAFORMAS.md).
+
+### A área v2
+
+O selo mora na **área v2** (`ancora/src/area.rs`), no começo da reserva do
+fim da partição de estado, no lugar da v1 do B2: **duas cópias de 16
+setores** (8 KiB cada), os setores `base..base+16` e `base+16..base+32`.
+Cada cópia tem a magia `DUKEIDT2`, a **versão** (2), o número de entradas
+(de 1 a 16), uma sequência só de diagnóstico, o ponto da EK, a pública da
+identidade, as entradas de 352 bytes — o tipo (S1 ou S2), a geração (0 no
+S1), a política esperada, o `unique` e o bloco privado do selado — e o
+SHA-256 dos bytes de antes. O tamanho da entrada sai da versão
+(`tamanho_da_entrada`): uma versão nova é uma linha da tabela, e uma versão
+que a leitura não conhece é uma cópia estragada.
+
+- **As candidatas.** As cópias inteiras se **unem** (`area::unir`): as
+  entradas das duas valem, até 32. Nenhuma decide nada — só o TPM abre,
+  pela política —, e por isso a cópia nova e a velha, no meio de uma
+  gravação, convivem sem um estado "qual é a certa". A política da entrada
+  é só um índice para a busca: o `TPM2_Load` refaz a parte pública a partir
+  da política **esperada**, e uma entrada mexida não carrega.
+- **A decisão** (`area::decidir`, a tabela inteira em `ancora/tests/area.rs`,
+  `a_decisao_v2`): duas cópias inteiras com a EK ou a pública diferentes
+  recusam; nascer, só sem área, sem journal e sem índice do Duke no TPM; e
+  uma área `DUKEIDT1`, a v1, recusa antes de tudo, "reinstale" — a (e2): não
+  há migração (ver [A instalação de antes do lote](OPERACAO.md#a-instalação-de-antes-do-selo-medido-a-e2)).
+- **A área nunca é a fonte do conjunto vivo.** Ela é do disco: quem a
+  reescreve só consegue não abrir. O que se sela vem do journal (abaixo).
+- **A área não se repara no boot.** Com as cópias diferentes, ou com
+  candidatas descartadas, a abertura pede o reparo; reparar é reconstruí-la
+  do journal, depois de a persistência abrir (o passo R).
+
+### Os dois estágios
+
+As políticas e o selar e abrir de cada estágio estão em
+`ancora/src/estagios.rs`, sobre os blocos medidos da I1, no banco SHA-256 e
+sob o primário do cofre:
+
+- **S1** guarda `P`, a senha do índice de geração do ICP-5 (`P = HKDF(I)`),
+  preso **só à medição**: `PolicyPCR` sobre os PCR {0, 2, 4, 7, 8}
+  (`selo::PCRS_DOS_SELOS`) e `PolicyCommandCode(Unseal)`. Ele não morre com
+  o avanço do índice.
+- **S2** guarda a identidade `I`, presa à medição **e** à geração:
+  `PolicyPCR`, `PolicyNV` — o índice **igual** a `k`, autorizado por `P` —
+  e `PolicyCommandCode(Unseal)`. O S2 de `k` morre quando o índice vai a
+  `k+1`; o de `k+1`, selado antes do avanço, só abre depois dele — nunca os
+  dois na mesma geração (`o_avanco_troca_o_s2_que_abre_e_nunca_abrem_os_dois`).
+- **O índice não muda**: o nome, os atributos e a senha são os do ICP-5, e
+  as sementes não perdem o fator da senha.
+- **No barramento**, o `TPM2_Create`, o `TPM2_Load` e o `TPM2_Unseal` vão
+  pela sessão salgada com a EK fixada, com o segredo e o bloco privado
+  cifrados; `P`, `I` e os blocos nunca andam em claro
+  (`a_transcricao_nao_traz_p_i_nem_os_blocos`, no hospedeiro; "identidade: o
+  selo medido nasce e abre sem a identidade nem a P em claro no
+  barramento", na suíte).
+
+**A abertura** (`persistencia::abrir_o_selo_medido`): as duas cópias e a
+união; a conexão com a EK da área, fixada antes da medição
+(`selo::fixar_a_ek_do_boot`); o `ev(C)` deste boot estendido no PCR 8; a
+medição de agora pela leitura autenticada; e a ordem das candidatas
+(`area::abrir_pelas_candidatas`): cada S1 com a política de agora dá uma
+`P'` e a geração `g` lida com ela; cada S2 de `g` dá uma `I'`, que só vale
+se a pública confere com a da área **e** `HKDF(I') = P'`. Uma candidata
+recusada descarta só a ela; um erro que não é dela — o índice apagado, o TPM
+ocupado, o transporte — interrompe com ele. `P` vive só dentro da abertura,
+e se apaga ao sair. Sem journal **desta** identidade na partição
+(`persistencia::ha_journal_desta_identidade`), a abertura diz "aberta sem
+estado anterior" — o aviso da A2 (b), que não decide nada.
+
+**O nascimento** (`persistencia::nascer_no_selo_medido`), só numa
+instalação nova: o gancho da C-4 (`boot_medido::conferir_para_nascer` — a
+compilação de produção recusa todo nascimento até a (g), e as de bancada
+pedem o mínimo), a fórmula do PCR 8, o índice de geração **definido aqui**,
+avançado e lido (`k₀`), o S1 e o S2 selados e abertos de volta, e a cópia 0
+gravada, descarregada e relida antes da 1.
+
+### O conjunto vivo e a previsão
+
+`L = {M_a, M_c?} × {C_a, C_c?}` (`selo::conjunto_vivo`): as versões do
+estado da atualização e as configurações aprovadas, ambos do journal. As
+configurações moram no quarto campo da entrada `ATUALIZACAO_ESTADO` (41), o
+`C_a` e, depois dele, o `C_c`; uma entrada de três campos se lê como antes,
+e a falta do campo é a **linha de base** — o `C` medido neste boot, como a
+versão deste boot é a de um journal sem estado. A área sela o S1 e o S2 de
+cada membro (`selo::selados_de`).
+
+A **previsão** de um membro (`selo::prever`) é a dos PCR 0, 2, 4 e 7 lidos
+**agora** pela âncora, e a do PCR 8 pela fórmula do nascimento,
+`E(E(0, H(ev(M))), H(ev(C)))` (`boot_medido::pcr8_esperado`). Nada prevê
+outros valores do firmware: trocar o firmware, o iniciador ou as variáveis
+do Secure Boot tranca a identidade (a C-3 (p) é trabalho seguinte; ver
+[a regra de operação](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3)).
+
+O `C_a` e o `C_c` só servem às funções de selar — a previsão, a área, o
+passo R. Nenhuma função do kernel, fora da suíte e de uma lista curta, lê a
+medida deste boot **e** as aprovadas do journal: o `cargo xtask
+invariantes` confere (`conferir_aprovadas_so_para_selar`).
+
+### Crescer: G1–G3
+
+A instalação de uma versão e o `configure` de uma configuração fazem
+`L` crescer (`selo::cresce`), sem avançar o índice:
+
+| Passo | O que se faz | Onde |
+|---|---|---|
+| G1 | o registro da operação do quórum, com o estado novo, confirmado pela âncora | o registro da `OPERACAO` |
+| G2 | a área com o S1 e o S2 da geração de agora para os membros **do estado que o registro grava**, nas duas cópias relidas | `persistencia::crescer_a_area` |
+| G3 | só na instalação: o controle de boot aponta para a tentativa | `slots::depois_da_gravacao` |
+
+A área que não grava deixa a persistência indisponível, e o controle não
+aponta para a tentativa: o boot seguinte, na versão de antes, refaz a área
+pelo passo R.
+
+### Encolher, e a morte de uma chave: A1–A6
+
+A confirmação, a volta e o cancelamento — da versão ou da configuração —
+encolhem `L`; a morte de uma chave (ICP-5) não muda `L`, mas avança o
+índice. Toda transição que avança passa pela mesma ordem
+(`persistencia::concluir_a_proxima`), sob uma `em_ordem` só, **com o A3
+antes do A2**:
+
+| Passo | O que se faz | Onde |
+|---|---|---|
+| A1 | o registro: a operação (a lápide, ou o estado novo da atualização), as sementes vivas seladas de novo para `k+1` e `SELAGEM_PENDENTE(k+1)`, confirmado pela âncora | `selar_para_a_proxima`; a confirmação e a volta, pelo kernel, em `slots::registrar_no_journal` → `gravar_atualizacao` |
+| A3 | o controle de boot passa a dizer o estado do registro (na confirmação, "a nova"); com a vez do slot tomada **antes** da `em_ordem` | `slots::controle_do_avanco` |
+| A2 | a área com o S1, o S2 de `k` e o S2 de `k+1` de cada membro de `L₁`, a cópia 0 gravada, descarregada e relida, e depois a 1 | `area_da_proxima` |
+| A4 | o índice avança, e o valor lido de volta é `k+1`. **A revogação vale aqui** | `avancar_a_geracao` |
+| A5 | `SELAGEM_CONFIRMADA(k+1)` | o mesmo registro do ICP-5 |
+| A6 | a limpeza: a área só com o S1 e o S2 de `k+1` | `limpar_a_area`; pode cair: o passo R refaz |
+
+- **O gatilho é a transição**, e não o tipo da entrada:
+  `selar_para_a_proxima` avança na lápide de uma chave, ou quando o estado
+  da atualização que o registro grava encolhe `L` contra o do journal. O
+  A2 sela para o `L₁` desse estado (`Proxima::vivos`), e não para o da
+  memória.
+- **Um pendente por vez** (`Selagem::pendente`, posto no A1 e tirado no
+  A5); toda falha depois do A1 deixa a persistência indisponível, sem
+  avançar, e o boot seguinte completa.
+- **Por que o A3 antes do A2.** `L₁ ⊆ L₀` nas quatro transições: toda
+  medição para que o controle passa a apontar ainda abre a área de antes em
+  `k`. Com a área primeiro, uma queda entre os dois deixava o controle na
+  versão velha com a área só da nova — na confirmação da última tentativa,
+  a velha bootava e não abria mais a identidade (a M-1 da revisão da I5.1).
+  Na dimensão C o A3 não muda o controle: o estado da versão é o mesmo.
+- **A regra:** nenhum A4 antes de as **duas** cópias terem o S2 de `k+1`
+  para todo `L₁`, gravadas, descarregadas e relidas, e de o controle dizer
+  `L₁`.
+- **A revogação vale no A4.** Entre o A1 e o A4, uma medição que o registro
+  revogou ainda abre o S2 de `k`. O desenho a limita ao boot em que é usada:
+  o passo R completa o avanço nesse boot, sem abrir as sementes e sem subir
+  nada. O que sobra é um boot com `I` na memória, que só uma falha alcançável
+  antes do selo ou o acesso à memória aproveitariam (o resíduo físico, em
+  [`PLATAFORMAS.md`](PLATAFORMAS.md)).
+- **O custo.** Cada transição sela de novo cada semente viva (um
+  `TPM2_Create` por chave) e, por membro de `L₁`, o S1 e os dois S2 (três);
+  e grava a área quatro vezes (8 KiB, descarregada e relida cada uma). A
+  medida está no [bloco da I4.5](DECISOES.md#i45-a-consolidação-do-lote-da-troca-10122026).
+
+### O passo R
+
+No boot, em `abrir_a_selagem`, com o journal confirmado:
+
+- **antes de completar um avanço** (o journal com `k` confirmado e `k+1`
+  pendente, o índice em `k`; `passo_r_antes_do_avanco`): o boot fora de
+  `L₁` fica anotado logo que a previsão o vê; o controle passa a dizer o
+  journal (`slots::controle_do_passo_r`); a área é reconstruída de `L₁` e do
+  journal — o S1 e os S2 de `k` e de `k+1` — nas duas cópias relidas; e só
+  então o índice avança. Sem o controle ou sem a área, ele não avança, e a
+  persistência fica indisponível neste boot;
+- **depois do avanço, ou sem nenhum** (`passo_r_depois_do_avanco`): a área
+  conferida com o conjunto vivo (`a_area_confere`: as duas cópias iguais, a
+  EK e a pública, e um S1 e um S2 da geração de agora por membro), e
+  reconstruída se não é a que ele pede ou se a abertura pediu o reparo. Uma
+  falha aqui não impede o boot;
+- **a auditoria**: como `system.identity`, no registro do boot (o A5 do
+  boot): a área reconstruída, o avanço completado de `k` a `k+1`, e o boot
+  fora do conjunto vivo.
+
+**O boot fora do conjunto vivo** (A4 (b)): a medição deste boot fora de
+`L₁` completa o avanço **sem abrir as sementes**; a persistência fica
+indisponível com o motivo `selo::FORA_DO_CONJUNTO_VIVO`, a âncora
+encerrada, a cifra do journal e a chave zeradas
+(`identidade::largar_a_chave`). Na dimensão da versão, a máquina
+**reinicia** para o que o controle diz — já `L₁`; na da configuração, ela
+**para**, com o `C` a escrever no log, na auditoria e no `system.info`
+(`identity.write_configuration`, de `selo::configuracao_a_escrever`). Não há
+laço: o boot seguinte está em `L₁`, ou para. O `cancel` da medição em que o
+boot roda (A4 (c)) faz o mesmo depois do A5. O estado "fora" é o do log, o
+da persistência (`unavailable`, com o motivo) e o do `system.info`
+(`identity.outside_live_set`), distinto do journal recusado.
+
+### As quedas, em cada ponto
+
+`k` é o índice antes. A última coluna diz se a medição que a operação
+revoga ainda abre `I`. Os números são os pontos de `kernel/src/quedas.rs`.
+
+| A queda | O próximo boot | Tranca? | A revogada abre `I`? |
+|---|---|---|---|
+| no meio do A1 | o registro cortado não está no journal: nada pendente | não | — (não aconteceu) |
+| entre o A1 e o A3 (49) | pendente `k+1`; abre em `k`; o R faz o A3, o A2 e o A4 — sem abrir as sementes, se o boot está fora de `L₁`, e então reinicia ou para | não | **só neste boot**, até o R avançar, e nada sobe |
+| entre o A3 e o A2 (45) | abre em `k`; o R grava a área e avança | não | idem |
+| no meio do A2 (46) | a união das cópias; abre em `k`; o R regrava as duas e avança | não | idem |
+| entre o A2 e o A4 (18) | a área com `k` e `k+1`; abre em `k`; o R avança | não | idem |
+| no meio do A4 | o TPM avançou ou não; a leitura de volta decide, e o boot abre o S2 que casa com o índice | não | não, se avançou |
+| entre o A4 e o A5 (19) | abre `S2(·, k+1)`; o registro do boot confirma | não | não: `S2(·, k)` morreu |
+| entre o A5 e o A6 (47), no meio do A6 (48) | abre em `k+1`; o R limpa as sobras | não | não |
+| no G2 (45, 46) e entre o G2 e o G3 (49) | o controle ainda na versão de antes; o R refaz a área | não | — |
+| no nascimento, antes da cópia 0 (41, 42) | o índice sem área e sem journal: recusa, "reinstale" | — (nada estava em uso) | — |
+| no nascimento, entre as cópias (43, 44) | abre a cópia inteira, sem estado anterior, e pede o reparo | não | — |
+
+O único boot numa medição fora de `L₁` depois do A4 é o de um controle ou
+uma raiz reescritos por quem tem o disco: negação de serviço, que ele já
+tem — a medição dele não abre nada. Os cortes de energia de verdade estão
+nas bancadas: `cargo xtask identidade` (o nascimento, e a morte de uma
+chave nos pontos 45, 46, 18, 19, 47 e 48) e `cargo xtask atualizacao` (a
+instalação, a confirmação, a confirmação na última tentativa, o
+cancelamento da versão e o da `C_c`); na suíte, "geracao: a morte de chave
+com um corte em cada passo, de A1 a A6".
+
+### A compactação
+
+A base leva o `ATUALIZACAO_ESTADO` de agora **com** o campo das
+configurações (`entrada_da_atualizacao`, com
+`slots::campo_das_configuracoes`) e a `SELAGEM_CONFIRMADA` da geração de
+agora; o caso "atualizacao: a compactacao leva o estado da atualizacao na
+base, igual ao de agora" confere. A base não guarda a **ordem** entre o
+`configure` e o que o journal citou depois dele: as entradas de autoridade
+vão na ordem da história, e o estado da atualização no fim. Por isso a
+confirmação da configuração **recusa** quando o journal foi compactado
+depois do `configure` (`Sobreposicao::configure_na_base`): "o journal foi
+compactado depois do configure, e a ordem do que ele citou depois se
+perdeu: cancele e configure de novo" — o `configure` novo confere o journal
+inteiro. Os casos: "configuracao nova: depois da compactacao entre o
+configure e a confirmacao, a confirmacao recusa: a ordem se perdeu na base"
+e "configuracao nova: sem compactacao, a confirmacao com o journal lido de
+novo passa". Levar o estado para o lugar do `configure` na base, numa parte
+só dele, é uma ordem nova de persistência: está proposta ao dono, com a
+P-HISTORIA, e **não** decidida.
+
+### O que fica fora
+
+- a previsão dos PCR 0, 2, 4 e 7 numa troca de firmware, de iniciador ou de
+  Secure Boot: a C-3 (p), trabalho seguinte;
+- a (f1) e a (g) da C-4: a compilação de produção não faz nascer
+  identidade nenhuma até elas;
+- a prova de origem do selado (a C-ORIGEM, A2 (d)): pendente com o dono;
+- a migração de uma instalação v1 (a (e1)): não se desenvolve.
 
 ## O disco hostil
 
