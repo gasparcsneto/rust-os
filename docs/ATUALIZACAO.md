@@ -229,6 +229,82 @@ abre mais a identidade, nem com uma cópia guardada da área. Um boot na
 versão que saiu, com o avanço por completar, o completa sem abrir as
 sementes e reinicia na que ficou.
 
+## A configuração nova pelo quórum
+
+A configuração de confiança — o `/etc/duke` medido no PCR 8, menos `rede`
+e `imagem` — muda pelo mesmo quórum `system.update` (R13-I4, a I5.2; ver
+o [bloco da I5.2](DECISOES.md#i52-a-b1-da-configuração-e-a-atualização-conjunta-feita-10122026-lote-da-troca)).
+O kernel não grava a partição de dados: o quórum aprova o **resumo** dos
+bytes, e o operador escreve os mesmos bytes na raiz, fora do sistema. Só os
+bytes exatos que o quórum aprovou abrem o selo da identidade.
+
+1. **Encenar** (`configuration.stage`, um comando de agente, pelo Gate, com
+   `system.update` e sem quórum): cada arquivo que muda — os bytes no
+   anexo, em `path` relativo a `/etc/duke`, ou `absent` para tirá-lo —
+   fica **só em memória**; `clear` descarta. Recusado com uma versão ou uma
+   configuração novas armadas, sem persistência, nas exceções da medida
+   (`rede`, `imagem`) e em `privado/chave` (a origem da identidade não se
+   troca por um arquivo).
+2. **Aprovar** (`{"action":"configure","configuration":"<C_c>"}`): o
+   kernel calcula o `C_c` da instantânea medida com o encenado por cima —
+   pelo resumo de cada arquivo, sem reler o disco e sem os segredos já
+   tomados —, confere que é o assinado, e confere a configuração **sobre o
+   efetivo**: os interpretadores do boot sobre os arquivos trocados, o
+   journal por cima. O `C_c` entra no estado da atualização do registro, ao
+   lado do `C_a`, e a área do selo passa a selar `{M_a} × {C_a, C_c}`. O
+   encenado trocado depois da aprovação dá outro `C`, e o quórum sobre o de
+   antes é recusado.
+3. **Escrever a raiz e reiniciar**: `cargo xtask configuracao escrever`
+   confere o `C` aprovado antes e depois da escrita. O boot sob a `C_c`
+   abre a identidade; uma raiz meio escrita não abre nada — o operador
+   termina a escrita, ou volta aos bytes de `C_a`, e os dois continuam
+   selados até a confirmação.
+4. **Confirmar** (`{"action":"confirm-configuration","configuration":"<C_c>"}`),
+   outra execução do quórum, só num boot que roda sob a `C_c` — a
+   condição da operação, como a confirmação da versão só roda na tentativa
+   dela. A conferência se refaz sobre o efetivo de agora: o que o journal
+   gravou depois do `configure` e tocou o que a `C_c` traz recusa, e o
+   operador cancela ou configura de novo. Então `C_a := C_c`, e a geração
+   avança: a raiz de antes não abre mais nada, nem com uma cópia da área.
+   Não há confirmação automática: a configuração nova não fica
+   irreversível antes de se provar governável.
+5. **Cancelar** (`{"action":"cancel","configuration":"<C_c>"}`): o `C_c`
+   sai, e a geração avança. Num boot que roda sob a `C_c`, o cancelamento
+   força o reinício, e o boot seguinte — com a raiz ainda nela — não abre
+   nada até o operador escrever a `C_a`. Com o cancelamento cortado antes
+   do avanço, o boot seguinte sob a `C_c` completa o avanço sem abrir as
+   sementes e **para**, dizendo o `C` a escrever no log, na auditoria (o
+   recurso do `system.update.refuse`) e no `system.info`
+   (`identity.write_configuration`).
+
+**O que a conferência recusa** — com o motivo, e sempre depois do quórum:
+o arquivo trocado que não se interpreta inteiro (nada cai num padrão em
+silêncio); a configuração alvo com um estado 2 (ilegível); um caminho que a
+versão ativa não lê, fora do pedido conjunto; a mudança que o journal
+desfaria — a `politica` com uma `POLITICA` no journal ("mude-a pelo
+`policy.write`"), a entrada de agente ou de pessoa que o journal cita, a
+chave de administrador com lápide —; a política que vai vigorar sem a
+linha `quorum system.update`, o grupo sem o N dela, ou menos de M
+administradores com `system.update`; e o registro de atualização que não
+confere as versões do conjunto vivo.
+
+**O limite da (b1)**: depois de uma `POLITICA` no journal, a política em
+vigor é a dele, e a linha do quórum não muda mais pela raiz; o N conta o
+grupo inteiro, as revogadas também, e então o tamanho do grupo fica fixo —
+trocar uma chave por outra passa, crescer ou encolher o grupo, não. A
+saída, hoje, é reinstalar.
+
+**A atualização conjunta**: a instalação com `configuration` e `pairs` —
+os pares `"<M>:<C>"` que se selam, `{M_a, M_c} × {C_a, C_c}`, assinados —
+aprova a versão encenada e a configuração encenada juntas, no mesmo
+registro. O kernel recusa se o conjunto que ele calcula é outro, e se o
+registro de atualização que vai vigorar não confere as duas versões. Um
+caminho que só a versão nova lê entra só aqui; quem o interpreta, na
+confirmação da configuração, é a versão nova. A ordem para o operador: o
+quórum, escrever a raiz, reiniciar. As confirmações são independentes — a
+da versão, automática no fim do boot; a da configuração, pelo quórum. Com
+uma configuração armada, a instalação sozinha de uma versão é recusada.
+
 ## O estado e a reconciliação
 
 O journal guarda duas coisas: a **ativa** (slot, manifesto, versão,
@@ -338,6 +414,19 @@ cargo xtask operar maquina:7070 system.update '{"action":"install","manifest":"<
     --chave sistema-1 --duke duke.publica --assinatura adm-a --assinatura adm-b
 cargo xtask operar maquina:7070 system.reboot --chave sistema-1 --duke duke.publica
 cargo xtask operar maquina:7070 update.status --chave sistema-1 --duke duke.publica
+
+# A configuração nova: o /etc/duke novo num diretório, encenado pelo que
+# difere do que a máquina mediu, aprovado pelo C, escrito na raiz e
+# confirmado no boot sob ele.
+cargo xtask configuracao c etc-novo
+cargo xtask operar maquina:7070 configuration.stage --configuracao etc-novo \
+    --chave sistema-1 --duke duke.publica
+cargo xtask operar maquina:7070 system.update '{"action":"configure","configuration":"<C>"}' \
+    --chave sistema-1 --duke duke.publica --assinatura adm-a --assinatura adm-b
+# (a máquina desligada, a raiz montada em /mnt/raiz)
+cargo xtask configuracao escrever etc-novo /mnt/raiz --c <C>
+cargo xtask operar maquina:7070 system.update '{"action":"confirm-configuration","configuration":"<C>"}' \
+    --chave sistema-1 --duke duke.publica --assinatura adm-a --assinatura adm-b
 ```
 
 O `update.status` diz o boot (o slot, o modo, a imagem conferida, a
@@ -394,7 +483,22 @@ não a autoridade que o boot recusado acabou de perder.
   levaram uns quatro minutos no x86 (125 e 124 s) e dois no ARM (127 s; o
   da paginação não se aplica lá).
 - `cargo test -p xtask`: a chave de atualização, o registro do operador, a
-  imagem conferida pelo registro.
+  imagem conferida pelo registro; a ferramenta da configuração nova (o `C`
+  de um diretório igual ao da forma do kernel, as recusas — a exceção, o
+  link, o caminho fundo demais —, a escrita que só vai com o `C` aprovado e
+  guarda as exceções da raiz, e o que a máquina mediu lido do
+  `system.info`); e a invariante da 8.1.
+- A configuração nova (R13-I4, I5.2): a suíte (os casos `configuracao nova:`
+  — a vista pelos resumos, a encenação e as recusas, a conferência sobre o
+  efetivo contra o journal e a governança, o `configure` pelo quórum e o
+  encenado trocado, a confirmação no boot sob a `C_c`, os pares do pedido
+  conjunto, a sobreposição pela gravação e pelo replay, e a dimensão C do
+  boot fora, no `cancel` e no passo R) e a bancada (`cargo xtask
+  atualizacao`): a configuração nova pelo quórum na imagem de produção — a
+  política de exemplo inteira encenada, a raiz escrita pela ferramenta, a
+  confirmação, a raiz de antes que não abre mais —, e o cancelamento da
+  `C_c` cortado entre o A1 e o A4 com a raiz nela, que para com o `C_a` a
+  escrever, sem laço.
 
 ### As mutações
 
@@ -491,7 +595,8 @@ I2) acrescentou 5 120 bytes a cada iniciador de release: 96 768 no x86 e
   o servidor não está no ar —, e o console físico continua. O `policy.write`
   muda a política só em memória, e o teto do administrador numa política
   dessas também não tem a permissão. Quem mantém uma política própria a
-  acrescenta na raiz antes de instalar a versão.
+  acrescenta na raiz antes de instalar a versão — pela configuração nova,
+  aprovada pelo quórum (acima), enquanto o journal não tem uma `POLITICA`.
 - **O iniciador não se atualiza**: ele mora na ESP, e uma versão nova dele
   vai por um provisionamento novo da ESP. Ele é pequeno e muda pouco; um
   iniciador A/B pediria um segundo carregador antes dele.

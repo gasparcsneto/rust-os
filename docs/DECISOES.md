@@ -2579,6 +2579,186 @@ semântica; as operações e os nomes da auditoria são os de antes.
   "escreva C = …"); o A3 que lá é a raiz, do operador; e o `cancel` da
   `C_c` na própria, que é alcançável (o da versão não é, pelo quórum).
 
+##### I5.2, a (b1) da configuração e a atualização conjunta (feita, 10/12/2026; lote da troca)
+
+A sexta parte da C-2 (b') fechada em 7/12/2026 — ver [a
+fechada](#r13-boot-a-c-1-a-c-2-a-c-3-e-a-c-4-fechadas) —, pelo desenho da
+R13-I4, §1.5, §2.4, §3.2, §3.4, §3.5, §6 (o bloco I5.2) e §8.1; a (b1) e a
+precedência do journal (A5) são as decisões [B] do coordenador no desenho.
+**Do lote da troca**: vai à linha oficial com a I4.3–I5.1, depois da
+validação do lote inteiro. Tudo [B] dentro da decisão fechada: nenhuma
+permissão nova (a encenação e as ações pedem o `system.update` que existe,
+pelo Gate, e o quórum é o mesmo), nenhum registro do journal novo (o `C_c`
+vai no campo das configurações do `ATUALIZACAO_ESTADO`, que já existia), e
+nada do índice do ICP-5 muda.
+
+- **A encenação** (`configuration.stage`, `configuracao_nova::encenar`): um
+  comando de agente pelo Gate, com `system.update` e sem quórum; `path` e o
+  anexo, ou `absent`, ou `clear`. Fica só em memória, zerada ao sair. Recusa
+  sem a autoridade de mudar a atualização (os slots, a persistência, o
+  estado no journal), com uma versão ou uma configuração novas armadas, num
+  caminho fora da forma, nas exceções da medida e em `privado/chave`.
+- **O `C_c` pelos resumos** (`configuracao::vista_com`, A6 e A7): a
+  instantânea medida deste boot com o encenado por cima — um arquivo novo
+  traz os diretórios do caminho, um ausente sai e os diretórios ficam —,
+  pela forma canônica, **sem reler o disco** e sem os segredos já tomados.
+  A vista diz o estado 2 que fica (uma entrada ilegível, a raiz ilegível, as
+  entradas demais), e as trocas que de fato mudam a instantânea.
+- **As ações do quórum** (`agent/administracao.rs`): `configure`,
+  `confirm-configuration` e o `cancel` sem `manifest`, todas com
+  `configuration` — o alvo assinado é o `C_c` quando o `manifest` não vem
+  (`alvo_de`; o `xtask` escolhe igual). O `configure` confere que o `C_c`
+  do encenado é o assinado (o encenado trocado depois da aprovação dá outro
+  `C`, e é recusado), e `paths`, se vier, tem de ser a lista das trocas. O
+  `C_c` vai ao lado do `C_a` no estado da atualização do registro da
+  operação (`slots::anotar_com_as_configuracoes`); a memória só muda
+  gravada. A confirmação e o cancelamento tomam a vez do slot antes da
+  ordem (A13), como o cancelamento da versão.
+- **A conferência sobre o efetivo** (`configuracao_nova::conferir`), depois
+  do quórum e dentro da ordem das gravações; não decide autoridade, recusa
+  o que não teria o efeito aprovado ou trancaria a governança:
+  - cada arquivo trocado se interpreta **inteiro** pelos interpretadores do
+    boot, os mesmos — o de chaves (`identidade::interpretar_chaves`), o de
+    editores, o de pessoas (`pessoas::interpretar`), o de domínios, o de
+    fontes de hora, o da política com os administradores que vão vigorar
+    (`autorizacao::politica_que_vigora_com`), e o registro de atualização
+    linha a linha —: a linha que o boot pularia é a recusa;
+  - o estado 2 da configuração alvo (A11); um caminho que a versão ativa
+    não lê, fora do pedido conjunto;
+  - **a sobreposição do journal** (`persistencia::Sobreposicao`, a tabela
+    da §1.5): a `politica` com uma `POLITICA` no journal ("mude-a pelo
+    `policy.write`"); mudar, acrescentar ou tirar a entrada de agente cuja
+    chave ou nome o journal cita; acrescentar uma chave de administrador com
+    lápide (o R1); mudar a pessoa cujo identificador ou nome o journal cita
+    — comparadas pelo resumo da linha na forma do registro, guardado no
+    boot sem a credencial (`pessoas::resumidas_do_arquivo`);
+  - **a governança que vai vigorar**: a política — a do journal, quando
+    ele tem uma `POLITICA`; senão, a dos arquivos — com a linha `quorum
+    system.update`, o grupo que vai vigorar com o N dela (o cenário A da
+    A5) e pelo menos M administradores sem lápide com `system.update`;
+  - o registro de atualização que vai vigorar com a chave que assinou cada
+    versão do conjunto vivo (A9) — a deste boot, que a conferência do slot
+    guardou (`slots::assinada_por_publica`), e a da candidata no pedido
+    conjunto.
+- **A sobreposição é a mesma no replay e na gravação**: uma classificação
+  pura de cada entrada (`Sobreposicao::citar`), chamada pelo replay de cada
+  registro e pela gravação de cada registro em tempo de execução, com a
+  posição dele na leitura deste boot. Nada de um segundo interpretador: a
+  linha de agente e a de pessoa se leem pelos leitores do replay.
+- **A confirmação** só num boot cuja `C` medida é o `C_c` — a condição da
+  operação, como a da versão —, com a conferência **refeita** sobre o
+  efetivo de agora: a instantânea deste boot inteira pelos interpretadores,
+  a governança da memória (o efetivo: a raiz com o journal por cima) e o
+  registro. Do journal, o que ele citou **depois** do registro do
+  `configure` (a posição dele na sobreposição): uma `POLITICA`, ou um
+  agente ou uma pessoa que a `C_c` traz, recusa — a conta é conservadora,
+  porque a instantânea da `C_a` não está neste boot para dizer se a mudança
+  aprovada os tocava —, e o operador cancela ou configura de novo. Então
+  `C_a := C_c`, e o conjunto vivo encolhe pelo avanço. Não há confirmação
+  automática.
+- **`L` = o produto** (`selo::selados_de` sela o conjunto vivo inteiro): o
+  `configure` cresce (G1–G2, a área com a `C_c` na geração de agora, sem
+  controle), a confirmação e o cancelamento encolhem (A1–A6, com o A3
+  antes do A2 — que na dimensão C não muda o controle: o estado da
+  atualização é o mesmo).
+- **O pedido conjunto** (`configuracao_nova::armar_junto`): a instalação
+  com `configuration` e `pairs` (`["<M>:<C>", …]`); a configuração encenada
+  se confere com a chave da candidata no registro, e os pares assinados têm
+  de ser o conjunto vivo que o registro grava, `{M_a, M_c} × {C_a, C_c}`,
+  sem tirar nem pôr (A9). A instalação sozinha com uma configuração armada
+  é recusada [B]: ela não conferiu o registro de atualização da `C_c`
+  contra a versão nova.
+- **A dimensão C do boot fora do conjunto vivo**
+  (`selo::Dimensao::Configuracao`): a versão deste boot ficou em `L₁`, e a
+  configuração medida não, com ela. O `C` a escrever é o de `L₁` para a
+  versão deste boot (`selo::configuracao_a_escrever`), dito no log, na
+  auditoria — o recurso do `system.update.refuse`, porque o detalhe tem 96
+  bytes — e no `system.info` (`identity.write_configuration`). No passo R
+  (A4 (b)), a máquina **para**; no `cancel` da `C_c` no boot dela (A4 (c)),
+  o reinício é forçado depois do A5, como na versão, e o boot seguinte, com
+  a raiz ainda em `C_c`, não abre nada.
+- **A auditoria do `configure`**: o recurso é o `C_c`; cada arquivo
+  trocado vai num registro do kernel `system.update.configuration` — o
+  caminho no recurso, e o tamanho e o resumo no detalhe (sob `privado/`, só
+  "trocado"; o ausente, "ausente") —, porque o detalhe da execução do
+  quórum tem 96 bytes.
+- **A invariante da 8.1** (`cargo xtask invariantes`,
+  `conferir_aprovadas_so_para_selar`): nenhuma função do kernel, fora da
+  suíte, lê a medida deste boot **e** as configurações aprovadas do journal
+  (`configuracoes_do_journal`, `configuracao_ativa`,
+  `campo_das_configuracoes`), menos a lista: as duas que usam a medida só
+  na falta do campo (a linha de base) e a condição da confirmação.
+  `selo::ficar_fora` compara a medida com os membros de `L₁` para dizer a
+  **dimensão** de um boot que o TPM já pôs fora — a parada ou o reinício, e
+  o motivo —, e não para aceitar ou recusar uma configuração.
+- **A ferramenta do operador** (`xtask/src/configuracao.rs`): `cargo xtask
+  configuracao c <dir>` (o `C` de um `/etc/duke` novo pela forma do
+  kernel), `cargo xtask operar … configuration.stage --configuracao <dir>`
+  (encena o que difere do que a máquina mediu, os de `privado/` sempre, e
+  diz o `C_c`), e `cargo xtask configuracao escrever <dir> <raiz> --c <C>`
+  (troca o `/etc/duke` da raiz montada, as exceções intocadas, conferindo o
+  `C` antes e depois). Um link, um caminho fora da forma ou uma exceção no
+  diretório recusam antes de escrever.
+- **O X5 da revisão da I5.1**: a guarda do G3 em
+  `slots::depois_da_gravacao` ganhou o caso que a mata ("versao: a
+  instalacao com a area que nao grava nao aponta o controle para a
+  tentativa (G3)").
+- **Os casos** (`kernel/src/testes/configuracao_nova.rs`, e os dois da
+  dimensão C em `geracao_da_identidade.rs`), com a sobreposição do journal
+  de teste em cada um (`persistencia::trocar_a_sobreposicao_de_teste`) e
+  um que confere a de verdade: a vista pelos resumos, os segredos pelo
+  resumo (A7) e o estado 2; a encenação pelo Gate e as recusas; a
+  conferência — a `politica` com e sem `POLITICA`, o agente citado e o
+  novo, a lápide, a pessoa citada, o cenário A, a política que muda o N
+  com o grupo (só a raiz a deixaria passar), a política sem o quórum, o
+  estado 2, o caminho sem leitor (e no conjunto, aceito), o arquivo que não
+  se interpreta inteiro e o registro sem a chave do `M_a` —; o `configure`
+  pelo quórum, o encenado trocado depois e outro `C`, o `cancel`; a
+  confirmação fora do boot sob a `C_c`, com uma `POLITICA` gravada depois
+  do `configure`, e a que passa; os pares do pedido conjunto; a
+  sobreposição pela gravação e pelo replay; o `cancel` da `C_c` no boot
+  dela (A4 (c)); e o passo R fora na dimensão C (A4 (b)). Os puros: a área
+  sela o produto, o `configure` cresce, a configuração que sai encolhe, e a
+  dimensão. Passaram no x86; no ARM, onde a suíte sobe sem slot, os que
+  pedem o estado da atualização e a chave do boot não se aplicam, e o
+  resto passou.
+- **A bancada da atualização**, na imagem de produção com a identidade
+  nascida: a configuração nova pelo quórum (a política de exemplo inteira
+  encenada pelo agente, sem o registro de pessoas — o `C_c` do kernel é o
+  que o `xtask` calcula dos arquivos, A7 —, o encenado trocado depois da
+  aprovação recusado, a raiz escrita pela ferramenta do operador, o boot
+  sob a `C_c` abrindo a identidade, a confirmação, e a raiz de antes que
+  não abre mais); e o cancelamento da `C_c` cortado entre o A1 e o A4 (o
+  ponto 49) com a raiz nela — o boot seguinte completa o avanço e para com
+  o `C_a` a escrever (`identity.write_configuration`), sem laço; outro boot
+  em `C_c` não abre; a `C_a` escrita de volta abre, e a auditoria diz o
+  boot fora. A raiz que saiu recusa pelo S1 ("a versão ou a configuração
+  não são as aprovadas") ou pelo S2 morto: os dois valem.
+- **As mutações**, uma de cada vez, restauradas e conferidas pelo SHA-256,
+  no x86 — as treze mortas, cada uma por um caso que confere o efeito:
+  aceitar o caminho 9 (a encenação: `privado/chave` aceito); não conferir o
+  N (o cenário A passa); a conferência sobre a raiz (a `politica` com
+  `POLITICA` passa, e a confirmação não refaz contra o journal); aceitar a
+  `politica` com uma `POLITICA` no journal; a confirmação automática (o
+  `configure` não deixa o `C_c` candidato); a confirmação sem refazer a
+  conferência; o `C_c` do disco e não do encenado (o encenado "não muda
+  nada", e o configure não executa); o quórum aceitando outro `C` que o
+  encenado (o encenado trocado depois é aceito); selar para `L` lido da
+  área (o passo R sela para a medição do boot, e a versão cancelada abre);
+  uma decisão que compara a raiz com o `C_a` do journal (a invariante da
+  8.1); aceitar o estado 2; o A2 antes do A3, a regressão da M-1 da I5.1
+  (o caso da confirmação com o controle antes da área); e o X5.
+- **O que fica para a I4.5** (a consolidação): a ordem entre as citações
+  do journal e o registro do `configure` é a posição na leitura do boot;
+  uma compactação que dobre os dois na mesma base os deixa na mesma
+  posição, e uma citação feita entre o `configure` e a compactação deixa
+  de contar como "depois" na confirmação — a consolidação leva a marca, ou
+  guarda a ordem. A confirmação recusa de forma conservadora a citação
+  nova do que a `C_c` traz.
+- **O que não se fez**: a medida do custo de selar de novo a cada
+  transição (§8.4); as mutações no ARM; a (b2) do adversário (a
+  confirmação gravando a `POLITICA` da raiz nova) não se adota.
+
 #### A proposta nova (1/12/2026)
 
 > **Decidida em 7/12/2026** — ver [a fechada](#a-persistência-a-p-historia-e-a-c-compacta-fechadas). O texto

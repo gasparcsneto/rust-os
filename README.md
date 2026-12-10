@@ -21535,11 +21535,16 @@ com a identidade: a área com `k+1` antes do avanço, e o passo R no boot) e
 a I5.1 (a (b1) da versão: a instalação sela a candidata, e a confirmação, a
 volta e o cancelamento avançam a geração com o controle de boot antes do
 índice; o boot fora do conjunto vivo completa o avanço sem abrir as
-sementes) estão feitas no lote da troca, que vai à linha oficial com a
-I5.2.
+sementes) e a I5.2 (a (b1) da configuração: o `configuration.stage` só em
+memória, o `configure` sobre o `C_c` com a conferência sobre o efetivo e a
+sobreposição do journal, a confirmação no boot sob a `C_c`, o `cancel`, a
+atualização conjunta com os pares assinados, a área com o produto
+`{M_a, M_c} × {C_a, C_c}`, o boot fora na dimensão C que para com o `C` a
+escrever, e a ferramenta do operador) estão feitas no lote da troca, que
+vai à linha oficial depois da validação do lote inteiro.
 **Decididas em 7/12/2026, a fazer**
-([as decididas](docs/DECISOES.md#as-decididas-em-7122026)), à frente o
-resto da C-1 e da C-2 da R13 (a I5.2 do lote da troca)
+([as decididas](docs/DECISOES.md#as-decididas-em-7122026)), à frente a
+consolidação da R13-I4 (a I4.5) e a validação do lote da troca
 e a validação comportamental da sequência de atenção segura (SAS-VAL); e
 depois a C-3 e a C-4 da R13, o aceite do handoff pelo console seguro (a
 DH-4 (b), depois da SAS-VAL) com a HO-A3, a HO-B3, a I-4a, a HO-D1, a
