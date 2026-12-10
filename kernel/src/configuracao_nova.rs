@@ -549,6 +549,18 @@ fn governanca(
             })?
         }
     };
+    // As invariantes que nenhuma imagem desliga — o alcance aos
+    // administradores e os tetos —, com os papéis do grupo que vai vigorar.
+    // A política do arquivo já passou por elas acima; a do journal, o boot a
+    // repõe sem conferir nada, e o grupo novo pode dar a um administrador o
+    // papel da serial ou um papel que outro alcança (a revisão adversarial
+    // da I5.2, M-2).
+    crate::autorizacao::conferir_diante_dos_administradores(&politica, &papeis).map_err(|m| {
+        falha(
+            Codigo::DenyPolicy,
+            format!("a politica que vai vigorar nao vale com o grupo que vai vigorar: {m}"),
+        )
+    })?;
     let Some(q) = politica.quorum("system.update") else {
         return Err(falha(
             Codigo::DenyPolicy,

@@ -1042,6 +1042,21 @@ pub(crate) fn politica_que_vigora_com(
 ) -> Result<Politica, String> {
     let texto = core::str::from_utf8(bytes).map_err(|_| "a politica nao e texto".to_string())?;
     let politica = Politica::ler(texto).map_err(|e| e.motivo())?;
+    conferir_diante_dos_administradores(&politica, papeis_dos_administradores)?;
+    Ok(politica)
+}
+
+/// As invariantes que nenhuma imagem desliga, de `politica` diante dos
+/// papéis `papeis_dos_administradores` — e do `administrador`: o alcance a
+/// eles, e os tetos. O boot as confere na política do arquivo
+/// ([`politica_que_vigora`]); a conferência de uma configuração nova
+/// (R13-I4, I5.2), na que vai vigorar — também na do journal, que o boot
+/// repõe por cima da do arquivo sem conferir nada, e que um grupo de
+/// administradores novo pode pôr fora delas (a revisão adversarial da I5.2).
+pub(crate) fn conferir_diante_dos_administradores(
+    politica: &Politica,
+    papeis_dos_administradores: &[String],
+) -> Result<(), String> {
     let mut protegidos = papeis_dos_administradores.to_vec();
     if !protegidos.iter().any(|p| p == PAPEL_DE_ADMINISTRADOR) {
         protegidos.push(PAPEL_DE_ADMINISTRADOR.to_string());
@@ -1050,8 +1065,7 @@ pub(crate) fn politica_que_vigora_com(
     politica.conferir_alcance_aos_administradores(&nomes)?;
     // A serial e a autoridade local exercem o papel delas: nenhum dos dois
     // pode ser um teto — ver [`e_papel_de_teto`].
-    politica.conferir_tetos(&nomes)?;
-    Ok(politica)
+    politica.conferir_tetos(&nomes)
 }
 
 /// O papel de administrador que todo boot protege, mesmo sem chave de
