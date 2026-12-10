@@ -115,7 +115,13 @@ pub unsafe fn destravar() {
 /// vazios, sem `.` nem `..`, até a profundidade e o tamanho medidos), fora
 /// das exceções (`rede`, `imagem`) — o que não se mede não se aprova — e
 /// nunca a chave em arquivo (A4 da revisão da C-2: a origem da identidade
-/// não se troca).
+/// não se troca), nem nada abaixo dela: um caminho abaixo faria de
+/// `privado/chave` um diretório, que a lista da instantânea traz — e o boot
+/// decide a chave em arquivo pela presença na lista
+/// ([`crate::configuracao::presenca`]): presente, a compilação de produção
+/// recusa a identidade em todo boot sob a configuração (a revisão
+/// adversarial do lote da troca; o pedido conjunto aceita um caminho sem
+/// leitor).
 pub(crate) fn caminho_encenavel(caminho: &str) -> Result<(), Falha> {
     if !atualizacao::configuracao::caminho_aceito(caminho.as_bytes()) {
         return Err(falha(
@@ -129,10 +135,20 @@ pub(crate) fn caminho_encenavel(caminho: &str) -> Result<(), Falha> {
             "o caminho e de uma excecao da medida (rede, imagem): nao se aprova pelo quorum",
         ));
     }
-    if caminho == CHAVE_EM_ARQUIVO.relativo() {
+    let chave = CHAVE_EM_ARQUIVO.relativo();
+    if caminho == chave {
         return Err(falha(
             Codigo::DenyPolicy,
             "a chave do Duke em arquivo nunca se encena: trocar a origem da identidade seria migra-la",
+        ));
+    }
+    if caminho
+        .strip_prefix(chave)
+        .is_some_and(|resto| resto.starts_with('/'))
+    {
+        return Err(falha(
+            Codigo::DenyPolicy,
+            "nada se encena abaixo da chave do Duke em arquivo: privado/chave presente na raiz e a recusa da identidade em todo boot",
         ));
     }
     Ok(())
