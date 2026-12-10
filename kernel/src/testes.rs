@@ -43500,6 +43500,10 @@ static CASOS: &[Caso] = &[
         f: configuracao_nova::o_cancel_da_c_c_sob_ela_com_uma_versao_armada_recusa,
     },
     Caso {
+        nome: "configuracao nova: o pedido do quorum recusa os parametros assinados que a acao nao usa",
+        f: configuracao_nova::os_parametros_que_a_acao_nao_usa_recusam,
+    },
+    Caso {
         nome: "configuracao nova: com uma POLITICA no journal, os tetos e o alcance valem com os papeis do grupo que vai vigorar",
         f: configuracao_nova::a_politica_do_journal_confere_os_tetos_do_grupo_novo,
     },

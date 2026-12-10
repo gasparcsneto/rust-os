@@ -1179,6 +1179,14 @@ fn conferir_quorum_e_executar(sessao: u8, pedido: Pedido, w: &mut JsonWriter) ->
         .member("action")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    // Os parâmetros assinados que a ação não usa: recusados antes de
+    // qualquer efeito, com o motivo — nada se ignora em silêncio do que as
+    // credenciais assinaram (a revisão adversarial do lote da troca, I-2).
+    if operacao.nome == "system.update"
+        && let Err((codigo, motivo)) = parametros_usados(acao, parametros)
+    {
+        return Err(recusar(&nomes, codigo, alvo, &motivo));
+    }
     let preparada = match (operacao.nome, acao) {
         ("system.update", "install") => match crate::slots::preparar_a_instalacao(alvo) {
             Ok(p) => Some(p),
@@ -1417,6 +1425,37 @@ fn atualizar(
             "action precisa ser `install`, `cancel`, `configure` ou `confirm-configuration`",
         )),
     }
+}
+
+/// Se a ação `acao` do `system.update` usa todos os `parametros`
+/// assinados (a revisão adversarial do lote da troca, I-2): `pairs` só na
+/// instalação conjunta, com `configuration`; `configuration` não num
+/// `cancel` com `manifest`, que cancela só a versão; `paths` só no
+/// `configure`. O efeito de um pedido que leva mais do que usa seria um
+/// subconjunto do assinado — e ele é recusado, para o que se assina ser o
+/// que se faz.
+fn parametros_usados(acao: &str, parametros: &str) -> Result<(), Falha> {
+    let p = Json(parametros.as_bytes());
+    let tem = |nome: &str| p.member(nome).is_some();
+    if tem("pairs") && !(acao == "install" && tem("configuration")) {
+        return Err(falha(
+            Codigo::InvalidArgument,
+            "`pairs` so vai na instalacao conjunta, com `configuration`: nada se ignora do que se assinou",
+        ));
+    }
+    if acao == "cancel" && tem("manifest") && tem("configuration") {
+        return Err(falha(
+            Codigo::InvalidArgument,
+            "um `cancel` com `manifest` cancela so a versao: `configuration` nao vai nele; cancele uma de cada vez",
+        ));
+    }
+    if tem("paths") && acao != "configure" {
+        return Err(falha(
+            Codigo::InvalidArgument,
+            "`paths` so vai no `configure`: nada se ignora do que se assinou",
+        ));
+    }
+    Ok(())
 }
 
 /// Os pares de `pairs` — `["<M>:<C>", ...]`, cada resumo em 64 dígitos

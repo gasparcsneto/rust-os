@@ -1177,6 +1177,74 @@ pub fn o_cancel_da_c_c_sob_ela_com_uma_versao_armada_recusa() -> Resultado {
     devolver_as_configuracoes(original).and(r)
 }
 
+/// O pedido do quórum recusa os parâmetros assinados que a ação não usa (a
+/// revisão adversarial do lote da troca, I-2), antes de qualquer efeito e
+/// com o motivo: `pairs` sem `configuration` numa instalação, e fora dela;
+/// `configuration` num `cancel` com `manifest`; `paths` fora do
+/// `configure`. O estado da atualização e as configurações não mudam.
+pub fn os_parametros_que_a_acao_nao_usa_recusam() -> Resultado {
+    let m = crate::slots::hex(&[0xC7; 32]);
+    let c = crate::slots::hex(&[0xC8; 32]);
+    let par = format!("{m}:{c}");
+    let casos: [(String, &String, &str); 6] = [
+        (
+            format!(r#"{{"action":"install","manifest":"{m}","pairs":["{par}"]}}"#),
+            &m,
+            "`pairs` so vai na instalacao conjunta",
+        ),
+        (
+            format!(r#"{{"action":"configure","configuration":"{c}","pairs":["{par}"]}}"#),
+            &c,
+            "`pairs` so vai na instalacao conjunta",
+        ),
+        (
+            format!(r#"{{"action":"cancel","manifest":"{m}","configuration":"{c}"}}"#),
+            &m,
+            "cancela so a versao",
+        ),
+        (
+            format!(
+                r#"{{"action":"confirm-configuration","configuration":"{c}","paths":["politica"]}}"#
+            ),
+            &c,
+            "`paths` so vai no `configure`",
+        ),
+        (
+            format!(r#"{{"action":"cancel","configuration":"{c}","paths":["politica"]}}"#),
+            &c,
+            "`paths` so vai no `configure`",
+        ),
+        (
+            format!(r#"{{"action":"install","manifest":"{m}","paths":["politica"]}}"#),
+            &m,
+            "`paths` so vai no `configure`",
+        ),
+    ];
+    super::com_grupo(["administrador", "administrador", "administrador"], || {
+        for (params, alvo, motivo) in &casos {
+            let antes = (
+                crate::slots::estado_do_journal(),
+                crate::slots::configuracoes_do_journal(),
+            );
+            let r = pelo_quorum(params, alvo)?;
+            let depois = (
+                crate::slots::estado_do_journal(),
+                crate::slots::configuracoes_do_journal(),
+            );
+            if !r.contains(r#""executed":false"#) || !r.contains(motivo) {
+                crate::log_error!("teste", "{}: {}", params, r);
+                return Err(
+                    "um parametro assinado que a acao nao usa nao foi recusado pelo motivo",
+                );
+            }
+            if antes != depois {
+                return Err("o pedido recusado pelos parametros mudou o estado da atualizacao");
+            }
+        }
+        Ok(())
+    })
+}
+
 /// O arquivo de administradores de agora com o último trocado por um novo,
 /// das privadas `[k; 32]`, com o papel `papel`.
 fn com_o_ultimo_administrador(k: u8, nome: &str, papel: &str) -> Result<String, &'static str> {
