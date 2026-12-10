@@ -311,8 +311,9 @@ a ferramenta guarda a `C_a` — o `/etc/duke` de antes — em
 até a confirmação: toda volta antes dela pede os bytes exatos dela. Até a
 decisão do dono sobre a janela entre o `configure` e a confirmação, a
 operação é: confirmar logo, no primeiro boot sob a `C_c`; não gravar
-política nem trocar credencial de pessoa da `C_c` num boot da `C_a` depois
-do `configure` — o journal tranca a confirmação, e a saída é o `cancel`
+política nem trocar credencial de pessoa da `C_c` — ou de uma que ela
+tira — num boot da `C_a` depois do `configure` — o journal tranca a
+confirmação, e a saída é o `cancel`
 com a `C_a` guardada escrita de volta.
 
 Uma queda de energia no nascimento: antes da primeira cópia descarregada,

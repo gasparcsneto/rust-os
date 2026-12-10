@@ -2292,10 +2292,13 @@ No boot, em `abrir_a_selagem`, com o journal confirmado:
 - **antes de completar um avanço** (o journal com `k` confirmado e `k+1`
   pendente, o índice em `k`; `passo_r_antes_do_avanco`): o boot fora de
   `L₁` fica anotado logo que a previsão o vê; o controle passa a dizer o
-  journal (`slots::controle_do_passo_r`); a área é reconstruída de `L₁` e do
-  journal — o S1 e os S2 de `k` e de `k+1` — nas duas cópias relidas; e só
-  então o índice avança. Sem o controle ou sem a área, ele não avança, e a
-  persistência fica indisponível neste boot;
+  journal (`slots::controle_do_passo_r`), sem acrescentar uma tentativa que
+  ele não tem — a de uma instalação cujo G2 se perdeu espera a área, e a
+  reconciliação a acrescenta depois do passo R —; a área é reconstruída de
+  `L₁` e do journal — o S1 e os S2 de `k` e de `k+1` — nas duas cópias
+  relidas; e só então o índice avança. Sem o controle ou sem a área, ele
+  não avança, e a persistência fica indisponível neste boot; a área que
+  não grava fica por refazer (`selo::area_nao_refeita`);
 - **depois do avanço, ou sem nenhum** (`passo_r_depois_do_avanco`): a área
   conferida com o conjunto vivo (`a_area_confere`: as duas cópias iguais, a
   EK e a pública, e um S1 e um S2 da geração de agora por membro), e
@@ -2310,7 +2313,8 @@ No boot, em `abrir_a_selagem`, com o journal confirmado:
 indisponível com o motivo `selo::FORA_DO_CONJUNTO_VIVO`, a âncora
 encerrada, a cifra do journal e a chave zeradas
 (`identidade::largar_a_chave`). Na dimensão da versão, a máquina
-**reinicia** para o que o controle diz — já `L₁`; na da configuração, ela
+**reinicia** para o que o controle diz — já `L₁`, e sem uma tentativa
+nova enquanto a área está por refazer; na da configuração, ela
 **para**, com o `C` a escrever no log, na auditoria e no `system.info`
 (`identity.write_configuration`, de `selo::configuracao_a_escrever`). Não há
 laço: o boot seguinte está em `L₁`, ou para. O `cancel` da medição em que o

@@ -287,7 +287,11 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
    de uma pessoa da `C_c`, um `policy.write` — parte do efetivo dela e não
    desfaz nada. O que um boot da `C_a` citou depois do `configure` conta,
    mesmo citado de novo depois sob a `C_c`; o que um boot anterior sob a
-   `C_c` citou também — por isso, confirme no primeiro boot sob ela. Se o journal foi compactado
+   `C_c` citou também — por isso, confirme no primeiro boot sob ela. Uma
+   pessoa que a `C_c` **tira** e que o journal trouxe de volta depois do
+   `configure` — a troca da própria senha num boot da `C_a` grava a linha
+   inteira, e o replay a repõe ativa por cima do arquivo — também recusa:
+   só o journal a manteria. Se o journal foi compactado
    depois do `configure`, a confirmação recusa sempre — na base, a ordem do
    que ele citou depois se perdeu —: o operador cancela e configura de
    novo. Então `C_a := C_c`, e a geração
@@ -307,11 +311,19 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
    identidade, e a volta desfaria a versão; cancele a versão antes, ou
    escreva a `C_a` e cancele num boot sob ela.
 
+Os parâmetros assinados que a ação não usa recusam o pedido, com o
+motivo, antes de qualquer efeito — `pairs` fora da instalação conjunta,
+`configuration` num `cancel` com `manifest`, `paths` fora do `configure`,
+e `manifest` no `configure` e no `confirm-configuration`, onde ele seria o
+alvo do registro e da auditoria no lugar da configuração: o que se assina
+é o que se faz.
+
 **A janela entre o `configure` e a confirmação** — até a decisão do dono
 sobre ela (a [C] da janela, em [DECISOES](DECISOES.md#a-revisão-adversarial-do-lote-da-troca-10122026)):
 o journal continua aceitando, nessa janela, o que tranca a confirmação
-para sempre — a troca de credencial de uma pessoa da `C_c` ou um agente
-dela num boot da `C_a` depois do `configure`, e qualquer `policy.write` ou
+para sempre — a troca de credencial de uma pessoa da `C_c`, ou de uma que
+ela tira, ou um agente dela num boot da `C_a` depois do `configure`, e
+qualquer `policy.write` ou
 `policy.assign` antes da confirmação; com uma `POLITICA` gravada na
 janela e uma `C_c` que muda o grupo de administradores, nem o quórum roda
 no boot sob ela. Enquanto a `C_c` está armada, nenhuma versão nova se

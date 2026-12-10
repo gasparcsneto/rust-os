@@ -2800,14 +2800,29 @@ nada do índice do ICP-5 muda.
     ou `etc/duke` da raiz montada: esvaziava um diretório do hospedeiro do
     operador e escrevia a configuração nele. Recusado, com o teste do
     hospedeiro.
-  - **B-1** (registrado) — a confirmação só olha o que a `C_c` traz: uma
+  - **B-1** (registrado para o `agent.register` e o `person.register`;
+    **corrigido** para a pessoa tirada, na [segunda
+    rodada](#a-revisão-adversarial-do-lote-da-troca-10122026) da revisão do
+    lote da troca) — a confirmação só olha o que a `C_c` traz: uma
     entrada que a `C_c` tirou e que o journal registra de novo depois do
     `configure` — um `agent.register`, um `person.register`, a rotação da
     credencial da pessoa tirada — volta pelo journal, e a confirmação
-    passa. Quem o faz tem a permissão, e o mesmo estado se alcança depois
-    da confirmação. A recusa precisaria da primeira posição de cada
-    citação (a entrada tirada nunca foi citada antes do `configure`, ou
-    ele a teria recusado), e não da marca da M-1: fica registrada.
+    passava. O registro dizia: quem o faz tem a permissão, e o mesmo
+    estado se alcança depois da confirmação. Isso vale para o
+    `agent.register` e o `person.register` — só um administrador os faz, e
+    o registro novo é só do journal —, e **não vale para a rotação da
+    credencial da pessoa tirada**: a própria pessoa troca a senha, com o
+    papel mais baixo, e depois da confirmação ela não existe mais (nem no
+    arquivo, nem no journal) para trocar senha nenhuma; o replay a repunha
+    ativa por cima da `C_c` aprovada, para sempre. É o mesmo modelo de
+    ameaça que torna necessária a recusa da troca de senha de uma pessoa
+    da `C_c` (a M-2 da revisão do lote da troca, abaixo). A recusa pede a primeira posição de cada
+    citação — a pessoa tirada nunca foi citada antes do `configure`, ou
+    ele a teria recusado —, e a sobreposição a guarda agora
+    (`primeiras_pessoas`, com as registradas pelo journal à parte): a
+    confirmação recusa a pessoa ativa que o arquivo da `C_c` não tem,
+    citada pela primeira vez depois do `configure` e que o journal nunca
+    registrou. Os agentes continuam registrados como acima.
   - **B-2** — o anexo do `configuration.stage` (o registro de pessoas
     inteiro, quando é ele) e a cópia das pessoas na conferência agora se
     zeram, como o encenado.
@@ -3033,6 +3048,92 @@ caso de cada uma:
 - **O texto do código**: o cabeçalho de `kernel/src/selo.rs` diz o produto
   inteiro, e o cenário das cópias estragadas de `xtask/src/identidade.rs`,
   o reparo pelo passo R.
+
+**A segunda rodada: as correções revistas** (10/12/2026). Um adversário
+das correções acima (`bea6929..775cc0b`; Opus, esforço máximo) tentou
+quebrar cada uma, e a suíte inteira da integração mostrou um acoplamento
+entre casos. Um médio, dois baixos e dois informativos; nenhuma decisão
+fechada reaberta, nada no `policy.write`, no `policy.assign`, nas
+credenciais ou na ordem da persistência. As correções, com o caso de cada
+uma:
+
+- **A M-1 resiste** — a fotografia velha, ausente ou de outro journal, a
+  compactação no meio do boot, a mistura da fotografia com a de agora: a
+  fotografia é um prefixo da sobreposição de agora, com a mesma
+  numeração, e o resíduo do segundo boot sob a `C_c` é só falso positivo.
+  **Mas a pessoa que a `C_c` tira voltava pelo journal (médio, [B])**: a
+  troca da própria senha num boot da `C_a` depois do `configure` gravava
+  a linha inteira, o replay a repunha por cima do arquivo, e a
+  confirmação passava — a justificativa do B-1 da I5.2 não vale para ela
+  (corrigida no registro do B-1, acima). A sobreposição guarda a primeira
+  posição de cada identificador de pessoa e as registradas pelo journal,
+  pela mesma classificação na gravação e no replay, e a confirmação recusa
+  a pessoa ativa de fora do arquivo da `C_c`, citada pela primeira vez
+  depois do `configure` e nunca registrada pelo journal ("o journal
+  trouxe depois do configure uma pessoa ativa que a configuracao nova nao
+  tem"). Só recusa a mais. O caso da confirmação ganha a pessoa tirada (e
+  as três que não recusam: a citada antes, a registrada, a sem citação
+  depois), e um caso novo confere a primeira citação e as registradas
+  pela gravação e pelo replay.
+- **O B-4 e a exceção da 8.1 resistem.** A recusa fecha na falha, lê a
+  mesma medida que o selo, e não tranca: o `cancel` da versão não olha a
+  configuração. A exceção do `cancelar` na lista
+  `APROVADAS_COM_A_MEDIDA` é **[B]**: a mesma categoria do `confirmar`, já
+  aprovada — uma pré-condição da operação do quórum, que só recusa e
+  fecha na falha, sem decidir autoridade pela raiz —, por arquivo e
+  função, de modo que outra função que leia a medida e as aprovadas
+  continua recusada. O conferidor textual não confere que o corpo das
+  duas só recusa: isso fica para a revisão de cada mudança nelas.
+- **O B-5 resiste na reconciliação; o resíduo (baixo)**: o A3 do passo R
+  antes de um avanço — gravado antes da área, de propósito — e o controle
+  do boot fora do conjunto vivo (`slots::fora_do_conjunto_vivo`)
+  acrescentavam a tentativa de uma instalação cujo G2 se perdeu, com a
+  área que não grava. Agora o A3 do passo R diz o journal sem acrescentar
+  uma tentativa que o controle não tem
+  (`slots::controle_para_sem_tentativa_nova`), o boot fora do conjunto
+  vivo faz o mesmo com a área por refazer, e a falha da área no passo R
+  antes do avanço marca a área por refazer, como a do passo R depois. A
+  tentativa espera o boot que refaz a área, e a reconciliação a
+  acrescenta. A ordem da persistência não muda: só o que o controle diz,
+  e um sinal em memória. Os casos: o A3 do passo R antes do avanço; o
+  boot fora com a área que não grava no passo R depois do avanço e no de
+  antes.
+- **Informativo, registrado**: no `Recusar { reinicio: SeGravou }` da
+  reconciliação (`atualizacao::estado`), o guarda do B-5 barra o controle
+  inteiro — inclusive o conserto do `bom` —, e com o passo R falhando em
+  todo boot a máquina fica sem autoridade e sem reinício até alguém
+  religá-la; antes do B-5, ela reiniciava na tentativa sem a área, que
+  acabava. Pede um controle velho num slot recusado **e** a área que não
+  grava. Não mudou.
+- **O I-2 resiste** — o pedido recusado não se reenvia (o desafio sai
+  antes), a recusa fica na auditoria, e nenhum parâmetro usado é recusado.
+  **A lacuna (baixo)**: o `manifest` num `configure` ou num
+  `confirm-configuration` não é usado pela ação, passava, e virava o alvo
+  do registro, da auditoria e da resposta (o `alvo_de` o prefere): o
+  quórum assinava a configuração e o registro dizia um manifesto. Recusado
+  como os outros. As chaves desconhecidas continuam ignoradas: o I-2 é uma
+  lista, não um esquema.
+- **O I-3 não cumpria o que dizia (informativo)**: o vetor das pessoas
+  realocava, e o alocador do kernel não zera o bloco solto; e o resumo de
+  cada pessoa (`Resumida::de`) montava o sal e o verificador em texto em
+  três `String` soltas sem zerar. O vetor nasce com o teto
+  (`MAIOR_REGISTRO`), e a linha se escreve num texto reservado com a maior
+  linha (`sigilo::pessoas::escrever_linha`, `Credencial::escrever_em`,
+  `MAIOR_LINHA`), byte a byte a mesma, e se zera; um teste do `sigilo`
+  confere o teto e que a escrita não realoca. A leitura de uma linha no
+  `citar` e na reposição põe a credencial na pilha: fora.
+- **O que a suíte inteira expôs**: os três casos da confirmação reprovavam
+  na suíte inteira do x86 ("a politica que vai vigorar da system.update a
+  1 administradores ativos, e o quorum pede 2"), e passavam nas
+  filtradas. A governança da confirmação conta os administradores ativos
+  pelas lápides do journal; os casos do `admin.revoke` deixam no journal
+  da suíte, para sempre, as de `adm-2` e `adm-3`, as chaves fixas do grupo
+  de teste, que os casos da confirmação punham de novo no registro. Não é
+  defeito de produção — fora da suíte, o registro em memória tem as
+  lápides do journal aplicadas, e as duas contas concordam —; o conserto é
+  só da suíte: os casos da configuração nova usam um grupo próprio, de
+  chaves que nenhum caso revoga, e o ajudante reprova o caso, com o
+  motivo, se uma delas tiver lápide. A conta da governança não mudou.
 
 #### A proposta nova (1/12/2026)
 
