@@ -1431,7 +1431,11 @@ fn atualizar(
 /// assinados (a revisão adversarial do lote da troca, I-2): `pairs` só na
 /// instalação conjunta, com `configuration`; `configuration` não num
 /// `cancel` com `manifest`, que cancela só a versão; `paths` só no
-/// `configure`. O efeito de um pedido que leva mais do que usa seria um
+/// `configure`; `manifest` não no `configure` nem no
+/// `confirm-configuration`, que só usam `configuration` — com ele, o alvo
+/// do registro e da auditoria seria o manifesto ([`alvo_de`]), e não o
+/// `C_c` que a ação usa (a revisão adversarial das correções do lote da
+/// troca). O efeito de um pedido que leva mais do que usa seria um
 /// subconjunto do assinado — e ele é recusado, para o que se assina ser o
 /// que se faz.
 fn parametros_usados(acao: &str, parametros: &str) -> Result<(), Falha> {
@@ -1453,6 +1457,12 @@ fn parametros_usados(acao: &str, parametros: &str) -> Result<(), Falha> {
         return Err(falha(
             Codigo::InvalidArgument,
             "`paths` so vai no `configure`: nada se ignora do que se assinou",
+        ));
+    }
+    if tem("manifest") && matches!(acao, "configure" | "confirm-configuration") {
+        return Err(falha(
+            Codigo::InvalidArgument,
+            "`manifest` nao vai no `configure` nem no `confirm-configuration`: o alvo seria ele, e nao a configuracao",
         ));
     }
     Ok(())

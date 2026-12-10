@@ -1314,12 +1314,14 @@ pub fn o_cancel_da_c_c_sob_ela_com_uma_versao_armada_recusa() -> Resultado {
 /// revisão adversarial do lote da troca, I-2), antes de qualquer efeito e
 /// com o motivo: `pairs` sem `configuration` numa instalação, e fora dela;
 /// `configuration` num `cancel` com `manifest`; `paths` fora do
-/// `configure`. O estado da atualização e as configurações não mudam.
+/// `configure`; `manifest` no `configure` e no `confirm-configuration` (a
+/// revisão adversarial das correções do lote da troca: o alvo seria ele).
+/// O estado da atualização e as configurações não mudam.
 pub fn os_parametros_que_a_acao_nao_usa_recusam() -> Resultado {
     let m = crate::slots::hex(&[0xC7; 32]);
     let c = crate::slots::hex(&[0xC8; 32]);
     let par = format!("{m}:{c}");
-    let casos: [(String, &String, &str); 6] = [
+    let casos: [(String, &String, &str); 8] = [
         (
             format!(r#"{{"action":"install","manifest":"{m}","pairs":["{par}"]}}"#),
             &m,
@@ -1351,6 +1353,18 @@ pub fn os_parametros_que_a_acao_nao_usa_recusam() -> Resultado {
             format!(r#"{{"action":"install","manifest":"{m}","paths":["politica"]}}"#),
             &m,
             "`paths` so vai no `configure`",
+        ),
+        (
+            format!(r#"{{"action":"configure","configuration":"{c}","manifest":"{m}"}}"#),
+            &m,
+            "`manifest` nao vai no `configure`",
+        ),
+        (
+            format!(
+                r#"{{"action":"confirm-configuration","configuration":"{c}","manifest":"{m}"}}"#
+            ),
+            &m,
+            "`manifest` nao vai no `configure`",
         ),
     ];
     com_o_grupo(["administrador", "administrador", "administrador"], || {
