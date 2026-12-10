@@ -724,6 +724,10 @@ pub fn o_pedido_conjunto_confere_os_pares() -> Resultado {
 /// registro com uma `POLITICA` e um agente: depois da gravação, a
 /// sobreposição os cita numa posição nova; depois de reabrir, também.
 pub fn a_sobreposicao_pela_gravacao_e_pelo_replay() -> Resultado {
+    super::com_o_registro_devolvido(a_sobreposicao_de_verdade)
+}
+
+fn a_sobreposicao_de_verdade() -> Resultado {
     let antes = crate::persistencia::sobreposicao();
     let politica = crate::autorizacao::com_politica(|p| p.texto());
     let mut entradas = alloc::vec![

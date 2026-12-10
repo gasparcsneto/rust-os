@@ -1946,8 +1946,13 @@ fn nao_abre(pr: &Producao, arch: Arquitetura, o_que: &str) -> Result<(), String>
     let vista = p::identidade_vista(&mut m);
     m.cortar_a_energia()?;
     let vista = vista?;
-    if vista.origem != "none" || vista.erro.as_deref() != Some("nenhum selo da identidade confere")
-    {
+    // A medição saiu do conjunto vivo no avanço: nem o S1 dela confere (a
+    // versão ou a configuração não são as aprovadas), ou o S2 morreu.
+    let recusas = [
+        "nenhum selo da identidade confere",
+        "a versao ou a configuracao nao sao as aprovadas para este selo",
+    ];
+    if vista.origem != "none" || !vista.erro.as_deref().is_some_and(|e| recusas.contains(&e)) {
         return Err(format!(
             "{o_que} abriu, ou recusou por outro motivo: {} ({:?})",
             vista.origem, vista.erro
