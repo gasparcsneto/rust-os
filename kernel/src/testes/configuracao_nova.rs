@@ -96,6 +96,14 @@ fn com(mut s: Sobreposicao, f: impl FnOnce(&mut Sobreposicao)) -> Sobreposicao {
 }
 
 /// Uma linha de agente nova, da pública da privada `[k; 32]`.
+///
+/// As sementes dos agentes destes casos são de `0xF0` a `0xFB`, que nenhum
+/// outro caso usa: o journal da suíte é um só, e um agente que outro caso
+/// registrou por ele fica citado para sempre — a conferência recusa mudar
+/// a entrada dele. As de `0x61` a `0x64`, que estes casos usavam, são as
+/// dos agentes de teste das portas (`chave_de_teste`), e a suíte inteira
+/// recusava o `configure` com o agente de `0x62`, que um caso anterior
+/// gravou no journal ([`configurar_com_o_agente`] o confere antes).
 fn agente(k: u8, nome: &str) -> String {
     sigilo::registro::linha(&sigilo::publica_de(&[k; 32]), nome, Some("observador"))
 }
@@ -346,7 +354,7 @@ pub fn a_conferencia_sobre_o_efetivo() -> Resultado {
         let mais = format!(
             "{}{}",
             core::str::from_utf8(&agentes).unwrap_or(""),
-            agente(0x5a, "caso-i52-agente")
+            agente(0xF0, "caso-i52-agente")
         );
         encenar("agentes", Some(mais.as_bytes()))?;
         passa(false, None).map(drop)
@@ -541,12 +549,12 @@ pub fn o_configure_pelo_quorum() -> Resultado {
             let mais = format!(
                 "{}{}",
                 core::str::from_utf8(&agentes).unwrap_or(""),
-                agente(0x5b, "caso-i52-configure")
+                agente(0xF1, "caso-i52-configure")
             );
             encenar("agentes", Some(mais.as_bytes()))?;
             let c_c = configuracao_nova::c_do_encenado_de_teste()?;
             // O encenado trocado depois da aprovação: outro `C`.
-            let depois = format!("{mais}{}", agente(0x5e, "caso-i52-depois"));
+            let depois = format!("{mais}{}", agente(0xF4, "caso-i52-depois"));
             encenar("agentes", Some(depois.as_bytes()))?;
             let r = acao("configure", &c_c)?;
             if !r.contains(r#""executed":false"#) || !r.contains("o C assinado nao e o do encenado")
@@ -627,7 +635,7 @@ pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
             let mais = format!(
                 "{}{}",
                 core::str::from_utf8(&agentes).unwrap_or(""),
-                agente(0x5c, "caso-i52-confirmacao")
+                agente(0xF2, "caso-i52-confirmacao")
             );
             encenar("agentes", Some(mais.as_bytes()))?;
             let c_c = configuracao_nova::c_do_encenado_de_teste()?;
@@ -669,7 +677,7 @@ pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
                 }
                 // Um agente que a `C_c` traz, citado pelo journal depois do
                 // `configure`: recusada (a revisão adversarial da I5.2).
-                let novo_agente = sigilo::publica_de(&[0x5c; 32]);
+                let novo_agente = sigilo::publica_de(&[0xF2; 32]);
                 let depois = com(j.clone(), |s| {
                     s.chaves_de_agentes.push((novo_agente, p + 1));
                 });
@@ -973,6 +981,15 @@ fn configurar_com_o_agente(k: u8, nome: &str) -> Result<(String, [u8; 32]), &'st
         core::str::from_utf8(&agentes).unwrap_or(""),
         agente(k, nome)
     );
+    // O agente do caso não pode estar citado pelo journal da suíte: outro
+    // caso que usasse a mesma semente o deixaria lá, e a conferência
+    // recusaria o `configure` por um motivo que não é o do caso.
+    if crate::persistencia::sobreposicao().cita_o_agente(&sigilo::publica_de(&[k; 32]), nome, None)
+    {
+        return Err(
+            "o agente do caso ja e citado pelo journal da suite: outro caso usa a mesma semente ou o mesmo nome",
+        );
+    }
     let mut c_c = [0u8; 32];
     com_o_grupo(["administrador", "administrador", "administrador"], || {
         com_o_encenado(None, || {
@@ -1032,7 +1049,7 @@ pub fn a_compactacao_entre_o_configure_e_a_confirmacao_recusa() -> Resultado {
     }
     let original = crate::slots::configuracoes_do_journal();
     let r = super::com_o_registro_devolvido(|| {
-        let (agentes, c_c) = configurar_com_o_agente(0x5f, "caso-adv-compactacao")?;
+        let (agentes, c_c) = configurar_com_o_agente(0xF5, "caso-adv-compactacao")?;
         // Uma política gravada depois do `configure`, como o `policy.write`
         // a grava: ao vivo, a sobreposição a vê depois dele.
         let politica = crate::autorizacao::com_politica(|p| p.texto());
@@ -1091,7 +1108,7 @@ pub fn sem_compactacao_a_confirmacao_passa_com_o_journal_lido_de_novo() -> Resul
     }
     let original = crate::slots::configuracoes_do_journal();
     let r = super::com_o_registro_devolvido(|| {
-        let (agentes, c_c) = configurar_com_o_agente(0x60, "caso-adv-sem-compactacao")?;
+        let (agentes, c_c) = configurar_com_o_agente(0xF6, "caso-adv-sem-compactacao")?;
         ler_o_journal_de_novo();
         let j = crate::persistencia::sobreposicao();
         if j.configure.is_none() || j.configure_na_base {
@@ -1247,10 +1264,10 @@ pub fn a_citacao_do_boot_sob_a_c_c_nao_tranca_a_confirmacao() -> Resultado {
         return Ok(());
     }
     let pessoa = "uma pessoa que a configuracao nova traz";
-    cenario_da_janela(0x61, Gravar::Nada, Gravar::APessoa, None)?;
-    cenario_da_janela(0x62, Gravar::Nada, Gravar::APolitica, None)?;
-    cenario_da_janela(0x63, Gravar::APessoa, Gravar::Nada, Some(pessoa))?;
-    cenario_da_janela(0x64, Gravar::APessoa, Gravar::APessoa, Some(pessoa))
+    cenario_da_janela(0xF7, Gravar::Nada, Gravar::APessoa, None)?;
+    cenario_da_janela(0xF8, Gravar::Nada, Gravar::APolitica, None)?;
+    cenario_da_janela(0xF9, Gravar::APessoa, Gravar::Nada, Some(pessoa))?;
+    cenario_da_janela(0xFA, Gravar::APessoa, Gravar::APessoa, Some(pessoa))
 }
 
 /// O `cancel` da `C_c` num boot que roda sob ela, com uma versão nova
@@ -1265,7 +1282,7 @@ pub fn o_cancel_da_c_c_sob_ela_com_uma_versao_armada_recusa() -> Resultado {
     }
     let original = crate::slots::configuracoes_do_journal();
     let r = super::com_o_registro_devolvido(|| {
-        let (agentes, c_c) = configurar_com_o_agente(0x65, "caso-lote-cancel")?;
+        let (agentes, c_c) = configurar_com_o_agente(0xFB, "caso-lote-cancel")?;
         let armadas = crate::slots::configuracoes_do_journal();
         no_boot_sob_a_c_c(&agentes, c_c, || {
             let e = crate::slots::estado_do_journal().ok_or("sem estado")?;
@@ -1521,7 +1538,7 @@ pub fn a_governanca_conta_so_os_administradores_ativos() -> Resultado {
     let mais = format!(
         "{}{}",
         core::str::from_utf8(&agentes).unwrap_or(""),
-        agente(0x5d, "caso-adv-ativos")
+        agente(0xF3, "caso-adv-ativos")
     );
     com_o_encenado(Some(com(nada(), |s| s.lapides = lapides)), || {
         encenar("agentes", Some(mais.as_bytes()))?;
