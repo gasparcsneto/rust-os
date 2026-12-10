@@ -1,0 +1,165 @@
+# As garantias por classe de máquina
+
+O que a identidade selada do Duke garante, e o que não garante, em cada
+classe de máquina — o documento da C-4 (a) da R13-BOOT, fechada em 7/12/2026
+(ver [a fechada](DECISOES.md#r13-boot-a-c-1-a-c-2-a-c-3-e-a-c-4-fechadas)):
+"as garantias documentadas por classe de plataforma; a falta da IOMMU e as
+limitações físicas como riscos explícitos; nenhuma garantia de hardware
+físico declarada só pelo QEMU ou pelo `swtpm`".
+
+O mecanismo — a área v2, os dois estágios, o conjunto vivo, a ordem A1–A6 e
+o passo R — está em [PERSISTENCIA, Como ficou
+(R13-I4)](PERSISTENCIA.md#como-ficou-r13-i4-o-selo-medido-da-identidade-e-a-geração).
+Aqui está só o que ele vale. Cada afirmação diz onde o código a faz, ou que
+caso a prova; o que nenhum caso prova está dito como tal.
+
+## Antes de tudo: a produção ainda não tem identidade
+
+A compilação de produção — a que o `cargo xtask publicar` aceita, sem
+`modo-teste`, `quedas` nem `imagem-de-bancada` — **recusa todo nascimento**
+até o lote da C-4 trazer a (g): "a conferencia do boot medido nao existe
+nesta versao: a identidade nao nasce" (`boot_medido::conferir_para_nascer`,
+`SEM_A_G`). O cenário "a compilacao de producao nao nasce ate a (g), pelo
+firmware com o TCG2" da bancada da identidade (`cargo xtask identidade`)
+confere que nada vai para a área nem para o TPM. E a chave em arquivo
+(`/etc/duke/privado/chave`) é recusa na produção, antes do selo
+(`identidade::decidir_a_chave`; o cenário "a chave em arquivo").
+
+Por isso, hoje, uma máquina de produção sobe **sem identidade** — sem
+persistência e sem agentes —, em qualquer classe. O que segue vale para as
+compilações de bancada, que nascem com o mínimo da I4, e para a produção
+quando a (g) existir. O mínimo das de bancada (`boot_medido::minimo`: o
+`ev(C)` estendido e os PCR 0, 2, 4 e 7 diferentes de zero) **não** é a
+(g): um programa EFI que estende esses PCR com valores quaisquer e encadeia
+o iniciador o satisfaz.
+
+## As classes
+
+| | QEMU com o `swtpm` | TPM discreto (no barramento LPC, SPI ou I2C) | TPM do firmware ou do processador (fTPM, Intel PTT) |
+|---|---|---|---|
+| Onde se usa | a suíte, as bancadas e a CI — nenhuma é de produção | máquinas de referência com o chip do TPM | máquinas de referência sem chip separado |
+| O que o Duke provou nela | o mecanismo, de ponta a ponta | nada de ponta a ponta: nenhum caso roda num TPM físico | idem |
+| O disco sozinho (roubado, clonado, devolvido a uma fotografia) | não abre: o selo só abre no TPM em que nasceu, e a EK da área se confere antes de qualquer sessão ("o disco clonado noutra maquina", na bancada da identidade) | o mesmo mecanismo | o mesmo mecanismo |
+| A escuta passiva do barramento | o `swtpm` é um processo do hospedeiro: quem tem o hospedeiro tem o estado do TPM, e não há barramento a escutar | fechada pelo mecanismo: `P`, `I` e os blocos privados só andam cifrados pela sessão salgada (abaixo, A1) | não há barramento externo |
+| O interpositor **ativo** no barramento (A1) | — | **aberto**: ver abaixo | sem barramento externo; vale o que o firmware garante da partida (não verificado pelo Duke) |
+| O firmware que repete as medições (A3 (c)) | **aberto**: o firmware do QEMU é um arquivo do hospedeiro | aberto se o firmware se regrava sem uma raiz de medição em hardware | idem |
+| O iniciador que boota sem medir (A16) | o `-kernel` do ARM e o AAVMF `no-secboot` não medem o iniciador | depende do firmware medir a imagem no PCR 4 | idem |
+| A identidade injetada pelo dono do TPM (A2 (d)) | **aberto** | **aberto** | **aberto** |
+| A memória (sem IOMMU) | o hospedeiro lê a memória da VM | **aberto**: o Duke não programa a IOMMU | **aberto** |
+
+O QEMU e o `swtpm` **provam o mecanismo, não a garantia de hardware
+físico**. A suíte do ARM sobe pelo `-kernel`, sem firmware, e simula os
+boots no PCR 23 (`kernel/src/testes/boots_simulados.rs`); as bancadas que
+sobem pelo firmware usam o OVMF e a variante `secboot` do AAVMF
+(`FIRMWARES_ARM`, `xtask/src/main.rs`), com as variáveis sem chaves. O
+positivo de ponta a ponta da (g) pede o hardware da classe, fora da CI.
+
+## O que o selo garante, em toda classe
+
+- **Só a versão e a configuração aprovadas abrem.** O S1 e o S2 pedem os
+  PCR {0, 2, 4, 7, 8} de um membro do conjunto vivo
+  (`selo::PCRS_DOS_SELOS`, `ancora/src/estagios.rs`); outra versão, outra
+  configuração ou uma raiz meio escrita não abrem nada ("identidade: o selo
+  medido nasce com o indice definido, o S1 e o S2, e abre pela uniao; outra
+  configuracao nao abre"). A recusa diz "a versao ou a configuracao nao sao
+  as aprovadas para este selo" (`ancora::area`, `RecusaDasCandidatas`).
+- **A versão ou a configuração que saem não abrem mais**, nem com uma cópia
+  guardada da área, depois do avanço do índice (o A4): o S2 delas é de uma
+  geração que passou ("versao: a copia da area de antes da confirmacao nao
+  abre: o S1 velho da so P, e nenhum S2"; o cenário "a copia da area de
+  antes da confirmacao, na versao superada" da bancada da atualização).
+- **Uma candidata forjada não esconde a verdadeira**, e a forjada com a `P`
+  verdadeira e outra identidade não passa: o S2 só vale com a pública da
+  área e `HKDF(I') = P'` (`a_candidata_forjada_na_frente_nao_esconde_a_verdadeira`,
+  no hospedeiro; "identidade: o selo medido recusa cada coisa pelo que e",
+  na suíte).
+- **O que sobra de uma versão superada é só negação de serviço.** O S1
+  velho, numa versão velha com uma falha explorável, dá `P`; com `P` se
+  avança o índice — o que mata a identidade e as sementes, como limpar o
+  TPM — e se abre uma semente cujo bloco privado se tenha. O bloco não vaza:
+  no disco, o journal é cifrado com `I`; no barramento, o `TPM2_Load` e o
+  `TPM2_Create` levam o bloco cifrado (`com_p_o_bloco_de_uma_semente_abre_fora_da_medicao`
+  documenta por que o bloco é o que guarda).
+
+## O que não garante
+
+### O interpositor ativo no barramento (A1)
+
+Num TPM discreto, quem está **no** barramento — e não só o escuta —, num
+boot legítimo, com os PCR certos, abre as próprias sessões com o TPM e manda
+os próprios comandos: abre o S1 e o S2, e não precisa de `P`. A sessão salgada com a EK
+fixada fecha a escuta passiva (`a_transcricao_nao_traz_p_i_nem_os_blocos`,
+em `ancora/tests/estagios.rs`; "identidade: o selo medido nasce e abre sem
+a identidade nem a P em claro no barramento", na suíte), e o `TPM2_Unseal`
+que mente não abre nada ("identidade: o unseal que mente no barramento nao
+abre o selo medido"). O interpositor ativo, nenhum mecanismo do Duke fecha:
+é um resíduo físico da classe. O TPM do firmware ou do processador não tem
+esse barramento; o que ele garante da partida é do firmware, e o Duke não o
+verificou.
+
+### O firmware que repete as medições, e o limite da abertura (A3 (c))
+
+A medição só vale o que o firmware mede. Num firmware que não mede com o TPM
+acessível — o AAVMF `no-secboot`, um firmware regravável sem uma raiz de
+medição em hardware, uma opção do setup —, um programa que roda antes do
+iniciador estende os PCR 0, 2, 4 e 7 com os valores legítimos e o 8 com o
+`ev(M)`, e encadeia o iniciador: o S1 e o S2 abrem. Isso vale para **toda**
+abertura, e não só para o nascimento; a (g) da C-4 tratará o nascimento
+(o critério do desenho: o PCR 0 começado numa localidade diferente de 0,
+que um programa da localidade 0 não reproduz), e o limite da abertura
+continua sendo o da classe. Ver o cabeçalho de `kernel/src/boot_medido.rs`
+("O mínimo não é a (f1)+(g)").
+
+### O iniciador que boota sem medir (A16)
+
+Sem o `EFI_TCG2_PROTOCOL`, ou com o `HashLogExtendEvent` falhando, o
+iniciador **não recusa**: diz na serial e no estado da entrega, e boota
+(`iniciador/src/medida.rs`, "Sem TPM, boota e relata"; o caso `sem-tpm` de
+`cargo xtask medicao medida`). O kernel também não recusa por isso: a
+conferência do registro de eventos é informação (a I3). Num firmware
+honesto, o PCR 8 sem o `ev(M)` não é o de membro nenhum, e a identidade não
+abre: é negação de serviço. O que fica é que o iniciador não é uma barreira:
+quem prova qual iniciador rodou é o firmware, pelo PCR 4 — e o AAVMF
+`no-secboot` 2024.02 não mede a imagem que carrega, e o 2025.11 nem publica
+o TCG2 (ver a [C-4, um dado novo](DECISOES.md#c-4--r13-raizes-o-que-a-promessa-vale-em-cada-máquina)).
+
+### A identidade injetada por quem tem o dono do TPM (A2 (d))
+
+O Duke define os índices dele pela hierarquia do dono do TPM, com a senha
+vazia, e não a muda — a custódia dela é de quem tem a máquina
+(`ancora/src/lib.rs`, a senha do dono). Quem boota outro sistema na máquina
+apaga os índices do Duke, define de novo o
+índice de geração com a senha de uma identidade que ele conhece, e sela o
+S1 e o S2 dela para a medição legítima, que é pública. O kernel a abre e
+roda com ela. O que a denuncia:
+
+- a abertura diz **"aberta sem estado anterior: reinstalacao ou injecao"**
+  na auditoria (`system.identity`) e no `system.info`
+  (`identity.previous_state`, `identity.notice`) quando a partição não tem
+  journal **desta** identidade (`persistencia::ha_journal_desta_identidade`);
+- a pública não é a que os agentes fixaram: o aperto deles recusa.
+
+O caso "identidade: a identidade injetada pelo dono do TPM abre e diz sem
+estado anterior: o residuo da C-ORIGEM, documentado e nao fechado" o
+documenta. A prova de origem do selado é a C-ORIGEM, **pendente com o
+dono**; até a decisão, o resíduo é este, em toda classe.
+
+### A memória, sem IOMMU, e o boot da medição revogada
+
+O Duke não programa a IOMMU: um dispositivo com DMA — uma placa num slot
+PCIe — lê a memória, e a identidade mora nela durante o boot. Entre o
+registro que revoga uma medição (o A1) e o avanço do índice (o A4), essa
+medição ainda abre o S2 da geração de antes; o passo R completa o avanço no
+boot em que ela é usada, sem abrir as sementes e sem subir nada ("versao: a
+revogacao no corte: o boot fora do conjunto vivo completa o avanco sem
+abrir as sementes, e a versao cancelada nao abre mais"). O que sobra é um
+boot com a identidade na memória e nada no ar: aproveita-o só quem tem uma
+falha alcançável antes do selo (a rede e o USB sobem antes) ou a memória.
+
+## A operação até a C-3
+
+Os selos pedem os PCR 0, 2, 4 e 7 que o firmware mede, e nada os prevê numa
+troca: **atualizar o firmware, o iniciador ou as variáveis do Secure Boot
+tranca a identidade e as sementes**. A regra para o operador está em
+[OPERACAO](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3);
+a previsão é a C-3 (p), só para o PCR 0, trabalho seguinte.

@@ -134,7 +134,7 @@ O que a raiz leva em `/etc/duke`, e quem o lê:
 | `agentes` | as chaves públicas dos agentes que podem abrir uma porta, e o papel de cada um |
 | `administradores` | as credenciais de quem prova uma operação administrativa, e o quórum |
 | `privado/pessoas` | o registro das pessoas: o verificador da senha, nunca a senha |
-| `privado/chave` | a chave do Duke — só na imagem da bancada e nas máquinas provisionadas antes do selo; a imagem de produção não a leva — ver [A identidade do Duke](#a-identidade-do-duke) |
+| `privado/chave` | a chave do Duke — só nas compilações de bancada; o kernel de produção recusa o arquivo presente, e a imagem de produção não o leva — ver [A identidade do Duke](#a-identidade-do-duke) |
 | `editores` | as chaves dos editores de código, para o código de fora da imagem |
 | `tempo`, `dominios` | as fontes de hora e os domínios de assinatura |
 | `rede` | opcional: a rede sem DHCP — ver [A rede](#a-rede) |
@@ -188,7 +188,9 @@ registro de atualização do operador, ou se a saída já tem uma imagem — o
 registro dela sumiria. A raiz leva só o que é da máquina: o material do
 operador e a marca `/etc/duke/imagem` (`tipo producao`, o nome, um id
 sorteado) — e nenhuma chave do Duke: a identidade nasce no primeiro boot,
-selada no TPM da máquina ([A identidade do Duke](#a-identidade-do-duke)).
+selada no TPM da máquina pela medição do boot — no kernel de produção, só
+depois da (g) da C-4; hoje ele não a faz nascer ([A identidade do
+Duke](#a-identidade-do-duke)).
 O código vem no slot A — o
 kernel e o pacote, com as âncoras TLS públicas, a rede principal do IC e
 os programas do produto: o servidor de janelas, o terminal, o `gestor` e
@@ -240,8 +242,9 @@ cargo xtask operar 192.168.10.5:7070 agent.register '{...}' --chave segredos/ope
 A imagem é escrita no disco da máquina — o arquivo vira o disco da VM, ou
 um `dd` para o NVMe (`dd if=duke.img of=/dev/nvme0n1 bs=4M conv=fsync`,
 de outro sistema, conferindo duas vezes o dispositivo). No primeiro boot o
-kernel sorteia a identidade do Duke, sela-a no TPM e a mostra no console —
-ver abaixo —; depois cria a âncora no TPM, o journal na partição de estado
+kernel sorteia a identidade do Duke, sela-a no TPM pela medição do boot e a
+mostra no console — ver abaixo; o kernel de produção, até a (g) da C-4, não
+a faz nascer, e a máquina para aqui, sem identidade —; depois cria a âncora no TPM, o journal na partição de estado
 e o volume do armazém na dele, e sela no TPM a semente das chaves de
 assinatura. Daí em diante cada boot abre a identidade do selo e confere o
 journal contra a âncora: um disco devolvido a uma fotografia anterior, um
@@ -253,37 +256,62 @@ ver *R6* em [`PERSISTENCIA.md`](PERSISTENCIA.md).
 A identidade da máquina é a chave estática X25519 do canal dos agentes: a
 que eles fixam no aperto de mão, e de que o kernel deriva os segredos da
 persistência — a cifra do journal, a senha da âncora e a do índice de
-geração do TPM, as chaves do armazém. Numa máquina de produção ela nasce
-no **primeiro boot**, e não na imagem
+geração do TPM, as chaves do armazém. Ela nasce no **primeiro boot**, e não
+na imagem, selada no TPM **pela medição do boot** — a versão do kernel, a
+configuração de `/etc/duke` e o que o firmware mediu
 ([`kernel/src/selo.rs`](../kernel/src/selo.rs),
-[`ancora/src/identidade.rs`](../ancora/src/identidade.rs)):
+[`ancora/src/area.rs`](../ancora/src/area.rs),
+[`ancora/src/estagios.rs`](../ancora/src/estagios.rs); o mecanismo em
+[PERSISTENCIA](PERSISTENCIA.md#como-ficou-r13-i4-o-selo-medido-da-identidade-e-a-geração)).
 
-1. O kernel sorteia a chave, sela-a no TPM — um objeto que só este TPM
-   carrega, e só até ele ser limpo —, abre o selo de volta e confere, e
-   grava o selo em duas cópias, cada uma descarregada antes da outra, no
-   começo da reserva do fim da partição de estado. A chave passa pelo
-   barramento só cifrada pela sessão salgada com a EK.
+**Hoje, o kernel de produção não a faz nascer.** O kernel do `cargo xtask
+publicar` recusa todo nascimento até a (g) da C-4 — a conferência da cadeia
+de boot medido por classe de máquina —, com o motivo "a conferencia do boot
+medido nao existe nesta versao: a identidade nao nasce": a máquina sobe sem
+identidade, como na tabela abaixo. A identidade nasce nas compilações de
+bancada (`cargo xtask build` e as bancadas), com um mínimo que não é a (g).
+O que ela garante em cada classe de máquina está em
+[`PLATAFORMAS.md`](PLATAFORMAS.md).
+
+Onde nasce:
+
+1. O kernel sorteia a chave, define no TPM o índice de geração, e sela dois
+   objetos presos à medição deste boot — os PCR 0, 2, 4, 7 e 8: o S1, com a
+   senha do índice, e o S2, com a chave, preso também ao valor do índice.
+   Abre os dois de volta e confere, e grava a área do selo em duas cópias,
+   cada uma descarregada e relida antes da outra, no começo da reserva do
+   fim da partição de estado. A chave e a senha passam pelo barramento só
+   cifradas pela sessão salgada com a EK.
 2. A pública aparece no console: no log do boot (`identidade do Duke
-   <pública>: nascida neste boot e selada no TPM, em <n> ms`) e no `system.info`,
-   campo `identity` (`origin`: `born`, `key`: a pública). O operador
-   entra no console com a pessoa dele e lê `system.info` — ou lê a linha
-   do log —, e dá a pública aos agentes, que a fixam. O nascimento vai à
-   auditoria (`system.identity`).
+   <pública>: nascida neste boot, selada no TPM pela medicao, em <n> ms`) e
+   no `system.info`, campo
+   `identity` (`origin`: `born`, `key`: a pública). O operador entra no
+   console com a pessoa dele e lê `system.info` — ou lê a linha do log —, e
+   dá a pública aos agentes, que a fixam. O nascimento vai à auditoria
+   (`system.identity`).
 3. Em cada boot seguinte a identidade é aberta do selo (`origin`:
-   `sealed`), antes da persistência. A EK guardada no selo é conferida
-   antes de qualquer sessão com o TPM, e a chave aberta, contra a pública
-   guardada.
+   `sealed`), antes da persistência, e **só numa versão e numa configuração
+   que o journal aprova**. A EK guardada na área é conferida antes de
+   qualquer sessão com o TPM, e a chave aberta, contra a pública guardada.
+   Sem journal desta identidade na partição, a abertura avisa: "aberta sem
+   estado anterior: reinstalacao ou injecao" (`identity.previous_state`
+   falso, `identity.notice`) — ver [A identidade injetada](PLATAFORMAS.md#a-identidade-injetada-por-quem-tem-o-dono-do-tpm-a2-d).
 
-Nada da atualização A/B toca nela: o selo não mora em slot nenhum, e não
-depende da medição do boot — a versão nova, a confirmação e a volta para a
-velha abrem a mesma identidade ([`ATUALIZACAO.md`](ATUALIZACAO.md)). Uma
-queda de energia em qualquer passo do nascimento é segura: antes da
-primeira cópia gravada, o boot seguinte nasce de novo, porque nada
-dependia da chave sorteada; depois dela, abre a cópia inteira e repara a
-outra. Vale também num disco que perde o cache de escrita no corte: a
-chave só entra em uso — os índices do TPM, o journal — depois de uma
-cópia descarregada. Uma cópia estragada é reparada pela outra, e o reparo
-vai à auditoria.
+A atualização A/B a mantém: a instalação de uma versão sela a candidata, a
+confirmação, a volta e o cancelamento revogam a versão que sai, e a
+configuração nova vem pelo quórum — ver [`ATUALIZACAO.md`](ATUALIZACAO.md).
+Mudar `/etc/duke` por fora do quórum, ou bootar outro kernel, deixa a
+máquina sem identidade até a raiz ou a versão aprovadas voltarem. Trocar o
+firmware, o iniciador ou o Secure Boot a tranca: ver [abaixo](#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3).
+
+Uma queda de energia no nascimento: antes da primeira cópia descarregada,
+o índice já está no TPM, e o boot seguinte recusa — reinstalar; depois
+dela, abre a cópia inteira, sem estado anterior, e refaz a outra. Vale
+também num disco que perde o cache de escrita no corte. Uma cópia
+estragada, ou diferente da outra, a abertura não conserta: depois de a
+persistência abrir, o passo R reconstrói a área inteira a partir do journal
+e vai à auditoria (`system.identity`, "o passo R: a area do selo
+reconstruida do journal").
 
 O que **recusa** — a máquina sobe sem identidade, as portas dos agentes
 recusam o aperto, e a persistência não abre: com journal no disco ela é
@@ -296,12 +324,28 @@ e que a serial lê se o papel dela tem `audit.read`:
 
 | O que aconteceu | O motivo | O que fazer |
 |---|---|---|
+| O kernel de produção, num disco novo | a conferência do boot medido não existe nesta versão: a identidade não nasce | esperar a (g) da C-4; hoje, só as compilações de bancada nascem |
+| `/etc/duke` mudado por fora do quórum, a raiz meio escrita, outro kernel | a versão ou a configuração não são as aprovadas para este selo | os bytes aprovados de volta na raiz (`cargo xtask configuracao escrever`), ou a versão aprovada |
+| O firmware, o iniciador ou as variáveis do Secure Boot trocados | o mesmo | os de antes de volta; senão, reinstalar — ver [abaixo](#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3) |
+| A área do formato de antes do lote (`DUKEIDT1`) | a identidade é do formato sem medição: reinstale | reinstalar — ver [abaixo](#a-instalação-de-antes-do-selo-medido-a-e2) |
+| O nascimento cortado antes da primeira cópia | o TPM guarda o estado de outra instalação | reinstalar |
 | As duas cópias do selo estragadas, com journal | a identidade de que o journal depende se perdeu | reinstalar |
-| As duas cópias inteiras e diferentes | as duas cópias divergem | reinstalar — nenhuma sequência de escritas do kernel faz isso |
+| As duas cópias inteiras com a EK ou a pública diferentes | as duas cópias divergem | reinstalar — nenhuma sequência de escritas do kernel faz isso |
 | A máquina sem TPM | sem TPM, a identidade não abre nem nasce | o TPM de volta: nada foi perdido |
 | Outro TPM — o disco levado, ou clonado, para outra máquina | o TPM não é o do nascimento | o disco de volta à máquina dele; o clone não abre nunca |
 | O TPM limpo depois do nascimento | o selo não abre neste TPM | reinstalar |
 | Um disco novo num TPM com o estado de outra instalação | o TPM guarda o estado de outra instalação | limpar o TPM no firmware e reinstalar |
+
+**O boot fora do conjunto vivo** não é uma recusa do journal. Quando uma
+versão ou uma configuração foi revogada e o avanço que a revoga não se
+completou — a energia caiu no meio —, o boot nela completa o avanço sem
+abrir as chaves de assinatura e não sobe: a persistência fica indisponível
+("a medicao deste boot esta fora do conjunto vivo"), e o `system.info` diz
+`identity.outside_live_set`. Se o que saiu foi a versão, a máquina reinicia
+na que ficou; se foi a configuração, ela **para**, e diz o `C` a escrever na
+raiz (`identity.write_configuration`, no log e na auditoria): o operador
+escreve a configuração aprovada (`cargo xtask configuracao escrever`) e
+reinicia. Ver [`ATUALIZACAO.md`](ATUALIZACAO.md#a-configuração-nova-pelo-quórum).
 
 Nunca nasce uma identidade por cima de estado que dependa de outra: nascer
 exige nenhum selo, nenhum journal na partição de estado e nenhum índice do
@@ -314,16 +358,63 @@ selo — nem exportação, nem backup —: perder o selo, ou o TPM, é perder a
 identidade e o que dependia dela.
 
 **O que o selo protege, e o que não.** O disco sozinho — roubado,
-clonado, restaurado noutra máquina — não leva a identidade: o selo só abre
-no TPM em que nasceu, e uma cópia da imagem de produção não tem
-identidade nenhuma. Quem tem o disco **e** a máquina — outro sistema
-bootado nela, ou alguém no barramento do TPM mandando os próprios
-comandos — abre o selo: ele não tem senha nem política, porque nenhum
-segredo existe antes da identidade, e prendê-lo à medição do boot é o boot
-seguro, que fica fora daqui (e quebraria a atualização A/B). A imagem da
-bancada, e as máquinas de produção provisionadas antes do selo, continuam
-com a chave no arquivo da imagem: o arquivo presente decide, e a marca da
-imagem não decide nada.
+clonado, restaurado noutra máquina, devolvido a uma cópia antiga — não leva
+a identidade: o selo só abre no TPM em que nasceu, e só na versão e na
+configuração aprovadas agora. O que ele não fecha — quem está ativo no
+barramento do TPM, um firmware que repete as medições, a identidade
+injetada por quem tem o dono do TPM, a memória sem IOMMU — está, por classe
+de máquina, em [`PLATAFORMAS.md`](PLATAFORMAS.md). A chave em arquivo
+(`/etc/duke/privado/chave`) só vale nas compilações de bancada; na de
+produção, o arquivo presente é recusa, antes do selo. A marca da imagem não
+decide nada.
+
+### A instalação de antes do selo medido (a (e2))
+
+Uma máquina instalada antes do lote da R13-I4 tem a identidade na área do
+formato sem medição (`DUKEIDT1`). O kernel de agora não a abre nem a
+migra: recusa, com "a identidade e do formato sem medicao: reinstale (o TPM
+limpo e a particao zerada)" (`ancora::area::decidir`, `Recusa::SemMedicao`),
+e não nasce por cima, porque há journal e índices. **Não há migração** — a
+(e2), decidida em 7/12/2026: não havia instalação, identidade nem chave a
+preservar. O que fazer é **reinstalar** (acima): o TPM limpo no firmware,
+uma imagem nova, e a pública nova aos agentes. Os casos: "identidade: o
+selo medido recusa cada coisa pelo que e: a EK, a publica, o S2 forjado (a
+segunda conferencia), a v1, o ev(C), e o indice apagado interrompe", na
+suíte, e `a_area_v1_e_sem_medicao` e `a_decisao_v2`, em
+`ancora/tests/area.rs`.
+
+### Trocar o firmware, o iniciador ou o Secure Boot, até a C-3
+
+Os selos da identidade pedem os PCR 0, 2, 4 e 7 que o firmware mede — o
+código do firmware (0), as ROMs das placas e os drivers que ele carrega
+(2), o iniciador na ESP (4) e as variáveis do Secure Boot (7) —, e o
+kernel, a cada selagem, os sela com os valores **de agora**: nada prevê os
+de depois de uma troca. Por isso, até a C-3 (p) — a previsão, só para o PCR
+0, trabalho seguinte —:
+
+- **Atualizar o firmware, trocar o iniciador ou mudar as variáveis do
+  Secure Boot tranca a identidade e as chaves de assinatura.** O boot
+  seguinte diz "a versao ou a configuracao nao sao as aprovadas para este
+  selo", e a máquina sobe sem identidade nem persistência.
+- **Voltar ao que era** — quando o fabricante deixa voltar ao firmware de
+  antes — abre de novo: o mesmo firmware, o mesmo arquivo do iniciador e as
+  mesmas variáveis dão os mesmos PCR (medido no QEMU, em `cargo xtask
+  medicao rodar`; numa máquina física, não verificado pelo Duke). O
+  iniciador tem de ser
+  **o mesmo arquivo**, e não o mesmo commit: cada ligação grava a hora e um
+  identificador novo no PE, e um iniciador compilado de novo é outro PCR 4
+  (ver o `CLAUDE.md`, 4.4). Trocar uma placa com ROM, ou pôr um driver na
+  ESP, muda o PCR 2 da mesma forma.
+- **Sem volta**, é **reinstalar** (acima): o TPM limpo, a imagem nova, e a
+  pública nova aos agentes — o journal, o armazém e as chaves de
+  assinatura da instalação de antes ficam perdidos, como numa máquina sem o
+  TPM dela.
+- Uma correção de segurança do firmware, então, se planeja como uma
+  reinstalação.
+
+A troca do kernel e da configuração não entra aqui: ela passa pela
+atualização A/B e pelo quórum, que selam a versão e a configuração novas
+antes de elas bootarem ([`ATUALIZACAO.md`](ATUALIZACAO.md)).
 
 ### Provisionar as identidades
 
@@ -702,8 +793,10 @@ sem política e só deste TPM; o selo em duas cópias na reserva da partição
 de estado; a pública no console e no `system.info`; o `provisionar` sem
 chave nenhuma; e a recusa, sem nascer por cima, de tudo o que dependa de
 uma identidade anterior. A pública vai aos agentes pelo operador, lida no
-console — não por um registro levado pela rede. O que segue é o registro
-da decisão como ela foi tomada.
+console — não por um registro levado pela rede. Desde o lote da R13-I4, o
+selo é medido, em dois estágios, e o kernel de produção só a faz nascer
+depois da (g) da C-4 (ver [A identidade do Duke](#a-identidade-do-duke)). O
+que segue é o registro da decisão como ela foi tomada.
 
 - **Problema.** A chave do Duke (`/etc/duke/privado/chave`) vem na imagem:
   quem tem a imagem tem a chave, e duas máquinas da mesma imagem são o
