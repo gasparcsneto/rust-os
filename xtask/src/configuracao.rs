@@ -151,6 +151,18 @@ pub(crate) fn escrever(dir: &Path, raiz: &Path, c: &[u8; 32]) -> Result<(), Stri
             sigilo::hex(c)
         ));
     }
+    // A raiz montada é de um disco que quem tem o disco escreve: um link em
+    // `etc` ou em `etc/duke` levaria a remoção e a escrita para fora dela,
+    // no hospedeiro (a revisão adversarial da I5.2, M-3).
+    for parte in ["etc", "etc/duke"] {
+        let caminho = raiz.join(parte);
+        if std::fs::symlink_metadata(&caminho).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "{}: um link na raiz montada — a escrita sairia dela: nada foi escrito",
+                caminho.display()
+            ));
+        }
+    }
     let alvo = raiz.join("etc/duke");
     std::fs::create_dir_all(&alvo).map_err(|e| format!("{}: {e}", alvo.display()))?;
     // Tudo o que é medido sai; as exceções ficam.
@@ -398,6 +410,53 @@ mod testes {
         );
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    /// Um link em `etc` ou em `etc/duke` da raiz montada é recusado antes de
+    /// qualquer remoção ou escrita: o destino dele, fora da raiz, fica como
+    /// estava (a revisão adversarial da I5.2, M-3).
+    #[test]
+    #[cfg(unix)]
+    fn o_link_na_raiz_montada_e_recusado() {
+        let d = temporario("link-novo");
+        std::fs::write(d.join("politica"), "papel z\n").unwrap();
+        let c = c_do_diretorio(&d).unwrap();
+        for link in ["etc/duke", "etc"] {
+            let raiz = temporario("link-raiz");
+            let fora = temporario("link-fora");
+            // O `etc/duke` que o link alcança, fora da raiz, com o que o
+            // hospedeiro guarda nele.
+            let alcancado = if link == "etc" {
+                fora.join("duke")
+            } else {
+                fora.clone()
+            };
+            std::fs::create_dir_all(alcancado.join("guardado")).unwrap();
+            std::fs::write(alcancado.join("importante"), "do hospedeiro\n").unwrap();
+            if link == "etc/duke" {
+                std::fs::create_dir_all(raiz.join("etc")).unwrap();
+            }
+            std::os::unix::fs::symlink(&fora, raiz.join(link)).unwrap();
+            assert!(
+                escrever(&d, &raiz, &c).is_err_and(|e| e.contains("link")),
+                "{link}"
+            );
+            assert!(
+                alcancado.join("importante").exists(),
+                "{link}: apagou fora da raiz"
+            );
+            assert!(
+                alcancado.join("guardado").exists(),
+                "{link}: apagou fora da raiz"
+            );
+            assert!(
+                !alcancado.join("politica").exists(),
+                "{link}: escreveu fora da raiz"
+            );
+            let _ = std::fs::remove_dir_all(&raiz);
+            let _ = std::fs::remove_dir_all(&fora);
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// O que a máquina mediu, pelo `system.info`: os arquivos com o resumo,
