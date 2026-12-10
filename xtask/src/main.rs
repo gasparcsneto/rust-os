@@ -6423,11 +6423,15 @@ fn configuracao_fora(relativo: &str, texto: &str) -> Vec<String> {
 /// §8.1): as duas primeiras usam a medida só na falta do campo, como a
 /// linha de base; `confirmar` compara para aceitar a **operação** — a
 /// confirmação só roda no boot sob a `C_c`, como a da versão na tentativa
-/// dela —, e não para decidir autoridade pela raiz.
+/// dela —, e `cancelar` para recusá-la — o `cancel` da `C_c` num boot sob
+/// ela, com uma versão armada, reiniciaria na tentativa fora do conjunto
+/// vivo (a revisão adversarial do lote da troca, B-4) —, e nenhuma para
+/// decidir autoridade pela raiz.
 const APROVADAS_COM_A_MEDIDA: &[(&str, &str)] = &[
     ("slots.rs", "campo_das_configuracoes"),
     ("slots.rs", "configuracao_ativa"),
     ("configuracao_nova.rs", "confirmar"),
+    ("configuracao_nova.rs", "cancelar"),
 ];
 
 /// As marcas das configurações aprovadas do journal no código do kernel.
