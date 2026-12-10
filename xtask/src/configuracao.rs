@@ -15,9 +15,13 @@
 //!   que ela mediu, e a ausência dos que saem —, e diz o `C_c` que o quórum
 //!   assina;
 //! - `cargo xtask configuracao escrever <diretório> <raiz> --c <C>`: confere
-//!   que o diretório dá o `C` aprovado, troca o `/etc/duke` da raiz montada
-//!   por ele — as exceções da medida (`rede`, `imagem`) ficam como estão —,
-//!   e confere que a raiz escrita dá o mesmo `C`.
+//!   que o diretório dá o `C` aprovado, **guarda** o `/etc/duke` de antes da
+//!   raiz montada ao lado do diretório (`<diretório>.antes-<C de antes>`),
+//!   troca o `/etc/duke` da raiz por ele — as exceções da medida (`rede`,
+//!   `imagem`) ficam como estão —, e confere que a raiz escrita dá o mesmo
+//!   `C`. Até a confirmação, toda volta (a raiz meio escrita, o cancelamento,
+//!   o boot fora do conjunto vivo na dimensão da configuração, a confirmação
+//!   recusada) pede os bytes exatos da `C_a`: só eles abrem o selo.
 //!
 //! Um link simbólico, um caminho fora da forma ou uma exceção no diretório
 //! são recusados antes de qualquer escrita: o kernel mediria outra coisa.
@@ -205,6 +209,88 @@ pub(crate) fn escrever(dir: &Path, raiz: &Path, c: &[u8; 32]) -> Result<(), Stri
     Ok(())
 }
 
+/// Guarda o `/etc/duke` de agora da raiz montada `raiz` — sem as exceções
+/// da medida — num diretório ao lado de `dir`, `<dir>.antes-<C de antes>`,
+/// antes de [`escrever`] o trocar pelo de `dir` (a revisão adversarial do
+/// lote da troca): até a confirmação da configuração nova, toda volta pede
+/// os bytes **exatos** da `C_a` — a raiz meio escrita, o cancelamento (no
+/// boot da `C_c`, ele força o reinício, e a raiz dela não abre mais nada), o
+/// boot fora do conjunto vivo na dimensão da configuração e a confirmação
+/// recusada —, e [`escrever`] apaga o que é medido. Devolve onde guardou e o
+/// `C` de antes; `None` se a raiz não tem `/etc/duke`, ou se ele já é o de
+/// `c` (a escrita repetida). Um guardado que já existe com o mesmo `C` vale;
+/// com outro, a recusa. A cópia é conferida pelo `C`; os arquivos de
+/// `privado/` ficam só para o dono.
+pub(crate) fn guardar_a_raiz(
+    dir: &Path,
+    raiz: &Path,
+    c: &[u8; 32],
+) -> Result<Option<(std::path::PathBuf, [u8; 32])>, String> {
+    for parte in ["etc", "etc/duke"] {
+        let caminho = raiz.join(parte);
+        if std::fs::symlink_metadata(&caminho).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "{}: um link na raiz montada — a escrita sairia dela: nada foi escrito",
+                caminho.display()
+            ));
+        }
+    }
+    let alvo = raiz.join("etc/duke");
+    if !alvo.exists() {
+        return Ok(None);
+    }
+    let antes = ler_o_diretorio(&alvo, true)
+        .map_err(|e| format!("o /etc/duke de agora não se guarda ({e}): nada foi escrito"))?;
+    let c_antes = c_de(&antes)?;
+    if c_antes == *c {
+        return Ok(None);
+    }
+    let nome = dir
+        .file_name()
+        .ok_or_else(|| format!("{}: o diretório novo sem nome", dir.display()))?
+        .to_string_lossy()
+        .into_owned();
+    let hex = sigilo::hex(&c_antes);
+    let destino = dir.with_file_name(format!("{nome}.antes-{}", &hex[..16]));
+    if destino.exists() {
+        return match c_do_diretorio(&destino) {
+            Ok(guardado) if guardado == c_antes => Ok(Some((destino, c_antes))),
+            _ => Err(format!(
+                "{} já existe e não dá o C de agora da raiz ({hex}): mova-o e escreva de novo; nada foi escrito",
+                destino.display()
+            )),
+        };
+    }
+    std::fs::create_dir_all(&destino).map_err(|e| format!("{}: {e}", destino.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&destino, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("{}: {e}", destino.display()))?;
+    }
+    for (caminho, bytes) in &antes {
+        let onde = destino.join(caminho);
+        match bytes {
+            None => std::fs::create_dir_all(&onde),
+            Some(b) => std::fs::write(&onde, b),
+        }
+        .map_err(|e| format!("{}: {e}", onde.display()))?;
+        #[cfg(unix)]
+        if bytes.is_some() && (caminho == "privado" || caminho.starts_with("privado/")) {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&onde, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("{}: {e}", onde.display()))?;
+        }
+    }
+    if c_do_diretorio(&destino)? != c_antes {
+        let _ = std::fs::remove_dir_all(&destino);
+        return Err(format!(
+            "a cópia do /etc/duke de agora não dá o C dele ({hex}): nada foi escrito"
+        ));
+    }
+    Ok(Some((destino, c_antes)))
+}
+
 /// O que a máquina mediu, pelo `system.info`: cada arquivo, com o resumo —
 /// os de `privado/`, sem ele (`None`).
 type Medidos = BTreeMap<String, Option<String>>;
@@ -314,7 +400,18 @@ pub(crate) fn configuracao(posicionais: &[&str], args: &[String]) -> Result<Exit
             let c = super::extrair_valor(args, "--c")
                 .and_then(atualizacao::resumo_do_hex)
                 .ok_or("escrever pede --c <o C aprovado, em 64 dígitos hexadecimais>")?;
+            let guardada = guardar_a_raiz(Path::new(dir), Path::new(raiz), &c)?;
             escrever(Path::new(dir), Path::new(raiz), &c)?;
+            if let Some((onde, antes)) = guardada {
+                println!(
+                    "[xtask] o /etc/duke de antes guardado em {}: C = {} — guarde-o até a confirmação; a volta é `cargo xtask configuracao escrever {} {} --c {}`",
+                    onde.display(),
+                    sigilo::hex(&antes),
+                    onde.display(),
+                    raiz,
+                    sigilo::hex(&antes)
+                );
+            }
             println!(
                 "[xtask] {}/etc/duke escrito: C = {} — reinicie a máquina",
                 raiz,
@@ -457,6 +554,63 @@ mod testes {
             let _ = std::fs::remove_dir_all(&fora);
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Antes de escrever, o `/etc/duke` de agora fica guardado ao lado do
+    /// diretório novo, sem as exceções, e dá o `C` de antes — e com ele a
+    /// volta: escrito de novo, a raiz volta ao `C` de antes. A escrita
+    /// repetida não guarda de novo; um guardado de outro `C` recusa (a
+    /// revisão adversarial do lote da troca).
+    #[test]
+    fn a_raiz_de_antes_fica_guardada_e_a_volta_e_ela() {
+        let base = temporario("guarda");
+        let d = base.join("etc-novo");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("politica"), "papel novo\n").unwrap();
+        let raiz = base.join("raiz");
+        std::fs::create_dir_all(raiz.join("etc/duke/privado")).unwrap();
+        std::fs::write(raiz.join("etc/duke/politica"), "papel velho\n").unwrap();
+        std::fs::write(raiz.join("etc/duke/privado/pessoas"), "# velhas\n").unwrap();
+        std::fs::write(raiz.join("etc/duke/rede"), "endereco\n").unwrap();
+        let c = c_do_diretorio(&d).unwrap();
+        let c_antes = c_de(&ler_o_diretorio(&raiz.join("etc/duke"), true).unwrap()).unwrap();
+        let (onde, antes) = guardar_a_raiz(&d, &raiz, &c).unwrap().unwrap();
+        assert_eq!(antes, c_antes);
+        assert_eq!(c_do_diretorio(&onde).unwrap(), c_antes);
+        assert!(!onde.join("rede").exists(), "guardou uma excecao");
+        assert_eq!(
+            std::fs::read(onde.join("privado/pessoas")).unwrap(),
+            b"# velhas\n"
+        );
+        escrever(&d, &raiz, &c).unwrap();
+        // A escrita repetida: a raiz já é a nova, e nada se guarda de novo.
+        assert!(guardar_a_raiz(&d, &raiz, &c).unwrap().is_none());
+        // O guardado de antes vale de novo para o mesmo `C`; de outro, recusa.
+        let outro = base.join("etc-outro");
+        std::fs::create_dir_all(&outro).unwrap();
+        std::fs::write(outro.join("politica"), "papel outro\n").unwrap();
+        // A volta: o guardado escrito de novo dá o `C` de antes.
+        escrever(&onde, &raiz, &c_antes).unwrap();
+        assert_eq!(
+            c_de(&ler_o_diretorio(&raiz.join("etc/duke"), true).unwrap()).unwrap(),
+            c_antes
+        );
+        assert_eq!(
+            std::fs::read(raiz.join("etc/duke/rede")).unwrap(),
+            b"endereco\n"
+        );
+        let c_outro = c_do_diretorio(&outro).unwrap();
+        assert_eq!(
+            guardar_a_raiz(&d, &raiz, &c).unwrap().map(|g| g.1),
+            Some(c_antes),
+            "o guardado com o mesmo C nao valeu"
+        );
+        std::fs::write(onde.join("politica"), "papel mexido\n").unwrap();
+        assert!(
+            guardar_a_raiz(&d, &raiz, &c_outro).is_err_and(|e| e.contains("já existe")),
+            "um guardado de outro C foi aceito"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// O que a máquina mediu, pelo `system.info`: os arquivos com o resumo,
