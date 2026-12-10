@@ -43501,6 +43501,18 @@ static CASOS: &[Caso] = &[
         f: geracao_da_identidade::a_reconciliacao_so_aponta_a_tentativa_com_a_area,
     },
     Caso {
+        nome: "versao: o A3 do passo R antes de um avanco nao acrescenta a tentativa sem a area refeita",
+        f: geracao_da_identidade::o_passo_r_antes_do_avanco_nao_acrescenta_a_tentativa,
+    },
+    Caso {
+        nome: "versao: o boot fora do conjunto vivo sem a area refeita pelo passo R depois do avanco nao acrescenta a tentativa",
+        f: geracao_da_identidade::o_boot_fora_sem_a_area_depois_do_avanco_nao_acrescenta_a_tentativa,
+    },
+    Caso {
+        nome: "versao: o boot fora do conjunto vivo sem a area refeita pelo passo R antes do avanco nao acrescenta a tentativa",
+        f: geracao_da_identidade::o_boot_fora_sem_a_area_antes_do_avanco_nao_acrescenta_a_tentativa,
+    },
+    Caso {
         nome: "configuracao nova: o cancel da C_c no boot dela completa o avanco e forca o reinicio, com o C_a a escrever (A4 (c))",
         f: geracao_da_identidade::o_cancel_da_configuracao_no_boot_dela_reinicia,
     },

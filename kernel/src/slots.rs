@@ -738,6 +738,22 @@ fn acrescenta_uma_tentativa(novo: &Controle, atual: Option<&Controle>) -> bool {
     })
 }
 
+/// O controle passa a dizer `novo`, se ainda não diz — sem acrescentar
+/// uma tentativa que o de agora não tem ([`acrescenta_uma_tentativa`]): o
+/// que sai da candidata de `novo` sai, e a que entra espera a área.
+fn controle_para_sem_tentativa_nova(novo: &Estado) -> Result<(), &'static str> {
+    let atual = ler_o_controle().map(|(_, c)| c);
+    let alvo = novo.controle(atual.as_ref());
+    if !acrescenta_uma_tentativa(&alvo, atual.as_ref()) {
+        return controle_para(novo);
+    }
+    let sem = Estado {
+        ativo: novo.ativo,
+        candidato: None,
+    };
+    controle_para(&sem)
+}
+
 /// O controle passa a dizer `novo`, se ainda não diz.
 fn controle_para(novo: &Estado) -> Result<(), &'static str> {
     let atual = ler_o_controle().map(|(_, c)| c);
@@ -775,6 +791,12 @@ pub(crate) fn controle_do_avanco(novo: &Estado) -> Result<(), &'static str> {
 /// boot passa a dizer o estado do journal — o de depois do registro do A1.
 /// Já com a ordem das gravações na mão: a vez sem esperar
 /// ([`Vez::no_passo_r`]). Sem estado no journal ou sem as partições, nada.
+///
+/// Sem acrescentar uma tentativa que o controle não tem (a revisão
+/// adversarial das correções do lote da troca, o resto do B-5): o A3 vem
+/// antes da área, e a área ainda não está selada para a candidata de uma
+/// instalação cujo G2 se perdeu. A reconciliação a acrescenta depois do
+/// passo R ([`gravar_se_ha`]), com o critério de [`depois_da_gravacao`].
 pub(crate) fn controle_do_passo_r() -> Result<(), &'static str> {
     let Some(e) = com(|s| s.estado) else {
         return Ok(());
@@ -783,7 +805,7 @@ pub(crate) fn controle_do_passo_r() -> Result<(), &'static str> {
         return Ok(());
     }
     let _vez = Vez::no_passo_r().ok_or("o slot inativo esta ocupado no boot")?;
-    controle_para(&e)
+    controle_para_sem_tentativa_nova(&e)
 }
 
 /// O boot fora do conjunto vivo (A4 (b) e (c) do desenho da R13-I4, §2.4):
@@ -812,8 +834,22 @@ pub(crate) fn fora_do_conjunto_vivo(
     let motivo = crate::selo::FORA_DO_CONJUNTO_VIVO;
     recusar_a_autoridade(motivo);
     com(|s| s.decisao = "fora do conjunto vivo");
+    // Sem acrescentar uma tentativa com a área por refazer (a revisão
+    // adversarial das correções do lote da troca, o resto do B-5): o mesmo
+    // critério da reconciliação ([`gravar_se_ha`]). O passo R deste boot,
+    // antes ou depois do avanço, não refez a área para o conjunto vivo do
+    // journal, e o controle que reinicia — ou que fica para o boot seguinte
+    // — não aponta para a candidata sem a área selada para ela: o que sai
+    // sai, e a tentativa espera o boot que refaz a área.
+    let para = |e: &Estado| {
+        if crate::selo::area_por_refazer() {
+            controle_para_sem_tentativa_nova(e)
+        } else {
+            controle_para(e)
+        }
+    };
     let controle_certo = com_controle()
-        && estado.is_some_and(|e| match controle_para(&e) {
+        && estado.is_some_and(|e| match para(&e) {
             Ok(()) => true,
             Err(m) => {
                 crate::log_error!(

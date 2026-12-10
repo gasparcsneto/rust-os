@@ -4941,7 +4941,14 @@ fn passo_r_antes_do_avanco(
     })?;
     let area = area_para(&vivas, &[atual, pendente])
         .and_then(|area| gravar_a_area(&area, QuedaNoMeio::DaProxima).map(|()| area))
-        .map_err(nao_reconstruiu)?;
+        .map_err(|m| {
+            // A área por refazer, como na falha do passo R depois do avanço:
+            // o boot fora do conjunto vivo, que ainda grava o controle na
+            // reconciliação, não aponta para uma tentativa sem ela (a revisão
+            // adversarial das correções do lote da troca, o resto do B-5).
+            crate::selo::area_nao_refeita();
+            nao_reconstruiu(m)
+        })?;
     crate::selo::auditar_o_passo_r(&alloc::format!(
         "o passo R: a area do selo reconstruida do journal nas geracoes {atual} e {pendente}"
     ));
