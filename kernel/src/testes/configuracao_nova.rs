@@ -593,9 +593,10 @@ pub fn o_configure_pelo_quorum() -> Resultado {
 
 /// A confirmação (§3.2): só num boot que roda sob a `C_c` — fora dele, a
 /// recusa —, e com a conferência refeita sobre o efetivo de agora: a
-/// `POLITICA` que o journal gravou depois do `configure` a recusa; sem ela,
-/// `C_a := C_c`. O boot sob a `C_c` é a instantânea com o encenado
-/// aplicado e a medida dela.
+/// `POLITICA` que o journal gravou depois do `configure` a recusa, um agente
+/// da `C_c` que ele citou depois também, e um arquivo da `C_c` que não se
+/// interpreta inteiro também; sem eles, `C_a := C_c`. O boot sob a `C_c` é
+/// a instantânea com o encenado aplicado e a medida dela.
 pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
     if !de_um_slot() {
         return Ok(());
@@ -644,6 +645,34 @@ pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
                 if !r.contains(r#""executed":false"#) || !r.contains("depois do configure") {
                     crate::log_error!("teste", "{}", r);
                     return Err("a confirmacao nao refez a conferencia sobre o efetivo de agora");
+                }
+                // Um agente que a `C_c` traz, citado pelo journal depois do
+                // `configure`: recusada (a revisão adversarial da I5.2).
+                let novo_agente = sigilo::publica_de(&[0x5c; 32]);
+                let depois = com(j.clone(), |s| {
+                    s.chaves_de_agentes.push((novo_agente, p + 1));
+                });
+                crate::persistencia::trocar_a_sobreposicao_de_teste(Some(depois));
+                let r = acao("confirm-configuration", &c_c)?;
+                crate::persistencia::trocar_a_sobreposicao_de_teste(None);
+                if !r.contains(r#""executed":false"#)
+                    || !r.contains("um agente que a configuracao nova traz")
+                {
+                    crate::log_error!("teste", "{}", r);
+                    return Err(
+                        "a confirmacao nao recusou o agente que o journal citou depois do configure",
+                    );
+                }
+                // A configuração deste boot que não se interpreta inteira:
+                // recusada, antes de qualquer outra conta (a revisão
+                // adversarial da I5.2).
+                let torta = format!("{mais}isto nao e uma linha\n");
+                configuracao::aplicar_de_teste(&[("agentes", Some(torta.as_bytes()))]);
+                let r = acao("confirm-configuration", &c_c)?;
+                configuracao::aplicar_de_teste(&[("agentes", Some(mais.as_bytes()))]);
+                if !r.contains(r#""executed":false"#) || !r.contains("nao se interpreta inteiro") {
+                    crate::log_error!("teste", "{}", r);
+                    return Err("a confirmacao nao interpretou a configuracao deste boot inteira");
                 }
                 let r = acao("confirm-configuration", &c_c)?;
                 if !r.contains(r#""executed":true"#)
@@ -759,4 +788,216 @@ fn a_sobreposicao_de_verdade() -> Resultado {
         return Err("o replay nao citou o que a gravacao citou");
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// A revisão adversarial da I5.2
+// ---------------------------------------------------------------------------
+
+/// A compactação entre o `configure` e a confirmação (a revisão adversarial
+/// da I5.2, M-1): a `POLITICA` que o journal gravou **depois** do
+/// `configure` continua depois dele na leitura do journal compactado — a do
+/// boot seguinte, o da confirmação. Dobrada antes dele, a confirmação
+/// refeita não a vê, e confirma uma configuração cuja política não vigora.
+pub fn a_compactacao_guarda_a_ordem_do_configure() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let original = crate::slots::configuracoes_do_journal();
+    let depois_do_configure =
+        |s: &Sobreposicao| matches!((s.politica, s.configure), (Some(q), Some(p)) if q > p);
+    let r = super::com_o_registro_devolvido(|| {
+        super::com_grupo(["administrador", "administrador", "administrador"], || {
+            com_o_encenado(None, || {
+                let agentes = medidos(Arquivo::Agentes);
+                let mais = format!(
+                    "{}{}",
+                    core::str::from_utf8(&agentes).unwrap_or(""),
+                    agente(0x5f, "caso-adv-compactacao")
+                );
+                encenar("agentes", Some(mais.as_bytes()))?;
+                let c_c = configuracao_nova::c_do_encenado_de_teste()?;
+                let r = acao("configure", &c_c)?;
+                if !r.contains(r#""executed":true"#) {
+                    crate::log_error!("teste", "{}", r);
+                    return Err("o configure pelo quorum nao executou");
+                }
+                Ok(())
+            })
+        })?;
+        // Uma política gravada depois do `configure`, como o `policy.write`
+        // a grava.
+        let politica = crate::autorizacao::com_politica(|p| p.texto());
+        let mut entradas = alloc::vec![crate::persistencia::entrada_de_teste(
+            diario::estado::tipo::POLITICA,
+            &[politica.as_bytes()]
+        )];
+        crate::persistencia::gravar_a_operacao_de_teste("policy.write", &mut entradas)?;
+        if !depois_do_configure(&crate::persistencia::sobreposicao()) {
+            return Err("a gravacao nao citou a politica depois do configure");
+        }
+        // A compactação, e o journal lido de novo, como no boot seguinte —
+        // duas vezes: a segunda compacta a base da primeira.
+        for vez in ["primeira", "segunda"] {
+            crate::persistencia::compactar_de_teste()?;
+            crate::persistencia::em_ordem(|| {
+                crate::persistencia::fechar_de_teste();
+                super::de_volta_a_imagem();
+                crate::mensagens::como_na_imagem_de_teste();
+                crate::persistencia::abrir();
+            });
+            let j = crate::persistencia::sobreposicao();
+            if !depois_do_configure(&j) {
+                crate::log_error!(
+                    "teste",
+                    "{} compactacao: politica {:?}, configure {:?}",
+                    vez,
+                    j.politica,
+                    j.configure
+                );
+                return Err(
+                    "a compactacao pos a politica gravada depois do configure antes dele: a confirmacao refeita nao a ve",
+                );
+            }
+        }
+        Ok(())
+    });
+    devolver_as_configuracoes(original).and(r)
+}
+
+/// O arquivo de administradores de agora com o último trocado por um novo,
+/// das privadas `[k; 32]`, com o papel `papel`.
+fn com_o_ultimo_administrador(k: u8, nome: &str, papel: &str) -> Result<String, &'static str> {
+    let administradores = medidos(Arquivo::Administradores);
+    let linhas: Vec<&str> = core::str::from_utf8(&administradores)
+        .unwrap_or("")
+        .lines()
+        .filter(|l| chaves(l.as_bytes(), true).len() == 1)
+        .collect();
+    if linhas.len() < 2 {
+        return Err("o arquivo de administradores da suite tem menos de dois");
+    }
+    let novo = sigilo::registro::linha_de_administrador(
+        &sigilo::publica_de(&[k; 32]),
+        nome,
+        papel,
+        &sigilo::quorum::publica_de_assinatura(&[k; 32]),
+    );
+    Ok(linhas[..linhas.len() - 1]
+        .iter()
+        .map(|l| format!("{l}\n"))
+        .chain(core::iter::once(novo))
+        .collect())
+}
+
+/// Com uma `POLITICA` no journal, a política que vai vigorar é a dele, e as
+/// invariantes que nenhuma imagem desliga — o alcance aos administradores e
+/// os tetos — valem com os papéis do grupo que vai vigorar, como sem ela (a
+/// revisão adversarial da I5.2, M-2): um administrador novo com o papel da
+/// serial — um teto exercido — é recusado nos dois casos. Sem a conferência,
+/// o boot sob a configuração nova repõe a política do journal sem conferir
+/// nada, e o teto do administrador novo é a autoridade da serial.
+pub fn a_politica_do_journal_confere_os_tetos_do_grupo_novo() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    // A política do arquivo, que vigora sem `POLITICA` no journal.
+    let do_arquivo = politica::arquivo::Politica::ler(
+        core::str::from_utf8(&medidos(Arquivo::Politica)).unwrap_or(""),
+    )
+    .map_err(|_| "a politica do arquivo da suite nao se le")?;
+    let trocado = com_o_ultimo_administrador(0x6e, "caso-adv-teto", do_arquivo.serial())?;
+    com_o_encenado(Some(nada()), || {
+        encenar("administradores", Some(trocado.as_bytes()))?;
+        recusa("a politica que vai vigorar nao vale", false, None)
+    })?;
+    // A de agora, que vigora com uma `POLITICA` no journal.
+    let serial = crate::autorizacao::com_politica(|p| String::from(p.serial()));
+    let trocado = com_o_ultimo_administrador(0x6e, "caso-adv-teto", &serial)?;
+    com_o_encenado(Some(com(nada(), |s| s.politica = Some(1))), || {
+        encenar("administradores", Some(trocado.as_bytes()))?;
+        recusa("a politica que vai vigorar nao vale", false, None)
+    })
+}
+
+/// A auditoria do `configure` de um arquivo sob `privado/` diz só o caminho
+/// e o estado — nem o tamanho, nem o resumo (o desenho, §1.2 e §3.2; a
+/// revisão adversarial da I5.2).
+pub fn a_auditoria_do_privado_so_o_caminho_e_o_estado() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let original = crate::slots::configuracoes_do_journal();
+    let novo = b"# o registro de pessoas do caso adversario\n";
+    let r = super::com_grupo(["administrador", "administrador", "administrador"], || {
+        com_o_encenado(Some(nada()), || {
+            encenar("privado/pessoas", Some(&novo[..]))?;
+            let c_c = configuracao_nova::c_do_encenado_de_teste()?;
+            let r = acao("configure", &c_c)?;
+            if !r.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{}", r);
+                return Err("o configure pelo quorum nao executou");
+            }
+            let registros = super::registros_depois(0, |e| {
+                e.metodo == "system.update.configuration" && e.recurso == "privado/pessoas"
+            });
+            let resumo = sigilo::hex(&resumo(novo));
+            let r = if registros.is_empty() {
+                Err("o arquivo sob privado/ nao foi para a auditoria do configure")
+            } else if registros
+                .iter()
+                .any(|(_, e)| e.detalhe.contains(&resumo) || e.detalhe.contains("bytes"))
+            {
+                crate::log_error!("teste", "{:?}", registros.last().map(|(_, e)| &e.detalhe));
+                Err(
+                    "a auditoria do configure publicou o tamanho ou o resumo de um arquivo sob privado/",
+                )
+            } else {
+                Ok(())
+            };
+            let c = acao("cancel", &c_c)?;
+            if !c.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{}", c);
+                return Err("o cancel da configuracao do caso nao executou");
+            }
+            r
+        })
+    });
+    devolver_as_configuracoes(original).and(r)
+}
+
+/// As lápides do journal tiram do quórum (a revisão adversarial da I5.2):
+/// com todas as credenciais do arquivo menos M-1 com lápide, a política que
+/// vai vigorar dá `system.update` a menos administradores ativos que o M da
+/// linha do quórum — recusado; o quórum trancaria a governança.
+pub fn a_governanca_conta_so_os_administradores_ativos() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let do_arquivo = politica::arquivo::Politica::ler(
+        core::str::from_utf8(&medidos(Arquivo::Politica)).unwrap_or(""),
+    )
+    .map_err(|_| "a politica do arquivo da suite nao se le")?;
+    let q = do_arquivo
+        .quorum("system.update")
+        .ok_or("a politica da suite nao tem o quorum de system.update")?;
+    let do_registro: Vec<[u8; 32]> = chaves(&medidos(Arquivo::Administradores), true)
+        .into_iter()
+        .map(|e| e.0)
+        .collect();
+    let com_lapide = (do_registro.len() + 1).saturating_sub(usize::from(q.m));
+    if q.m == 0 || com_lapide == 0 || com_lapide > do_registro.len() {
+        return Err("o grupo da suite nao deixa o caso tirar administradores do quorum");
+    }
+    let lapides = do_registro[..com_lapide].to_vec();
+    let agentes = medidos(Arquivo::Agentes);
+    let mais = format!(
+        "{}{}",
+        core::str::from_utf8(&agentes).unwrap_or(""),
+        agente(0x5d, "caso-adv-ativos")
+    );
+    com_o_encenado(Some(com(nada(), |s| s.lapides = lapides)), || {
+        encenar("agentes", Some(mais.as_bytes()))?;
+        recusa("administradores ativos", false, None)
+    })
 }

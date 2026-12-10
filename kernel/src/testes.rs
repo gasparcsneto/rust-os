@@ -43480,6 +43480,22 @@ static CASOS: &[Caso] = &[
         f: configuracao_nova::a_sobreposicao_pela_gravacao_e_pelo_replay,
     },
     Caso {
+        nome: "configuracao nova: a compactacao entre o configure e a confirmacao guarda a ordem: a politica gravada depois continua depois",
+        f: configuracao_nova::a_compactacao_guarda_a_ordem_do_configure,
+    },
+    Caso {
+        nome: "configuracao nova: com uma POLITICA no journal, os tetos e o alcance valem com os papeis do grupo que vai vigorar",
+        f: configuracao_nova::a_politica_do_journal_confere_os_tetos_do_grupo_novo,
+    },
+    Caso {
+        nome: "configuracao nova: a auditoria do configure sob privado/ diz so o caminho e o estado",
+        f: configuracao_nova::a_auditoria_do_privado_so_o_caminho_e_o_estado,
+    },
+    Caso {
+        nome: "configuracao nova: as lapides do journal tiram do quorum: menos administradores ativos que o M e recusado",
+        f: configuracao_nova::a_governanca_conta_so_os_administradores_ativos,
+    },
+    Caso {
         nome: "compactacao: a regiao nova repoe o mesmo estado, e a velha nao confere mais",
         f: compactacao_preserva_o_estado,
     },
