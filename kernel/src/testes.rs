@@ -43492,6 +43492,10 @@ static CASOS: &[Caso] = &[
         f: configuracao_nova::a_citacao_do_boot_sob_a_c_c_nao_tranca_a_confirmacao,
     },
     Caso {
+        nome: "configuracao nova: o cancel da C_c num boot sob ela com uma versao armada recusa, com o motivo",
+        f: configuracao_nova::o_cancel_da_c_c_sob_ela_com_uma_versao_armada_recusa,
+    },
+    Caso {
         nome: "configuracao nova: com uma POLITICA no journal, os tetos e o alcance valem com os papeis do grupo que vai vigorar",
         f: configuracao_nova::a_politica_do_journal_confere_os_tetos_do_grupo_novo,
     },

@@ -1120,6 +1120,63 @@ pub fn a_citacao_do_boot_sob_a_c_c_nao_tranca_a_confirmacao() -> Resultado {
     cenario_da_janela(0x64, Gravar::APessoa, Gravar::APessoa, Some(pessoa))
 }
 
+/// O `cancel` da `C_c` num boot que roda sob ela, com uma versão nova
+/// armada, recusa, com o motivo (a revisão adversarial do lote da troca,
+/// B-4): ele forçaria o reinício (A4 (c)) com o controle na tentativa da
+/// versão, que bootaria fora do conjunto vivo, acabaria, e a volta
+/// desfaria a versão que o quórum não cancelou. A recusa não muda nada; o
+/// `cancel` num boot da `C_a`, sem a versão, passa.
+pub fn o_cancel_da_c_c_sob_ela_com_uma_versao_armada_recusa() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let original = crate::slots::configuracoes_do_journal();
+    let r = super::com_o_registro_devolvido(|| {
+        let (agentes, c_c) = configurar_com_o_agente(0x65, "caso-lote-cancel")?;
+        let armadas = crate::slots::configuracoes_do_journal();
+        no_boot_sob_a_c_c(&agentes, c_c, || {
+            let e = crate::slots::estado_do_journal().ok_or("sem estado")?;
+            let candidata = atualizacao::estado::Imagem::nova(
+                e.inativo(),
+                e.ativo.geracao + 1,
+                [0xC6; 32],
+                "2.0",
+            )
+            .ok_or("a imagem do caso")?;
+            let com_v = atualizacao::estado::Estado::novo(e.ativo, Some(candidata))
+                .ok_or("o estado do caso")?;
+            let antes = crate::slots::trocar_o_estado_de_teste(Some(com_v), armadas);
+            let r = acao("cancel", &c_c);
+            let depois = (
+                crate::slots::estado_do_journal(),
+                crate::slots::configuracoes_do_journal(),
+            );
+            crate::slots::trocar_o_estado_de_teste(antes.0, antes.1);
+            let r = r?;
+            if !r.contains(r#""executed":false"#) || !r.contains("cancele a versao antes") {
+                crate::log_error!("teste", "{}", r);
+                return Err(
+                    "o cancel da C_c sob ela com uma versao armada nao recusou: o reinicio desfaria a versao",
+                );
+            }
+            if depois != (Some(com_v), armadas) {
+                return Err("o cancel recusado mudou o estado da atualizacao");
+            }
+            Ok(())
+        })?;
+        // Num boot da `C_a`, sem a versão: o `cancel` passa, como sempre.
+        super::com_grupo(["administrador", "administrador", "administrador"], || {
+            let r = acao("cancel", &c_c)?;
+            if !r.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{}", r);
+                return Err("o cancel da C_c num boot da C_a nao passou");
+            }
+            Ok(())
+        })
+    });
+    devolver_as_configuracoes(original).and(r)
+}
+
 /// O arquivo de administradores de agora com o último trocado por um novo,
 /// das privadas `[k; 32]`, com o papel `papel`.
 fn com_o_ultimo_administrador(k: u8, nome: &str, papel: &str) -> Result<String, &'static str> {

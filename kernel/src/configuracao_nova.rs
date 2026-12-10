@@ -1030,6 +1030,14 @@ pub(crate) fn confirmar(c: &str) -> Result<String, Falha> {
 
 /// O `cancel` da configuração: a candidata, que tem de ser `c`, sai — e o
 /// conjunto vivo encolhe pelo avanço da geração.
+///
+/// Num boot que roda sob a candidata, com uma versão nova armada, a recusa
+/// (a revisão adversarial do lote da troca, B-4), como a confirmação: o
+/// `cancel` deste boot força o reinício (A4 (c)), e o controle ainda aponta
+/// a tentativa da versão, que bootaria com a raiz na configuração que saiu
+/// — sem identidade, a tentativa acabaria, e a volta desfaria a versão que
+/// o quórum não cancelou. O operador cancela a versão antes, ou escreve a
+/// `C_a` e cancela num boot sob ela.
 pub(crate) fn cancelar(c: &str) -> Result<String, Falha> {
     let assinado = c_do_parametro(c)?;
     let e = crate::slots::exigir_para_mudar()?;
@@ -1039,6 +1047,13 @@ pub(crate) fn cancelar(c: &str) -> Result<String, Falha> {
         return Err(falha(
             Codigo::Conflict,
             "a configuracao armada e outra, ou nao ha: configuration nao confere",
+        ));
+    }
+    let neste_boot = crate::configuracao::medida().map(|m| m.c) == Some(assinado);
+    if neste_boot && e.candidato.is_some() {
+        return Err(falha(
+            Codigo::Conflict,
+            "ha uma versao nova armada e este boot roda sob a configuracao que sai: cancele a versao antes, ou escreva a C_a e cancele num boot sob ela",
         ));
     }
     crate::slots::anotar_com_as_configuracoes(
