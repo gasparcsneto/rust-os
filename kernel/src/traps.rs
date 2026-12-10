@@ -542,6 +542,7 @@ pub fn fatal(nome: &'static str, pc: u64, endereco: Option<u64>, codigo: u64) ->
         crate::fecho::destravar();
         crate::registro_tcg::destravar();
         crate::configuracao::destravar();
+        crate::configuracao_nova::destravar();
         crate::selo::destravar();
         crate::boot_medido::destravar();
         crate::virtio::net::destravar();

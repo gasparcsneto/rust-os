@@ -74,6 +74,7 @@ mod boot_medido;
 mod botao;
 mod chaves;
 mod configuracao;
+mod configuracao_nova;
 mod contencao;
 mod contrapressao;
 mod coordenacao;

@@ -201,6 +201,7 @@ pub unsafe fn destravar() {
     unsafe {
         EK_DO_BOOT.force_unlock();
         ATIVO.force_unlock();
+        A_ESCREVER.force_unlock();
     }
 }
 
@@ -688,10 +689,11 @@ pub fn encolhe(antes: &[Membro], depois: &[Membro]) -> bool {
     antes.iter().any(|m| !depois.contains(m))
 }
 
-/// Os membros de `L` que a área sela nesta versão: `{M_a, M_c?} × {C_a}` —
-/// a versão ativa e a candidata (a (b1) da versão, a I5.1), na configuração
-/// ativa. O `C_c` é da (b1) da configuração (a I5.2): até lá, uma
-/// configuração candidata não abre o selo (o desenho, §6).
+/// Os membros de `L` que a área sela: o produto inteiro
+/// `{M_a, M_c?} × {C_a, C_c?}` — a versão ativa e a candidata (a (b1) da
+/// versão, a I5.1), em cada configuração aprovada, a ativa e a candidata (a
+/// (b1) da configuração, a I5.2; o desenho, §3.4: a raiz é uma só para os
+/// dois slots, e cada componente de cada par foi aprovado pelo quórum).
 pub fn selados(
     estado: Option<&atualizacao::estado::Estado>,
     configuracoes: Option<&crate::slots::Configuracoes>,
@@ -699,21 +701,16 @@ pub fn selados(
     selados_de(&conjunto_vivo(estado, configuracoes))
 }
 
-/// Os membros do conjunto vivo `l` que a área sela — ver [`selados`]: os
-/// da configuração do primeiro, o `C_a` ([`conjunto_vivo`] põe o `C_a`
-/// antes do `C_c` em cada versão).
+/// Os membros do conjunto vivo `l` que a área sela — ver [`selados`]:
+/// todos. **A área nunca é a fonte de `L`**: `l` vem do journal
+/// ([`conjunto_vivo`]).
 pub fn selados_de(l: &[Membro]) -> Vec<Membro> {
-    let Some(ativa) = l.first().map(|m| m.configuracao) else {
-        return Vec::new();
-    };
-    l.iter()
-        .filter(|m| m.configuracao == ativa)
-        .copied()
-        .collect()
+    l.to_vec()
 }
 
 /// Se a área de `depois` sela algum membro que a de `antes` não sela: o
-/// crescimento (G1–G3, o desenho, §3.5) — a instalação de uma versão nova.
+/// crescimento (G1–G3, o desenho, §3.5) — a instalação de uma versão nova,
+/// o `configure` de uma configuração nova, ou as duas juntas.
 pub fn cresce(antes: &[Membro], depois: &[Membro]) -> bool {
     let (a, d) = (selados_de(antes), selados_de(depois));
     d.iter().any(|m| !a.contains(m))
@@ -780,37 +777,72 @@ pub(crate) fn auditar_o_passo_r(detalhe: &str) {
 pub const FORA_DO_CONJUNTO_VIVO: &str = "a medicao deste boot esta fora do conjunto vivo: o avanco se completou sem abrir as sementes, e o boot nao sobe";
 
 /// Por que este boot está fora do conjunto vivo: a versão dele saiu (a
-/// dimensão M — o controle apontava para ela), ou outra coisa — a
-/// configuração (a dimensão C, a I5.2), ou um boot que não veio de um slot.
+/// dimensão M — o controle apontava para ela), a configuração da raiz saiu
+/// (a dimensão C, a I5.2), ou não se sabe — um boot que não veio de um slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dimensao {
     /// A versão deste boot não é nenhuma das de `L₁`: o controle já diz
     /// `L₁` (o A3), e o boot reinicia.
     Versao,
-    /// A versão está em `L₁` — a configuração não —, ou não se sabe: a
-    /// máquina para, sem reiniciar.
+    /// A versão está em `L₁`, e a configuração medida não, com ela: a raiz
+    /// é a configuração que saiu. O passo R para, com o motivo — "escreva
+    /// C = …" ([`configuracao_a_escrever`]) —, e o operador escreve a raiz
+    /// e reinicia (A4 (b)); o `cancel` dela neste boot reinicia (A4 (c)).
+    Configuracao,
+    /// Não se sabe: a máquina para, sem reiniciar.
     Outra,
 }
 
 /// A dimensão do boot fora de `l` (o `L₁`), pela versão deste boot — o
-/// manifesto que o iniciador mediu —, ou nenhuma, fora de um slot.
-pub fn dimensao_de(versao_do_boot: Option<[u8; 32]>, l: &[Membro]) -> Dimensao {
-    match versao_do_boot {
-        Some(v) if !l.iter().any(|m| m.versao == v) => Dimensao::Versao,
+/// manifesto que o iniciador mediu — e pela configuração medida: a versão
+/// que saiu; a versão que ficou, com a configuração que saiu; ou nenhuma
+/// que se saiba, fora de um slot ou sem medição.
+pub fn dimensao_de(
+    versao_do_boot: Option<[u8; 32]>,
+    configuracao_do_boot: Option<[u8; 32]>,
+    l: &[Membro],
+) -> Dimensao {
+    match (versao_do_boot, configuracao_do_boot) {
+        (Some(v), _) if !l.iter().any(|m| m.versao == v) => Dimensao::Versao,
+        (Some(v), Some(c)) if !l.iter().any(|m| m.versao == v && m.configuracao == c) => {
+            Dimensao::Configuracao
+        }
         _ => Dimensao::Outra,
     }
 }
 
-/// O boot fora do conjunto vivo: nenhum (0), na versão (1), outro (2).
+/// O boot fora do conjunto vivo: nenhum (0), na versão (1), outro (2), na
+/// configuração (3).
 static FORA: AtomicU8 = AtomicU8::new(0);
+
+/// Na dimensão da configuração, o `C` que a raiz tem de ter — o do `L₁`
+/// para a versão deste boot —, para o motivo da parada.
+static A_ESCREVER: Mutex<Option<[u8; 32]>> = Mutex::new(None);
 
 /// Se este boot está fora do conjunto vivo, e em que dimensão.
 pub fn fora() -> Option<Dimensao> {
     match FORA.load(Ordering::Acquire) {
         1 => Some(Dimensao::Versao),
         2 => Some(Dimensao::Outra),
+        3 => Some(Dimensao::Configuracao),
         _ => None,
     }
+}
+
+/// Num boot fora do conjunto vivo na dimensão da configuração: o `C` que o
+/// operador escreve na raiz — o aprovado do journal (o desenho, §2.4, A4
+/// (b)). A ferramenta do `xtask` (`cargo xtask configuracao`) confere os
+/// arquivos contra ele antes de escrevê-los.
+pub fn configuracao_a_escrever() -> Option<[u8; 32]> {
+    crate::arch::sem_interrupcoes(|| *A_ESCREVER.lock())
+}
+
+/// O motivo da parada na dimensão da configuração, com o `C` a escrever.
+pub fn motivo_da_configuracao(c: &[u8; 32]) -> String {
+    alloc::format!(
+        "a configuracao da raiz nao e a aprovada: escreva C = {} (cargo xtask configuracao escrever) e reinicie",
+        sigilo::hex(c)
+    )
 }
 
 /// Este boot está fora do conjunto vivo `l` — o `L₁` do journal —: o
@@ -819,23 +851,42 @@ pub fn fora() -> Option<Dimensao> {
 /// persistência, depois do A5, fica indisponível e larga a chave
 /// ([`largar_a_chave_fora`]). Devolve a dimensão.
 pub(crate) fn ficar_fora(l: &[Membro]) -> Dimensao {
-    let d = dimensao_de(crate::slots::arranque().map(|a| a.manifesto), l);
+    let versao = crate::slots::arranque().map(|a| a.manifesto);
+    let d = dimensao_de(versao, crate::configuracao::medida().map(|m| m.c), l);
+    if d == Dimensao::Configuracao {
+        let c = l
+            .iter()
+            .find(|m| Some(m.versao) == versao)
+            .map(|m| m.configuracao);
+        crate::arch::sem_interrupcoes(|| *A_ESCREVER.lock() = c);
+    }
     FORA.store(
         match d {
             Dimensao::Versao => 1,
             Dimensao::Outra => 2,
+            Dimensao::Configuracao => 3,
         },
         Ordering::Release,
     );
-    crate::log_error!(
-        "identidade",
-        "{} ({})",
-        FORA_DO_CONJUNTO_VIVO,
-        match d {
-            Dimensao::Versao => "a versao deste boot saiu: reinicia para o que o controle diz",
-            Dimensao::Outra => "a maquina para",
+    match d {
+        Dimensao::Versao => crate::log_error!(
+            "identidade",
+            "{} (a versao deste boot saiu: reinicia para o que o controle diz)",
+            FORA_DO_CONJUNTO_VIVO
+        ),
+        Dimensao::Configuracao => crate::log_error!(
+            "identidade",
+            "{} ({})",
+            FORA_DO_CONJUNTO_VIVO,
+            configuracao_a_escrever().map_or_else(
+                || String::from("a configuracao da raiz saiu"),
+                |c| motivo_da_configuracao(&c)
+            )
+        ),
+        Dimensao::Outra => {
+            crate::log_error!("identidade", "{} (a maquina para)", FORA_DO_CONJUNTO_VIVO)
         }
-    );
+    }
     d
 }
 
@@ -857,6 +908,7 @@ pub(crate) fn largar_a_chave_fora() {
 pub fn sair_de_fora_de_teste() -> Option<Dimensao> {
     let d = fora();
     FORA.store(0, Ordering::Release);
+    crate::arch::sem_interrupcoes(|| *A_ESCREVER.lock() = None);
     d
 }
 

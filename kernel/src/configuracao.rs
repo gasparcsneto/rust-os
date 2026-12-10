@@ -168,7 +168,8 @@ impl Arquivo {
         matches!(self, Arquivo::Pessoas | Arquivo::Chave)
     }
 
-    fn do_relativo(relativo: &str) -> Option<Arquivo> {
+    /// O arquivo de um caminho relativo, se o kernel o lê.
+    pub fn do_relativo(relativo: &str) -> Option<Arquivo> {
         Arquivo::TODOS
             .into_iter()
             .find(|a| a.relativo() == relativo)
@@ -715,6 +716,229 @@ pub fn tomar_segredo(arquivo: Arquivo) -> Result<Vec<u8>, crate::vfs::Erro> {
     com_a_entrada(arquivo, |e| {
         e.bytes.take().ok_or(crate::vfs::Erro::Reservado)
     })
+}
+
+/// Uma troca encenada de um arquivo da configuração (R13-I4, I5.2): o
+/// caminho relativo a [`DIRETORIO`] e, se o arquivo fica presente, o tamanho
+/// e o resumo dos bytes dele; `None` é ausente.
+#[derive(Clone, Copy, Debug)]
+pub struct Troca<'a> {
+    /// O caminho, relativo a [`DIRETORIO`].
+    pub caminho: &'a str,
+    /// O tamanho e o resumo dos bytes, ou `None` para ausente.
+    pub arquivo: Option<(u32, [u8; 32])>,
+}
+
+/// Uma troca que muda a instantânea: o caminho e, se o arquivo fica
+/// presente, o tamanho e o resumo.
+pub type Trocada = (String, Option<(u32, [u8; 32])>);
+
+/// A instantânea deste boot com as trocas por cima ([`vista_com`]).
+pub struct Vista {
+    /// O `C` da vista: o da configuração alvo.
+    pub c: [u8; 32],
+    /// Onde a vista tem um estado 2 — uma entrada, ou a raiz —, se tem.
+    pub ilegivel: Option<String>,
+    /// As trocas que mudam a instantânea, na ordem dos caminhos: o caminho
+    /// e, se presente, o tamanho e o resumo.
+    pub trocadas: Vec<Trocada>,
+}
+
+/// A listagem da instantânea, copiada para a conta da [`vista_com`].
+enum Base {
+    Ausente,
+    Ilegivel(u8),
+    Listada(Vec<(String, Tipo, Estado)>),
+}
+
+/// O estado de um diretório legível na listagem: sem tamanho nem resumo.
+const DIRETORIO_LEGIVEL: Estado = Estado::Legivel {
+    tamanho: 0,
+    resumo: [0; 32],
+};
+
+/// O `C` da instantânea deste boot com `trocas` por cima (R13-I4, I5.2, A6
+/// e A7): pelos resumos guardados de cada arquivo — os segredos já tomados
+/// entram pelo resumo —, **sem reler o disco**. Um arquivo novo traz os
+/// diretórios do caminho que faltam (como o operador os cria); um ausente
+/// sai da listagem, e os diretórios ficam. A raiz ausente com um arquivo
+/// novo passa a listada.
+///
+/// Recusa: sem instantânea (a medição não rodou), um caminho encenado que é
+/// um diretório na instantânea, e um caminho abaixo de um arquivo. A vista
+/// diz onde tem um estado 2 — a raiz ilegível, uma entrada ilegível que fica,
+/// ou mais entradas que a forma mede —: a conferência a recusa (A11).
+pub fn vista_com(trocas: &[Troca]) -> Result<Vista, &'static str> {
+    // Uma cópia curta da listagem: a conta não segura a trava.
+    let base = crate::arch::sem_interrupcoes(|| match INSTANTANEA.lock().as_ref() {
+        None => Err("sem a instantanea da configuracao: a medicao nao rodou"),
+        Some(Instantanea::Ausente) => Ok(Base::Ausente),
+        Some(Instantanea::Ilegivel(c, _)) => Ok(Base::Ilegivel(*c)),
+        Some(Instantanea::Listada(g)) => Ok(Base::Listada(
+            g.iter()
+                .map(|e| (e.caminho.clone(), e.tipo, e.estado))
+                .collect(),
+        )),
+    })?;
+    let mut lista = match base {
+        Base::Ilegivel(codigo) => {
+            let c = forma::canonica(&forma::Raiz::Ilegivel(codigo))
+                .map_err(|_| "a raiz ilegivel sem forma")?;
+            return Ok(Vista {
+                c,
+                ilegivel: Some(String::from("a raiz")),
+                trocadas: Vec::new(),
+            });
+        }
+        Base::Ausente => None,
+        Base::Listada(l) => Some(l),
+    };
+    let mut trocadas: Vec<Trocada> = Vec::new();
+    for t in trocas {
+        let tipo_de = |l: &Option<Vec<(String, Tipo, Estado)>>, c: &str| {
+            l.as_ref()
+                .and_then(|l| l.iter().find(|e| e.0 == c).map(|e| (e.1, e.2)))
+        };
+        if matches!(tipo_de(&lista, t.caminho), Some((Tipo::Diretorio, _))) {
+            return Err("o caminho encenado e um diretorio na configuracao de agora");
+        }
+        let acima: Vec<&str> = t
+            .caminho
+            .match_indices('/')
+            .map(|(i, _)| &t.caminho[..i])
+            .collect();
+        if acima
+            .iter()
+            .any(|a| matches!(tipo_de(&lista, a), Some((Tipo::Arquivo, _))))
+        {
+            return Err("um nome acima do caminho encenado e um arquivo na configuracao de agora");
+        }
+        let antes = tipo_de(&lista, t.caminho).map(|(_, e)| e);
+        match t.arquivo {
+            Some((tamanho, resumo)) => {
+                let estado = Estado::Legivel { tamanho, resumo };
+                if antes == Some(estado) {
+                    continue;
+                }
+                let l = lista.get_or_insert_with(Vec::new);
+                for a in &acima {
+                    if !l.iter().any(|e| e.0 == *a) {
+                        l.push((String::from(*a), Tipo::Diretorio, DIRETORIO_LEGIVEL));
+                    }
+                }
+                l.retain(|e| e.0 != t.caminho);
+                l.push((String::from(t.caminho), Tipo::Arquivo, estado));
+                trocadas.push((String::from(t.caminho), Some((tamanho, resumo))));
+            }
+            None => {
+                if antes.is_none() {
+                    continue;
+                }
+                if let Some(l) = lista.as_mut() {
+                    l.retain(|e| e.0 != t.caminho);
+                }
+                trocadas.push((String::from(t.caminho), None));
+            }
+        }
+    }
+    trocadas.sort_unstable_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    trocadas.dedup_by(|a, b| a.0 == b.0);
+    let Some(mut lista) = lista else {
+        let c = forma::canonica(&forma::Raiz::Ausente).map_err(|_| "a raiz ausente sem forma")?;
+        return Ok(Vista {
+            c,
+            ilegivel: None,
+            trocadas,
+        });
+    };
+    lista.sort_unstable_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    let medidas = lista
+        .iter()
+        .filter(|e| !forma::e_excecao(e.0.as_bytes()))
+        .count();
+    let ilegivel = if medidas > forma::MAIOR_NUMERO_DE_ENTRADAS {
+        Some(String::from("a raiz (entradas demais)"))
+    } else {
+        lista
+            .iter()
+            .find(|e| matches!(e.2, Estado::Ilegivel(_)))
+            .map(|e| e.0.clone())
+    };
+    let entradas: Vec<forma::Entrada> = lista
+        .iter()
+        .map(|e| forma::Entrada {
+            caminho: e.0.as_bytes(),
+            tipo: e.1,
+            estado: e.2,
+        })
+        .collect();
+    let c = forma::canonica(&forma::Raiz::Listada(&entradas))
+        .map_err(|_| "a configuracao encenada nao tem a forma canonica")?;
+    Ok(Vista {
+        c,
+        ilegivel,
+        trocadas,
+    })
+}
+
+/// Só para a suíte: põe o estado `novo` na entrada `relativo` da
+/// instantânea — um ilegível, para o caso do estado 2 —, e devolve o de
+/// antes, que a suíte põe de volta pelo mesmo caminho. Não toca os bytes
+/// nem o erro que o leitor vê: só o que a forma canônica conta.
+#[cfg(feature = "modo-teste")]
+pub fn estado_de_teste(relativo: &str, novo: Estado) -> Option<Estado> {
+    crate::arch::sem_interrupcoes(|| match INSTANTANEA.lock().as_mut() {
+        Some(Instantanea::Listada(g)) => g
+            .iter_mut()
+            .find(|e| e.caminho == relativo)
+            .map(|e| core::mem::replace(&mut e.estado, novo)),
+        _ => None,
+    })
+}
+
+/// Só para a suíte: a instantânea de agora com `trocas` aplicadas — os
+/// bytes de cada arquivo (`None`, ausente), com os diretórios do caminho
+/// que faltam —, como se o operador tivesse escrito a raiz e o boot a
+/// medisse: o boot sob a configuração nova, para a confirmação dela. Não
+/// toca o PCR nem a medida ([`trocar_a_medida_de_teste`]). A suíte guarda
+/// a de antes com [`trocar_de_teste`] e a devolve com [`devolver_de_teste`].
+#[cfg(feature = "modo-teste")]
+pub fn aplicar_de_teste(trocas: &[(&str, Option<&[u8]>)]) {
+    crate::arch::sem_interrupcoes(|| {
+        let mut inst = INSTANTANEA.lock();
+        let Some(Instantanea::Listada(l)) = inst.as_mut() else {
+            return;
+        };
+        for (caminho, bytes) in trocas {
+            l.retain(|e| e.caminho != *caminho);
+            let Some(b) = bytes else {
+                continue;
+            };
+            for (i, _) in caminho.match_indices('/') {
+                let acima = &caminho[..i];
+                if !l.iter().any(|e| e.caminho == acima) {
+                    l.push(Guardada {
+                        caminho: String::from(acima),
+                        tipo: Tipo::Diretorio,
+                        estado: DIRETORIO_LEGIVEL,
+                        erro: None,
+                        bytes: None,
+                    });
+                }
+            }
+            l.push(Guardada {
+                caminho: String::from(*caminho),
+                tipo: Tipo::Arquivo,
+                estado: Estado::Legivel {
+                    tamanho: b.len() as u32,
+                    resumo: forma::resumo_do_arquivo(b),
+                },
+                erro: None,
+                bytes: Arquivo::do_relativo(caminho).map(|_| b.to_vec()),
+            });
+        }
+        l.sort_unstable_by(|a, b| a.caminho.as_bytes().cmp(b.caminho.as_bytes()));
+    });
 }
 
 /// Só para a suíte: o `C` recalculado da instantânea de agora — dos

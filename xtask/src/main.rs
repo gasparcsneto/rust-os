@@ -20,6 +20,7 @@ mod botao;
 mod canal_tcp;
 mod codigo;
 mod compilador;
+mod configuracao;
 mod copia;
 mod digitacao;
 mod disco_hostil;
@@ -322,6 +323,7 @@ fn main() -> ExitCode {
         "compilador" => compilador::relatar(),
         "iniciador" => iniciador(arch, release),
         "medicao" => medicao::medicao(arch, release, &posicionais, &args),
+        "configuracao" => configuracao::configuracao(&posicionais, &args),
         "persistencia" => persistencia::persistencia(arch, release),
         "historia" => persistencia::historia::historia(arch, release),
         "atualizacao" => atualizar::atualizacao(arch, release),
@@ -413,12 +415,14 @@ fn main() -> ExitCode {
                         .map(|a| producao::Arquivo::Copia(Path::new(a))),
                     extrair_valor(&args, "--restaurar")
                         .map(|a| producao::Arquivo::Restaurar(Path::new(a))),
+                    extrair_valor(&args, "--configuracao")
+                        .map(|a| producao::Arquivo::Configuracao(Path::new(a))),
                 ];
                 let mut arquivos = arquivos.into_iter().flatten();
                 match (arquivos.next(), arquivos.next()) {
-                    (_, Some(_)) => {
-                        Err("--imagem, --copia e --restaurar: um de cada vez".into())
-                    }
+                    (_, Some(_)) => Err(
+                        "--imagem, --copia, --restaurar e --configuracao: um de cada vez".into(),
+                    ),
                     (arquivo, None) => producao::operar(
                         endereco,
                         metodo,
@@ -432,7 +436,7 @@ fn main() -> ExitCode {
                 }
             }
             _ => Err(
-                "uso: cargo xtask operar <host:porta> <método> [parâmetros] --chave <arquivo> --duke <pública> [--admin <arquivo>] [--assinatura <arquivo>]... [--imagem <imagem do slot> | --copia <arquivo> | --restaurar <arquivo>]"
+                "uso: cargo xtask operar <host:porta> <método> [parâmetros] --chave <arquivo> --duke <pública> [--admin <arquivo>] [--assinatura <arquivo>]... [--imagem <imagem do slot> | --copia <arquivo> | --restaurar <arquivo> | --configuracao <diretório>]"
                     .into(),
             ),
         },
@@ -655,8 +659,17 @@ COMANDOS:
                               admin.revoke ou o system.update pelo quórum,
                               update.stage --imagem <arquivo> escreve a imagem
                               de uma versão no slot inativo, fs.backup --copia
-                              <arquivo> baixa a cópia de segurança, e
-                              fs.restore --restaurar <arquivo> a põe de volta
+                              <arquivo> baixa a cópia de segurança,
+                              fs.restore --restaurar <arquivo> a põe de volta, e
+                              configuration.stage --configuracao <diretório>
+                              encena o /etc/duke novo e diz o C que o quórum assina
+    configuracao c <diretório>
+                              o C da configuração de um /etc/duke novo, pela
+                              forma do kernel (R13-I4, I5.2)
+    configuracao escrever <diretório> <raiz> --c <C>
+                              troca o /etc/duke da raiz montada pelo do
+                              diretório, conferindo o C aprovado antes e depois;
+                              as exceções (rede, imagem) ficam
     mainnet                   a rede principal do IC, de verdade: uma consulta
                               verificada ao livro-razão do ICP, à mão e fora da
                               CI — precisa de DNS e da porta 443 sem proxy;
@@ -6404,6 +6417,126 @@ fn configuracao_fora(relativo: &str, texto: &str) -> Vec<String> {
 /// `configuracao.rs` lendo os segredos e estendendo o evento dele (senão a
 /// conferência está cega); e o iniciador sem a origem do kernel — ele não
 /// constrói o evento da configuração (A16). Devolve o que estiver fora.
+/// As funções do kernel que leem a medida deste boot **e** as configurações
+/// aprovadas do journal, e por quê. Nenhuma aceita ou recusa uma
+/// configuração comparando a raiz com o journal (o desenho da R13-I4,
+/// §8.1): as duas primeiras usam a medida só na falta do campo, como a
+/// linha de base; `confirmar` compara para aceitar a **operação** — a
+/// confirmação só roda no boot sob a `C_c`, como a da versão na tentativa
+/// dela —, e não para decidir autoridade pela raiz.
+const APROVADAS_COM_A_MEDIDA: &[(&str, &str)] = &[
+    ("slots.rs", "campo_das_configuracoes"),
+    ("slots.rs", "configuracao_ativa"),
+    ("configuracao_nova.rs", "confirmar"),
+];
+
+/// As marcas das configurações aprovadas do journal no código do kernel.
+const MARCAS_DAS_APROVADAS: &[&str] = &[
+    "configuracoes_do_journal(",
+    "configuracao_ativa(",
+    "campo_das_configuracoes(",
+];
+
+/// As funções de `texto` (o nome e as linhas), por uma leitura rasa: cada
+/// `fn` começa uma, que vai até a próxima.
+fn funcoes_de(texto: &str) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = Vec::new();
+    for linha in texto.lines() {
+        let codigo = linha.split("//").next().unwrap_or("").trim_start();
+        let sem_pub = codigo
+            .strip_prefix("pub(crate) ")
+            .or_else(|| codigo.strip_prefix("pub "))
+            .unwrap_or(codigo);
+        if let Some(resto) = sem_pub.strip_prefix("fn ") {
+            let nome: String = resto
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            v.push((nome, String::new()));
+        }
+        if let Some(f) = v.last_mut() {
+            f.1.push_str(linha.split("//").next().unwrap_or(""));
+            f.1.push('\n');
+        }
+    }
+    v
+}
+
+/// As configurações aprovadas do journal (o `C_a`/`C_c`) só servem para
+/// selar (R13-I4, §8.1): nenhuma função do kernel, fora da suíte e das
+/// [`APROVADAS_COM_A_MEDIDA`], lê a medida deste boot e as aprovadas — a
+/// comparação que decidiria uma configuração pela raiz.
+fn conferir_aprovadas_so_para_selar(raiz: &Path) -> Result<Vec<String>, String> {
+    let mut fora = Vec::new();
+    percorrer_fontes(&raiz.join("kernel/src"), &mut |caminho| {
+        let relativo = caminho
+            .strip_prefix(raiz.join("kernel/src"))
+            .unwrap_or(caminho)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if da_suite_no_projeto(&format!("kernel/src/{relativo}")) {
+            return Ok(());
+        }
+        let texto = std::fs::read_to_string(caminho)
+            .map_err(|e| format!("não foi possível ler kernel/src/{relativo}: {e}"))?;
+        fora.extend(aprovadas_com_a_medida(&relativo, &texto));
+        Ok(())
+    })?;
+    Ok(fora)
+}
+
+/// As funções de `texto` que leem a medida e as aprovadas, fora da lista.
+fn aprovadas_com_a_medida(relativo: &str, texto: &str) -> Vec<String> {
+    funcoes_de(texto)
+        .into_iter()
+        .filter(|(nome, corpo)| {
+            corpo.contains("configuracao::medida()")
+                && MARCAS_DAS_APROVADAS.iter().any(|m| corpo.contains(m))
+                && !APROVADAS_COM_A_MEDIDA.contains(&(relativo, nome.as_str()))
+        })
+        .map(|(nome, _)| {
+            format!(
+                "kernel/src/{relativo}: `{nome}` lê a medida e as configurações aprovadas do journal: \
+                 elas só servem para selar (o desenho da R13-I4, §8.1)"
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod testes_das_aprovadas {
+    use super::*;
+
+    /// A árvore de hoje passa, e as funções da lista existem: uma lista com
+    /// um nome velho não confere nada.
+    #[test]
+    fn a_arvore_de_hoje_passa() {
+        let raiz = raiz_do_projeto();
+        assert_eq!(conferir_aprovadas_so_para_selar(&raiz), Ok(Vec::new()));
+        for (arquivo, nome) in APROVADAS_COM_A_MEDIDA {
+            let texto = std::fs::read_to_string(raiz.join("kernel/src").join(arquivo)).unwrap();
+            assert!(
+                funcoes_de(&texto).iter().any(|(n, _)| n == nome),
+                "{arquivo}: {nome}"
+            );
+        }
+    }
+
+    /// Uma decisão que compara a raiz com o journal é recusada; a função da
+    /// lista, não.
+    #[test]
+    fn a_comparacao_da_raiz_com_o_journal_e_recusada() {
+        let ruim = "pub(crate) fn configurar() {\n    if crate::configuracao::medida().map(|m| m.c) != crate::slots::configuracao_ativa() {\n        return;\n    }\n}\n";
+        assert_eq!(
+            aprovadas_com_a_medida("configuracao_nova.rs", ruim).len(),
+            1
+        );
+        let lista = ruim.replace("fn configurar", "fn confirmar");
+        assert!(aprovadas_com_a_medida("configuracao_nova.rs", &lista).is_empty());
+        assert_eq!(aprovadas_com_a_medida("outro.rs", &lista).len(), 1);
+    }
+}
+
 fn conferir_configuracao_medida(raiz: &Path) -> Result<Vec<String>, String> {
     let mut fora = Vec::new();
     percorrer_fontes(&raiz.join("kernel/src"), &mut |caminho| {
@@ -21890,6 +22023,8 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
     fora.extend(conferir_pcrs_dos_selos(&raiz)?);
     // E a configuração de confiança só pela instantânea medida (R13-I4).
     fora.extend(conferir_configuracao_medida(&raiz)?);
+    // E as configurações aprovadas do journal só para selar (R13-I4, §8.1).
+    fora.extend(conferir_aprovadas_so_para_selar(&raiz)?);
     // O journal se reaplica antes de alguém poder falar: no `main.rs`, a
     // abertura da persistência vem antes da primeira tarefa que atende um
     // agente e antes da suíte. Uma abertura depois disso seria uma janela
@@ -24224,6 +24359,39 @@ fn montar_disco(
     let _ = std::fs::remove_file(&raiz);
     let _ = std::fs::remove_dir_all(&arvore);
     Ok(())
+}
+
+/// Troca a raiz — a partição de dados — de `disco` por uma nova, feita da
+/// árvore `arvore` pelo mesmo `mkfs.btrfs --rootdir` do disco: o operador
+/// escrevendo a raiz fora do sistema (R13-I4, I5.2), que o kernel não grava.
+/// A máquina tem de estar desligada.
+pub(crate) fn regravar_a_raiz(disco: &Path, arvore: &Path) -> Result<(), String> {
+    use std::io::{Seek, SeekFrom, Write};
+    let raiz = disco.with_extension("raiz-nova.img");
+    std::fs::write(&raiz, vec![0u8; (disco::RAIZ_SETORES * 512) as usize])
+        .map_err(|e| format!("não foi possível criar a imagem da raiz: {e}"))?;
+    let argumentos = argumentos_do_mkfs(arvore, &raiz.display().to_string());
+    let emprestados: Vec<&str> = argumentos.iter().map(String::as_str).collect();
+    let feito = ferramenta("mkfs.btrfs", &emprestados).and_then(|()| {
+        let bytes = std::fs::read(&raiz).map_err(|e| format!("{}: {e}", raiz.display()))?;
+        if bytes.len() as u64 > disco::RAIZ_SETORES * 512 {
+            return Err(format!(
+                "a raiz nova tem {} bytes, e a partição, {}",
+                bytes.len(),
+                disco::RAIZ_SETORES * 512
+            ));
+        }
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(disco)
+            .map_err(|e| format!("{}: {e}", disco.display()))?;
+        f.seek(SeekFrom::Start(disco::RAIZ_EM * 512))
+            .and_then(|_| f.write_all(&bytes))
+            .and_then(|()| f.sync_all())
+            .map_err(|e| format!("{}: {e}", disco.display()))
+    });
+    let _ = std::fs::remove_file(&raiz);
+    feito
 }
 
 /// Onde um executável está, se estiver no caminho.
@@ -29425,6 +29593,9 @@ pub(crate) fn revogacao_por_quorum(
 pub(crate) fn alvo_do_quorum(comando: &str, parametros: &str) -> Result<String, String> {
     let campo = match comando {
         "admin.revoke" => "key",
+        // Sem o manifesto, as ações da configuração nova (R13-I4, I5.2): o
+        // alvo é o `C_c` — como o kernel escolhe (`alvo_de`).
+        "system.update" if campo_simples(parametros, "manifest").is_none() => "configuration",
         "system.update" => "manifest",
         outro => return Err(format!("`{outro}` nao e uma operacao de quorum")),
     };

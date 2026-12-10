@@ -116,6 +116,9 @@ struct Estados {
     imagem: Option<Result<Imagem, &'static str>>,
     /// A chave do registro que assinou a imagem que bootou.
     assinada_por: Option<String>,
+    /// A pública dela: a conferência de uma configuração nova confere que o
+    /// registro que vai vigorar ainda a tem (R13-I4, A9).
+    assinada_por_publica: Option<[u8; 32]>,
     /// O estado da atualização, como o journal o deixou.
     estado: Option<Estado>,
     /// O `C_a` — e o `C_c`, se há — que o journal guarda no estado da
@@ -126,8 +129,9 @@ struct Estados {
     /// A confirmação esperando o fim do boot: o estado novo e o controle.
     confirmacao: Option<(Estado, Option<Controle>)>,
     /// O estado que uma operação de quórum vai gravar, entre a anotação no
-    /// registro e a gravação dele.
-    a_gravar: Option<Estado>,
+    /// registro e a gravação dele — e as configurações aprovadas, se a
+    /// operação as muda (a I5.2).
+    a_gravar: Option<(Estado, Option<Configuracoes>)>,
     /// O slot com a janela de escrita.
     janela: Option<Slot>,
     /// O que a reconciliação decidiu, para o `update.status`.
@@ -140,6 +144,7 @@ static ESTADOS: Mutex<Estados> = Mutex::new(Estados {
     incompleto: false,
     imagem: None,
     assinada_por: None,
+    assinada_por_publica: None,
     estado: None,
     configuracoes: None,
     autoridade: Autoridade::Livre,
@@ -327,6 +332,8 @@ struct Conferida {
     imagem: Imagem,
     /// O nome, no registro, da chave que assinou.
     chave: String,
+    /// A pública que assinou.
+    publica: [u8; 32],
     kernel: manifesto::Parte,
     pacote: manifesto::Parte,
 }
@@ -381,6 +388,7 @@ fn conferir_cabecalho(
     Ok(Conferida {
         imagem,
         chave,
+        publica: c.chave,
         kernel: m.kernel,
         pacote: m.pacote,
     })
@@ -473,6 +481,7 @@ pub fn conferir_e_montar() {
             com(|s| {
                 s.imagem = Some(Ok(c.imagem));
                 s.assinada_por = Some(c.chave);
+                s.assinada_por_publica = Some(c.publica);
             });
         }
         Err(motivo) => {
@@ -502,7 +511,7 @@ pub struct Configuracoes {
 
 impl Configuracoes {
     /// O campo do journal: o `C_a`, e o `C_c` depois dele, se há.
-    fn em_bytes(&self) -> Vec<u8> {
+    pub(crate) fn em_bytes(&self) -> Vec<u8> {
         let mut v = self.ativa.to_vec();
         if let Some(c) = self.candidata {
             v.extend_from_slice(&c);
@@ -585,6 +594,19 @@ pub fn campo_das_configuracoes() -> Vec<u8> {
             })
         })
         .map_or(Vec::new(), |c| c.em_bytes())
+}
+
+/// O `C_a` de agora: o do journal; num journal sem ele, o `C` medido neste
+/// boot — a linha de base, como em [`campo_das_configuracoes`].
+pub(crate) fn configuracao_ativa() -> Option<[u8; TAM_RESUMO]> {
+    configuracoes_do_journal()
+        .map(|c| c.ativa)
+        .or_else(|| crate::configuracao::medida().map(|m| m.c))
+}
+
+/// A pública que assinou a imagem deste boot, se ela foi conferida.
+pub(crate) fn assinada_por_publica() -> Option<[u8; 32]> {
+    com(|s| s.assinada_por_publica)
 }
 
 /// O estado de agora, para a base de uma compactação.
@@ -742,9 +764,18 @@ pub(crate) fn controle_do_passo_r() -> Result<(), &'static str> {
 /// reiniciar: reiniciar voltaria ao mesmo lugar. `estado` é o do journal
 /// depois do avanço: o reaplicado no boot, ou o do registro do `cancel` — a
 /// memória só vira o novo depois da gravação. Devolve se pediu o reinício.
+///
+/// Na dimensão da configuração (a I5.2), o motivo diz o `C` a escrever na
+/// raiz ([`crate::selo::configuracao_a_escrever`]). No passo R (A4 (b)), a
+/// máquina para com ele: o operador escreve a raiz e reinicia. No `cancel`
+/// da configuração em que se está rodando (`cancel_neste_boot`, A4 (c)), o
+/// reinício é forçado depois do A5, como na versão: o boot seguinte, com a
+/// raiz ainda na configuração que saiu, não abre nada até o operador
+/// escrever a aprovada.
 pub(crate) fn fora_do_conjunto_vivo(
     dimensao: crate::selo::Dimensao,
     estado: Option<Estado>,
+    cancel_neste_boot: bool,
 ) -> bool {
     let motivo = crate::selo::FORA_DO_CONJUNTO_VIVO;
     recusar_a_autoridade(motivo);
@@ -761,21 +792,45 @@ pub(crate) fn fora_do_conjunto_vivo(
                 false
             }
         });
-    let reiniciar = dimensao == crate::selo::Dimensao::Versao && controle_certo;
-    let seq = crate::autorizacao::auditar_do_kernel(
-        "system.update.refuse",
-        &arranque().map_or(String::new(), |a| hex(&a.manifesto)),
-        Codigo::DenyPolicy,
-        &format!(
-            "{motivo}; {}",
-            if reiniciar {
-                "reiniciando para o slot que o controle diz"
-            } else {
-                "a maquina para aqui"
-            }
+    let reiniciar = match dimensao {
+        crate::selo::Dimensao::Versao => controle_certo,
+        crate::selo::Dimensao::Configuracao => cancel_neste_boot,
+        crate::selo::Dimensao::Outra => false,
+    };
+    let escrever = (dimensao == crate::selo::Dimensao::Configuracao)
+        .then(crate::selo::configuracao_a_escrever)
+        .flatten();
+    // Na dimensão da configuração, o recurso é o `C` a escrever: o detalhe
+    // da auditoria tem teto, e o resumo inteiro não caberia nele.
+    let seq = match &escrever {
+        None => crate::autorizacao::auditar_do_kernel(
+            "system.update.refuse",
+            &arranque().map_or(String::new(), |a| hex(&a.manifesto)),
+            Codigo::DenyPolicy,
+            &format!(
+                "{motivo}; {}",
+                if reiniciar {
+                    "reiniciando para o slot que o controle diz"
+                } else {
+                    "a maquina para aqui"
+                }
+            ),
         ),
-    );
+        Some(c) => crate::autorizacao::auditar_do_kernel(
+            "system.update.refuse",
+            &hex(c),
+            Codigo::DenyPolicy,
+            if reiniciar {
+                "a configuracao da raiz saiu do conjunto vivo: escreva a do recurso; reiniciando"
+            } else {
+                "a configuracao da raiz saiu do conjunto vivo: escreva a do recurso; a maquina para aqui"
+            },
+        ),
+    };
     crate::log_error!("slots", "este boot nao tem autoridade: {}", motivo);
+    if let Some(c) = &escrever {
+        crate::log_error!("slots", "{}", crate::selo::motivo_da_configuracao(c));
+    }
     if reiniciar {
         reiniciar_agora(seq);
     }
@@ -891,7 +946,7 @@ pub fn reconciliar() {
     // sem abrir as sementes; nada sobe, e na dimensão da versão o boot
     // reinicia para o que o controle diz.
     if let Some(d) = crate::selo::fora() {
-        fora_do_conjunto_vivo(d, com(|s| s.estado));
+        fora_do_conjunto_vivo(d, com(|s| s.estado), false);
         return;
     }
     let (temos, incompleto, imagem, estado_lido) =
@@ -1181,7 +1236,7 @@ pub fn repor_o_controle_de_teste(cru: &[u8]) -> Result<(), &'static str> {
 /// conta própria e chama [`depois_da_gravacao`] em seguida.
 #[cfg(feature = "modo-teste")]
 pub fn a_gravar_de_teste(novo: Estado) {
-    com(|s| s.a_gravar = Some(novo));
+    com(|s| s.a_gravar = Some((novo, None)));
 }
 
 /// Só na suíte: a vez do slot, tomada como o cancelamento a toma — antes da
@@ -1425,7 +1480,7 @@ fn falha(codigo: Codigo, motivo: impl Into<String>) -> Falha {
 /// O que todo pedido que muda a atualização exige: a máquina com slots, a
 /// autoridade deste boot, o journal com estado, e nenhum reinício a
 /// caminho.
-fn exigir_para_mudar() -> Result<Estado, Falha> {
+pub(crate) fn exigir_para_mudar() -> Result<Estado, Falha> {
     if !tem_slots() {
         return Err(falha(
             Codigo::Error,
@@ -1625,6 +1680,7 @@ pub fn encenar(deslocamento: u64, dados: &[u8]) -> Result<(Slot, u64), Falha> {
 pub struct Preparada {
     imagem: Imagem,
     chave: String,
+    publica: [u8; 32],
     _vez: Vez,
 }
 
@@ -1679,6 +1735,7 @@ pub fn preparar_a_instalacao(manifesto: &str) -> Result<Preparada, Falha> {
     Ok(Preparada {
         imagem: c.imagem,
         chave: c.chave,
+        publica: c.publica,
         _vez: vez,
     })
 }
@@ -1686,13 +1743,40 @@ pub fn preparar_a_instalacao(manifesto: &str) -> Result<Preparada, Falha> {
 /// Arma a versão nova, com a ordem das gravações na mão: o estado novo vai
 /// para o registro da operação de quórum, pela anotação da persistência —
 /// e só vira o de agora depois de gravado, em [`depois_da_gravacao`].
-pub fn armar(p: &Preparada) -> Result<Estado, Falha> {
+///
+/// Com `junto` — o `C_c` e os pares assinados —, o pedido conjunto (R13-I4,
+/// §3.4): a configuração encenada se confere e entra no mesmo registro
+/// ([`crate::configuracao_nova::armar_junto`]). Sem ele, uma configuração
+/// nova já armada recusa: a instalação sozinha não conferiu o registro de
+/// atualização dela contra a versão nova.
+pub fn armar(
+    p: &Preparada,
+    junto: Option<(&str, &[crate::configuracao_nova::Par])>,
+) -> Result<Estado, Falha> {
     let e = com(|s| s.estado)
         .ok_or_else(|| falha(Codigo::Error, "o journal nao tem o estado da atualizacao"))?;
     let novo = e
         .armar(p.imagem)
         .map_err(|m| falha(Codigo::DenyPolicy, m))?;
-    anotar_no_registro(&novo, "armada por quorum")?;
+    match junto {
+        Some((c, pares)) => {
+            let configuracoes = crate::configuracao_nova::armar_junto(&novo, p.publica, c, pares)?;
+            anotar_com_as_configuracoes(
+                &novo,
+                configuracoes,
+                "armada com a configuracao por quorum",
+            )?;
+        }
+        None => {
+            if configuracoes_do_journal().is_some_and(|c| c.candidata.is_some()) {
+                return Err(falha(
+                    Codigo::Conflict,
+                    "ha uma configuracao nova armada: confirme-a ou cancele-a antes, ou peca a atualizacao conjunta",
+                ));
+            }
+            anotar_no_registro(&novo, "armada por quorum")?;
+        }
+    }
     Ok(novo)
 }
 
@@ -1719,7 +1803,30 @@ fn anotar_no_registro(novo: &Estado, motivo: &str) -> Result<(), Falha> {
     let entrada = crate::persistencia::entrada_da_atualizacao(&ativo, &candidato, motivo)
         .map_err(|m| falha(Codigo::Error, m))?;
     crate::persistencia::anotar(Ok(entrada));
-    com(|s| s.a_gravar = Some(*novo));
+    com(|s| s.a_gravar = Some((*novo, None)));
+    Ok(())
+}
+
+/// Anota no registro da operação o estado `novo` com as configurações
+/// aprovadas `configuracoes` — as que o `configure`, a confirmação ou o
+/// cancelamento de uma configuração nova gravam (R13-I4, §8.1): o `C_a` e o
+/// `C_c` vão no mesmo campo do estado da atualização. Valem em memória só
+/// depois da gravação ([`depois_da_gravacao`]).
+pub(crate) fn anotar_com_as_configuracoes(
+    novo: &Estado,
+    configuracoes: Configuracoes,
+    motivo: &str,
+) -> Result<(), Falha> {
+    let (ativo, candidato) = campos(novo);
+    let entrada = crate::persistencia::entrada_da_atualizacao_com(
+        &ativo,
+        &candidato,
+        motivo,
+        &configuracoes.em_bytes(),
+    )
+    .map_err(|m| falha(Codigo::Error, m))?;
+    crate::persistencia::anotar(Ok(entrada));
+    com(|s| s.a_gravar = Some((*novo, Some(configuracoes))));
     Ok(())
 }
 
@@ -1728,13 +1835,18 @@ fn anotar_no_registro(novo: &Estado, motivo: &str) -> Result<(), Falha> {
 /// gravou; `Ok(false)` se não — o journal já decidiu, e o boot seguinte
 /// completa.
 pub fn depois_da_gravacao(gravado: bool) -> bool {
-    let Some(novo) = com(|s| s.a_gravar.take()) else {
+    let Some((novo, configuracoes)) = com(|s| s.a_gravar.take()) else {
         return false;
     };
     if !gravado {
         return false;
     }
-    com(|s| s.estado = Some(novo));
+    com(|s| {
+        s.estado = Some(novo);
+        if configuracoes.is_some() {
+            s.configuracoes = configuracoes;
+        }
+    });
     // O G2 da instalação (a área selada para a versão nova) ou o A2–A5 do
     // cancelamento que falham deixam a persistência indisponível: o controle
     // não aponta para uma tentativa sem a área selada para ela (o desenho da

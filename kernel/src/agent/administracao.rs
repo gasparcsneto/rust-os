@@ -865,13 +865,34 @@ static OPERACOES_DE_QUORUM: &[OperacaoDeQuorum] = &[
     },
     // A atualização A/B: instalar a versão nova escrita no slot inativo,
     // ou desistir da armada. O alvo é o resumo do manifesto: as credenciais
-    // assinam **aquela** imagem — ver `crate::slots`.
+    // assinam **aquela** imagem — ver `crate::slots`. Sem o manifesto, a
+    // configuração nova (R13-I4, I5.2): o alvo é o `C_c`, e as credenciais
+    // assinam o compromisso com **todos** os bytes dela — ver
+    // `crate::configuracao_nova` e [`alvo_de`].
     OperacaoDeQuorum {
         nome: "system.update",
         permissao: Permissao::SystemUpdate,
         alvo: "manifest",
     },
 ];
+
+/// O parâmetro que nomeia o alvo de `operacao` nos `parametros`: o dela; e,
+/// no `system.update` sem o `manifest` — as ações da configuração nova
+/// (`configure`, `confirm-configuration`, o `cancel` dela) —, o
+/// `configuration`, o `C_c`. A instalação conjunta tem os dois, e o alvo é
+/// o manifesto; o `C_c` e os pares vão nos parâmetros, que a prova cobre
+/// inteiros. O `xtask` escolhe igual (`alvo_do_quorum`).
+fn alvo_de<'a>(operacao: &OperacaoDeQuorum, parametros: &'a str) -> &'a str {
+    let p = Json(parametros.as_bytes());
+    match p.member(operacao.alvo).and_then(|v| v.as_str()) {
+        Some(a) => a,
+        None if operacao.nome == "system.update" => p
+            .member("configuration")
+            .and_then(|v| v.as_str())
+            .unwrap_or(""),
+        None => "",
+    }
+}
 
 /// Quantas assinaturas um pedido de quórum pode trazer: o maior grupo.
 const MAIS_ASSINATURAS: usize = politica::arquivo::MAIOR_GRUPO as usize;
@@ -1039,10 +1060,7 @@ fn conferir_quorum_e_executar(sessao: u8, pedido: Pedido, w: &mut JsonWriter) ->
 
     // O alvo, dos parâmetros: entra no conteúdo, e uma assinatura feita
     // para outro alvo não confere.
-    let alvo = Json(parametros.as_bytes())
-        .member(operacao.alvo)
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let alvo = alvo_de(operacao, parametros);
     let efemera = sigilo::publica_de(&desafio.efemera);
     let conteudo = sigilo::quorum::Conteudo {
         operacao: id,
@@ -1173,10 +1191,12 @@ fn conferir_quorum_e_executar(sessao: u8, pedido: Pedido, w: &mut JsonWriter) ->
     // vez do slot antes da ordem das gravações (A13) — ocupada, a recusa
     // vem antes de qualquer escrita.
     let vez_do_cancelamento = match (operacao.nome, acao) {
-        ("system.update", "cancel") => match crate::slots::vez_para_cancelar() {
-            Ok(v) => Some(v),
-            Err((codigo, motivo)) => return Err(recusar(&nomes, codigo, alvo, &motivo)),
-        },
+        ("system.update", "cancel" | "confirm-configuration") => {
+            match crate::slots::vez_para_cancelar() {
+                Ok(v) => Some(v),
+                Err((codigo, motivo)) => return Err(recusar(&nomes, codigo, alvo, &motivo)),
+            }
+        }
         _ => None,
     };
     let mut controle_gravado = false;
@@ -1188,7 +1208,7 @@ fn conferir_quorum_e_executar(sessao: u8, pedido: Pedido, w: &mut JsonWriter) ->
         let foto = crate::persistencia::Foto::tirar();
         let feito = match operacao.nome {
             "admin.revoke" => revogar_administrador(&assinantes, alvo, quorum.m, parametros),
-            "system.update" => atualizar(acao, alvo, preparada.as_ref()),
+            "system.update" => atualizar(acao, alvo, parametros, preparada.as_ref()),
             _ => Err(falha(Codigo::Error, "operacao de quorum sem execucao")),
         };
         let gravado = match &feito {
@@ -1296,35 +1316,90 @@ struct Feito {
 }
 
 /// `system.update`: `{"action": "install" | "cancel", "manifest": o
-/// resumo do manifesto, em hex}` — ver [`crate::slots`].
+/// resumo do manifesto, em hex}` — ver [`crate::slots`] —, e as ações da
+/// configuração nova — ver [`crate::configuracao_nova`].
 ///
 /// - `install`: a versão nova escrita no slot inativo, já conferida por
 ///   [`crate::slots::preparar_a_instalacao`] — o manifesto que as
 ///   credenciais assinaram, a assinatura dele com uma chave do registro da
 ///   máquina, o kernel, o pacote, a arquitetura, o formato do estado, e a
 ///   geração acima do piso —, vira a candidata no journal: o próximo boot
-///   a tenta;
+///   a tenta. Com `configuration` (o `C_c`) e `pairs` (os pares
+///   `"<M>:<C>"` que se selam), a atualização conjunta: a configuração
+///   encenada entra no mesmo registro;
 /// - `cancel`: a candidata armada, que tem de ser `manifest`, sai antes de
-///   bootar.
+///   bootar; sem `manifest`, a configuração candidata, que tem de ser
+///   `configuration`;
+/// - `configure`: a configuração encenada, que tem de dar `configuration`,
+///   vira a candidata; `paths`, se vier, lista os caminhos trocados;
+/// - `confirm-configuration`: a candidata `configuration`, num boot que roda
+///   sob ela, vira a ativa.
 ///
 /// O estado novo vai no registro da operação, pela anotação da
 /// persistência; o controle de boot é gravado depois do registro.
 fn atualizar(
     acao: &str,
-    manifesto: &str,
+    alvo: &str,
+    parametros: &str,
     preparada: Option<&crate::slots::Preparada>,
 ) -> Result<Feito, Falha> {
+    let p = Json(parametros.as_bytes());
+    let configuracao = p.member("configuration").and_then(|v| v.as_str());
+    let recurso = alvo.to_string();
     match (acao, preparada) {
         ("install", Some(p)) => {
             let de = p.imagem().slot.outro();
-            crate::slots::armar(p)?;
+            let pares = match configuracao {
+                Some(_) => Some(pares_assinados(Json(parametros.as_bytes()))?),
+                None => None,
+            };
+            crate::slots::armar(p, configuracao.zip(pares.as_deref()))?;
             Ok(Feito {
-                recurso: manifesto.to_string(),
-                detalhe: p.detalhe(de),
+                recurso,
+                detalhe: match configuracao {
+                    Some(_) => format!("{}, com a configuracao nova", p.detalhe(de)),
+                    None => p.detalhe(de),
+                },
+                descartados: 0,
+            })
+        }
+        ("configure", None) => {
+            let c = configuracao
+                .ok_or_else(|| falha(Codigo::InvalidArgument, "falta `configuration`"))?;
+            let caminhos = caminhos_assinados(Json(parametros.as_bytes()))?;
+            let detalhe = crate::configuracao_nova::configurar(c, caminhos.as_deref())?;
+            Ok(Feito {
+                recurso,
+                detalhe,
+                descartados: 0,
+            })
+        }
+        ("confirm-configuration", None) => {
+            let c = configuracao
+                .ok_or_else(|| falha(Codigo::InvalidArgument, "falta `configuration`"))?;
+            let detalhe = crate::configuracao_nova::confirmar(c)?;
+            Ok(Feito {
+                recurso,
+                detalhe,
+                descartados: 0,
+            })
+        }
+        ("cancel", None) if p.member("manifest").is_none() => {
+            let c = configuracao.ok_or_else(|| {
+                falha(
+                    Codigo::InvalidArgument,
+                    "falta `manifest` ou `configuration`",
+                )
+            })?;
+            let detalhe = crate::configuracao_nova::cancelar(c)?;
+            Ok(Feito {
+                recurso,
+                detalhe,
                 descartados: 0,
             })
         }
         ("cancel", None) => {
+            let manifesto = alvo;
             let (_, c) = crate::slots::cancelar(manifesto)?;
             Ok(Feito {
                 recurso: manifesto.to_string(),
@@ -1339,9 +1414,62 @@ fn atualizar(
         }
         _ => Err(falha(
             Codigo::InvalidArgument,
-            "action precisa ser `install` ou `cancel`",
+            "action precisa ser `install`, `cancel`, `configure` ou `confirm-configuration`",
         )),
     }
+}
+
+/// Os pares de `pairs` — `["<M>:<C>", ...]`, cada resumo em 64 dígitos
+/// hexadecimais — que a atualização conjunta sela (R13-I4, §3.4, A9).
+fn pares_assinados(p: Json) -> Result<Vec<crate::configuracao_nova::Par>, Falha> {
+    let lista = p.member("pairs").ok_or_else(|| {
+        falha(
+            Codigo::InvalidArgument,
+            "a atualizacao conjunta pede `pairs`",
+        )
+    })?;
+    let mut pares = Vec::new();
+    for i in 0.. {
+        let Some(item) = lista.item(i) else {
+            break;
+        };
+        let par = item
+            .as_str()
+            .and_then(|s| s.split_once(':'))
+            .and_then(|(m, c)| {
+                Some((
+                    atualizacao::resumo_do_hex(m)?,
+                    atualizacao::resumo_do_hex(c)?,
+                ))
+            })
+            .ok_or_else(|| falha(Codigo::InvalidArgument, "um par fora da forma `<M>:<C>`"))?;
+        pares.push(par);
+        if pares.len() > 4 {
+            return Err(falha(Codigo::InvalidArgument, "pares demais"));
+        }
+    }
+    Ok(pares)
+}
+
+/// Os caminhos de `paths`, se vieram: os que o `configure` troca.
+fn caminhos_assinados(p: Json) -> Result<Option<Vec<String>>, Falha> {
+    let Some(lista) = p.member("paths") else {
+        return Ok(None);
+    };
+    let mut caminhos = Vec::new();
+    for i in 0.. {
+        let Some(item) = lista.item(i) else {
+            break;
+        };
+        let c = item
+            .as_str()
+            .ok_or_else(|| falha(Codigo::InvalidArgument, "um caminho de `paths` nao e texto"))?;
+        caminhos.push(c.to_string());
+        if caminhos.len() > atualizacao::configuracao::MAIOR_NUMERO_DE_ENTRADAS {
+            return Err(falha(Codigo::InvalidArgument, "caminhos demais"));
+        }
+    }
+    Ok(Some(caminhos))
 }
 
 /// `admin.revoke`: `{"key": chave pública em hex, "reason": texto}`.

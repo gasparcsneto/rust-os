@@ -314,6 +314,41 @@ pub static COMANDOS: &[Command] = &[
         handler: update_stage,
     },
     Command {
+        nome: "configuration.stage",
+        resumo: "Encena um arquivo da configuracao nova, so em memoria: os bytes do anexo em `path`, ou `absent` para tira-lo; `clear` descarta tudo o que esta encenado. Nada no journal: encenar nao aprova — a operacao de quorum system.update `configure` aprova o C da configuracao encenada, pelo resumo. Recusado com uma versao ou uma configuracao novas armadas, sem persistencia, num caminho de excecao da medida (rede, imagem) e em privado/chave.",
+        params: &[
+            ParamSpec {
+                nome: "path",
+                tipo: TipoParam::Texto,
+                obrigatorio: false,
+                descricao: "O caminho relativo ao diretorio da configuracao medida, como `politica` ou `privado/pessoas`.",
+            },
+            ParamSpec {
+                nome: "attachment",
+                tipo: TipoParam::Inteiro,
+                obrigatorio: false,
+                descricao: "Numa sessao cifrada de agente: quantos bytes de anexo vieram nos quadros de anexo antes deste pedido.",
+            },
+            ParamSpec {
+                nome: "absent",
+                tipo: TipoParam::Booleano,
+                obrigatorio: false,
+                descricao: "Se verdadeiro, o arquivo em `path` fica ausente na configuracao nova.",
+            },
+            ParamSpec {
+                nome: "clear",
+                tipo: TipoParam::Booleano,
+                obrigatorio: false,
+                descricao: "Se verdadeiro, descarta tudo o que esta encenado.",
+            },
+        ],
+        acesso: Acesso::Exige(Permissao::SystemUpdate),
+        recurso: None,
+        mais: Mais::Nada,
+        plano: Plano::Controle,
+        handler: configuration_stage,
+    },
+    Command {
         nome: "system.uptime",
         resumo: "Tempo desde o boot, em ticks do timer e em milissegundos.",
         params: &[],
@@ -3857,6 +3892,69 @@ fn update_stage(params: Json, w: &mut JsonWriter) -> fmt::Result {
     w.end_object()
 }
 
+/// `configuration.stage`: um arquivo da configuração nova, encenado só em
+/// memória — ver [`crate::configuracao_nova::encenar`].
+fn configuration_stage(params: Json, w: &mut JsonWriter) -> fmt::Result {
+    use politica::Codigo;
+    w.begin_object()?;
+    let anexo = crate::autorizacao::tirar_anexo();
+    let limpar = params.member("clear").and_then(|v| v.as_bool()) == Some(true);
+    let ausente = params.member("absent").and_then(|v| v.as_bool()) == Some(true);
+    let caminho = params.member("path").and_then(|v| v.as_str());
+    let feito = match (
+        limpar,
+        caminho,
+        anexo_declarado(params.member("attachment"), &anexo),
+    ) {
+        (_, _, Err(m)) => Err((Codigo::InvalidArgument, m.into())),
+        (true, None, Ok(())) if anexo.is_empty() && !ausente => {
+            crate::configuracao_nova::descartar();
+            Ok((alloc::string::String::from("descartado"), 0))
+        }
+        (true, _, Ok(())) => Err((
+            Codigo::InvalidArgument,
+            "clear vai sozinho, sem path, absent nem anexo".into(),
+        )),
+        (false, None, Ok(())) => Err((Codigo::InvalidArgument, "falta path".into())),
+        (false, Some(c), Ok(())) if ausente && !anexo.is_empty() => {
+            let _ = c;
+            Err((
+                Codigo::InvalidArgument,
+                "absent e um anexo no mesmo pedido".into(),
+            ))
+        }
+        (false, Some(c), Ok(())) => {
+            let bytes = (!ausente).then_some(&anexo[..]);
+            crate::configuracao_nova::encenar(c, bytes).map(|n| {
+                let privado = c == "privado" || c.starts_with("privado/");
+                let o_que = match bytes {
+                    None => alloc::string::String::from("ausente"),
+                    Some(_) if privado => alloc::string::String::from("encenado"),
+                    Some(b) => alloc::format!(
+                        "{} bytes, {}",
+                        b.len(),
+                        crate::slots::hex(&atualizacao::configuracao::resumo_do_arquivo(b))
+                    ),
+                };
+                (o_que, n)
+            })
+        }
+    };
+    match feito {
+        Ok((o_que, n)) => {
+            crate::autorizacao::auditar_execucao(caminho.unwrap_or(""), Codigo::Allow, &o_que);
+            w.field_str("staged", &o_que)?;
+            w.field_u64("files", n as u64)?;
+        }
+        Err((codigo, motivo)) => {
+            crate::autorizacao::auditar_execucao(caminho.unwrap_or(""), codigo, &motivo);
+            w.field_str("error", &motivo)?;
+            explicar_falha(w, codigo, &motivo)?;
+        }
+    }
+    w.end_object()
+}
+
 fn system_info(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     w.begin_object()?;
     w.field_str("arch", crate::arch::nome())?;
@@ -3926,6 +4024,11 @@ fn system_info(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     // não é a que o journal aprova — distinto do journal recusado.
     if crate::selo::fora().is_some() {
         w.field_bool("outside_live_set", true)?;
+    }
+    // Na dimensão da configuração (a I5.2): o `C` que o operador escreve
+    // na raiz.
+    if let Some(c) = crate::selo::configuracao_a_escrever() {
+        w.field_str("write_configuration", &crate::slots::hex(&c))?;
     }
     w.end_object()?;
 

@@ -49,7 +49,7 @@ use alloc::vec::Vec;
 
 use crate::trava::Mutex;
 use sigilo::TAM_CHAVE;
-use sigilo::registro::{self, ErroDeLinha};
+use sigilo::registro;
 
 // Onde estão a chave privada do Duke, os agentes, os administradores, os
 // editores de código e as fontes de hora: na configuração medida
@@ -439,12 +439,62 @@ pub fn restaurar_agente(chave: [u8; TAM_CHAVE], nome: &str, papel: Option<&str>)
 
 /// Uma entrada de um arquivo de chaves: a chave, o nome, o papel e — só no
 /// dos administradores — a chave pública de assinatura.
-type Entrada = (
+pub(crate) type EntradaDeChave = (
     [u8; TAM_CHAVE],
     String,
     Option<String>,
     Option<[u8; TAM_CHAVE]>,
 );
+
+/// O que o interpretador de um arquivo de chaves leu: as entradas, e as
+/// linhas que ele pula — o número, contado de 1, e o porquê.
+pub(crate) struct Lidas {
+    pub(crate) entradas: Vec<EntradaDeChave>,
+    pub(crate) puladas: Vec<(usize, &'static str)>,
+}
+
+/// O interpretador de um arquivo de chaves — o dos agentes, ou, com
+/// `administradores`, o dos administradores, com a chave de assinatura: o
+/// do boot ([`ler_arquivo`]) e o da conferência de uma configuração nova
+/// (R13-I4, I5.2), o mesmo. Uma linha errada, uma chave repetida e as que
+/// passam do teto são puladas, e ficam ditas em [`Lidas::puladas`]: o boot
+/// as avisa, e a conferência recusa o arquivo que não se lê inteiro.
+pub(crate) fn interpretar_chaves(texto: &str, administradores: bool) -> Lidas {
+    let mut lidas = Lidas {
+        entradas: Vec::new(),
+        puladas: Vec::new(),
+    };
+    for (i, linha) in texto.lines().enumerate() {
+        let lida = if administradores {
+            registro::ler_linha_de_administrador(linha)
+        } else {
+            registro::ler_linha(linha).map(|e| e.map(|(c, n, p)| (c, n, p, None)))
+        };
+        match lida {
+            Ok(Some((chave, nome, papel, assinatura))) => {
+                if lidas.entradas.len() >= MAIOR_REGISTRO {
+                    lidas
+                        .puladas
+                        .push((i + 1, "mais chaves que o teto do registro"));
+                    break;
+                }
+                if lidas.entradas.iter().any(|e| e.0 == chave) {
+                    lidas.puladas.push((i + 1, "chave repetida"));
+                    continue;
+                }
+                lidas.entradas.push((
+                    chave,
+                    String::from(nome),
+                    papel.map(String::from),
+                    assinatura,
+                ));
+            }
+            Ok(None) => {}
+            Err(e) => lidas.puladas.push((i + 1, e.motivo())),
+        }
+    }
+    lidas
+}
 
 /// As entradas de um arquivo de chaves; com `administradores`, no formato
 /// do arquivo dos administradores, com a chave de assinatura.
@@ -453,7 +503,7 @@ type Entrada = (
 /// outras entram. Recusar o arquivo inteiro por uma linha deixaria todo
 /// agente de fora por um erro de digitação em outro — e um arquivo ausente é
 /// um registro vazio, e não um erro: é o estado de uma máquina sem agentes.
-fn ler_arquivo(arquivo: Arquivo, administradores: bool) -> Vec<Entrada> {
+fn ler_arquivo(arquivo: Arquivo, administradores: bool) -> Vec<EntradaDeChave> {
     let caminho = arquivo.caminho();
     let Ok(bytes) = crate::configuracao::bytes(arquivo) else {
         crate::log_info!("agent", "{} nao existe: nenhuma chave dali", caminho);
@@ -463,35 +513,11 @@ fn ler_arquivo(arquivo: Arquivo, administradores: bool) -> Vec<Entrada> {
         crate::log_error!("agent", "{} nao e texto", caminho);
         return Vec::new();
     };
-    let mut entradas: Vec<Entrada> = Vec::new();
-    for (i, linha) in texto.lines().enumerate() {
-        let lida = if administradores {
-            registro::ler_linha_de_administrador(linha)
-        } else {
-            registro::ler_linha(linha).map(|e| e.map(|(c, n, p)| (c, n, p, None)))
-        };
-        match lida {
-            Ok(Some((chave, nome, papel, assinatura))) => {
-                if entradas.len() >= MAIOR_REGISTRO {
-                    crate::log_warn!("agent", "{}: mais de {} chaves", caminho, MAIOR_REGISTRO);
-                    break;
-                }
-                if entradas.iter().any(|e| e.0 == chave) {
-                    crate::log_warn!("agent", "{}:{}: chave repetida, ignorada", caminho, i + 1);
-                    continue;
-                }
-                entradas.push((
-                    chave,
-                    String::from(nome),
-                    papel.map(String::from),
-                    assinatura,
-                ));
-            }
-            Ok(None) => {}
-            Err(e) => avisar_linha(caminho, i + 1, e),
-        }
+    let lidas = interpretar_chaves(texto, administradores);
+    for (linha, motivo) in &lidas.puladas {
+        crate::log_warn!("agent", "{}:{}: {}, ignorada", caminho, linha, motivo);
     }
-    entradas
+    lidas.entradas
 }
 
 /// Os editores de código do arquivo da imagem. Como os outros registros:
@@ -514,28 +540,36 @@ fn ler_editores() -> Vec<Editor> {
         crate::log_error!("agent", "{} nao e texto", Arquivo::Editores.caminho());
         return Vec::new();
     };
+    let (editores, puladas) = interpretar_editores(texto);
+    for (linha, motivo) in &puladas {
+        crate::log_warn!(
+            "agent",
+            "{}:{}: {}, ignorada",
+            Arquivo::Editores.caminho(),
+            linha,
+            motivo
+        );
+    }
+    editores
+}
+
+/// O interpretador do registro de editores, o do boot ([`ler_editores`]) e
+/// o da conferência de uma configuração nova (R13-I4, I5.2): os editores, e
+/// as linhas puladas — o número e o porquê.
+pub(crate) fn interpretar_editores(texto: &str) -> (Vec<Editor>, Vec<(usize, &'static str)>) {
+    let mut puladas = Vec::new();
     let mut editores: Vec<Editor> = Vec::new();
     for (i, linha) in texto.lines().enumerate() {
         match registro::ler_linha_de_editor(linha) {
             Ok(Some((chave, nome))) => {
                 if editores.len() >= MAIOR_REGISTRO {
-                    crate::log_warn!(
-                        "agent",
-                        "{}: mais de {} editores",
-                        Arquivo::Editores.caminho(),
-                        MAIOR_REGISTRO
-                    );
+                    puladas.push((i + 1, "mais editores que o teto do registro"));
                     break;
                 }
                 // Duas chaves com um nome seriam um editor que a política
                 // não sabe distinguir; um nome para duas chaves, também.
                 if editores.iter().any(|e| e.chave == chave || e.nome == nome) {
-                    crate::log_warn!(
-                        "agent",
-                        "{}:{}: editor repetido, ignorado",
-                        Arquivo::Editores.caminho(),
-                        i + 1
-                    );
+                    puladas.push((i + 1, "editor repetido"));
                     continue;
                 }
                 editores.push(Editor {
@@ -544,10 +578,10 @@ fn ler_editores() -> Vec<Editor> {
                 });
             }
             Ok(None) => {}
-            Err(e) => avisar_linha(Arquivo::Editores.caminho(), i + 1, e),
+            Err(e) => puladas.push((i + 1, e.motivo())),
         }
     }
-    editores
+    (editores, puladas)
 }
 
 /// As fontes de hora do arquivo da imagem. Diferente dos outros registros,
@@ -613,10 +647,6 @@ pub fn trocar_fontes_de_hora_de_teste(
     crate::arch::sem_interrupcoes(|| {
         core::mem::replace(&mut IDENTIDADE.lock().fontes_de_hora, fontes)
     })
-}
-
-fn avisar_linha(caminho: &str, linha: usize, e: ErroDeLinha) {
-    crate::log_warn!("agent", "{}:{}: {}, ignorada", caminho, linha, e.motivo());
 }
 
 /// Os oito primeiros dígitos de uma chave pública: o bastante para

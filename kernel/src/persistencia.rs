@@ -1256,6 +1256,7 @@ fn abrir_de_fato() -> Result<Estado, &'static str> {
     crate::arch::sem_interrupcoes(|| *FIXADA.lock() = None);
     crate::arch::sem_interrupcoes(|| *ARMAZEM_LIDO.lock() = None);
     crate::arch::sem_interrupcoes(|| *SELAGEM_LIDA.lock() = SelagemLida::default());
+    esquecer_a_sobreposicao();
     let lido = match escolhida {
         None => Ok(vazio()),
         Some(i) => diario::percorrer(&mut regioes[i], &chave, |r| {
@@ -3600,7 +3601,7 @@ fn gravar_um(tipo_do_registro: u16, dados: &[u8]) -> Result<(), &'static str> {
     };
     #[cfg(feature = "quedas")]
     crate::quedas::aqui(crate::quedas::Ponto::DepoisDoContador);
-    com(|p| {
+    com(|p| -> Result<(), &'static str> {
         p.aberta
             .as_mut()
             .ok_or("a persistencia nao esta aberta")?
@@ -3609,7 +3610,12 @@ fn gravar_um(tipo_do_registro: u16, dados: &[u8]) -> Result<(), &'static str> {
         p.geracao = montado.geracao;
         p.registros += 1;
         Ok(())
-    })
+    })?;
+    // O que o registro sobrepõe à configuração, como o replay o citaria.
+    if let Ok(es) = entradas_de(tipo_do_registro, dados) {
+        citar_o_registro(es);
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -3923,7 +3929,7 @@ fn concluir_a_proxima(p: Proxima) {
     if os_passos_da_proxima(p) {
         let d = crate::selo::ficar_fora(&vivos);
         ficar_fora_do_conjunto_vivo();
-        crate::slots::fora_do_conjunto_vivo(d, estado);
+        crate::slots::fora_do_conjunto_vivo(d, estado, true);
     }
 }
 
@@ -5792,15 +5798,26 @@ pub fn entrada_da_atualizacao(
     candidato: &[u8],
     motivo: &str,
 ) -> Result<Vec<u8>, &'static str> {
-    let configuracoes = crate::slots::campo_das_configuracoes();
+    entrada_da_atualizacao_com(
+        ativo,
+        candidato,
+        motivo,
+        &crate::slots::campo_das_configuracoes(),
+    )
+}
+
+/// A entrada do estado da atualização com o campo das configurações
+/// `configuracoes` dado — o da operação que arma, confirma ou cancela uma
+/// configuração nova (R13-I4, I5.2) —, e não o do journal.
+pub fn entrada_da_atualizacao_com(
+    ativo: &[u8],
+    candidato: &[u8],
+    motivo: &str,
+    configuracoes: &[u8],
+) -> Result<Vec<u8>, &'static str> {
     entrada(
         tipo::ATUALIZACAO_ESTADO,
-        &[
-            ativo,
-            candidato,
-            motivo.as_bytes(),
-            configuracoes.as_slice(),
-        ],
+        &[ativo, candidato, motivo.as_bytes(), configuracoes],
     )
 }
 
@@ -5985,9 +6002,11 @@ fn reaplicar(r: &diario::Registro) -> Result<(), &'static str> {
         ordem_na_mao_sem_trava(),
         "reposicao do journal sem a ordem das gravacoes"
     );
-    for e in entradas(r)? {
+    let es = entradas(r)?;
+    for e in &es {
         reaplicar_entrada(e)?;
     }
+    citar_o_registro(es);
     Ok(())
 }
 
@@ -5996,8 +6015,14 @@ fn reaplicar(r: &diario::Registro) -> Result<(), &'static str> {
 /// só entradas. Em todos os que não são da base, a auditoria que o
 /// registro levou vem no fim, como entradas.
 fn entradas(r: &diario::Registro) -> Result<Vec<&[u8]>, &'static str> {
-    let campos = estado::ler_campos(&r.conteudo)?;
-    match r.tipo {
+    entradas_de(r.tipo, &r.conteudo)
+}
+
+/// As entradas de um registro do tipo `tipo_do_registro` com o `conteudo`
+/// — ver [`entradas`].
+fn entradas_de(tipo_do_registro: u16, conteudo: &[u8]) -> Result<Vec<&[u8]>, &'static str> {
+    let campos = estado::ler_campos(conteudo)?;
+    match tipo_do_registro {
         tipo::ABERTURA | tipo::BOOT => match campos.split_first() {
             Some((_, resto)) => Ok(resto.to_vec()),
             None => Err("registro sem o campo do tipo"),
@@ -6010,7 +6035,7 @@ fn entradas(r: &diario::Registro) -> Result<Vec<&[u8]>, &'static str> {
         | tipo::SELAGEM
         | tipo::ATUALIZACAO => Ok(campos),
         // O fecho tem só os campos dele — ver [`fecho`].
-        tipo::BASE_FIM => fecho(&r.conteudo).map(|_| Vec::new()),
+        tipo::BASE_FIM => fecho(conteudo).map(|_| Vec::new()),
         _ => Err("tipo de registro desconhecido"),
     }
 }
@@ -6082,6 +6107,205 @@ fn u64_de(b: &[u8]) -> Result<u64, &'static str> {
 
 fn dono(b: &[u8]) -> Result<politica::mensagens::Dono, &'static str> {
     politica::mensagens::Dono::de_bytes(b).ok_or("titular de mensagem invalido")
+}
+
+// ---------------------------------------------------------------------------
+// O que o journal sobrepõe à configuração (R13-I4, I5.2)
+// ---------------------------------------------------------------------------
+
+/// O que o journal sobrepõe aos arquivos de `/etc/duke` (o desenho da
+/// R13-I4, §1.5, a (b1) da A5): as entradas que o replay reaplica por cima
+/// da imagem, citadas pela chave, pelo nome ou pelo identificador — e a
+/// posição do registro que citou por último, contada a partir do começo da
+/// leitura do journal neste boot. A conferência da configuração nova
+/// ([`crate::configuracao_nova`]) recusa a mudança que essas entradas
+/// desfariam: o `configure` só aceita uma mudança que vigora.
+///
+/// É uma classificação pura de cada entrada ([`Sobreposicao::citar`]), a
+/// mesma no replay ([`reaplicar`]) e na gravação de um registro em tempo de
+/// execução: nada de um segundo interpretador — a linha de agente e a de
+/// pessoa se leem pelos mesmos leitores do replay. Não decide autoridade, e
+/// não muda nada: só diz o que o journal cita.
+#[derive(Clone, Debug, Default)]
+pub struct Sobreposicao {
+    /// A posição da última `POLITICA`: com ela, a política em vigor é a do
+    /// journal, e não a do arquivo.
+    pub politica: Option<u64>,
+    /// As chaves de agente citadas (`AGENTE_REGISTRADO`, `AGENTE_REVOGADO`).
+    pub chaves_de_agentes: Vec<([u8; 32], u64)>,
+    /// Os nomes de agente citados (`AGENTE_REGISTRADO`, `PAPEL_ATRIBUIDO`).
+    pub nomes_de_agentes: Vec<(String, u64)>,
+    /// As chaves de administrador com lápide (`LAPIDE`): o R1.
+    pub lapides: Vec<[u8; 32]>,
+    /// Os identificadores de pessoa citados (`PESSOA_REGISTRADA`,
+    /// `CREDENCIAL_ROTACIONADA`, `PESSOA_REVOGADA`).
+    pub ids_de_pessoas: Vec<([u8; 8], u64)>,
+    /// Os nomes de pessoa citados.
+    pub nomes_de_pessoas: Vec<(String, u64)>,
+    /// A posição do registro que armou a configuração candidata de agora —
+    /// o `configure` —, se há uma: a confirmação confere o que o journal
+    /// citou **depois** dele.
+    pub configure: Option<u64>,
+    /// A candidata de agora, para saber quando ela muda.
+    candidata: Option<[u8; 32]>,
+    /// A posição do próximo registro.
+    posicao: u64,
+}
+
+/// Anota `x` com a posição `p` em `v`: a maior fica.
+fn citar_em<T: PartialEq>(v: &mut Vec<(T, u64)>, x: T, p: u64) {
+    match v.iter_mut().find(|(y, _)| *y == x) {
+        Some(c) => c.1 = c.1.max(p),
+        None => v.push((x, p)),
+    }
+}
+
+/// Se `v` cita `x` — depois da posição `depois_de`, se dada.
+fn cita<T: PartialEq + ?Sized, U: core::borrow::Borrow<T>>(
+    v: &[(U, u64)],
+    x: &T,
+    depois_de: Option<u64>,
+) -> bool {
+    v.iter()
+        .any(|(y, p)| y.borrow() == x && depois_de.is_none_or(|d| *p > d))
+}
+
+impl Sobreposicao {
+    /// Se o journal cita o agente de chave `chave` ou de nome `nome` —
+    /// depois da posição `depois_de`, se dada.
+    pub fn cita_o_agente(&self, chave: &[u8; 32], nome: &str, depois_de: Option<u64>) -> bool {
+        cita(&self.chaves_de_agentes, chave, depois_de)
+            || cita::<str, String>(&self.nomes_de_agentes, nome, depois_de)
+    }
+
+    /// Se o journal cita a pessoa de identificador `id` ou de nome `nome`
+    /// — depois da posição `depois_de`, se dada.
+    pub fn cita_a_pessoa(
+        &self,
+        id: &sigilo::pessoas::IdPessoa,
+        nome: &str,
+        depois_de: Option<u64>,
+    ) -> bool {
+        cita(&self.ids_de_pessoas, &id.0, depois_de)
+            || cita::<str, String>(&self.nomes_de_pessoas, nome, depois_de)
+    }
+
+    /// Um registro novo começa: a posição das citações dele.
+    fn proximo_registro(&mut self) -> u64 {
+        self.posicao += 1;
+        self.posicao
+    }
+
+    /// Cita a entrada `e`, de um registro na posição `p`. Uma entrada que
+    /// não se lê não cita nada: o replay a recusa de todo jeito.
+    fn citar(&mut self, e: &[u8], p: u64) {
+        let Ok(campos) = estado::ler_campos(e) else {
+            return;
+        };
+        let Some((t, resto)) = campos.split_first() else {
+            return;
+        };
+        let Ok(t) = <[u8; 2]>::try_from(*t) else {
+            return;
+        };
+        match (u16::from_le_bytes(t), resto) {
+            (tipo::AGENTE_REGISTRADO, [linha]) => {
+                if let Ok(Some((k, nome, _))) = texto(linha)
+                    .map(sigilo::registro::ler_linha)
+                    .unwrap_or(Ok(None))
+                {
+                    citar_em(&mut self.chaves_de_agentes, k, p);
+                    citar_em(&mut self.nomes_de_agentes, String::from(nome), p);
+                }
+            }
+            (tipo::AGENTE_REVOGADO, [k]) => {
+                if let Ok(k) = chave(k) {
+                    citar_em(&mut self.chaves_de_agentes, k, p);
+                }
+            }
+            (tipo::PAPEL_ATRIBUIDO, [nome, _]) => {
+                if let Ok(nome) = texto(nome) {
+                    citar_em(&mut self.nomes_de_agentes, String::from(nome), p);
+                }
+            }
+            (tipo::POLITICA, [_]) => self.politica = Some(p),
+            (tipo::PESSOA_REGISTRADA | tipo::CREDENCIAL_ROTACIONADA, [linha]) => {
+                if let Ok(Some(pessoa)) = texto(linha)
+                    .map(sigilo::pessoas::ler_linha)
+                    .unwrap_or(Ok(None))
+                {
+                    citar_em(&mut self.ids_de_pessoas, pessoa.id.0, p);
+                    citar_em(&mut self.nomes_de_pessoas, pessoa.nome.clone(), p);
+                }
+            }
+            (tipo::PESSOA_REVOGADA, [id]) => {
+                if let Ok(id) = <[u8; 8]>::try_from(*id) {
+                    citar_em(&mut self.ids_de_pessoas, id, p);
+                }
+            }
+            (tipo::LAPIDE, [k, _]) => {
+                if let Ok(k) = chave(k)
+                    && !self.lapides.contains(&k)
+                {
+                    self.lapides.push(k);
+                }
+            }
+            (tipo::ATUALIZACAO_ESTADO, [ativo, candidato, _motivo, c]) => {
+                let candidata = crate::slots::ler_dos_campos(ativo, candidato, Some(c))
+                    .ok()
+                    .and_then(|(_, c)| c)
+                    .and_then(|c| c.candidata);
+                if candidata != self.candidata {
+                    self.configure = candidata.map(|_| p);
+                    self.candidata = candidata;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+static SOBREPOSICAO: Mutex<Option<Sobreposicao>> = Mutex::new(None);
+
+/// O que o journal sobrepõe à configuração, como está agora.
+pub fn sobreposicao() -> Sobreposicao {
+    #[cfg(feature = "modo-teste")]
+    if let Some(s) = crate::arch::sem_interrupcoes(|| SOBREPOSICAO_DE_TESTE.lock().clone()) {
+        return s;
+    }
+    crate::arch::sem_interrupcoes(|| SOBREPOSICAO.lock().clone()).unwrap_or_default()
+}
+
+/// Cita as `entradas` de um registro novo — o replay de um registro lido,
+/// ou um gravado agora.
+fn citar_o_registro<'a>(entradas: impl IntoIterator<Item = &'a [u8]>) {
+    crate::arch::sem_interrupcoes(|| {
+        let mut g = SOBREPOSICAO.lock();
+        let s = g.get_or_insert_with(Sobreposicao::default);
+        let p = s.proximo_registro();
+        for e in entradas {
+            s.citar(e, p);
+        }
+    });
+}
+
+/// A leitura do journal começa: nada citado.
+fn esquecer_a_sobreposicao() {
+    let velha =
+        crate::arch::sem_interrupcoes(|| SOBREPOSICAO.lock().replace(Sobreposicao::default()));
+    drop(velha);
+}
+
+/// Só para a suíte: o que a conferência lê no lugar da sobreposição do
+/// journal ([`sobreposicao`]), ou nenhum.
+#[cfg(feature = "modo-teste")]
+static SOBREPOSICAO_DE_TESTE: Mutex<Option<Sobreposicao>> = Mutex::new(None);
+
+/// Só para a suíte: põe `s` no lugar da sobreposição do journal — ou tira —
+/// e devolve a de antes.
+#[cfg(feature = "modo-teste")]
+pub fn trocar_a_sobreposicao_de_teste(s: Option<Sobreposicao>) -> Option<Sobreposicao> {
+    crate::arch::sem_interrupcoes(|| core::mem::replace(&mut *SOBREPOSICAO_DE_TESTE.lock(), s))
 }
 
 /// Reaplica uma entrada de um registro de operação.
@@ -7053,6 +7277,7 @@ pub unsafe fn destravar() {
         ARMAZEM_LIDO.force_unlock();
         SELAGEM_LIDA.force_unlock();
         NA_EXECUCAO.force_unlock();
+        SOBREPOSICAO.force_unlock();
     }
     NA_EXECUCAO_DE.store(0, Ordering::Release);
     DONO_DA_ORDEM.store(0, Ordering::Release);

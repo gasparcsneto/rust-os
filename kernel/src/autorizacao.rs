@@ -1029,9 +1029,20 @@ fn relatar_fontes_de_hora(fontes: &hora::registro::Registro, politica: &Politica
 /// protegidos são o `administrador` — o de quem tem esse papel numa sessão
 /// — e os das chaves do registro de administradores, que o boot já leu.
 pub(crate) fn politica_que_vigora(bytes: &[u8]) -> Result<Politica, String> {
+    politica_que_vigora_com(bytes, &crate::identidade::papeis_dos_administradores())
+}
+
+/// [`politica_que_vigora`] com os papéis `papeis_dos_administradores` no
+/// lugar dos do registro de agora: o mesmo interpretador, para a
+/// conferência de uma configuração nova que troca os administradores
+/// (R13-I4, I5.2).
+pub(crate) fn politica_que_vigora_com(
+    bytes: &[u8],
+    papeis_dos_administradores: &[String],
+) -> Result<Politica, String> {
     let texto = core::str::from_utf8(bytes).map_err(|_| "a politica nao e texto".to_string())?;
     let politica = Politica::ler(texto).map_err(|e| e.motivo())?;
-    let mut protegidos = crate::identidade::papeis_dos_administradores();
+    let mut protegidos = papeis_dos_administradores.to_vec();
     if !protegidos.iter().any(|p| p == PAPEL_DE_ADMINISTRADOR) {
         protegidos.push(PAPEL_DE_ADMINISTRADOR.to_string());
     }

@@ -1474,6 +1474,9 @@ pub(crate) enum Arquivo<'a> {
     Copia(&'a Path),
     /// A cópia que volta (`fs.restore`).
     Restaurar(&'a Path),
+    /// O `/etc/duke` novo, para encenar (`configuration.stage`) — ver
+    /// [`super::configuracao::encenar`].
+    Configuracao(&'a Path),
 }
 
 /// A pública do Duke de `texto`: o hexadecimal que a máquina mostra no
@@ -1532,6 +1535,20 @@ pub(crate) fn operar(
             "{feita}\n# {} bytes em {}: cifrados para esta máquina, nesta instalação — só ela os abre",
             bytes.len(),
             destino.display()
+        )
+    } else if let Some(Arquivo::Configuracao(dir)) = arquivo {
+        if metodo != "configuration.stage" {
+            return Err("--configuracao é do configuration.stage: o /etc/duke novo vai para a memória da máquina".into());
+        }
+        let (c, feitos) = super::configuracao::encenar(&mut agente, dir)?;
+        format!(
+            "# encenados: {}\n# o C da configuração nova, que o quorum system.update assina:\n{{\"action\":\"configure\",\"configuration\":\"{}\"}}",
+            if feitos.is_empty() {
+                String::from("nada — a configuração nova é a de agora")
+            } else {
+                feitos.join(", ")
+            },
+            sigilo::hex(&c)
         )
     } else if let Some(Arquivo::Restaurar(origem)) = arquivo {
         if metodo != "fs.restore" {

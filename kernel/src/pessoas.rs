@@ -224,6 +224,82 @@ pub fn carregar() {
 #[cfg(feature = "modo-teste")]
 static DA_IMAGEM_DE_TESTE: Mutex<Option<Vec<Pessoa>>> = Mutex::new(None);
 
+/// Uma pessoa do arquivo, resumida: o identificador, o nome e o resumo da
+/// linha dela na forma do registro ([`sigilo::pessoas::linha`]). A
+/// conferência de uma configuração nova (R13-I4, I5.2) compara o arquivo de
+/// antes com o encenado por ela: os bytes do arquivo não ficam na memória
+/// depois do boot (A7), e o resumo prende a linha inteira, a credencial
+/// junto, sem guardá-la.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Resumida {
+    pub(crate) id: IdPessoa,
+    pub(crate) nome: String,
+    pub(crate) resumo: [u8; 32],
+}
+
+impl Resumida {
+    fn de(p: &Pessoa) -> Resumida {
+        let mut linha = sigilo::pessoas::linha(p);
+        let resumo = atualizacao::configuracao::resumo_do_arquivo(linha.as_bytes());
+        sigilo::zeroize::Zeroize::zeroize(&mut linha);
+        Resumida {
+            id: p.id,
+            nome: p.nome.clone(),
+            resumo,
+        }
+    }
+}
+
+/// O arquivo de pessoas como o boot o leu: as pessoas resumidas, e a
+/// primeira linha que o interpretador pulou, se pulou alguma.
+static DO_ARQUIVO: Mutex<DoArquivo> = Mutex::new((Vec::new(), None));
+
+/// As pessoas resumidas do arquivo, e a primeira linha pulada.
+type DoArquivo = (Vec<Resumida>, Option<(usize, &'static str)>);
+
+/// As pessoas do arquivo deste boot, resumidas.
+pub(crate) fn resumidas_do_arquivo() -> Vec<Resumida> {
+    crate::arch::sem_interrupcoes(|| DO_ARQUIVO.lock().0.clone())
+}
+
+/// A primeira linha do arquivo deste boot que o interpretador pulou: o
+/// número e o porquê.
+pub(crate) fn puladas_do_arquivo() -> Option<(usize, &'static str)> {
+    crate::arch::sem_interrupcoes(|| DO_ARQUIVO.lock().1)
+}
+
+/// O interpretador do registro de pessoas, o do boot ([`ler_registro`]) e o
+/// da conferência de uma configuração nova (R13-I4, I5.2), o mesmo: as
+/// pessoas resumidas — a conferência não guarda credencial —, e as linhas
+/// puladas, o número e o porquê.
+pub(crate) fn interpretar(texto: &str) -> (Vec<Resumida>, Vec<(usize, &'static str)>) {
+    let (pessoas, puladas) = interpretar_pessoas(texto);
+    (pessoas.iter().map(Resumida::de).collect(), puladas)
+}
+
+fn interpretar_pessoas(texto: &str) -> (Vec<Pessoa>, Vec<(usize, &'static str)>) {
+    let mut pessoas: Vec<Pessoa> = Vec::new();
+    let mut puladas = Vec::new();
+    for (i, linha) in texto.lines().enumerate() {
+        match sigilo::pessoas::ler_linha(linha) {
+            Ok(Some(p)) => {
+                if pessoas.len() >= MAIOR_REGISTRO {
+                    puladas.push((i + 1, "mais pessoas que o teto do registro"));
+                    break;
+                }
+                if pessoas.iter().any(|q| q.id == p.id || q.nome == p.nome) {
+                    puladas.push((i + 1, "identificador ou nome repetido"));
+                    continue;
+                }
+                pessoas.push(p);
+            }
+            Ok(None) => {}
+            Err(e) => puladas.push((i + 1, e.motivo())),
+        }
+    }
+    (pessoas, puladas)
+}
+
 /// O registro de pessoas da instantânea medida — entregue uma vez.
 fn ler_o_registro_medido() -> Vec<Pessoa> {
     match crate::configuracao::tomar_segredo(crate::configuracao::Arquivo::Pessoas) {
@@ -265,37 +341,25 @@ fn ler_registro(bytes: &[u8]) -> Vec<Pessoa> {
             "{} nao e texto",
             crate::configuracao::Arquivo::Pessoas.caminho()
         );
+        crate::arch::sem_interrupcoes(|| {
+            *DO_ARQUIVO.lock() = (Vec::new(), Some((1, "o registro nao e texto")));
+        });
         return Vec::new();
     };
-    let mut pessoas: Vec<Pessoa> = Vec::new();
-    for (i, linha) in texto.lines().enumerate() {
-        match sigilo::pessoas::ler_linha(linha) {
-            Ok(Some(p)) => {
-                if pessoas.len() >= MAIOR_REGISTRO {
-                    crate::log_warn!("pessoas", "mais de {} pessoas", MAIOR_REGISTRO);
-                    break;
-                }
-                if pessoas.iter().any(|q| q.id == p.id || q.nome == p.nome) {
-                    crate::log_warn!(
-                        "pessoas",
-                        "{}:{}: identificador ou nome repetido, ignorada",
-                        crate::configuracao::Arquivo::Pessoas.caminho(),
-                        i + 1
-                    );
-                    continue;
-                }
-                pessoas.push(p);
-            }
-            Ok(None) => {}
-            Err(e) => crate::log_warn!(
-                "pessoas",
-                "{}:{}: {}, ignorada",
-                crate::configuracao::Arquivo::Pessoas.caminho(),
-                i + 1,
-                e.motivo()
-            ),
-        }
+    let (pessoas, puladas) = interpretar_pessoas(texto);
+    for (linha, motivo) in &puladas {
+        crate::log_warn!(
+            "pessoas",
+            "{}:{}: {}, ignorada",
+            crate::configuracao::Arquivo::Pessoas.caminho(),
+            linha,
+            motivo
+        );
     }
+    let resumidas = pessoas.iter().map(Resumida::de).collect();
+    crate::arch::sem_interrupcoes(|| {
+        *DO_ARQUIVO.lock() = (resumidas, puladas.first().copied());
+    });
     pessoas
 }
 
@@ -1258,5 +1322,6 @@ pub fn esquecer_registradas() {
 pub unsafe fn destravar() {
     unsafe {
         TABELA.force_unlock();
+        DO_ARQUIVO.force_unlock();
     }
 }

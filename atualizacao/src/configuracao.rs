@@ -171,6 +171,17 @@ fn caminho_valido(caminho: &[u8]) -> bool {
             .all(|n| !n.is_empty() && n != b"." && n != b"..")
 }
 
+/// Se `caminho` é um caminho que a forma aceita e mede, sem passar de um
+/// limite: válido (os nomes não vazios, sem `.` nem `..`), com até
+/// `u8::MAX` bytes e até [`MAIOR_PROFUNDIDADE`] nomes. É o que um arquivo
+/// encenado para a configuração nova pode ser (R13-I4, I5.2): um caminho
+/// fora disso faria a raiz ilegível (o estado 2), que nada sela.
+pub fn caminho_aceito(caminho: &[u8]) -> bool {
+    caminho_valido(caminho)
+        && caminho.len() <= u8::MAX as usize
+        && profundidade(caminho) <= MAIOR_PROFUNDIDADE
+}
+
 fn codigo_valido(c: u8) -> bool {
     (codigo::NAO_E_DO_TIPO..=codigo::OUTRO).contains(&c)
 }
@@ -249,6 +260,29 @@ pub fn canonica(raiz: &Raiz) -> Result<[u8; TAM_RESUMO], Erro> {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// O caminho de um encenado: o da forma, dentro dos limites.
+    #[test]
+    fn o_caminho_aceito_e_o_da_forma_dentro_dos_limites() {
+        for bom in ["politica", "privado/pessoas", "a/b/c/d", "x.y"] {
+            assert!(caminho_aceito(bom.as_bytes()), "{bom}");
+        }
+        let longo = "a".repeat(256);
+        for ruim in [
+            "",
+            "/politica",
+            "politica/",
+            "a//b",
+            "a/./b",
+            "../x",
+            ".",
+            "a/b/c/d/e",
+            longo.as_str(),
+        ] {
+            assert!(!caminho_aceito(ruim.as_bytes()), "{ruim}");
+        }
+        assert!(caminho_aceito("a".repeat(255).as_bytes()));
+    }
 
     fn arquivo<'a>(caminho: &'a str, bytes: &[u8]) -> Entrada<'a> {
         Entrada {
