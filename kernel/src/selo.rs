@@ -76,11 +76,12 @@
 //! `persistencia::concluir_a_proxima`). O conjunto vivo vem do journal — o
 //! estado da atualização e as configurações aprovadas — e da previsão do
 //! PCR 8 ([`conjunto_vivo`], [`medicoes_vivas`]); **a área nunca é a fonte
-//! dele** (§3.1). A área sela `{M_a, M_c?} × {C_a}` ([`selados`]): a (b1)
-//! da versão (a I5.1) — a instalação sela para a candidata (o G2) e a
-//! confirmação, a volta e o cancelamento avançam a geração —; o `C_c` é da
-//! (b1) da configuração (a I5.2). Sem o [`Ativo`] — a chave da imagem —, a
-//! geração anda sem a área, como antes.
+//! dele** (§3.1). A área sela o produto inteiro `{M_a, M_c?} × {C_a, C_c?}`
+//! ([`selados`]): a (b1) da versão (a I5.1) — a instalação sela para a
+//! candidata (o G2) e a confirmação, a volta e o cancelamento avançam a
+//! geração — e a da configuração (a I5.2) — o `configure` sela para a
+//! `C_c`, e a confirmação e o cancelamento dela avançam. Sem o [`Ativo`] — a
+//! chave da imagem —, a geração anda sem a área, como antes.
 //!
 //! # O boot fora do conjunto vivo (a I5.1)
 //!

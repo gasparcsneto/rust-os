@@ -487,7 +487,7 @@ const CENARIOS: &[Cenario] = &[
         rodar: o_cache_do_disco_no_nascimento,
     },
     Cenario {
-        nome: "uma copia do selo estragada: a outra abre e o reparo vai para a auditoria, sem mexer na area; as duas estragadas recusam, e com elas de volta a identidade volta",
+        nome: "uma copia do selo estragada: a outra abre, o pedido de reparo e o passo R vao para a auditoria e a area volta inteira; as duas estragadas recusam sem mexer na area, e com elas de volta a identidade volta",
         rodar: as_copias_estragadas,
     },
     Cenario {
