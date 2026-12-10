@@ -25,7 +25,6 @@
 //! O verificador calculado é comparado ao guardado em tempo constante: o
 //! tempo da comparação não diz quantos bytes coincidiram.
 
-use alloc::format;
 use alloc::string::String;
 
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -174,19 +173,37 @@ impl Credencial {
 
     /// A forma escrita.
     pub fn escrever(&self) -> String {
+        let mut s = String::new();
+        self.escrever_em(&mut s);
+        s
+    }
+
+    /// A forma escrita, no fim de `s`, sem cópia intermediária do sal nem do
+    /// verificador: quem zera `s` zera tudo o que se escreveu deles (a
+    /// revisão adversarial das correções do lote da troca, I-3). Com a
+    /// capacidade de `s` reservada antes, nenhum pedaço fica para trás numa
+    /// realocação.
+    pub fn escrever_em(&self, s: &mut String) {
+        use core::fmt::Write;
         match self {
             Credencial::Senha {
                 custo,
                 sal,
                 verificador,
-            } => format!(
-                "argon2id:m={},t={},p={}:{}:{}",
-                custo.memoria_kib,
-                custo.passadas,
-                custo.paralelismo,
-                crate::hex_de(sal),
-                crate::hex_de(verificador)
-            ),
+            } => {
+                let _ = write!(
+                    s,
+                    "argon2id:m={},t={},p={}:",
+                    custo.memoria_kib, custo.passadas, custo.paralelismo
+                );
+                for b in sal {
+                    let _ = write!(s, "{b:02x}");
+                }
+                s.push(':');
+                for b in verificador {
+                    let _ = write!(s, "{b:02x}");
+                }
+            }
         }
     }
 

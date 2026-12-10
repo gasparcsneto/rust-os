@@ -239,7 +239,11 @@ pub(crate) struct Resumida {
 
 impl Resumida {
     fn de(p: &Pessoa) -> Resumida {
-        let mut linha = sigilo::pessoas::linha(p);
+        // Reservada antes, e escrita sem cópias intermediárias: a única
+        // cópia do sal e do verificador em texto é esta, e ela se zera (a
+        // revisão adversarial das correções do lote da troca, I-3).
+        let mut linha = String::with_capacity(sigilo::pessoas::MAIOR_LINHA);
+        sigilo::pessoas::escrever_linha(p, &mut linha);
         let resumo = atualizacao::configuracao::resumo_do_arquivo(linha.as_bytes());
         sigilo::zeroize::Zeroize::zeroize(&mut linha);
         Resumida {
@@ -300,7 +304,10 @@ pub(crate) fn zerar_a_credencial(c: &mut Credencial) {
 }
 
 fn interpretar_pessoas(texto: &str) -> (Vec<Pessoa>, Vec<(usize, &'static str)>) {
-    let mut pessoas: Vec<Pessoa> = Vec::new();
+    // Reservada antes: o vetor não realoca até o teto, e nenhuma cópia das
+    // credenciais fica para trás no heap (a revisão adversarial das
+    // correções do lote da troca, I-3).
+    let mut pessoas: Vec<Pessoa> = Vec::with_capacity(MAIOR_REGISTRO);
     let mut puladas = Vec::new();
     for (i, linha) in texto.lines().enumerate() {
         match sigilo::pessoas::ler_linha(linha) {

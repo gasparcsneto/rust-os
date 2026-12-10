@@ -144,14 +144,40 @@ pub fn ler_linha(linha: &str) -> Result<Option<Pessoa>, ErroDeLinha> {
 
 /// A linha de uma pessoa, como o registro a guarda.
 pub fn linha(p: &Pessoa) -> String {
-    format!(
-        "{} {} {} {} {}\n",
+    let mut s = String::new();
+    escrever_linha(p, &mut s);
+    s
+}
+
+/// O maior tamanho de uma [`linha`], em bytes: o identificador, dois nomes
+/// do maior tamanho, o estado mais longo e a credencial com os maiores
+/// custos. Quem reserva isto antes de [`escrever_linha`] não realoca.
+pub const MAIOR_LINHA: usize = PREFIXO.len()
+    + 16
+    + 1
+    + 2 * (crate::registro::MAIOR_NOME + 1)
+    + "revogada".len()
+    + 1
+    + "argon2id:m=,t=,p=::".len()
+    + 3 * 10
+    + 2 * (crate::credencial::TAM_SAL + crate::credencial::TAM_VERIFICADOR)
+    + 1;
+
+/// A linha de `p` no fim de `s`, sem cópia intermediária da credencial:
+/// quem zera `s` zera tudo o que se escreveu dela (a revisão adversarial
+/// das correções do lote da troca, I-3).
+pub fn escrever_linha(p: &Pessoa, s: &mut String) {
+    use core::fmt::Write;
+    let _ = write!(
+        s,
+        "{} {} {} {} ",
         p.id.texto(),
         p.nome,
         p.papel,
-        p.estado.nome(),
-        p.credencial.escrever()
-    )
+        p.estado.nome()
+    );
+    p.credencial.escrever_em(s);
+    s.push('\n');
 }
 
 #[cfg(test)]
@@ -214,5 +240,35 @@ mod testes {
             ErroDeLinha::Sobra
         );
         assert_eq!(erro("pessoa:9f2c41d07a3b55e1 maria"), ErroDeLinha::Falta);
+    }
+
+    /// A maior linha tem `MAIOR_LINHA` bytes, e escrevê-la num `String`
+    /// reservado com ele não realoca (a revisão adversarial das correções do
+    /// lote da troca, I-3); a escrita é a mesma de `linha`.
+    #[test]
+    fn a_maior_linha_cabe_no_teto() {
+        let nome = "a".repeat(crate::registro::MAIOR_NOME);
+        let p = Pessoa {
+            id: IdPessoa([0xff; 8]),
+            nome: nome.clone(),
+            papel: nome,
+            estado: Estado::Revogada,
+            credencial: Credencial::Senha {
+                custo: Custo {
+                    memoria_kib: u32::MAX,
+                    passadas: u32::MAX,
+                    paralelismo: u32::MAX,
+                },
+                sal: [0xff; TAM_SAL],
+                verificador: [0xff; crate::credencial::TAM_VERIFICADOR],
+            },
+        };
+        let l = linha(&p);
+        assert_eq!(l.len(), MAIOR_LINHA);
+        let mut s = String::with_capacity(MAIOR_LINHA);
+        let antes = s.capacity();
+        escrever_linha(&p, &mut s);
+        assert_eq!(s, l);
+        assert_eq!(s.capacity(), antes);
     }
 }
