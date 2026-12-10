@@ -2457,12 +2457,19 @@ semântica; as operações e os nomes da auditoria são os de antes.
   registro próprio (`slots::registrar_no_journal` →
   `persistencia::gravar_atualizacao`), levam no mesmo registro as vivas
   seladas para `k+1` e `SELAGEM_PENDENTE` (A1), como a morte de uma chave;
-  o cancelamento já ia pelo registro da operação. Depois, o A2 para o `L₁`
-  do registro (`Proxima::vivos`, o B1 da I4.4), o **A3** — o controle de
-  boot passa a dizer o estado do registro (`Proxima::estado`,
+  o cancelamento já ia pelo registro da operação. Depois, a previsão de
+  `L₁` — e se a medição deste boot está fora dele —, o **A3** — o controle
+  de boot passa a dizer o estado do registro (`Proxima::estado`,
   `slots::controle_do_avanco`): na confirmação, "a nova"; na volta e no
-  cancelamento, sem a versão que sai —, e só então o A4, o A5 e o A6. Com
-  a chave da imagem (sem o selo), o A3 fica onde estava, depois do registro.
+  cancelamento, sem a versão que sai —, o A2 para o `L₁` do registro
+  (`Proxima::vivos`, o B1 da I4.4), e só então o A4, o A5 e o A6. **O A3
+  vem antes do A2** (a revisão adversarial da I5.1, M-1): `L₁` está contido
+  em `L₀`, e toda medição para que o controle passa a apontar abre a área
+  de antes em `k`; com a área primeiro, uma queda entre os dois deixava o
+  controle dizendo a versão velha com a área só da nova — na confirmação
+  da última tentativa, o iniciador bootava a velha, que não abria mais a
+  identidade, a cada boot. Com a chave da imagem (sem o selo), o A3 fica
+  onde estava, depois do registro.
 - **A vez antes da ordem (A13).** O A3 só grava com a vez do slot na mão,
   tomada antes de `persistencia::em_ordem`: a instalação (já tomava, na
   conferência), o cancelamento pelo quórum (`slots::vez_para_cancelar`) e
@@ -2473,9 +2480,12 @@ semântica; as operações e os nomes da auditoria são os de antes.
   (`ordem_das_travas::VEZ_DO_SLOT`): pedida com a ordem na mão, fecha o
   ciclo com quem a pede antes. O passo R, já dentro da ordem no boot, a
   toma sem esperar e sem aresta (`Vez::no_passo_r`), como um `try_lock`.
-- **O passo R com o A3.** Antes de completar um avanço no boot, depois da
-  área reconstruída, o controle passa a dizer o estado do journal
-  (`slots::controle_do_passo_r`); sem ele, a geração não avança.
+- **O passo R com o A3.** Antes de completar um avanço no boot, o boot
+  fora do conjunto vivo fica anotado logo que a previsão o vê, o controle
+  passa a dizer o estado do journal (`slots::controle_do_passo_r`), e só
+  então a área é reconstruída — nessa ordem (a revisão adversarial da
+  I5.1, M-1 e M-2); sem o controle ou sem a área, a geração não avança, e
+  um boot fora larga a chave do mesmo jeito.
 - **O boot fora do conjunto vivo (A4 (b)).** A medição deste boot fora do
   `L` do journal — com um avanço por completar ou sem nenhum — completa o
   avanço (A2, A3, A4) **sem abrir as sementes** e sem migrar; o registro de
@@ -2498,20 +2508,25 @@ semântica; as operações e os nomes da auditoria são os de antes.
 - **O estado "fora de `L₁`"** é o do log (`identidade`), o da persistência
   (`unavailable`, com o motivo dele) e o do `system.info`
   (`identity.outside_live_set`), distinto do journal recusado.
-- **O ponto de queda novo** `AreaAntesDoControle` (49): a área gravada (o A2
-  ou o G2), e o controle (o A3 ou o G3) não. O 45 e o 46 valem também no
-  G2.
+- **O ponto de queda novo** `AreaAntesDoControle` (49): na instalação, a
+  área gravada (o G2) e o controle (o G3) não; num avanço, nem o controle
+  (o A3) nem a área (o A2). O 45 e o 46 valem também no G2.
 - **O que a suíte pegou no lote** (`fix:` e `hardening:` desta parte):
   - o `L₁` do registro (o B1 da revisão da I4.4) lia o estado da
     atualização das entradas sempre, antes de olhar a morte: numa morte de
     chave com uma entrada da atualização ilegível na fila, a selagem
     recusava — e o caso "chaves: a montagem que falha deixa a execução da
-    morte na auditoria" não chegava ao ponto da montagem. Com a morte, a
-    entrada ilegível não a impede (o A2 sela, então, para o conjunto de
-    agora, como antes do B1); sem morte, ela continua a recusa;
+    morte na auditoria" não chegava ao ponto da montagem. A correção do
+    lote (`e6ba118`) deixava a morte gravar com a entrada ilegível — um
+    registro que o boot não reaplica, e o journal recusado inteiro no boot
+    seguinte (a revisão adversarial da I5.1, B-1). Ficou a recusa, com ou
+    sem morte, como toda entrada que não se monta antes do disco — a morte
+    valendo até o boot —, e o caso da montagem anota uma entrada legível;
   - no passo R com um avanço por completar, o boot fora do conjunto vivo só
     ficava anotado depois do avanço: uma falha do A3 ou do A4 deixava a
-    chave na memória. Agora ele fica anotado logo que o R o vê.
+    chave na memória. Agora ele fica anotado logo que a previsão o vê,
+    antes do A3 e da área — com a área que não grava, também (a revisão
+    adversarial da I5.1, M-2).
 - **Os casos** (`kernel/src/testes/geracao_da_identidade.rs`), seis novos
   da suíte, com o estado da atualização de teste — a ativa no slot A, a
   candidata no B — e o controle de boot devolvido como era no fim: a
@@ -2533,10 +2548,13 @@ semântica; as operações e os nomes da auditoria são os de antes.
   (a versão nova que se confirma, e a que entra em pânico e volta), e
   ganha três de queda nela: a energia caindo em cada passo da instalação
   (entre o G1 e o G2, no meio do G2, entre o G2 e o G3) e da confirmação
-  (entre o A1 e o A2, no meio do A2, entre o A2 e o A3, entre o A3 e o A4,
+  (entre o A1 e o A3, entre o A3 e o A2, no meio do A2, entre o A2 e o A4,
   entre o A4 e o A5, entre o A5 e o A6) — a máquina termina na versão 2
-  com a identidade nascida; a revogação no corte — o cancelamento cortado
-  entre o A1 e o A2 com o controle ainda na tentativa da 2, o boot dela
+  com a identidade nascida —, e a confirmação na última tentativa com a
+  energia caindo antes do A3, no meio do A2 e antes do A4 — a máquina
+  termina na 2, e não fica na 1 sem a identidade —; a revogação no corte
+  — o cancelamento cortado entre o A1 e o A3 com o controle ainda na
+  tentativa da 2, o boot dela
   completa o avanço sem as sementes e reinicia na 1, a 2 forjada de novo
   volta para a 1, e a cópia da área de antes não abre —; e a cópia de
   antes da confirmação na versão superada (o S1 da 1 abre, nenhum S2). A
