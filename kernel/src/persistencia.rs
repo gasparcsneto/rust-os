@@ -6345,7 +6345,7 @@ fn fotografar_a_sobreposicao() {
 /// guarda a posição de toda citação até o fim do replay — a de um boot da
 /// `C_a`, mesmo citada de novo depois por um boot sob a `C_c`, fica nela
 /// depois do `configure`. Na suíte, a sobreposição de teste
-/// ([`trocar_a_sobreposicao_de_teste`]) vale para as duas.
+/// (`trocar_a_sobreposicao_de_teste`) vale para as duas.
 pub fn sobreposicao_do_replay() -> Option<Sobreposicao> {
     #[cfg(feature = "modo-teste")]
     if let Some(s) = crate::arch::sem_interrupcoes(|| SOBREPOSICAO_DE_TESTE.lock().clone()) {
