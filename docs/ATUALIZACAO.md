@@ -311,6 +311,43 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
    identidade, e a volta desfaria a versão; cancele a versão antes, ou
    escreva a `C_a` e cancele num boot sob ela.
 
+### A troca do iniciador (a C-3 (p) do PCR 4)
+
+O iniciador aprovado mora na configuração medida,
+`/etc/duke/plataforma/iniciador` (o Authenticode do `.efi`, em 64 dígitos
+hexadecimais minúsculos e uma quebra de linha), e a troca dele é um
+`configure` como os outros (R13-I6, I6.3): o mesmo quórum, as mesmas quedas,
+a mesma ordem A1–A6, o mesmo passo R e a mesma compactação. O que ela
+acrescenta é a **previsão** do PCR 4 da `C_c`:
+
+- **O interpretador de `plataforma/`** (`configuracao_nova`): só
+  `plataforma/iniciador` se troca nesta versão, com a grafia única; o
+  malformado, o removido e qualquer outro arquivo em `plataforma/` — também
+  no pedido conjunto — recusam na conferência. As variáveis do Secure Boot
+  (`plataforma/variaveis/`) são da I6.4.
+- **O `configure` que não troca o iniciador** copia a plataforma prevista da
+  `C_a` para a `C_c`, sem precisar do registro de eventos.
+- **O `configure` que troca** (e o pedido conjunto que troca) prevê, pelo
+  registro de eventos **deste boot conferido depois do fecho** — nenhuma
+  leitura nova, nem antes do fecho: um registro que não reproduz o PCR 4 não
+  dá previsão (`boot_medido::conferir_para_trocar_a_plataforma`). O PCR 4
+  previsto é o dos mesmos eventos com a imagem trocada pelo Authenticode
+  novo (`cadeia_tcg::prever_pcr4`), e o da `C_a`, o PCR 4 lido agora. Recusa,
+  antes de gravar: sem o registro conferido; na compilação de produção, com
+  a (g) deste boot inválida; com zero ou mais de uma imagem no PCR 4; com o
+  registro que não reproduz o PCR 4; e com a imagem do PCR 4 que não é o
+  `plataforma/iniciador` da `C_a` — "a plataforma de agora nao e a
+  declarada". As duas plataformas vão no campo das configurações do registro
+  da operação (o G1; ver [PERSISTENCIA](PERSISTENCIA.md#o-conjunto-vivo-e-a-previsão)).
+- **A confirmação** de uma troca, no boot sob a `C_c`: a condição de sempre;
+  na produção, a (g) deste boot válida; a imagem do PCR 4 igual ao
+  `plataforma/iniciador` da `C_c`; e o PCR 4 que o registro reproduz igual
+  ao previsto — defesa: o S2 da `C_c` só abriu com ele. Depois, o A1–A6 de
+  sempre revoga o iniciador de antes.
+- O PCR 0 e o PCR 2 continuam os lidos agora, sempre: nenhuma janela os
+  remove. O fluxo do operador está em
+  [OPERACAO](OPERACAO.md#a-troca-do-iniciador-a-c-3-p-do-pcr-4).
+
 Os parâmetros assinados que a ação não usa recusam o pedido, com o
 motivo, antes de qualquer efeito — `pairs` fora da instalação conjunta,
 `configuration` num `cancel` com `manifest`, `paths` fora do `configure`,
@@ -436,9 +473,10 @@ antes dele, a velha, numa volta, ainda lê tudo o que a nova deixou.
 A identidade também não migra: uma instalação de antes do selo medido (a
 área `DUKEIDT1`) é recusada com "reinstale" — a (e2), ver [A instalação de
 antes do selo medido](OPERACAO.md#a-instalação-de-antes-do-selo-medido-a-e2).
-E trocar o firmware, o iniciador ou o Secure Boot não é uma atualização: tranca
-a identidade até a C-3 — ver [a regra de
-operação](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3).
+E trocar o firmware ou o Secure Boot não é uma atualização: tranca a
+identidade — o iniciador se troca pela [troca
+prevista](#a-troca-do-iniciador-a-c-3-p-do-pcr-4) —; ver [a regra de
+operação](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot).
 
 ## Quedas de energia, passo a passo
 

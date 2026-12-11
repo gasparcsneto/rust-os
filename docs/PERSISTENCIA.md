@@ -2220,12 +2220,48 @@ e a falta do campo é a **linha de base** — o `C` medido neste boot, como a
 versão deste boot é a de um journal sem estado. A área sela o S1 e o S2 de
 cada membro (`selo::selados_de`).
 
-A **previsão** de um membro (`selo::prever`) é a dos PCR 0, 2, 4 e 7 lidos
-**agora** pela âncora, e a do PCR 8 pela fórmula do nascimento,
-`E(E(0, H(ev(M))), H(ev(C)))` (`boot_medido::pcr8_esperado`). Nada prevê
-outros valores do firmware: trocar o firmware, o iniciador ou as variáveis
-do Secure Boot tranca a identidade (a C-3 (p) é trabalho seguinte; ver
-[a regra de operação](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3)).
+A **previsão** de um membro (`selo::prever`) é a dos PCR 0, 2 e 7 lidos
+**agora** pela âncora; a do PCR 4 da **plataforma prevista** da
+configuração do membro, se o journal a tem, ou o lido agora sem ela — a
+linha de base —; e a do PCR 8 pela fórmula do nascimento,
+`E(E(0, H(ev(M))), H(ev(C)))` (`boot_medido::pcr8_esperado`). Por isso o
+passo R num boot sob a `C_c` sela os membros da `C_a` com o PCR 4 **de
+antes**, e o inverso. Nada prevê o PCR 0, o 2 e o 7: trocar o firmware, um
+driver ou as variáveis do Secure Boot tranca a identidade (a do PCR 7 é a
+I6.4; a do PCR 0, o estudo da (j); o PCR 2 não tem janela — ver
+[a regra de operação](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot)).
+
+**A plataforma prevista** (a C-3 (p) do PCR 4, a I6.3) mora no mesmo quarto
+campo, lida pelo **tamanho**, sem entrada nova e sem ordem nova:
+
+| Tamanho | O campo |
+|---|---|
+| 0 | nenhum: a linha de base |
+| 32 | `C_a` |
+| 64 | `C_a ‖ C_c` — as duas plataformas as de agora, como antes da (p) |
+| 97 | `C_a ‖ P_a` |
+| 194 | `C_a ‖ P_a ‖ C_c ‖ P_c` |
+
+Cada plataforma `P` tem 65 bytes: uma máscara (o bit 0, o PCR 4 previsto; o
+bit 1, o lugar do PCR 7 da I6.4), o PCR 4 e o lugar do PCR 7, com zeros no
+que é ausente. A forma é uma só: esta versão recusa o bit do PCR 7, uma
+marca desconhecida e bytes num PCR ausente — o journal que os tenha é de
+uma versão que os prevê. As duas plataformas de agora gravam a forma de
+antes (32 ou 64 bytes) (`slots::Configuracoes::em_bytes`, `dos_bytes`).
+
+- O `configure` grava as duas no G1. A configuração que **não** troca o
+  iniciador copia a da `C_a` do journal (a de agora, num journal sem ela),
+  sem precisar do registro de eventos. A que troca grava, para a `C_a`, o
+  PCR 4 lido agora — o que o registro deste boot, conferido depois do fecho,
+  reproduz —, e, para a `C_c`, o previsto com o Authenticode novo no lugar
+  da imagem (`boot_medido::conferir_para_trocar_a_plataforma`; ver
+  [ATUALIZACAO](ATUALIZACAO.md#a-troca-do-iniciador-a-c-3-p-do-pcr-4)).
+- A confirmação grava a plataforma da `C_c` como a da `C_a` nova; o
+  cancelamento, a da `C_a`.
+- O G2 e o A2 selam para as configurações **do registro** (`Depois`,
+  `Transicao::Crescimento`, `Proxima::configuracoes`), e o passo R para as
+  do journal (`selo::medicoes_vivas`). `L` não muda com a plataforma: o
+  gatilho do avanço e do crescimento continua o dos membros `(M, C)`.
 
 O `C_a` e o `C_c` só servem às funções de selar — a previsão, a área, o
 passo R. Nenhuma função do kernel, fora da suíte e de uma lista curta, lê a
@@ -2363,7 +2399,9 @@ A base leva o `ATUALIZACAO_ESTADO` de agora **com** o campo das
 configurações (`entrada_da_atualizacao`, com
 `slots::campo_das_configuracoes`) e a `SELAGEM_CONFIRMADA` da geração de
 agora; o caso "atualizacao: a compactacao leva o estado da atualizacao na
-base, igual ao de agora" confere. A base não guarda a **ordem** entre o
+base, igual ao de agora" confere, e "plataforma prevista: a compactacao leva
+a plataforma prevista da C_a", que o campo leva a plataforma sem ordem
+nova. A base não guarda a **ordem** entre o
 `configure` e o que o journal citou depois dele: as entradas de autoridade
 vão na ordem da história, e o estado da atualização no fim. Por isso a
 confirmação da configuração **recusa** quando o journal foi compactado
@@ -2379,9 +2417,9 @@ P-HISTORIA, e **não** decidida.
 
 ### O que fica fora
 
-- a previsão dos PCR de uma troca de iniciador (4) e de Secure Boot (7) — a
-  C-3 (p) — e o estudo da (j) para o firmware (PCR 0), trabalho seguinte; o
-  PCR 2 não tem janela;
+- a previsão do PCR 7 numa troca das variáveis do Secure Boot — a C-3 (p) do
+  PCR 7, a I6.4 — e o estudo da (j) para o firmware (PCR 0), trabalho
+  seguinte; o PCR 2 não tem janela;
 - a (f1) e a (g) da C-4: a compilação de produção não faz nascer
   identidade nenhuma até elas;
 - a prova de origem do selado (a C-ORIGEM, A2 (d)): pendente com o dono;

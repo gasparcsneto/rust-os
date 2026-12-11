@@ -190,10 +190,14 @@ falha alcançável antes do selo (a rede e o USB sobem antes) ou a memória.
 
 ## A operação até a C-3
 
-Os selos pedem os PCR 0, 2, 4 e 7 que o firmware mede, e nada os prevê numa
-troca: **atualizar o firmware, o iniciador ou as variáveis do Secure Boot
-tranca a identidade e as sementes**. A regra para o operador está em
-[OPERACAO](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3);
-a previsão é a C-3 (p), para o iniciador (PCR 4) e o Secure Boot (PCR 7), e o
-estudo da (j), só para o firmware (PCR 0) — trabalho seguinte; o PCR 2 não
-tem janela.
+Os selos pedem os PCR 0, 2, 4 e 7 que o firmware mede. O PCR 4 se prevê
+numa troca do iniciador aprovada pelo quórum — a C-3 (p) do PCR 4, a I6.3,
+com o registro de eventos deste boot conferido depois do fecho (ver
+[ATUALIZACAO](ATUALIZACAO.md#a-troca-do-iniciador-a-c-3-p-do-pcr-4)) —; o
+resto, não: **atualizar o firmware, pôr um driver ou mudar as variáveis do
+Secure Boot tranca a identidade e as sementes**, e um firmware sem o
+registro de eventos (o ARM pelo `-kernel`, o firmware sem TCG2) não troca
+nem o iniciador. A regra para o operador está em
+[OPERACAO](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot);
+a previsão do Secure Boot (PCR 7) é a I6.4, e o estudo da (j), só para o
+firmware (PCR 0), trabalho seguinte; o PCR 2 não tem janela.

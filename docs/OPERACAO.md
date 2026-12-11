@@ -309,7 +309,8 @@ confirmação, a volta e o cancelamento revogam a versão que sai, e a
 configuração nova vem pelo quórum — ver [`ATUALIZACAO.md`](ATUALIZACAO.md).
 Mudar `/etc/duke` por fora do quórum, ou bootar outro kernel, deixa a
 máquina sem identidade até a raiz ou a versão aprovadas voltarem. Trocar o
-firmware, o iniciador ou o Secure Boot a tranca: ver [abaixo](#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3).
+firmware ou o Secure Boot a tranca, e o iniciador só se troca pelo quórum:
+ver [abaixo](#trocar-o-firmware-o-iniciador-ou-o-secure-boot).
 
 **Escrever a configuração nova** (`cargo xtask configuracao escrever`, o
 passo 3 de [ATUALIZACAO](ATUALIZACAO.md#a-configuração-nova-pelo-quórum)):
@@ -345,7 +346,7 @@ e que a serial lê se o papel dela tem `audit.read`:
 |---|---|---|
 | O kernel de produção, num disco novo | a conferência do boot medido não existe nesta versão: a identidade não nasce | esperar a (g) da C-4; hoje, só as compilações de bancada nascem |
 | `/etc/duke` mudado por fora do quórum, a raiz meio escrita, outro kernel | a versão ou a configuração não são as aprovadas para este selo | os bytes aprovados de volta na raiz (`cargo xtask configuracao escrever`; a `C_a` que a ferramenta guardou em `<diretório>.antes-<C>`), ou a versão aprovada |
-| O firmware, o iniciador ou as variáveis do Secure Boot trocados | o mesmo | os de antes de volta; senão, reinstalar — ver [abaixo](#trocar-o-firmware-o-iniciador-ou-o-secure-boot-até-a-c-3) |
+| O firmware, um driver, as variáveis do Secure Boot, ou o iniciador fora da troca aprovada | o mesmo | os de antes de volta; senão, reinstalar — ver [abaixo](#trocar-o-firmware-o-iniciador-ou-o-secure-boot) |
 | A área do formato de antes do lote (`DUKEIDT1`) | a identidade é do formato sem medição: reinstale | reinstalar — ver [abaixo](#a-instalação-de-antes-do-selo-medido-a-e2) |
 | O nascimento cortado antes da primeira cópia | o TPM guarda o estado de outra instalação | reinstalar |
 | As duas cópias do selo estragadas, com journal | a identidade de que o journal depende se perdeu | reinstalar |
@@ -402,18 +403,21 @@ segunda conferencia), a v1, o ev(C), e o indice apagado interrompe", na
 suíte, e `a_area_v1_e_sem_medicao` e `a_decisao_v2`, em
 `ancora/tests/area.rs`.
 
-### Trocar o firmware, o iniciador ou o Secure Boot, até a C-3
+### Trocar o firmware, o iniciador ou o Secure Boot
 
 Os selos da identidade pedem os PCR 0, 2, 4 e 7 que o firmware mede — o
 código do firmware (0), as ROMs das placas e os drivers que ele carrega
 (2), o iniciador na ESP (4) e as variáveis do Secure Boot (7) —, e o
-kernel, a cada selagem, os sela com os valores **de agora**: nada prevê os
-de depois de uma troca. Por isso, até a C-3 — a previsão (p) do iniciador, PCR 4,
-e do Secure Boot, PCR 7, e o estudo da (j), só para o firmware, PCR 0:
-trabalho seguinte —:
+kernel, a cada selagem, os sela com os valores **de agora**, menos o PCR 4
+de uma troca do iniciador aprovada pelo quórum: a C-3 (p) do PCR 4 (R13-I6,
+I6.3) — ver [A troca do iniciador](#a-troca-do-iniciador-a-c-3-p-do-pcr-4),
+abaixo. Para o resto, até a (p) do Secure Boot (PCR 7, a I6.4) e o estudo
+da (j), só para o firmware (PCR 0) — trabalho seguinte; o PCR 2 não tem
+janela —:
 
-- **Atualizar o firmware, trocar o iniciador ou mudar as variáveis do
-  Secure Boot tranca a identidade e as chaves de assinatura.** O boot
+- **Atualizar o firmware, pôr um driver ou uma placa com ROM, mudar as
+  variáveis do Secure Boot, ou trocar o iniciador por fora do quórum,
+  tranca a identidade e as chaves de assinatura.** O boot
   seguinte diz "a versao ou a configuracao nao sao as aprovadas para este
   selo", e a máquina sobe sem identidade nem persistência.
 - **Voltar ao que era** — quando o fabricante deixa voltar ao firmware de
@@ -435,6 +439,53 @@ trabalho seguinte —:
 A troca do kernel e da configuração não entra aqui: ela passa pela
 atualização A/B e pelo quórum, que selam a versão e a configuração novas
 antes de elas bootarem ([`ATUALIZACAO.md`](ATUALIZACAO.md)).
+
+### A troca do iniciador (a C-3 (p) do PCR 4)
+
+O iniciador se troca como a configuração: a plataforma aprovada,
+`/etc/duke/plataforma/iniciador`, é um arquivo da configuração medida, e a
+troca é um `configure` dele pelo quórum `system.update`. O kernel **prevê**
+o PCR 4 do iniciador novo — o registro de eventos deste boot, conferido
+depois do fecho, com a imagem trocada pelo Authenticode aprovado — e sela a
+`C_c` para ele; a `C_a` continua selada para o de agora até a confirmação.
+O kernel não grava a ESP nem variável nenhuma.
+
+1. `cargo xtask plataforma calcular --iniciador novo.efi --saida <o
+   /etc/duke novo>` grava o `plataforma/iniciador` novo. Cada assinante pode
+   recalcular o Authenticode do `.efi`.
+2. `configuration.stage` do arquivo (o `cargo xtask configuracao` encena o
+   diretório inteiro) e o `configure` pelo quórum. O kernel recusa o que não
+   prevê, antes de gravar: sem o registro de eventos conferido neste boot
+   (o ARM pelo `-kernel`, o firmware sem TCG2); na compilação de produção,
+   com a (g) deste boot inválida; com o PCR 4 sem exatamente uma imagem; com
+   o registro que não reproduz o PCR 4; e com a imagem do PCR 4 que não é o
+   `plataforma/iniciador` da `C_a` — "a plataforma de agora nao e a
+   declarada". O arquivo tem de ter 64 dígitos hexadecimais minúsculos e uma
+   quebra de linha, não se remove, e nenhum outro arquivo entra em
+   `plataforma/` nesta versão. A configuração que não troca o iniciador não
+   precisa do registro.
+3. Com a máquina desligada: `cargo xtask configuracao escrever` (a raiz) e
+   `cargo xtask plataforma escrever` (a ESP), cada um guardando o de antes.
+4. Reiniciar: sob a `C_c` e o iniciador novo, a identidade abre.
+5. `confirm-configuration` pelo quórum, nesse boot: além da conferência de
+   sempre, a imagem do PCR 4 tem de ser o `plataforma/iniciador` da `C_c` e
+   o PCR 4, o previsto; na produção, a (g) deste boot válida. Depois dela, o
+   iniciador de antes não abre mais.
+6. **Voltar**, antes de confirmar: a raiz de antes (o
+   `<diretório>.antes-<C>`) e o `.efi` de antes (o `<nome>.antes-<…>` da
+   ESP) abrem a `C_a`. O `cancel` revoga a `C_c`.
+
+**A meio caminho**, a raiz nova com a ESP velha não abre — o PCR 4 não é o
+previsto da `C_c`, e o PCR 8 não é o da `C_a` —, nem a ESP nova com a raiz
+velha; termine a troca ou volte as duas. Um iniciador que o quórum não
+aprovou não abre nada. **Um corte no meio da escrita da ESP** pode deixar um
+`.efi` estragado: o FAT não troca de forma atômica, o firmware então não
+boota, e a recuperação é por mídia externa — o `escrever` grava num nome
+temporário, confere e só então renomeia, o que encurta a janela mas não a
+fecha. Os cenários "a troca do iniciador prevista", "a troca do iniciador a
+meio caminho", "a troca do iniciador cancelada" e "a troca do iniciador com
+um Driver#### antes" (`cargo xtask atualizacao`) a conferem, nas duas
+arquiteturas (o ARM pelo AAVMF `secboot`; o driver, só no x86).
 
 **O Authenticode do iniciador e a plataforma aprovada** (R13-I6, I6.2a). O
 firmware mede o iniciador no PCR 4 pelo resumo PE/COFF **Authenticode**
