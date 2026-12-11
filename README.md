@@ -21569,8 +21569,11 @@ depois da validação do lote inteiro.
 **Decididas em 7/12/2026, a fazer**
 ([as decididas](docs/DECISOES.md#as-decididas-em-7122026)), à frente a
 validação e a integração do lote da troca (a R13-I4, I4.3 a I5.2 e a I4.5)
-e a validação comportamental da sequência de atenção segura (SAS-VAL); e
-depois a C-3 e a C-4 da R13, o aceite do handoff pelo console seguro (a
+e a validação comportamental da sequência de atenção segura (SAS-VAL); a
+C-3 e a C-4 da R13 em andamento (a R13-I6: a (g) e a (f1) da C-4 no kernel,
+o Authenticode do iniciador e a plataforma aprovada, da I6.0 à I6.2; a (p)
+do PCR 4, a troca do iniciador prevista, na I6.3; a seguir a (p) do PCR 7,
+a I6.4); e depois o aceite do handoff pelo console seguro (a
 DH-4 (b), depois da SAS-VAL) com a HO-A3, a HO-B3, a I-4a, a HO-D1, a
 HO-RELOGIO e a HO-I1, a POL-RAIZ, a COTA-ORFAO, a AUD-CAMPO-RESUMO, a
 reserva do `process.fault`, a P-HISTORIA (os checkpoints verificáveis) com o

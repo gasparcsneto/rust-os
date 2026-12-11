@@ -463,7 +463,12 @@ O kernel não grava a ESP nem variável nenhuma.
    declarada". O arquivo tem de ter 64 dígitos hexadecimais minúsculos e uma
    quebra de linha, não se remove, e nenhum outro arquivo entra em
    `plataforma/` nesta versão. A configuração que não troca o iniciador não
-   precisa do registro.
+   precisa do registro. **A declaração errada** — ausente, ilegível ou de
+   outro iniciador, herdada de uma versão de antes da previsão, que aprovava
+   o arquivo sem o ler, ou de um nascimento de bancada — se conserta pelo
+   mesmo caminho: um `configure` que declara o iniciador **deste boot**
+   passa, e o previsto é o PCR 4 de agora; só depois dele uma troca se
+   prevê.
 3. Com a máquina desligada: `cargo xtask configuracao escrever` (a raiz) e
    `cargo xtask plataforma escrever` (a ESP), cada um guardando o de antes.
 4. Reiniciar: sob a `C_c` e o iniciador novo, a identidade abre.
@@ -475,6 +480,10 @@ O kernel não grava a ESP nem variável nenhuma.
    `<diretório>.antes-<C>`) e o `.efi` de antes (o `<nome>.antes-<…>` da
    ESP) abrem a `C_a`. O `cancel` revoga a `C_c`.
 
+**Depois de uma troca, não se volta a uma versão do Duke de antes da
+previsão**: ela não lê o campo das configurações com a plataforma e recusa
+abrir — falha fechada, sem identidade, até a versão de agora voltar.
+
 **A meio caminho**, a raiz nova com a ESP velha não abre — o PCR 4 não é o
 previsto da `C_c`, e o PCR 8 não é o da `C_a` —, nem a ESP nova com a raiz
 velha; termine a troca ou volte as duas. Um iniciador que o quórum não
@@ -483,8 +492,9 @@ aprovou não abre nada. **Um corte no meio da escrita da ESP** pode deixar um
 boota, e a recuperação é por mídia externa — o `escrever` grava num nome
 temporário, confere e só então renomeia, o que encurta a janela mas não a
 fecha. Os cenários "a troca do iniciador prevista", "a troca do iniciador a
-meio caminho", "a troca do iniciador cancelada" e "a troca do iniciador com
-um Driver#### antes" (`cargo xtask atualizacao`) a conferem, nas duas
+meio caminho", "a troca do iniciador cancelada", "a troca do iniciador
+cancelada num boot sob ela" e "a troca do iniciador com um Driver####
+antes" (`cargo xtask atualizacao`) a conferem, nas duas
 arquiteturas (o ARM pelo AAVMF `secboot`; o driver, só no x86).
 
 **O Authenticode do iniciador e a plataforma aprovada** (R13-I6, I6.2a). O

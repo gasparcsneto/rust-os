@@ -337,8 +337,13 @@ acrescenta é a **previsão** do PCR 4 da `C_c`:
   a (g) deste boot inválida; com zero ou mais de uma imagem no PCR 4; com o
   registro que não reproduz o PCR 4; e com a imagem do PCR 4 que não é o
   `plataforma/iniciador` da `C_a` — "a plataforma de agora nao e a
-  declarada". As duas plataformas vão no campo das configurações do registro
-  da operação (o G1; ver [PERSISTENCIA](PERSISTENCIA.md#o-conjunto-vivo-e-a-previsão)).
+  declarada" —, menos quando o novo é a própria imagem deste boot: o
+  conserto da declaração herdada, que prevê o PCR 4 de agora e não faz
+  selo nenhum aceitar outro iniciador. As duas plataformas vão no campo das
+  configurações do registro da operação (o G1; ver
+  [PERSISTENCIA](PERSISTENCIA.md#o-conjunto-vivo-e-a-previsão)), só nas
+  formas que um caminho grava — o PCR 4 da `C_a` sempre presente nelas —, e
+  o que não se lê de volta igual não se grava.
 - **A confirmação** de uma troca, no boot sob a `C_c`: a condição de sempre;
   na produção, a (g) deste boot válida; a imagem do PCR 4 igual ao
   `plataforma/iniciador` da `C_c`; e o PCR 4 que o registro reproduz igual
