@@ -3167,6 +3167,12 @@ efeito, em espaços de nomes separados. **A linha de rodadas adversariais
 do lote da troca se encerra aqui** (6.2 do `CLAUDE.md`): esta rodada só
 achou o que é baixo.
 
+**A CI 627** (11/12/2026). Verde no `644c749`: os 48 jobs passaram. A
+bancada da atualização ficou mais lenta: no ARM, 167 minutos, contra 112 na
+CI 626, dentro do teto de 240; no x86, de 23–26 para 59–68 minutos. A
+margem do ARM caiu para 73 minutos, e a causa fica para investigar antes
+que ela se esgote.
+
 #### A proposta nova (1/12/2026)
 
 > **Decidida em 7/12/2026** — ver [a fechada](#a-persistência-a-p-historia-e-a-c-compacta-fechadas). O texto
