@@ -908,6 +908,17 @@ fn plataformas_previstas(conferida: &Conferida) -> Result<Plataformas, Falha> {
         _ => return Err(recusa(crate::registro_tcg::INICIADOR_DECLARADO_ILEGIVEL)),
     };
     let p = crate::boot_medido::conferir_para_trocar_a_plataforma(&novo).map_err(recusa)?;
+    // O PCR 4 de agora que a `C_a` passa a guardar é o da medição com que a
+    // identidade deste boot abriu, quando a seleção dela o tem: o mesmo para
+    // que a área já sela a `C_a` (o adversário da I6.3). Um PCR 4 estendido
+    // depois da abertura não entra na plataforma aprovada.
+    if let Some(medido) = crate::selo::ativo().and_then(|a| a.medicao.valor(4).copied())
+        && medido != p.agora
+    {
+        return Err(recusa(
+            "o PCR 4 que o registro reproduz nao e o da medicao com que a identidade abriu",
+        ));
+    }
     crate::log_info!(
         "configuracao",
         "a troca do iniciador prevista: o PCR 4 de agora {}, o previsto {}",
