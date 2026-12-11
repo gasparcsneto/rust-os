@@ -19,6 +19,9 @@
 //!   assinatura e a chave que assinou;
 //! - [`medicao`]: o evento que o iniciador mede no PCR 8, depois de conferir o
 //!   kernel — a codificação, a mesma no iniciador e no kernel;
+//! - [`registro_tcg`] e [`cadeia_tcg`]: o leitor do registro de eventos do
+//!   TCG, e a avaliação da cadeia de medições sobre ele — o boot medido
+//!   válido (C-4 (g)) e a previsão do PCR 4 e do PCR 7 (C-3 (p));
 //! - [`pacote`]: os arquivos do slot — os programas e os dados públicos —,
 //!   num índice simples que o kernel monta por cima da raiz;
 //! - [`controle`]: o controle de boot, que o iniciador lê antes do kernel
@@ -63,6 +66,7 @@
 extern crate alloc;
 
 pub mod cabecalho;
+pub mod cadeia_tcg;
 pub mod configuracao;
 pub mod controle;
 pub mod disco;
