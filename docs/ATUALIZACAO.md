@@ -614,8 +614,9 @@ não a autoridade que o boot recusado acabou de perder.
   energia caindo em cada passo da instalação (G1–G3) e da confirmação
   (A1–A6), a confirmação na última tentativa, a revogação no corte e a cópia
   da área de antes na versão superada. Nesses cenários a imagem de produção
-  leva o kernel de bancada (`imagem-de-bancada`): o de produção não faz
-  nascer a identidade até a (g) da C-4.
+  leva o kernel de bancada (`imagem-de-bancada`): o de produção só faz
+  nascer a identidade com a (g) da C-4, que o QEMU não dá (ele parte da
+  localidade 0).
 - A configuração nova (R13-I4, I5.2): a suíte (os casos `configuracao nova:`
   — a vista pelos resumos, a encenação e as recusas, a conferência sobre o
   efetivo contra o journal e a governança, o `configure` pelo quórum e o

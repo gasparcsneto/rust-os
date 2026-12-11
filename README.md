@@ -361,7 +361,7 @@ kernel/src/
 ├── interpretador.rs operar o Duke digitando
 ├── identidade.rs    quem é quem: a chave do Duke, os agentes, os administradores e os desafios
 ├── selo.rs          a identidade do Duke deste boot, antes da persistência: a chave da imagem (só nas compilações de bancada), a do selo medido em dois estágios no TPM, ou uma nascida numa instalação nova; a EK do boot fixada antes da medição
-├── boot_medido.rs   o gancho da C-4 antes do nascimento: a compilação de produção não nasce até a (g); as de bancada, com o mínimo (o `ev(C)` estendido, os PCR do firmware diferentes de zero); e a fórmula do PCR 8 com o M do slot
+├── boot_medido.rs   o gancho da C-4 antes do nascimento: a (g) em toda compilação — a cadeia de medições do registro, lido antes do fecho só aqui, contra os PCR 0–7 da leitura autenticada (a partida medida em hardware, os separadores, uma imagem no PCR 4 que é o iniciador declarado em `/etc/duke/plataforma/iniciador`, o PCR 7 sem opacos) —; a (f1): a compilação de produção só nasce com ela, e o detalhe da recusa leva cada critério que falhou; as de bancada decidem pelo mínimo (o `ev(C)` estendido, os PCR do firmware diferentes de zero) e só relatam a (g); e a fórmula do PCR 8 com o M do slot
 ├── pessoas.rs       quem entra pelos consoles: o registro, as credenciais e as sessões
 ├── persistencia.rs  o journal na partição de estado, ancorado no TPM: o estado de autoridade que sobrevive ao boot
 ├── coordenacao.rs   versões e arrendamentos: quem edita cada campo agora
@@ -433,7 +433,7 @@ kernel/src/
 ├── fecho.rs         o fecho do PCR 8 (R13-BOOT, I3): depois da última abertura, com qualquer desfecho dela, o evento fixo `Duke fecho v1` registrado pela âncora (`TPM2_PCR_Event`, em todo banco alocado) e conferido pela leitura autenticada no SHA-256; no pânico e na falha fatal, se o boot ainda não o fez; uma vez só por boot
 ├── configuracao.rs  a configuração de confiança medida (R13-I4, I4.1): `/etc/duke` lido inteiro no boot, menos `rede` e `imagem`, numa instantânea — a listagem, o resumo de cada arquivo e os bytes dos que o kernel lê —, o `C` na forma canônica e o `ev(C)` no PCR 8 pelo caminho do fecho, antes de qualquer leitor e de qualquer selo; os leitores pedem os bytes medidos a ela, e os dois segredos saem uma vez, com o resumo guardado; os erros passageiros repetidos, e os limites como o estado 2 da raiz; a raiz que existe e não se lista — um link ou um nó de dispositivo nela — é o estado 2, e não ausente; uma medição por boot, e a segunda só avisa; os caminhos privados, e o de cada arquivo só pelo `Arquivo`, para o log
 ├── configuracao_nova.rs  a configuração nova pelo quórum `system.update` (R13-I4, I5.2): o `configuration.stage` só em memória, o `C_c` da instantânea com o encenado pelos resumos (sem reler o disco), a conferência sobre o efetivo `f(M_a, C_c, J)` — cada arquivo trocado pelo interpretador do boot, o estado 2, o caminho sem leitor fora do pedido conjunto, o que o journal sobrepõe (a política, os agentes, as lápides, as pessoas), a governança que vai vigorar (a linha do quórum, o N, o `system.update`) e o registro de atualização com as versões do conjunto vivo —, o `configure`, a confirmação no boot sob a `C_c` com a conferência refeita, o `cancel` e o pedido conjunto com os pares
-├── registro_tcg.rs  o registro de eventos do TCG conferido contra os PCR (R13-BOOT, I3): os números da entrega contra o mapa na adoção, e os bytes, copiados antes de ler, só depois do fecho; a junção dos eventos finais sem dobrar, os PCR 0–15 reproduzidos contra a leitura autenticada, e o PCR 8 contra o M deste boot e o `ev(C)` do `C` medido, estendido ou não — uma fórmula só; sem medição, nada é esperado —: informação no log e no `system.info`, nunca decisão
+├── registro_tcg.rs  o registro de eventos do TCG conferido contra os PCR (R13-BOOT, I3): os números da entrega contra o mapa na adoção, e os bytes, copiados antes de ler, só depois do fecho; a junção dos eventos finais sem dobrar, os PCR 0–15 reproduzidos contra a leitura autenticada, e o PCR 8 contra o M deste boot e o `ev(C)` do `C` medido, estendido ou não — uma fórmula só; sem medição, nada é esperado —: informação no log e no `system.info`, nunca decisão; e a cadeia de medições (a (g), R13-I6) pela regra pura de `atualizacao::cadeia_tcg`, da mesma cópia, relatada em todo boot (`measured_boot.chain`), e a leitura antes do fecho, só para o nascimento (`avaliar_para_nascer`, que só o `boot_medido` chama: `measured_boot.chain_at_birth`)
 ├── qemu.rs          encerramento do emulador para testes
 ├── quedas.rs        quedas de energia em pontos exatos, só na compilação da bancada
 ├── testes.rs        suíte de testes que roda dentro do emulador
@@ -16456,8 +16456,8 @@ programas não mudaram, e o teto de 1 MiB do executável também não.
 > PCR 0, 2, 4, 7 e 8 e ao índice de geração, na área v2, só abrem na versão
 > e na configuração que o journal aprova, e a atualização A/B os sela de
 > novo e revoga os que saem; a área v1 deste texto é recusada, "reinstale",
-> e o kernel de produção não faz nascer identidade nenhuma até a (g) da
-> C-4. O estado de agora está em [Como ficou
+> e o kernel de produção só faz nascer uma identidade com a (g) da C-4
+> (a R13-I6). O estado de agora está em [Como ficou
 > (R13-I4)](docs/PERSISTENCIA.md#como-ficou-r13-i4-o-selo-medido-da-identidade-e-a-geração),
 > o que ele garante em cada classe de máquina em
 > [`docs/PLATAFORMAS.md`](docs/PLATAFORMAS.md), e a operação em [A

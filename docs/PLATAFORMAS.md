@@ -13,25 +13,54 @@ o passo R — está em [PERSISTENCIA, Como ficou
 Aqui está só o que ele vale. Cada afirmação diz onde o código a faz, ou que
 caso a prova; o que nenhum caso prova está dito como tal.
 
-## Antes de tudo: a produção ainda não tem identidade
+## Antes de tudo: a produção só nasce com a (g)
 
 A compilação de produção — a que o `cargo xtask publicar` aceita, sem
-`modo-teste`, `quedas` nem `imagem-de-bancada` — **recusa todo nascimento**
-até o lote da C-4 trazer a (g): "a conferencia do boot medido nao existe
-nesta versao: a identidade nao nasce" (`boot_medido::conferir_para_nascer`,
-`SEM_A_G`). O cenário "a compilacao de producao nao nasce ate a (g), pelo
-firmware com o TCG2" da bancada da identidade (`cargo xtask identidade`)
-confere que nada vai para a área nem para o TPM. E a chave em arquivo
-(`/etc/duke/privado/chave`) é recusa na produção, antes do selo
-(`identidade::decidir_a_chave`; o cenário "a chave em arquivo").
+`modo-teste`, `quedas` nem `imagem-de-bancada` — **só faz nascer uma
+identidade com o boot medido válido**, a (g) da C-4 (R13-I6, I6.1;
+`boot_medido::conferir_para_nascer`). No nascimento, e só nele, o kernel lê
+o registro de eventos antes do fecho e o avalia contra os PCR 0–7 da
+leitura autenticada pela regra pura `atualizacao::cadeia_tcg`: a partida
+medida em hardware — o `StartupLocality` 3 ou 4 como primeiro evento, e o
+PCR 0 que se reproduz a partir dele —, um separador conferido em cada PCR
+de 0 a 7, uma imagem só no PCR 4, que é o iniciador declarado em
+`/etc/duke/plataforma/iniciador`, nada opaco no PCR 7, o PCR 8 do registro
+só com o `ev(M)`, e o registro que reproduz os PCR lidos. Sem ela, a (f1):
+"o boot medido nao e valido: a identidade nao nasce", antes de qualquer
+escrita no TPM ou na área, com **cada** critério que falhou no detalhe da
+auditoria `system.identity` e em `measured_boot.chain_at_birth` do
+`system.info`. A chave em arquivo (`/etc/duke/privado/chave`) é recusa na
+produção, antes do selo (`identidade::decidir_a_chave`; o cenário "a chave
+em arquivo").
 
-Por isso, hoje, uma máquina de produção sobe **sem identidade** — sem
-persistência e sem agentes —, em qualquer classe. O que segue vale para as
-compilações de bancada, que nascem com o mínimo da I4, e para a produção
-quando a (g) existir. O mínimo das de bancada (`boot_medido::minimo`: o
-`ev(C)` estendido e os PCR 0, 2, 4 e 7 diferentes de zero) **não** é a
-(g): um programa EFI que estende esses PCR com valores quaisquer e encadeia
-o iniciador o satisfaz.
+Nenhum firmware do QEMU dá a (g): o QEMU parte da localidade 0. A bancada
+da identidade (`cargo xtask identidade`) confere o motivo exato — só "o
+PCR 0 partiu da localidade 0" pelo OVMF e pelo AAVMF `secboot`; pelo AAVMF
+`no-secboot`, "o firmware nao entregou o registro de eventos" (o 2025.11,
+sem o TCG2) ou a localidade, a imagem que falta no PCR 4 e o iniciador
+declarado que não se acha nele (o 2024.02) — e que nada vai para a área nem
+para o TPM. Uma máquina de produção das classes sem partida em localidade 3
+ou 4 (abaixo) sobe **sem identidade** — sem persistência e sem agentes. O
+que segue vale para as compilações de bancada, que nascem com o mínimo da
+I4 e só relatam a (g), e para a produção numa máquina que a dá. O mínimo
+das de bancada (`boot_medido::minimo`: o `ev(C)` estendido e os PCR 0, 2, 4
+e 7 diferentes de zero) **não** é a (g): um programa EFI que estende esses
+PCR com valores quaisquer e encadeia o iniciador o satisfaz. A conferência
+de uma máquina antes de instalar é a `cargo xtask plataforma avaliar`.
+
+O relatório (`system.info`, objeto `measured_boot`): `chain`, a cadeia
+avaliada **depois do fecho** em todo boot — só informação, sem o iniciador
+declarado —, e `chain_at_birth`, a do nascimento, **antes do fecho**, quando
+o boot nasceu ou recusou nascer. Cada uma diz `verdict` (`valid`,
+`invalid`, `not_evaluated`), `when` (`after_closure`, `before_closure`),
+`failures` (o texto de cada critério, em ordem), `startup_locality`,
+`secure_boot` (só relatório: `empty`, `off`, `on`, `absent`, `other`),
+`pcr4_images`, `pcr4_image` (o Authenticode que o firmware mediu),
+`declared_loader` (o Authenticode declarado, `absent` ou `unreadable`; nulo
+depois do fecho) e `pcr7_variables`. O detalhe da recusa na auditoria leva
+os critérios na forma curta (`boot medido invalido: loc=0; pcr4=sem
+imagem`), porque o detalhe tem teto de 96 bytes: os que não cabem viram
+`+n` no fim, e a lista inteira fica no log e no `system.info`.
 
 ## As classes
 

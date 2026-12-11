@@ -243,8 +243,9 @@ A imagem é escrita no disco da máquina — o arquivo vira o disco da VM, ou
 um `dd` para o NVMe (`dd if=duke.img of=/dev/nvme0n1 bs=4M conv=fsync`,
 de outro sistema, conferindo duas vezes o dispositivo). No primeiro boot o
 kernel sorteia a identidade do Duke, sela-a no TPM pela medição do boot e a
-mostra no console — ver abaixo; o kernel de produção, até a (g) da C-4, não
-a faz nascer, e a máquina para aqui, sem identidade —; depois cria a âncora no TPM, o journal na partição de estado
+mostra no console — ver abaixo; o kernel de produção só a faz nascer com a
+(g) da C-4, o boot medido válido, e sem ela a máquina para aqui, sem
+identidade —; depois cria a âncora no TPM, o journal na partição de estado
 e o volume do armazém na dele, e sela no TPM a semente das chaves de
 assinatura. Daí em diante cada boot abre a identidade do selo e confere o
 journal contra a âncora: um disco devolvido a uma fotografia anterior, um
@@ -264,12 +265,18 @@ configuração de `/etc/duke` e o que o firmware mediu
 [`ancora/src/estagios.rs`](../ancora/src/estagios.rs); o mecanismo em
 [PERSISTENCIA](PERSISTENCIA.md#como-ficou-r13-i4-o-selo-medido-da-identidade-e-a-geração)).
 
-**Hoje, o kernel de produção não a faz nascer.** O kernel do `cargo xtask
-publicar` recusa todo nascimento até a (g) da C-4 — a conferência da cadeia
-de boot medido por classe de máquina —, com o motivo "a conferencia do boot
-medido nao existe nesta versao: a identidade nao nasce": a máquina sobe sem
-identidade, como na tabela abaixo. A identidade nasce nas compilações de
-bancada (`cargo xtask build` e as bancadas), com um mínimo que não é a (g).
+**O kernel de produção só a faz nascer com a (g).** O kernel do `cargo
+xtask publicar` confere no nascimento a cadeia de medições — a partida
+medida em hardware (`StartupLocality` 3 ou 4), os separadores, a imagem
+única do PCR 4, que tem de ser o iniciador declarado em
+`/etc/duke/plataforma/iniciador`, o PCR 7 sem opacos e o registro que
+reproduz os PCR — e, sem ela, recusa com o motivo "o boot medido nao e
+valido: a identidade nao nasce", e cada critério que falhou no detalhe da
+auditoria e em `measured_boot.chain_at_birth`: a máquina sobe sem
+identidade, como na tabela abaixo. Confira a máquina antes de instalar com
+`cargo xtask plataforma avaliar`. A identidade nasce nas compilações de
+bancada (`cargo xtask build` e as bancadas), com um mínimo que não é a (g),
+que elas só relatam.
 O que ela garante em cada classe de máquina está em
 [`PLATAFORMAS.md`](PLATAFORMAS.md).
 
@@ -478,9 +485,10 @@ PCR 4 é o Authenticode do `.efi` construído.
 
 O `provisionar` grava `/etc/duke/plataforma/iniciador` na imagem de produção
 com o Authenticode do iniciador que ele instala na ESP, e diz o mesmo no
-`registro.txt` (`iniciador-authenticode <hex>`). O kernel ainda **não** lê
-esse arquivo (a I6.1 o lê) e não grava a ESP: a plataforma aprovada só vale
-depois da I6.
+`registro.txt` (`iniciador-authenticode <hex>`). O kernel de produção o lê
+da configuração medida no nascimento e recusa nascer se a imagem do PCR 4
+não é ele, se ele falta ou se não tem essa grafia (a I6.1). O kernel não
+grava a ESP.
 
 ### Provisionar as identidades
 

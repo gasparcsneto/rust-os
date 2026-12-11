@@ -2197,9 +2197,11 @@ e se apaga ao sair. Sem journal **desta** identidade na partição
 estado anterior" — o aviso da A2 (b), que não decide nada.
 
 **O nascimento** (`persistencia::nascer_no_selo_medido`), só numa
-instalação nova: o gancho da C-4 (`boot_medido::conferir_para_nascer` — a
-compilação de produção recusa todo nascimento até a (g), e as de bancada
-pedem o mínimo), a fórmula do PCR 8, o índice de geração **definido aqui**,
+instalação nova: os PCR 0–7 numa segunda leitura autenticada, o gancho da
+C-4 (`boot_medido::conferir_para_nascer` — a (g), a cadeia de medições do
+registro lido antes do fecho só aqui; a compilação de produção só nasce com
+ela, a (f1), e as de bancada pedem o mínimo e só a relatam), a fórmula do
+PCR 8, o índice de geração **definido aqui**,
 avançado e lido (`k₀`), o S1 e o S2 selados e abertos de volta, e a cópia 0
 gravada, descarregada e relida antes da 1.
 
