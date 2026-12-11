@@ -199,7 +199,7 @@ nem os arquivos da suíte, nem a âncora TLS dela, nem as redes da PocketIC,
 nem os programas que são o outro lado de um caso.
 
 A saída tem dois arquivos: `duke.img`, a imagem, e `registro.txt`: o id da
-marca, o resumo do iniciador, o da imagem do slot e o do manifesto dela —
+marca, o resumo do iniciador — e o Authenticode dele, o que o firmware mede no PCR 4 —, o da imagem do slot e o do manifesto dela —
 com a versão, a geração, quem a assinou e os tamanhos do kernel e do pacote
 —, o de cada arquivo do pacote e o de cada arquivo da raiz — as pessoas só
 pelo nome. Os do pacote saem da imagem conferida, um por linha, na ordem do
@@ -428,6 +428,41 @@ trabalho seguinte —:
 A troca do kernel e da configuração não entra aqui: ela passa pela
 atualização A/B e pelo quórum, que selam a versão e a configuração novas
 antes de elas bootarem ([`ATUALIZACAO.md`](ATUALIZACAO.md)).
+
+**O Authenticode do iniciador e a plataforma aprovada** (R13-I6, I6.2a). O
+firmware mede o iniciador no PCR 4 pelo resumo PE/COFF **Authenticode**
+SHA-256 da imagem — não pelo SHA-256 do arquivo: o `CheckSum` do cabeçalho
+opcional, a entrada 4 do diretório de dados e a tabela de certificados ficam
+de fora do resumo, as seções entram na ordem do arquivo e o resto, depois.
+O `cargo xtask` o calcula, e a bancada `cargo xtask medicao medida` prova o
+cálculo contra a medição real do OVMF e do AAVMF `secboot`: a única imagem do
+PCR 4 é o Authenticode do `.efi` construído.
+
+- `cargo xtask plataforma calcular --iniciador <.efi> [--saida <diretório>]`
+  diz o Authenticode do `.efi` e, com `--saida`, grava
+  `plataforma/iniciador` no diretório — o `/etc/duke` novo que o
+  `configuracao c` e o `configuration.stage` leem —: 64 dígitos hexadecimais
+  minúsculos e uma quebra de linha, a plataforma aprovada que o quórum assina
+  como parte do `C`.
+- `cargo xtask plataforma escrever <imagem ou ESP montada> --iniciador <.efi>
+  --authenticode <hex>` grava o `.efi` na ESP (`EFI/BOOT/BOOTX64.EFI` ou
+  `BOOTAA64.EFI`, pela máquina do PE) **só se** o Authenticode dele é o
+  aprovado — antes de escrever qualquer coisa —, guarda o de antes em
+  `<nome>.antes-<16 dígitos do Authenticode dele>` (o que ele não consegue
+  ler como PE fica com `antes-ilegivel-<16 dígitos do SHA-256>`), grava o novo
+  num nome temporário, lê de volta e confere, e só então renomeia. A volta,
+  antes da confirmação, é o mesmo comando com o guardado e o Authenticode
+  dele. O FAT não troca de forma atômica: um corte no meio da escrita pode
+  deixar um `.efi` estragado, e o firmware então não boota — a recuperação é
+  por mídia externa.
+- `cargo xtask plataforma avaliar` (a conferência de uma máquina física
+  antes de instalar) chega com a I6.0; hoje o comando diz que não existe.
+
+O `provisionar` grava `/etc/duke/plataforma/iniciador` na imagem de produção
+com o Authenticode do iniciador que ele instala na ESP, e diz o mesmo no
+`registro.txt` (`iniciador-authenticode <hex>`). O kernel ainda **não** lê
+esse arquivo (a I6.1 o lê) e não grava a ESP: a plataforma aprovada só vale
+depois da I6.
 
 ### Provisionar as identidades
 
