@@ -659,7 +659,8 @@ jobs:
   # também, que volta com a identidade dela.
   # Um job à parte, como a persistência: cada cenário é uma série de boots.
   # E em partes, como ela (DUKE_PARTE): o x86 em duas — 72 minutos inteiro
-  # na CI 505 —, o ARM inteiro, uns 50. Cada parte compila o kernel com os
+  # na CI 505 —, e o ARM em duas também — inteiro, foi de uns 50 minutos a
+  # 167 na CI 627, perto do teto de 240. Cada parte compila o kernel com os
   # pontos de queda só se tem algum cenário de queda.
   atualizacao:
     name: Atualização (${{ matrix.arch }}, ${{ matrix.parte }})
@@ -674,7 +675,9 @@ jobs:
           - arch: x86_64
             parte: 2/2
           - arch: aarch64
-            parte: 1/1
+            parte: 1/2
+          - arch: aarch64
+            parte: 2/2
     steps:
       - uses: actions/checkout@v4
 
