@@ -167,6 +167,8 @@ cargo xtask operar <host:porta> update.stage --imagem <slot> --chave <arquivo> -
 cargo xtask operar <host:porta> configuration.stage --configuracao <diretório> --chave <arquivo> --duke <pública>
 cargo xtask configuracao c <diretório>              # o C da configuração de um diretório com o /etc/duke novo, pela forma do kernel
 cargo xtask configuracao escrever <diretório> <raiz> --c <C>  # escreve o /etc/duke novo na raiz montada, conferindo o C antes e depois
+cargo xtask plataforma calcular --iniciador <.efi> [--saida <diretório>]  # o Authenticode SHA-256 do iniciador (o que o firmware mede no PCR 4), e com --saida o plataforma/iniciador do /etc/duke novo
+cargo xtask plataforma escrever <imagem ou ESP montada> --iniciador <.efi> --authenticode <hex>  # grava o .efi na ESP só se é o aprovado, guardando o de antes
 ```
 
 Com o kernel rodando, converse com ele de outro terminal:
@@ -932,6 +934,7 @@ xtask/src/
 ├── partes.rs        as partes de uma rodada no hospedeiro: o `DUKE_PARTE` das bancadas que se dividem entre máquinas — a de persistência, a de tempo e a da atualização — e da suíte do kernel, que o recebe na compilação (`DUKE_PARTE_DA_SUITE`), e a conferência do anúncio da parte e do placar na saída da suíte — e, desde o lote ICACHE-7, de que nenhum caso disse `FALHOU` com o placar cheio
 ├── medicao.rs       a medição do firmware (R13-BOOT, I0): o relatório TCG2 do iniciador lido da serial, o registro reproduzido nos PCR e conferido com os do TPM, e a máquina pelo firmware (OVMF, AAVMF) em cada cenário — TIS e CRB, a ROM da placa, o disco, a memória, um driver antes —, em dois boots ou mais; só lê, nada é estendido
 ├── medida.rs        a bancada da medição do iniciador (R13-BOOT, I2): um disco por caminho — o slot bom, a tentativa, a tentativa recusada que volta no mesmo boot, sem controle, a ESP, sem TPM —, o PCR 8 com um evento só, do que bootou, conferido no registro e na extensão que o TPM devolve
+├── plataforma.rs    a plataforma aprovada (R13-I6, I6.2a): o resumo PE/COFF Authenticode SHA-256 do iniciador — o que o firmware mede no PCR 4, com o `CheckSum`, a entrada 4 do diretório de dados e a tabela de certificados de fora —, o arquivo `/etc/duke/plataforma/iniciador` (`cargo xtask plataforma calcular`), e a escrita do `.efi` aprovado na ESP, guardando o de antes e trocando por um temporário (`plataforma escrever`); o `avaliar` espera a I6.0
 ├── registro_tcg.rs  o leitor do registro de eventos do TCG (o formato crypto-agile do PC Client: o Spec ID e os eventos) e a reprodução dos PCR; recusa, sem pânico, o tamanho que mente, o corte, o algoritmo não declarado e o resumo repetido
 ├── historia.rs      as medidas da P-HISTORIA, filho de `persistencia.rs` (`xtask/src/persistencia/historia.rs`): quanto a base do journal cresce por operação — lida do disco, por tipo de entrada, depois de uma compactação de verdade —, a capacidade com regiões pequenas e o tempo do boot e da compactação por tamanho; só mede
 ├── persistencia.rs  a bancada de persistência: a mesma máquina em vários boots, com corte de energia; e a espera de um boot pelo andamento da máquina, a de todas as bancadas

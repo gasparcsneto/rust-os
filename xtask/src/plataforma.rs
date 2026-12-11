@@ -1,0 +1,1433 @@
+//! `cargo xtask plataforma` — o Authenticode do iniciador e a plataforma
+//! aprovada (R13-I6, I6.2a).
+//!
+//! # O que é a plataforma aprovada
+//!
+//! O firmware mede o iniciador no PCR 4 (`EV_EFI_BOOT_SERVICES_APPLICATION`)
+//! pelo resumo **PE/COFF Authenticode** da imagem — não pelo SHA-256 do
+//! arquivo. A I6 faz da plataforma aprovada um arquivo da própria
+//! configuração medida, `/etc/duke/plataforma/iniciador`: o Authenticode
+//! SHA-256 do `.efi` aprovado, em 64 dígitos hexadecimais minúsculos e uma
+//! quebra de linha ([`texto_do_arquivo`]). Ele anda pelo `configure` e pelo
+//! `confirm-configuration` que já existem; o kernel não grava a ESP nem
+//! variável nenhuma. Esta ferramenta faz as pontas do lado do operador.
+//!
+//! # O Authenticode
+//!
+//! [`authenticode_sha256`] é o resumo da especificação (Windows
+//! Authenticode PE Signature Format, "Calculating the PE Image Hash"), o que
+//! o EDK II mede:
+//!
+//! 1. do começo do arquivo até o campo `CheckSum` do cabeçalho opcional,
+//!    exclusive;
+//! 2. do fim do `CheckSum` até a entrada 4 do diretório de dados — a tabela
+//!    de certificados —, exclusive;
+//! 3. do fim dessa entrada até o fim dos cabeçalhos (`SizeOfHeaders`);
+//! 4. as seções com `SizeOfRawData` ≠ 0, **na ordem do arquivo**
+//!    (`PointerToRawData` crescente), cada uma inteira;
+//! 5. o resto do arquivo, **menos a tabela de certificados**.
+//!
+//! O `CheckSum` e a entrada 4 ficam de fora porque a assinatura os muda; a
+//! tabela de certificados, porque é a própria assinatura. Uma imagem que a
+//! especificação deixa ambígua é **recusada**, e nunca resumida de um jeito
+//! que o firmware talvez não resuma: a tabela de certificados que não vai até
+//! o fim do arquivo, as seções que se sobrepõem, que deixam folga entre si
+//! ou que começam dentro dos cabeçalhos, e os cabeçalhos que não cabem.
+//!
+//! # Os comandos
+//!
+//! - `plataforma calcular --iniciador <.efi> [--saida <diretório>]`: o
+//!   Authenticode do `.efi`. Com `--saida`, grava `plataforma/iniciador` no
+//!   diretório — o `/etc/duke` novo que o `configuracao c` e o
+//!   `configuration.stage` leem.
+//! - `plataforma escrever <alvo> --iniciador <.efi> --authenticode <hex>`: grava
+//!   o `.efi` na ESP de `alvo` — uma imagem de disco (a ESP na partição de
+//!   1 MiB) ou o diretório de uma ESP montada —, **recusando** o que não tem o
+//!   Authenticode aprovado, **guardando** o de antes (`BOOTX64.EFI.antes-<16
+//!   dígitos>`, no molde do `configuracao escrever`) e gravando num nome
+//!   temporário antes de renomear. O FAT não troca de forma atômica: um corte
+//!   no meio pode deixar um `.efi` estragado, e a volta é por mídia externa.
+//! - `plataforma avaliar`: a conferência de uma máquina física antes de
+//!   instalar — depende da função pura da I6.0, que ainda não existe.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use sha2::{Digest, Sha256};
+
+/// Onde o Authenticode do iniciador mora em `/etc/duke`.
+pub(crate) const CAMINHO_NO_ETC_DUKE: &str = "plataforma/iniciador";
+
+/// O mesmo, a partir da raiz da imagem.
+pub(crate) const CAMINHO_NA_RAIZ: &str = "etc/duke/plataforma/iniciador";
+
+/// O pior que um PE de iniciador pode ter: sem isto, um cabeçalho que diz
+/// milhares de seções faria o resumo ler à toa.
+const MAIOR_NUMERO_DE_SECOES: usize = 96;
+
+/// O maior `.efi` que a ferramenta lê: o do iniciador tem centenas de KiB.
+const MAIOR_EFI: u64 = 64 << 20;
+
+// ---------------------------------------------------------------------
+// O Authenticode.
+// ---------------------------------------------------------------------
+
+fn u16_em(b: &[u8], de: usize) -> Result<u16, String> {
+    b.get(de..de.checked_add(2).ok_or("deslocamento")?)
+        .map(|s| u16::from_le_bytes([s[0], s[1]]))
+        .ok_or_else(|| format!("o arquivo acaba antes do byte {de}: não é um PE"))
+}
+
+fn u32_em(b: &[u8], de: usize) -> Result<u32, String> {
+    b.get(de..de.checked_add(4).ok_or("deslocamento")?)
+        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+        .ok_or_else(|| format!("o arquivo acaba antes do byte {de}: não é um PE"))
+}
+
+/// O que o Authenticode precisa saber de um PE.
+#[derive(Debug)]
+struct Forma {
+    /// A máquina do cabeçalho COFF.
+    maquina: u16,
+    /// O deslocamento do campo `CheckSum`.
+    checksum: usize,
+    /// O deslocamento da entrada 4 do diretório de dados, se o cabeçalho a
+    /// tem.
+    entrada_de_certificados: Option<usize>,
+    /// O fim dos cabeçalhos.
+    cabecalhos: usize,
+    /// A tabela de certificados: onde começa no arquivo e o tamanho.
+    certificados: Option<(usize, usize)>,
+    /// As seções com bytes no arquivo, na ordem do arquivo: onde começam e
+    /// o tamanho.
+    secoes: Vec<(usize, usize)>,
+}
+
+fn ler_a_forma(pe: &[u8]) -> Result<Forma, String> {
+    if pe.get(..2) != Some(b"MZ") {
+        return Err("não é um PE: falta o `MZ` do começo".into());
+    }
+    let pe_off = u32_em(pe, 0x3c)? as usize;
+    if pe_off < 0x40 || pe.get(pe_off..pe_off.saturating_add(4)) != Some(b"PE\0\0") {
+        return Err("não é um PE: falta a assinatura `PE\\0\\0`".into());
+    }
+    let maquina = u16_em(pe, pe_off + 4)?;
+    let n_secoes = usize::from(u16_em(pe, pe_off + 6)?);
+    let tam_opcional = usize::from(u16_em(pe, pe_off + 20)?);
+    let opt = pe_off + 24;
+    let dados = match u16_em(pe, opt)? {
+        0x10b => 96,
+        0x20b => 112,
+        m => {
+            return Err(format!(
+                "o cabeçalho opcional tem a magia {m:#x}, e não PE32/PE32+"
+            ));
+        }
+    };
+    let n_dirs = u32_em(pe, opt + dados - 4)? as usize;
+    if n_dirs > 16 {
+        return Err(format!(
+            "{n_dirs} entradas no diretório de dados: no máximo 16"
+        ));
+    }
+    if tam_opcional < dados + 8 * n_dirs {
+        return Err("o cabeçalho opcional é menor que os campos que ele mesmo declara".into());
+    }
+    let checksum = opt + 64;
+    let cabecalhos = u32_em(pe, opt + 60)? as usize;
+    let tabela_de_secoes = opt + tam_opcional;
+    if n_secoes > MAIOR_NUMERO_DE_SECOES {
+        return Err(format!(
+            "{n_secoes} seções: no máximo {MAIOR_NUMERO_DE_SECOES}"
+        ));
+    }
+    let fim_da_tabela = tabela_de_secoes + 40 * n_secoes;
+    let entrada_de_certificados = (n_dirs > 4).then_some(opt + dados + 8 * 4);
+    if cabecalhos > pe.len() || cabecalhos < fim_da_tabela || cabecalhos < checksum + 4 {
+        return Err(format!(
+            "SizeOfHeaders ({cabecalhos}) não cobre os cabeçalhos ({fim_da_tabela}) ou passa do arquivo ({})",
+            pe.len()
+        ));
+    }
+
+    let certificados = match entrada_de_certificados {
+        Some(e) => {
+            let desloc = u32_em(pe, e)? as usize;
+            let tam = u32_em(pe, e + 4)? as usize;
+            (tam != 0).then_some((desloc, tam))
+        }
+        None => None,
+    };
+
+    let mut secoes = Vec::new();
+    for i in 0..n_secoes {
+        let s = tabela_de_secoes + 40 * i;
+        let tam = u32_em(pe, s + 16)? as usize;
+        let desloc = u32_em(pe, s + 20)? as usize;
+        if tam != 0 {
+            secoes.push((desloc, tam));
+        }
+    }
+    secoes.sort_by_key(|(desloc, _)| *desloc);
+
+    // As seções, na ordem do arquivo, se seguem desde o fim dos cabeçalhos,
+    // sem folga nem sobreposição: o resto do arquivo começa onde a soma dos
+    // bytes resumidos acaba, e só então a posição e a soma são a mesma coisa.
+    let mut soma = cabecalhos;
+    for (desloc, tam) in &secoes {
+        if *desloc != soma {
+            return Err(format!(
+                "uma seção começa em {desloc}, e a anterior acaba em {soma}: seções com folga ou sobrepostas"
+            ));
+        }
+        soma = soma
+            .checked_add(*tam)
+            .filter(|f| *f <= pe.len())
+            .ok_or("uma seção passa do fim do arquivo")?;
+    }
+    if let Some((desloc, tam)) = certificados
+        && (desloc < soma || desloc.checked_add(tam) != Some(pe.len()))
+    {
+        return Err(format!(
+            "a tabela de certificados ({desloc}, {tam} bytes) não vai do fim das seções ({soma}) até o fim do arquivo ({})",
+            pe.len()
+        ));
+    }
+    Ok(Forma {
+        maquina,
+        checksum,
+        entrada_de_certificados,
+        cabecalhos,
+        certificados,
+        secoes,
+    })
+}
+
+/// O resumo PE/COFF Authenticode SHA-256 de `pe` — ver a documentação do
+/// módulo. Recusa o que a especificação não fecha.
+pub(crate) fn authenticode_sha256(pe: &[u8]) -> Result<[u8; 32], String> {
+    let f = ler_a_forma(pe)?;
+    let mut h = Sha256::new();
+    h.update(&pe[..f.checksum]);
+    match f.entrada_de_certificados {
+        Some(e) => {
+            h.update(&pe[f.checksum + 4..e]);
+            h.update(&pe[e + 8..f.cabecalhos]);
+        }
+        None => h.update(&pe[f.checksum + 4..f.cabecalhos]),
+    }
+    let mut soma = f.cabecalhos;
+    for (desloc, tam) in &f.secoes {
+        h.update(&pe[*desloc..*desloc + *tam]);
+        soma = *desloc + *tam;
+    }
+    let fim = f.certificados.map_or(pe.len(), |(desloc, _)| desloc);
+    h.update(&pe[soma..fim]);
+    Ok(h.finalize().into())
+}
+
+/// O nome do `.efi` da ESP para a máquina do PE.
+fn nome_na_esp(pe: &[u8]) -> Result<&'static str, String> {
+    match ler_a_forma(pe)?.maquina {
+        0x8664 => Ok("BOOTX64.EFI"),
+        0xaa64 => Ok("BOOTAA64.EFI"),
+        m => Err(format!(
+            "a máquina {m:#x} do PE não é x86_64 (0x8664) nem aarch64 (0xaa64)"
+        )),
+    }
+}
+
+// ---------------------------------------------------------------------
+// O arquivo da plataforma.
+// ---------------------------------------------------------------------
+
+/// Os bytes de `/etc/duke/plataforma/iniciador`: o Authenticode em 64
+/// dígitos hexadecimais minúsculos e uma quebra de linha. Uma grafia só: o
+/// `C` da configuração é o resumo destes bytes.
+pub(crate) fn texto_do_arquivo(authenticode: &[u8; 32]) -> String {
+    format!("{}\n", sigilo::hex_de(authenticode))
+}
+
+/// O Authenticode que um arquivo da plataforma diz — só a grafia de
+/// [`texto_do_arquivo`].
+// Quem lê é o kernel, na I6.1: aqui só a conferência da imagem e os testes.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn ler_o_arquivo(bytes: &[u8]) -> Result<[u8; 32], String> {
+    let texto = std::str::from_utf8(bytes).map_err(|_| "o arquivo não é texto")?;
+    texto
+        .strip_suffix('\n')
+        .and_then(atualizacao::resumo_do_hex)
+        .ok_or_else(|| {
+            "o arquivo não é 64 dígitos hexadecimais minúsculos e uma quebra de linha".into()
+        })
+}
+
+/// O arquivo da plataforma para o `.efi` em `efi`: o par (os bytes do
+/// arquivo, o Authenticode).
+pub(crate) fn arquivo_do_iniciador(efi: &Path) -> Result<(Vec<u8>, [u8; 32]), String> {
+    let pe = ler_o_efi(efi)?;
+    let a = authenticode_sha256(&pe).map_err(|e| format!("{}: {e}", efi.display()))?;
+    Ok((texto_do_arquivo(&a).into_bytes(), a))
+}
+
+fn ler_o_efi(efi: &Path) -> Result<Vec<u8>, String> {
+    let meta = std::fs::metadata(efi).map_err(|e| format!("{}: {e}", efi.display()))?;
+    if !meta.is_file() || meta.len() > MAIOR_EFI {
+        return Err(format!(
+            "{}: não é um arquivo de até {MAIOR_EFI} bytes",
+            efi.display()
+        ));
+    }
+    std::fs::read(efi).map_err(|e| format!("{}: {e}", efi.display()))
+}
+
+// ---------------------------------------------------------------------
+// A ESP: uma imagem de disco, ou um diretório montado.
+// ---------------------------------------------------------------------
+
+/// Onde a ESP está.
+enum Esp {
+    /// Um diretório: a ESP montada.
+    Diretorio(PathBuf),
+    /// Uma imagem de disco, a ESP no `@@<deslocamento>` do `mtools`.
+    Imagem(PathBuf, &'static str),
+}
+
+/// O `EFI/BOOT` da ESP.
+const DIR_DO_BOOT: &str = "EFI/BOOT";
+
+impl Esp {
+    fn de(alvo: &Path) -> Result<Esp, String> {
+        let meta =
+            std::fs::symlink_metadata(alvo).map_err(|e| format!("{}: {e}", alvo.display()))?;
+        if meta.is_dir() {
+            Ok(Esp::Diretorio(alvo.to_path_buf()))
+        } else if meta.is_file() {
+            Ok(Esp::Imagem(alvo.to_path_buf(), "@@1M"))
+        } else {
+            Err(format!(
+                "{}: nem uma imagem de disco nem um diretório",
+                alvo.display()
+            ))
+        }
+    }
+
+    fn imagem_do_mtools(img: &Path, desloc: &str) -> String {
+        format!("{}{desloc}", img.display())
+    }
+
+    /// Os nomes do `EFI/BOOT`.
+    fn nomes(&self) -> Result<Vec<String>, String> {
+        match self {
+            Esp::Diretorio(raiz) => {
+                let mut caminho = raiz.clone();
+                for parte in DIR_DO_BOOT.split('/') {
+                    caminho.push(parte);
+                    match std::fs::symlink_metadata(&caminho) {
+                        Ok(m) if m.is_dir() => {}
+                        Ok(_) => {
+                            return Err(format!(
+                                "{}: um link ou um arquivo no lugar de um diretório",
+                                caminho.display()
+                            ));
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+                        Err(e) => return Err(format!("{}: {e}", caminho.display())),
+                    }
+                }
+                let mut v = Vec::new();
+                for e in std::fs::read_dir(&caminho)
+                    .map_err(|e| format!("{}: {e}", caminho.display()))?
+                {
+                    let e = e.map_err(|e| format!("{}: {e}", caminho.display()))?;
+                    v.push(
+                        e.file_name().into_string().map_err(|_| {
+                            format!("{}: um nome que não é UTF-8", caminho.display())
+                        })?,
+                    );
+                }
+                Ok(v)
+            }
+            Esp::Imagem(img, desloc) => {
+                let i = Esp::imagem_do_mtools(img, desloc);
+                let saida = Command::new("mdir")
+                    .args(["-b", "-i", &i, &format!("::/{DIR_DO_BOOT}")])
+                    .output()
+                    .map_err(|e| format!("não foi possível executar `mdir`: {e}"))?;
+                if !saida.status.success() {
+                    // `EFI/BOOT` ainda não existe.
+                    return Ok(Vec::new());
+                }
+                Ok(String::from_utf8_lossy(&saida.stdout)
+                    .lines()
+                    .filter_map(|l| l.trim().rsplit('/').next().map(str::to_string))
+                    .filter(|n| !n.is_empty())
+                    .collect())
+            }
+        }
+    }
+
+    /// Os bytes de `nome` em `EFI/BOOT`, se ele existe (o FAT não distingue
+    /// maiúsculas de minúsculas).
+    fn ler(&self, nome: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(real) = self
+            .nomes()?
+            .into_iter()
+            .find(|n| n.eq_ignore_ascii_case(nome))
+        else {
+            return Ok(None);
+        };
+        match self {
+            Esp::Diretorio(raiz) => {
+                let caminho = raiz.join(DIR_DO_BOOT).join(&real);
+                let m = std::fs::symlink_metadata(&caminho)
+                    .map_err(|e| format!("{}: {e}", caminho.display()))?;
+                if !m.is_file() || m.len() > MAIOR_EFI {
+                    return Err(format!(
+                        "{}: não é um arquivo de até {MAIOR_EFI} bytes",
+                        caminho.display()
+                    ));
+                }
+                std::fs::read(&caminho)
+                    .map(Some)
+                    .map_err(|e| format!("{}: {e}", caminho.display()))
+            }
+            Esp::Imagem(img, desloc) => {
+                let i = Esp::imagem_do_mtools(img, desloc);
+                let saida = Command::new("mcopy")
+                    .args(["-i", &i, &format!("::/{DIR_DO_BOOT}/{real}"), "-"])
+                    .output()
+                    .map_err(|e| format!("não foi possível executar `mcopy`: {e}"))?;
+                if !saida.status.success() {
+                    return Err(format!(
+                        "`mcopy` falhou: {}",
+                        String::from_utf8_lossy(&saida.stderr).trim()
+                    ));
+                }
+                Ok(Some(saida.stdout))
+            }
+        }
+    }
+
+    /// Grava `bytes` em `nome`, num arquivo que ainda não existe ou que é do
+    /// próprio `xtask` (o temporário), e o faz chegar ao meio de gravação.
+    fn gravar(&self, nome: &str, bytes: &[u8]) -> Result<(), String> {
+        match self {
+            Esp::Diretorio(raiz) => {
+                let dir = raiz.join(DIR_DO_BOOT);
+                std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                let caminho = dir.join(nome);
+                if std::fs::symlink_metadata(&caminho).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return Err(format!("{}: um link", caminho.display()));
+                }
+                let mut f = std::fs::File::create(&caminho)
+                    .map_err(|e| format!("{}: {e}", caminho.display()))?;
+                std::io::Write::write_all(&mut f, bytes)
+                    .map_err(|e| format!("{}: {e}", caminho.display()))?;
+                f.sync_all()
+                    .map_err(|e| format!("{}: {e}", caminho.display()))
+            }
+            Esp::Imagem(img, desloc) => {
+                let i = Esp::imagem_do_mtools(img, desloc);
+                for d in ["::/EFI", "::/EFI/BOOT"] {
+                    let _ = Command::new("mmd").args(["-i", &i, d]).output();
+                }
+                let origem =
+                    std::env::temp_dir().join(format!("xtask-plataforma-{}", std::process::id()));
+                std::fs::write(&origem, bytes).map_err(|e| format!("{}: {e}", origem.display()))?;
+                let r = super::ferramenta(
+                    "mcopy",
+                    &[
+                        "-o",
+                        "-i",
+                        &i,
+                        &origem.display().to_string(),
+                        &format!("::/{DIR_DO_BOOT}/{nome}"),
+                    ],
+                );
+                let _ = std::fs::remove_file(&origem);
+                r
+            }
+        }
+    }
+
+    /// Faz de `temporario` o `destino`, por cima do que houver.
+    fn renomear(&self, temporario: &str, destino: &str) -> Result<(), String> {
+        match self {
+            Esp::Diretorio(raiz) => {
+                let dir = raiz.join(DIR_DO_BOOT);
+                std::fs::rename(dir.join(temporario), dir.join(destino))
+                    .map_err(|e| format!("{}: {e}", dir.join(destino).display()))?;
+                // O diretório com a entrada nova, no meio de gravação.
+                std::fs::File::open(&dir)
+                    .and_then(|d| d.sync_all())
+                    .map_err(|e| format!("{}: {e}", dir.display()))
+            }
+            Esp::Imagem(img, desloc) => {
+                let i = Esp::imagem_do_mtools(img, desloc);
+                if self
+                    .nomes()?
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(destino))
+                {
+                    super::ferramenta("mdel", &["-i", &i, &format!("::/{DIR_DO_BOOT}/{destino}")])?;
+                }
+                super::ferramenta(
+                    "mren",
+                    &[
+                        "-i",
+                        &i,
+                        &format!("::/{DIR_DO_BOOT}/{temporario}"),
+                        &format!("::/{DIR_DO_BOOT}/{destino}"),
+                    ],
+                )
+            }
+        }
+    }
+
+    fn descricao(&self) -> String {
+        match self {
+            Esp::Diretorio(d) => d.display().to_string(),
+            Esp::Imagem(i, _) => format!("{} (a ESP da imagem)", i.display()),
+        }
+    }
+}
+
+/// O nome com que o `.efi` de antes fica guardado: os 16 primeiros dígitos
+/// do Authenticode dele, ou — se ele nem é um PE, o que um corte no meio da
+/// gravação deixa — os do SHA-256 dos bytes, com a marca `ilegivel`.
+fn nome_do_de_antes(nome: &str, antes: &[u8]) -> (String, Option<[u8; 32]>) {
+    match authenticode_sha256(antes) {
+        Ok(a) => (
+            format!("{nome}.antes-{}", &sigilo::hex_de(&a)[..16]),
+            Some(a),
+        ),
+        Err(_) => (
+            format!(
+                "{nome}.antes-ilegivel-{}",
+                &sigilo::hex_de(&Sha256::digest(antes))[..16]
+            ),
+            None,
+        ),
+    }
+}
+
+/// O que `escrever` fez.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Escrito {
+    /// A ESP já tinha o `.efi` aprovado.
+    JaEra,
+    /// Gravou; o de antes ficou guardado em `guardado`, se havia.
+    Gravou {
+        guardado: Option<(String, Option<[u8; 32]>)>,
+    },
+}
+
+/// Grava na ESP `esp` o `.efi` `efi`, só se o Authenticode dele é `aprovado`.
+///
+/// 1. confere o Authenticode — antes de qualquer escrita;
+/// 2. guarda o `.efi` de antes, lendo-o de volta;
+/// 3. grava o novo num nome temporário e o lê de volta, conferindo o
+///    Authenticode;
+/// 4. renomeia, e confere de novo o que a ESP passou a ter.
+fn escrever_na_esp_de(esp: &Esp, efi: &Path, aprovado: &[u8; 32]) -> Result<Escrito, String> {
+    let novo = ler_o_efi(efi)?;
+    let a = authenticode_sha256(&novo).map_err(|e| format!("{}: {e}", efi.display()))?;
+    if &a != aprovado {
+        return Err(format!(
+            "{}: o Authenticode é {}, e o aprovado é {}: nada foi escrito",
+            efi.display(),
+            sigilo::hex_de(&a),
+            sigilo::hex_de(aprovado)
+        ));
+    }
+    let nome = nome_na_esp(&novo)?;
+    let temporario = format!("{nome}.novo");
+
+    let antes = esp.ler(nome)?;
+    if antes.as_deref() == Some(novo.as_slice()) {
+        return Ok(Escrito::JaEra);
+    }
+    let guardado = match &antes {
+        Some(antes) => {
+            let (guardado, dele) = nome_do_de_antes(nome, antes);
+            match esp.ler(&guardado)? {
+                Some(ja) if ja == *antes => {}
+                Some(_) => {
+                    return Err(format!(
+                        "`{guardado}` já existe na ESP e é outro arquivo: guarde-o fora dali antes"
+                    ));
+                }
+                None => {
+                    esp.gravar(&guardado, antes)?;
+                    if esp.ler(&guardado)?.as_deref() != Some(antes.as_slice()) {
+                        return Err(format!(
+                            "o `{guardado}` guardado não se lê igual ao de antes: nada mais foi escrito"
+                        ));
+                    }
+                }
+            }
+            Some((guardado, dele))
+        }
+        None => None,
+    };
+
+    esp.gravar(&temporario, &novo)?;
+    let lido = esp
+        .ler(&temporario)?
+        .ok_or_else(|| format!("o `{temporario}` gravado não aparece na ESP"))?;
+    if authenticode_sha256(&lido).as_ref() != Ok(aprovado) {
+        return Err(format!(
+            "o `{temporario}` gravado não tem o Authenticode aprovado: o `{nome}` não foi trocado"
+        ));
+    }
+    esp.renomear(&temporario, nome)?;
+    let depois = esp
+        .ler(nome)?
+        .ok_or_else(|| format!("o `{nome}` sumiu depois da troca"))?;
+    if authenticode_sha256(&depois).as_ref() != Ok(aprovado) {
+        return Err(format!(
+            "o `{nome}` da ESP não tem o Authenticode aprovado depois da troca"
+        ));
+    }
+    Ok(Escrito::Gravou { guardado })
+}
+
+// ---------------------------------------------------------------------
+// Os comandos.
+// ---------------------------------------------------------------------
+
+const USO: &str = "uso: cargo xtask plataforma calcular --iniciador <.efi> [--saida <diretório>] \
+     | plataforma escrever <imagem ou ESP montada> --iniciador <.efi> --authenticode <hex> \
+     | plataforma avaliar (depende da I6.0)";
+
+fn calcular(args: &[String]) -> Result<ExitCode, String> {
+    let efi =
+        super::extrair_valor(args, "--iniciador").ok_or("calcular pede --iniciador <.efi>")?;
+    let (arquivo, a) = arquivo_do_iniciador(Path::new(efi))?;
+    println!(
+        "[xtask] Authenticode SHA-256 de {efi}: {}",
+        sigilo::hex_de(&a)
+    );
+    if let Some(saida) = super::extrair_valor(args, "--saida") {
+        let destino = Path::new(saida).join(CAMINHO_NO_ETC_DUKE);
+        let pai = destino.parent().ok_or("sem diretório")?;
+        std::fs::create_dir_all(pai).map_err(|e| format!("{}: {e}", pai.display()))?;
+        if std::fs::symlink_metadata(&destino).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!("{}: um link", destino.display()));
+        }
+        std::fs::write(&destino, &arquivo).map_err(|e| format!("{}: {e}", destino.display()))?;
+        println!(
+            "[xtask] {} gravado: o `/etc/duke` novo leva a plataforma; o `configuracao c` e o `configuration.stage` o leem daí",
+            destino.display()
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn escrever(alvo: &str, args: &[String]) -> Result<ExitCode, String> {
+    let efi =
+        super::extrair_valor(args, "--iniciador").ok_or("escrever pede --iniciador <.efi>")?;
+    let aprovado = super::extrair_valor(args, "--authenticode")
+        .and_then(atualizacao::resumo_do_hex)
+        .ok_or(
+            "escrever pede --authenticode <o aprovado, em 64 dígitos hexadecimais minúsculos>",
+        )?;
+    let esp = Esp::de(Path::new(alvo))?;
+    match escrever_na_esp_de(&esp, Path::new(efi), &aprovado)? {
+        Escrito::JaEra => println!(
+            "[xtask] {}: a ESP já tem o iniciador aprovado ({}): nada a escrever",
+            esp.descricao(),
+            sigilo::hex_de(&aprovado)
+        ),
+        Escrito::Gravou { guardado } => {
+            if let Some((nome, dele)) = guardado {
+                match dele {
+                    Some(a) => println!(
+                        "[xtask] o iniciador de antes ficou em {DIR_DO_BOOT}/{nome}: Authenticode {} — guarde-o até a confirmação; a volta é `cargo xtask plataforma escrever {alvo} --iniciador <o guardado> --authenticode {}`",
+                        sigilo::hex_de(&a),
+                        sigilo::hex_de(&a)
+                    ),
+                    None => println!(
+                        "[xtask] o iniciador de antes não era um PE legível (um corte no meio de uma gravação?) e ficou em {DIR_DO_BOOT}/{nome}"
+                    ),
+                }
+            }
+            println!(
+                "[xtask] {}: iniciador escrito, Authenticode {} — reinicie a máquina; o FAT não troca de forma atômica: um corte no meio da escrita pede a volta por mídia externa",
+                esp.descricao(),
+                sigilo::hex_de(&aprovado)
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) fn plataforma(posicionais: &[&str], args: &[String]) -> Result<ExitCode, String> {
+    match (posicionais.get(1).copied(), posicionais.get(2).copied()) {
+        (Some("calcular"), None) => calcular(args),
+        (Some("escrever"), Some(alvo)) => escrever(alvo, args),
+        // O lugar do `avaliar`: o registro de uma máquina física e os PCR,
+        // pela mesma função pura da conferência do kernel (I6.0). Sem ela,
+        // dizer que uma máquina serve seria inventar o critério.
+        (Some("avaliar"), _) => Err(
+            "plataforma avaliar ainda não existe: ele chama a função pura da cadeia do TCG (a I6.0), que a imagem de agora não tem"
+                .into(),
+        ),
+        _ => Err(USO.into()),
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::temporario::Temporario;
+
+    // ----- um construtor de PE, para os vetores ------------------------
+
+    /// A forma de um PE de teste.
+    struct Pe {
+        pe32_mais: bool,
+        maquina: u16,
+        checksum: u32,
+        secoes: Vec<Vec<u8>>,
+        /// Bytes depois da última seção, antes da tabela de certificados.
+        sobra: Vec<u8>,
+        /// A tabela de certificados, se houver.
+        certificados: Option<Vec<u8>>,
+        /// Entradas do diretório de dados.
+        entradas: u32,
+    }
+
+    impl Pe {
+        fn novo() -> Pe {
+            Pe {
+                pe32_mais: true,
+                maquina: 0x8664,
+                checksum: 0,
+                secoes: vec![
+                    (0..700).map(|i| (i % 251) as u8).collect(),
+                    (0..300).map(|i| (i * 7 % 253) as u8).collect(),
+                ],
+                sobra: Vec::new(),
+                certificados: None,
+                entradas: 16,
+            }
+        }
+    }
+
+    /// O arquivo, e o que o Authenticode tem de resumir — montado das peças,
+    /// sem passar pelo leitor.
+    struct Construido {
+        arquivo: Vec<u8>,
+        esperado: Vec<u8>,
+        checksum: usize,
+        entrada4: usize,
+        cabecalhos: usize,
+    }
+
+    fn alinhar(v: &mut Vec<u8>, a: usize) {
+        while !v.len().is_multiple_of(a) {
+            v.push(0);
+        }
+    }
+
+    fn construir(p: &Pe) -> Construido {
+        let dados = if p.pe32_mais { 112 } else { 96 };
+        let tam_opcional = dados + 8 * p.entradas as usize;
+        let pe_off = 0x80usize;
+        let opt = pe_off + 24;
+        let tabela = opt + tam_opcional;
+        let cabecalhos_len = (tabela + 40 * p.secoes.len()).div_ceil(0x200) * 0x200;
+
+        let mut f = vec![0u8; cabecalhos_len];
+        f[..2].copy_from_slice(b"MZ");
+        f[0x3c..0x40].copy_from_slice(&(pe_off as u32).to_le_bytes());
+        f[pe_off..pe_off + 4].copy_from_slice(b"PE\0\0");
+        f[pe_off + 4..pe_off + 6].copy_from_slice(&p.maquina.to_le_bytes());
+        f[pe_off + 6..pe_off + 8].copy_from_slice(&(p.secoes.len() as u16).to_le_bytes());
+        f[pe_off + 20..pe_off + 22].copy_from_slice(&(tam_opcional as u16).to_le_bytes());
+        f[opt..opt + 2]
+            .copy_from_slice(&(if p.pe32_mais { 0x20bu16 } else { 0x10b }).to_le_bytes());
+        f[opt + 60..opt + 64].copy_from_slice(&(cabecalhos_len as u32).to_le_bytes());
+        f[opt + 64..opt + 68].copy_from_slice(&p.checksum.to_le_bytes());
+        f[opt + dados - 4..opt + dados].copy_from_slice(&p.entradas.to_le_bytes());
+        // Bytes distintos nos cabeçalhos: um deslocamento errado se vê.
+        for (i, b) in f[opt + 68..opt + dados - 4].iter_mut().enumerate() {
+            *b = 0x40 + (i % 17) as u8;
+        }
+
+        let mut corpo = Vec::new();
+        let mut ptr = cabecalhos_len;
+        for (i, s) in p.secoes.iter().enumerate() {
+            let h = tabela + 40 * i;
+            let mut bruto = s.clone();
+            alinhar(&mut bruto, 0x200);
+            f[h + 16..h + 20].copy_from_slice(&(bruto.len() as u32).to_le_bytes());
+            f[h + 20..h + 24].copy_from_slice(&(ptr as u32).to_le_bytes());
+            ptr += bruto.len();
+            corpo.extend_from_slice(&bruto);
+        }
+        corpo.extend_from_slice(&p.sobra);
+        let fim_do_corpo = cabecalhos_len + corpo.len();
+        let entrada4 = opt + dados + 8 * 4;
+        if let (Some(c), true) = (&p.certificados, p.entradas > 4) {
+            f[entrada4..entrada4 + 4].copy_from_slice(&(fim_do_corpo as u32).to_le_bytes());
+            f[entrada4 + 4..entrada4 + 8].copy_from_slice(&(c.len() as u32).to_le_bytes());
+        }
+        let mut arquivo = f;
+        arquivo.extend_from_slice(&corpo);
+        if let Some(c) = &p.certificados {
+            arquivo.extend_from_slice(c);
+        }
+
+        // O que se resume, das peças.
+        let checksum = opt + 64;
+        let mut esperado = Vec::new();
+        esperado.extend_from_slice(&arquivo[..checksum]);
+        if p.entradas > 4 {
+            esperado.extend_from_slice(&arquivo[checksum + 4..entrada4]);
+            esperado.extend_from_slice(&arquivo[entrada4 + 8..cabecalhos_len]);
+        } else {
+            esperado.extend_from_slice(&arquivo[checksum + 4..cabecalhos_len]);
+        }
+        esperado.extend_from_slice(&corpo);
+        Construido {
+            arquivo,
+            esperado,
+            checksum,
+            entrada4,
+            cabecalhos: cabecalhos_len,
+        }
+    }
+
+    fn sha(b: &[u8]) -> [u8; 32] {
+        Sha256::digest(b).into()
+    }
+
+    // ----- o Authenticode ----------------------------------------------
+
+    #[test]
+    fn o_pe_sem_certificado_resume_so_o_que_a_especificacao_manda() {
+        for pe32_mais in [true, false] {
+            let c = construir(&Pe {
+                pe32_mais,
+                ..Pe::novo()
+            });
+            assert_eq!(authenticode_sha256(&c.arquivo).unwrap(), sha(&c.esperado));
+        }
+    }
+
+    #[test]
+    fn o_pe_com_a_tabela_de_certificados_a_deixa_de_fora() {
+        for pe32_mais in [true, false] {
+            let sem = construir(&Pe {
+                pe32_mais,
+                ..Pe::novo()
+            });
+            let com = construir(&Pe {
+                pe32_mais,
+                certificados: Some((0..2056).map(|i| (i % 249) as u8).collect()),
+                ..Pe::novo()
+            });
+            // A assinatura não muda o resumo, e o do arquivo assinado é o
+            // do que as peças dizem.
+            assert_eq!(
+                authenticode_sha256(&com.arquivo).unwrap(),
+                sha(&com.esperado)
+            );
+            assert_eq!(
+                authenticode_sha256(&com.arquivo).unwrap(),
+                authenticode_sha256(&sem.arquivo).unwrap(),
+                "a entrada 4 e a tabela de certificados não entram"
+            );
+            assert_ne!(sha(&com.arquivo), sha(&sem.arquivo));
+        }
+    }
+
+    #[test]
+    fn o_checksum_nao_entra() {
+        let a = construir(&Pe::novo());
+        let b = construir(&Pe {
+            checksum: 0xdead_beef,
+            ..Pe::novo()
+        });
+        assert_ne!(a.arquivo, b.arquivo);
+        assert_eq!(
+            authenticode_sha256(&a.arquivo).unwrap(),
+            authenticode_sha256(&b.arquivo).unwrap()
+        );
+        // E a mutação que o incluiria muda o resumo: o que a bancada pega.
+        let mut h = Sha256::new();
+        h.update(&b.arquivo[..b.checksum + 4]);
+        h.update(&b.esperado[b.checksum..]);
+        let com_o_checksum: [u8; 32] = h.finalize().into();
+        assert_ne!(com_o_checksum, authenticode_sha256(&b.arquivo).unwrap());
+    }
+
+    #[test]
+    fn a_ordem_das_secoes_e_a_do_arquivo() {
+        // A tabela de seções com a segunda antes da primeira no arquivo.
+        let mut c = construir(&Pe::novo());
+        let tabela = c.checksum - 64 + 112 + 8 * 16; // opt + dados + dirs
+        let (s0, s1) = (tabela, tabela + 40);
+        let (a, b) = (
+            c.arquivo[s0..s0 + 40].to_vec(),
+            c.arquivo[s1..s1 + 40].to_vec(),
+        );
+        c.arquivo[s0..s0 + 40].copy_from_slice(&b);
+        c.arquivo[s1..s1 + 40].copy_from_slice(&a);
+        // O leitor ordena por `PointerToRawData`: as seções entram na ordem
+        // do arquivo, e os cabeçalhos (a tabela trocada) como estão — 12
+        // bytes antes no resumo, do `CheckSum` (4) e da entrada 4 (8).
+        let mut esperado = c.esperado.clone();
+        esperado[s0 - 12..s0 + 28].copy_from_slice(&b);
+        esperado[s1 - 12..s1 + 28].copy_from_slice(&a);
+        assert_eq!(authenticode_sha256(&c.arquivo).unwrap(), sha(&esperado));
+    }
+
+    #[test]
+    fn a_secao_vazia_e_o_resto_depois_das_secoes_entram_como_manda() {
+        let mut p = Pe::novo();
+        p.secoes.push(Vec::new()); // SizeOfRawData = 0
+        p.sobra = b"dados depois das secoes".to_vec();
+        p.certificados = Some(vec![0x55; 64]);
+        let c = construir(&p);
+        // `construir` alinha a seção vazia a 0: nenhum byte dela.
+        assert_eq!(authenticode_sha256(&c.arquivo).unwrap(), sha(&c.esperado));
+        assert!(c.esperado.ends_with(b"dados depois das secoes"));
+    }
+
+    #[test]
+    fn sem_a_entrada_4_so_o_checksum_sai() {
+        let c = construir(&Pe {
+            entradas: 4,
+            ..Pe::novo()
+        });
+        assert_eq!(authenticode_sha256(&c.arquivo).unwrap(), sha(&c.esperado));
+    }
+
+    #[test]
+    fn um_byte_de_cada_parte_muda_o_resumo() {
+        let c = construir(&Pe {
+            certificados: Some(vec![9; 40]),
+            ..Pe::novo()
+        });
+        let base = authenticode_sha256(&c.arquivo).unwrap();
+        // Dentro dos cabeçalhos (fora do checksum e da entrada 4), numa
+        // seção, e antes do checksum.
+        for pos in [
+            3,
+            c.checksum + 4,
+            c.entrada4 + 8,
+            c.cabecalhos,
+            c.cabecalhos + 900,
+        ] {
+            let mut m = c.arquivo.clone();
+            m[pos] ^= 1;
+            assert_ne!(authenticode_sha256(&m).unwrap(), base, "byte {pos}");
+        }
+        // Dentro do checksum, da entrada 4 (o resumo existente do arquivo
+        // assinado) e da tabela de certificados: nada muda.
+        for pos in [
+            c.checksum,
+            c.checksum + 3,
+            c.entrada4 + 5,
+            c.arquivo.len() - 1,
+        ] {
+            let mut m = c.arquivo.clone();
+            m[pos] ^= 1;
+            // A entrada 4 muda o tamanho dito da tabela: o resumo ou fica ou
+            // o arquivo é recusado — nunca um resumo de outra coisa.
+            match authenticode_sha256(&m) {
+                Ok(a) => assert_eq!(a, base, "byte {pos}"),
+                Err(_) => assert!((c.entrada4..c.entrada4 + 8).contains(&pos)),
+            }
+        }
+    }
+
+    #[test]
+    fn os_pe_que_a_especificacao_nao_fecha_sao_recusados() {
+        let bom = construir(&Pe {
+            certificados: Some(vec![7; 64]),
+            ..Pe::novo()
+        });
+        assert!(authenticode_sha256(&bom.arquivo).is_ok());
+        // Não é PE, truncado, sem a assinatura, magia estranha.
+        assert!(authenticode_sha256(b"").is_err());
+        assert!(authenticode_sha256(b"MZ").is_err());
+        assert!(authenticode_sha256(&bom.arquivo[..0x90]).is_err());
+        let mut m = bom.arquivo.clone();
+        m[0x80] = b'X';
+        assert!(authenticode_sha256(&m).is_err());
+        let mut m = bom.arquivo.clone();
+        let opt = 0x80 + 24;
+        m[opt] = 0x0b;
+        m[opt + 1] = 0x03;
+        assert!(authenticode_sha256(&m).is_err());
+        // Cabeçalhos maiores que o arquivo; menores que a tabela de seções.
+        for desloc in [u32::MAX, 0x40] {
+            let mut m = bom.arquivo.clone();
+            m[opt + 60..opt + 64].copy_from_slice(&desloc.to_le_bytes());
+            assert!(
+                authenticode_sha256(&m).is_err(),
+                "SizeOfHeaders {desloc:#x}"
+            );
+        }
+        // Uma seção que passa do arquivo, sobreposta, e com folga.
+        let tabela = opt + 112 + 8 * 16;
+        for (campo, valor) in [
+            (16, u32::MAX),
+            (20, bom.cabecalhos as u32 - 0x200),
+            (20, bom.cabecalhos as u32 + 0x200),
+        ] {
+            let mut m = bom.arquivo.clone();
+            m[tabela + campo..tabela + campo + 4].copy_from_slice(&valor.to_le_bytes());
+            assert!(
+                authenticode_sha256(&m).is_err(),
+                "seção {campo} = {valor:#x}"
+            );
+        }
+        // A tabela de certificados que não vai até o fim, ou que começa nas
+        // seções, ou que passa do arquivo.
+        let e4 = bom.entrada4;
+        let (desloc, tam) = (
+            u32::from_le_bytes(bom.arquivo[e4..e4 + 4].try_into().unwrap()),
+            u32::from_le_bytes(bom.arquivo[e4 + 4..e4 + 8].try_into().unwrap()),
+        );
+        for (d, t) in [
+            (desloc, tam - 8),
+            (desloc - 8, tam),
+            (desloc, tam + 8),
+            (0x10, tam),
+            (desloc, u32::MAX),
+        ] {
+            let mut m = bom.arquivo.clone();
+            m[e4..e4 + 4].copy_from_slice(&d.to_le_bytes());
+            m[e4 + 4..e4 + 8].copy_from_slice(&t.to_le_bytes());
+            assert!(
+                authenticode_sha256(&m).is_err(),
+                "certificados ({d:#x}, {t:#x})"
+            );
+        }
+        // Um cabeçalho que diz mais entradas que o tamanho dele.
+        let mut m = bom.arquivo.clone();
+        m[0x80 + 20..0x80 + 22].copy_from_slice(&120u16.to_le_bytes());
+        assert!(authenticode_sha256(&m).is_err());
+    }
+
+    // ----- os vetores de fora ------------------------------------------
+    //
+    // Gerados e resumidos por um script à parte (`vetores.py`), que monta o
+    // PE à mão e resume pela fórmula literal da especificação (um
+    // `authenticode.py` em Python, sem nada do `xtask`): um PE32+ do x86_64
+    // com duas seções de 0x200 bytes, e o mesmo com o `CheckSum`
+    // `0x1234abcd`, a entrada 4 do diretório de dados e uma tabela de
+    // certificados de 64 bytes no fim. O Authenticode é o mesmo — a
+    // assinatura não o muda —, e o SHA-256 dos arquivos inteiros difere.
+
+    /// O PE sem certificado (1536 bytes).
+    const PE_SEM_CERTIFICADO: &str = "\
+        4d5a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
+        000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000000000\
+        000000000000000000000000000000000000000000000000000000000000000050450000648602000000000000000000\
+        00000000f00000000b020000000000000000000000000000000000000000000000000000000000000000000000000000\
+        0000000000000000000000000000000000000000000200000000000094979a9da0a3a6a9acafb2b5b8bbbec1c4c7cacd\
+        d0d3d6d9dcdfe2e5e8ebeef1f4f7fafd0003060910000000000000000000000000000000000000000000000000000000\
+        000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
+        000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
+        000000000000000000000000000000000000000000000000000200000002000000000000000000000000000000000000\
+        000000000000000000000000000000000002000000040000000000000000000000000000000000000000000000000000\
+        000000000000000000000000000000000000000000000000000000000000000001264b7095badf04294e7398bde2072c\
+        51769bc0e50a2f54799ec3e80d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c\
+        41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03284d7297bce1062b50759abfe4092e53789dc2e70c\
+        31567ba0c5ea0f34597ea3c8ed12375c81a6cbf0153a5f84a9cef3183d6287acd1f61b40658aafd4f91e43688db2d7fc\
+        21466b90b5daff24496e93b8dd02274c7196bbe0052a4f7499bee3082d52779cc1e60b30557a9fc4e90e33587da2c7ec\
+        11365b80a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f81d42678cb1d6fb20456a8fb4d9fe23486d92b7dc\
+        01264b7095badf04294e7398bde2072c51769bc0e50a2f54799ec3e80d32577ca1c6eb10355a7fa4c9ee13385d82a7cc\
+        f1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03284d7297bc\
+        e1062b50759abfe4092e53789dc2e70c31567ba0c5ea0f34597ea3c8ed12375c81a6cbf0153a5f84a9cef3183d6287ac\
+        d1f61b40658aafd4f91e43688db2d7fc21466b90b5daff24496e93b8dd02274c7196bbe0052a4f7499bee3082d52779c\
+        c1e60b30557a9fc4e90e33587da2c7ec11365b80a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f81d42678c\
+        b1d6fb20456a8fb4d9fe23486d92b7dc05101b26313c47525d68737e89949faab5c0cbd6e1ecf7020d18232e39444f5a\
+        65707b86919ca7b2bdc8d3dee9f4ff0a15202b36414c57626d78838e99a4afbac5d0dbe6f1fc07121d28333e49545f6a\
+        75808b96a1acb7c2cdd8e3eef9040f1a25303b46515c67727d88939ea9b4bfcad5e0ebf6010c17222d38434e59646f7a\
+        85909ba6b1bcc7d2dde8f3fe09141f2a35404b56616c77828d98a3aeb9c4cfdae5f0fb06111c27323d48535e69747f8a\
+        95a0abb6c1ccd7e2edf8030e19242f3a45505b66717c87929da8b3bec9d4dfeaf5000b16212c37424d58636e79848f9a\
+        a5b0bbc6d1dce7f2fd08131e29343f4a55606b76818c97a2adb8c3ced9e4effa05101b26313c47525d68737e89949faa\
+        b5c0cbd6e1ecf7020d18232e39444f5a65707b86919ca7b2bdc8d3dee9f4ff0a15202b36414c57626d78838e99a4afba\
+        c5d0dbe6f1fc07121d28333e49545f6a75808b96a1acb7c2cdd8e3eef9040f1a25303b46515c67727d88939ea9b4bfca\
+        d5e0ebf6010c17222d38434e59646f7a85909ba6b1bcc7d2dde8f3fe09141f2a35404b56616c77828d98a3aeb9c4cfda\
+        e5f0fb06111c27323d48535e69747f8a95a0abb6c1ccd7e2edf8030e19242f3a45505b66717c87929da8b3bec9d4dfea\
+        f5000b16212c37424d58636e79848f9aa5b0bbc6d1dce7f2fd08131e29343f4a55606b76818c97a2adb8c3ced9e4effa\
+    ";
+    /// O PE com a tabela de certificados (1600 bytes).
+    const PE_COM_CERTIFICADOS: &str = "\
+        4d5a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
+        000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000000000\
+        000000000000000000000000000000000000000000000000000000000000000050450000648602000000000000000000\
+        00000000f00000000b020000000000000000000000000000000000000000000000000000000000000000000000000000\
+        000000000000000000000000000000000000000000020000cdab341294979a9da0a3a6a9acafb2b5b8bbbec1c4c7cacd\
+        d0d3d6d9dcdfe2e5e8ebeef1f4f7fafd0003060910000000000000000000000000000000000000000000000000000000\
+        000000000000000000060000400000000000000000000000000000000000000000000000000000000000000000000000\
+        000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
+        000000000000000000000000000000000000000000000000000200000002000000000000000000000000000000000000\
+        000000000000000000000000000000000002000000040000000000000000000000000000000000000000000000000000\
+        000000000000000000000000000000000000000000000000000000000000000001264b7095badf04294e7398bde2072c\
+        51769bc0e50a2f54799ec3e80d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c\
+        41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03284d7297bce1062b50759abfe4092e53789dc2e70c\
+        31567ba0c5ea0f34597ea3c8ed12375c81a6cbf0153a5f84a9cef3183d6287acd1f61b40658aafd4f91e43688db2d7fc\
+        21466b90b5daff24496e93b8dd02274c7196bbe0052a4f7499bee3082d52779cc1e60b30557a9fc4e90e33587da2c7ec\
+        11365b80a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f81d42678cb1d6fb20456a8fb4d9fe23486d92b7dc\
+        01264b7095badf04294e7398bde2072c51769bc0e50a2f54799ec3e80d32577ca1c6eb10355a7fa4c9ee13385d82a7cc\
+        f1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03284d7297bc\
+        e1062b50759abfe4092e53789dc2e70c31567ba0c5ea0f34597ea3c8ed12375c81a6cbf0153a5f84a9cef3183d6287ac\
+        d1f61b40658aafd4f91e43688db2d7fc21466b90b5daff24496e93b8dd02274c7196bbe0052a4f7499bee3082d52779c\
+        c1e60b30557a9fc4e90e33587da2c7ec11365b80a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f81d42678c\
+        b1d6fb20456a8fb4d9fe23486d92b7dc05101b26313c47525d68737e89949faab5c0cbd6e1ecf7020d18232e39444f5a\
+        65707b86919ca7b2bdc8d3dee9f4ff0a15202b36414c57626d78838e99a4afbac5d0dbe6f1fc07121d28333e49545f6a\
+        75808b96a1acb7c2cdd8e3eef9040f1a25303b46515c67727d88939ea9b4bfcad5e0ebf6010c17222d38434e59646f7a\
+        85909ba6b1bcc7d2dde8f3fe09141f2a35404b56616c77828d98a3aeb9c4cfdae5f0fb06111c27323d48535e69747f8a\
+        95a0abb6c1ccd7e2edf8030e19242f3a45505b66717c87929da8b3bec9d4dfeaf5000b16212c37424d58636e79848f9a\
+        a5b0bbc6d1dce7f2fd08131e29343f4a55606b76818c97a2adb8c3ced9e4effa05101b26313c47525d68737e89949faa\
+        b5c0cbd6e1ecf7020d18232e39444f5a65707b86919ca7b2bdc8d3dee9f4ff0a15202b36414c57626d78838e99a4afba\
+        c5d0dbe6f1fc07121d28333e49545f6a75808b96a1acb7c2cdd8e3eef9040f1a25303b46515c67727d88939ea9b4bfca\
+        d5e0ebf6010c17222d38434e59646f7a85909ba6b1bcc7d2dde8f3fe09141f2a35404b56616c77828d98a3aeb9c4cfda\
+        e5f0fb06111c27323d48535e69747f8a95a0abb6c1ccd7e2edf8030e19242f3a45505b66717c87929da8b3bec9d4dfea\
+        f5000b16212c37424d58636e79848f9aa5b0bbc6d1dce7f2fd08131e29343f4a55606b76818c97a2adb8c3ced9e4effa\
+        030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c\
+        535a61686f767d848b9299a0a7aeb5bc\
+    ";
+    const AUTHENTICODE_DOS_VETORES: &str =
+        "86a6349bd4d7c73cb2efe5118a13cef83c03ab7e7659256bca39a82b1a42b6e1";
+    const SHA256_DO_ARQUIVO_SEM: &str =
+        "6d183bcce0593aa90359cda4ac96638129e65392f4448dd2c449523922e3bbab";
+    const SHA256_DO_ARQUIVO_COM: &str =
+        "6870160eebcae1770ed07643c910bf3baaccb6cfff069b4f60b35ab33c7fb0e7";
+
+    #[test]
+    fn os_vetores_de_fora_dao_o_authenticode_de_fora() {
+        let sem = crate::registro_tcg::de_hex(PE_SEM_CERTIFICADO).unwrap();
+        let com = crate::registro_tcg::de_hex(PE_COM_CERTIFICADOS).unwrap();
+        assert_eq!((sem.len(), com.len()), (1536, 1600));
+        assert_eq!(sigilo::hex_de(&sha(&sem)), SHA256_DO_ARQUIVO_SEM);
+        assert_eq!(sigilo::hex_de(&sha(&com)), SHA256_DO_ARQUIVO_COM);
+        assert_eq!(
+            sigilo::hex_de(&authenticode_sha256(&sem).unwrap()),
+            AUTHENTICODE_DOS_VETORES
+        );
+        assert_eq!(
+            sigilo::hex_de(&authenticode_sha256(&com).unwrap()),
+            AUTHENTICODE_DOS_VETORES
+        );
+        // O SHA-256 do arquivo inteiro não é o Authenticode.
+        assert_ne!(SHA256_DO_ARQUIVO_SEM, AUTHENTICODE_DOS_VETORES);
+    }
+
+    // ----- o arquivo da plataforma -------------------------------------
+
+    #[test]
+    fn o_arquivo_da_plataforma_tem_uma_grafia_so() {
+        let a = [0xabu8; 32];
+        let t = texto_do_arquivo(&a);
+        assert_eq!(t.len(), 65);
+        assert!(t.ends_with('\n') && t.starts_with("abab"));
+        assert_eq!(ler_o_arquivo(t.as_bytes()).unwrap(), a);
+        for ruim in [
+            t.trim_end().as_bytes().to_vec(),
+            t.to_uppercase().into_bytes(),
+            format!("{t}\n").into_bytes(),
+            format!(" {t}").into_bytes(),
+            format!("{}\r\n", t.trim_end()).into_bytes(),
+            t[..64].replace("ab", "zz").into_bytes(),
+            vec![0xff; 65],
+            Vec::new(),
+        ] {
+            assert!(ler_o_arquivo(&ruim).is_err(), "{ruim:?}");
+        }
+    }
+
+    /// O arquivo da plataforma é medido pela configuração: o caminho cabe na
+    /// forma do kernel, não é uma exceção da medida (`rede`, `imagem`), e
+    /// trocar o Authenticode muda o `C` que o quórum assina.
+    #[test]
+    fn o_arquivo_da_plataforma_entra_no_c_da_configuracao() {
+        use atualizacao::configuracao::{caminho_aceito, e_excecao};
+        assert_eq!(CAMINHO_NA_RAIZ, format!("etc/duke/{CAMINHO_NO_ETC_DUKE}"));
+        assert!(caminho_aceito(CAMINHO_NO_ETC_DUKE.as_bytes()));
+        assert!(!e_excecao(CAMINHO_NO_ETC_DUKE.as_bytes()));
+        assert!(!e_excecao(b"plataforma"));
+        let t = Temporario::novo("plataforma-c");
+        let c_de = |a: &[u8; 32]| {
+            let dir = t.join(sigilo::hex_de(&a[..4]));
+            std::fs::create_dir_all(dir.join("plataforma")).unwrap();
+            std::fs::write(dir.join(CAMINHO_NO_ETC_DUKE), texto_do_arquivo(a)).unwrap();
+            crate::configuracao::c_do_diretorio(&dir).unwrap()
+        };
+        let (a, b) = ([1u8; 32], [2u8; 32]);
+        assert_ne!(c_de(&a), c_de(&b));
+        assert_eq!(c_de(&a), c_de(&a));
+    }
+
+    // ----- o calcular e o escrever -------------------------------------
+
+    fn gravar_efi(dir: &Path, nome: &str, p: &Pe) -> (PathBuf, [u8; 32]) {
+        let c = construir(p);
+        let caminho = dir.join(nome);
+        std::fs::write(&caminho, &c.arquivo).unwrap();
+        (caminho, authenticode_sha256(&c.arquivo).unwrap())
+    }
+
+    fn outro() -> Pe {
+        let mut p = Pe::novo();
+        p.secoes[0][10] ^= 0xff;
+        p
+    }
+
+    #[test]
+    fn o_calcular_grava_o_arquivo_no_etc_duke_novo() {
+        let t = Temporario::novo("plataforma-calcular");
+        let (efi, a) = gravar_efi(&t, "novo.efi", &Pe::novo());
+        let saida = t.join("etc-duke");
+        let args: Vec<String> = [
+            "--iniciador",
+            efi.to_str().unwrap(),
+            "--saida",
+            saida.to_str().unwrap(),
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(calcular(&args).unwrap(), ExitCode::SUCCESS);
+        let bytes = std::fs::read(saida.join("plataforma/iniciador")).unwrap();
+        assert_eq!(bytes, texto_do_arquivo(&a).into_bytes());
+        assert_eq!(ler_o_arquivo(&bytes).unwrap(), a);
+        // O mesmo que o `provisionar` grava.
+        assert_eq!(arquivo_do_iniciador(&efi).unwrap(), (bytes, a));
+        // Um arquivo que não é um PE, um link no lugar do arquivo.
+        std::fs::write(t.join("lixo.efi"), b"nao sou um pe").unwrap();
+        assert!(arquivo_do_iniciador(&t.join("lixo.efi")).is_err());
+        std::fs::remove_file(saida.join("plataforma/iniciador")).unwrap();
+        std::os::unix::fs::symlink("/tmp/outro-alvo", saida.join("plataforma/iniciador")).unwrap();
+        assert!(calcular(&args).is_err(), "o link no lugar do arquivo");
+    }
+
+    fn esp_de_diretorio(t: &Temporario, nome: &str) -> PathBuf {
+        let raiz = t.join(nome);
+        std::fs::create_dir_all(raiz.join("EFI/BOOT")).unwrap();
+        raiz
+    }
+
+    #[test]
+    fn o_escrever_recusa_o_que_nao_e_o_aprovado_e_nada_muda() {
+        let t = Temporario::novo("plataforma-recusa");
+        let (velho, a_velho) = gravar_efi(&t, "velho.efi", &Pe::novo());
+        let (novo, a_novo) = gravar_efi(&t, "novo.efi", &outro());
+        let raiz = esp_de_diretorio(&t, "esp");
+        let esp = Esp::Diretorio(raiz.clone());
+        assert_eq!(
+            escrever_na_esp_de(&esp, &velho, &a_velho).unwrap(),
+            Escrito::Gravou { guardado: None }
+        );
+        let antes = std::fs::read(raiz.join("EFI/BOOT/BOOTX64.EFI")).unwrap();
+        // O aprovado é o do velho: o novo não passa.
+        let e = escrever_na_esp_de(&esp, &novo, &a_velho).unwrap_err();
+        assert!(e.contains("nada foi escrito"), "{e}");
+        // Um aprovado qualquer.
+        assert!(escrever_na_esp_de(&esp, &novo, &[0; 32]).is_err());
+        // Um que não é PE nem com o resumo dele.
+        std::fs::write(t.join("lixo.efi"), b"lixo").unwrap();
+        assert!(escrever_na_esp_de(&esp, &t.join("lixo.efi"), &sha(b"lixo")).is_err());
+        // Uma máquina que não é nenhuma das duas.
+        let (estranho, a_estranho) = gravar_efi(
+            &t,
+            "estranho.efi",
+            &Pe {
+                maquina: 0x14c,
+                ..Pe::novo()
+            },
+        );
+        assert!(escrever_na_esp_de(&esp, &estranho, &a_estranho).is_err());
+        // Nada mudou na ESP: nem o `.efi`, nem um guardado, nem um temporário.
+        assert_eq!(
+            std::fs::read(raiz.join("EFI/BOOT/BOOTX64.EFI")).unwrap(),
+            antes
+        );
+        let mut nomes: Vec<_> = std::fs::read_dir(raiz.join("EFI/BOOT"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        nomes.sort();
+        assert_eq!(nomes, ["BOOTX64.EFI"]);
+        let _ = a_novo;
+    }
+
+    #[test]
+    fn o_escrever_guarda_o_de_antes_e_a_volta_e_ele() {
+        let t = Temporario::novo("plataforma-guarda");
+        let (velho, a_velho) = gravar_efi(&t, "velho.efi", &Pe::novo());
+        let (novo, a_novo) = gravar_efi(&t, "novo.efi", &outro());
+        let raiz = esp_de_diretorio(&t, "esp");
+        let esp = Esp::Diretorio(raiz.clone());
+        escrever_na_esp_de(&esp, &velho, &a_velho).unwrap();
+        let r = escrever_na_esp_de(&esp, &novo, &a_novo).unwrap();
+        let nome = format!("BOOTX64.EFI.antes-{}", &sigilo::hex_de(&a_velho)[..16]);
+        assert_eq!(
+            r,
+            Escrito::Gravou {
+                guardado: Some((nome.clone(), Some(a_velho)))
+            }
+        );
+        let boot = raiz.join("EFI/BOOT");
+        assert_eq!(
+            std::fs::read(boot.join("BOOTX64.EFI")).unwrap(),
+            std::fs::read(&novo).unwrap()
+        );
+        assert_eq!(
+            std::fs::read(boot.join(&nome)).unwrap(),
+            std::fs::read(&velho).unwrap()
+        );
+        assert!(
+            !boot.join("BOOTX64.EFI.novo").exists(),
+            "o temporário não fica"
+        );
+        // De novo o mesmo: já era.
+        assert_eq!(
+            escrever_na_esp_de(&esp, &novo, &a_novo).unwrap(),
+            Escrito::JaEra
+        );
+        // A volta: o guardado, com o Authenticode dele.
+        let r = escrever_na_esp_de(&esp, &boot.join(&nome), &a_velho).unwrap();
+        assert!(matches!(r, Escrito::Gravou { guardado: Some(_) }));
+        assert_eq!(
+            std::fs::read(boot.join("BOOTX64.EFI")).unwrap(),
+            std::fs::read(&velho).unwrap()
+        );
+        // O de antes (agora o novo) também ficou guardado; e o `.efi` guardado
+        // com o mesmo nome e outro conteúdo é recusado, sem escrever.
+        std::fs::write(boot.join(&nome), b"outro").unwrap();
+        let e = escrever_na_esp_de(&esp, &novo, &a_novo).unwrap_err();
+        assert!(e.contains("já existe"), "{e}");
+        assert_eq!(
+            std::fs::read(boot.join("BOOTX64.EFI")).unwrap(),
+            std::fs::read(&velho).unwrap()
+        );
+    }
+
+    #[test]
+    fn o_escrever_do_aarch64_vai_para_o_nome_dele() {
+        let t = Temporario::novo("plataforma-arm");
+        let (efi, a) = gravar_efi(
+            &t,
+            "arm.efi",
+            &Pe {
+                maquina: 0xaa64,
+                ..Pe::novo()
+            },
+        );
+        let raiz = t.join("esp-vazia");
+        std::fs::create_dir_all(&raiz).unwrap(); // nem EFI/BOOT existe
+        escrever_na_esp_de(&Esp::Diretorio(raiz.clone()), &efi, &a).unwrap();
+        assert!(raiz.join("EFI/BOOT/BOOTAA64.EFI").is_file());
+        assert!(!raiz.join("EFI/BOOT/BOOTX64.EFI").exists());
+    }
+
+    #[test]
+    fn o_de_antes_que_nao_e_pe_fica_guardado_com_a_marca() {
+        let t = Temporario::novo("plataforma-ilegivel");
+        let (novo, a) = gravar_efi(&t, "novo.efi", &Pe::novo());
+        let raiz = esp_de_diretorio(&t, "esp");
+        std::fs::write(raiz.join("EFI/BOOT/BOOTX64.EFI"), b"meio escrito").unwrap();
+        let r = escrever_na_esp_de(&Esp::Diretorio(raiz.clone()), &novo, &a).unwrap();
+        let Escrito::Gravou {
+            guardado: Some((nome, None)),
+        } = r
+        else {
+            panic!("{r:?}")
+        };
+        assert!(nome.starts_with("BOOTX64.EFI.antes-ilegivel-"), "{nome}");
+        assert_eq!(
+            std::fs::read(raiz.join("EFI/BOOT").join(nome)).unwrap(),
+            b"meio escrito"
+        );
+    }
+
+    #[test]
+    fn o_escrever_nao_segue_link() {
+        let t = Temporario::novo("plataforma-link");
+        let (novo, a) = gravar_efi(&t, "novo.efi", &Pe::novo());
+        // `EFI/BOOT` um link.
+        let raiz = t.join("esp-link");
+        std::fs::create_dir_all(raiz.join("EFI")).unwrap();
+        std::fs::create_dir_all(t.join("fora")).unwrap();
+        std::os::unix::fs::symlink(t.join("fora"), raiz.join("EFI/BOOT")).unwrap();
+        assert!(escrever_na_esp_de(&Esp::Diretorio(raiz), &novo, &a).is_err());
+        assert_eq!(std::fs::read_dir(t.join("fora")).unwrap().count(), 0);
+        // O `.efi` de destino um link.
+        let raiz = esp_de_diretorio(&t, "esp-link2");
+        std::os::unix::fs::symlink(t.join("fora/alvo"), raiz.join("EFI/BOOT/BOOTX64.EFI")).unwrap();
+        assert!(escrever_na_esp_de(&Esp::Diretorio(raiz), &novo, &a).is_err());
+        assert_eq!(std::fs::read_dir(t.join("fora")).unwrap().count(), 0);
+    }
+
+    /// A ESP numa imagem de disco, pelo `mtools`: o `escrever` da imagem de
+    /// produção. O teste usa um FAT sem tabela de partições (o deslocamento
+    /// é zero); a produção usa o `@@1M`, o mesmo comando.
+    #[test]
+    fn o_escrever_na_imagem_de_disco() {
+        for f in ["mformat", "mcopy", "mdir", "mdel", "mren", "mmd"] {
+            assert!(
+                crate::which(f).is_some(),
+                "`{f}` não foi encontrado: o teste não passa sem o mtools"
+            );
+        }
+        let t = Temporario::novo("plataforma-imagem");
+        let (velho, a_velho) = gravar_efi(&t, "velho.efi", &Pe::novo());
+        let (novo, a_novo) = gravar_efi(&t, "novo.efi", &outro());
+        let img = t.join("esp.img");
+        crate::ferramenta(
+            "mformat",
+            &["-i", img.to_str().unwrap(), "-C", "-T", "8192", "::"],
+        )
+        .unwrap();
+        let esp = Esp::Imagem(img.clone(), "");
+        assert_eq!(esp.ler("BOOTX64.EFI").unwrap(), None);
+        assert_eq!(
+            escrever_na_esp_de(&esp, &velho, &a_velho).unwrap(),
+            Escrito::Gravou { guardado: None }
+        );
+        assert!(escrever_na_esp_de(&esp, &novo, &a_velho).is_err());
+        assert_eq!(
+            esp.ler("BOOTX64.EFI").unwrap().unwrap(),
+            std::fs::read(&velho).unwrap()
+        );
+        let r = escrever_na_esp_de(&esp, &novo, &a_novo).unwrap();
+        let nome = format!("BOOTX64.EFI.antes-{}", &sigilo::hex_de(&a_velho)[..16]);
+        assert_eq!(
+            r,
+            Escrito::Gravou {
+                guardado: Some((nome.clone(), Some(a_velho)))
+            }
+        );
+        assert_eq!(
+            esp.ler("BOOTX64.EFI").unwrap().unwrap(),
+            std::fs::read(&novo).unwrap()
+        );
+        assert_eq!(
+            esp.ler(&nome).unwrap().unwrap(),
+            std::fs::read(&velho).unwrap()
+        );
+        assert_eq!(esp.ler("BOOTX64.EFI.novo").unwrap(), None);
+        assert_eq!(
+            escrever_na_esp_de(&esp, &novo, &a_novo).unwrap(),
+            Escrito::JaEra
+        );
+    }
+
+    #[test]
+    fn o_avaliar_ainda_nao_existe_e_diz_por_que() {
+        let e = plataforma(&["plataforma", "avaliar"], &[]).unwrap_err();
+        assert!(e.contains("I6.0"), "{e}");
+        assert!(plataforma(&["plataforma"], &[]).is_err());
+        assert!(plataforma(&["plataforma", "outra"], &[]).is_err());
+    }
+}

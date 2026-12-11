@@ -37,6 +37,7 @@ mod medida;
 mod pareamento;
 mod partes;
 mod persistencia;
+mod plataforma;
 mod producao;
 mod proveniencia;
 mod rede_principal;
@@ -262,6 +263,8 @@ fn main() -> ExitCode {
             "--cenarios",
             "--vezes",
             "--pcr-max",
+            "--iniciador",
+            "--authenticode",
         ]
         .contains(&a.as_str())
         {
@@ -324,6 +327,7 @@ fn main() -> ExitCode {
         "iniciador" => iniciador(arch, release),
         "medicao" => medicao::medicao(arch, release, &posicionais, &args),
         "configuracao" => configuracao::configuracao(&posicionais, &args),
+        "plataforma" => plataforma::plataforma(&posicionais, &args),
         "persistencia" => persistencia::persistencia(arch, release),
         "historia" => persistencia::historia::historia(arch, release),
         "atualizacao" => atualizar::atualizacao(arch, release),
@@ -670,6 +674,14 @@ COMANDOS:
                               troca o /etc/duke da raiz montada pelo do
                               diretório, conferindo o C aprovado antes e depois;
                               as exceções (rede, imagem) ficam
+    plataforma calcular --iniciador <.efi> [--saida <diretório>]
+                              o Authenticode SHA-256 do iniciador — o que o
+                              firmware mede no PCR 4 —, e com --saida o
+                              plataforma/iniciador do /etc/duke novo (I6.2a)
+    plataforma escrever <imagem ou ESP montada> --iniciador <.efi> --authenticode <hex>
+                              grava o .efi na ESP só se ele é o aprovado,
+                              guarda o de antes e troca por um temporário
+    plataforma avaliar        (depende da I6.0: ainda não existe)
     mainnet                   a rede principal do IC, de verdade: uma consulta
                               verificada ao livro-razão do ICP, à mão e fora da
                               CI — precisa de DNS e da porta 443 sem proxy;
