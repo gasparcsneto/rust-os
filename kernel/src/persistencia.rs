@@ -5195,9 +5195,18 @@ pub(crate) fn com_a_ancora_e_o_cofre_de_teste<R>(
 /// Se o TPM tem algum índice do Duke — a âncora, o nascimento, a geração:
 /// estado de uma instalação, que depende da identidade dela. O
 /// `TPM2_NV_ReadPublic` não pede autorização.
+///
+/// Com a hierarquia do dono desligada (`shEnable`), o TPM diz que nenhum
+/// índice do dono existe, e "ausente" não é um TPM limpo: é erro, e a
+/// decisão não chega a `Nascer` — o nascimento lê o registro de eventos
+/// antes do fecho, e só pode fazê-lo sem índice do Duke no TPM (o desenho
+/// da R13-I6, §1.9; o adversário da I6.1).
 pub(crate) fn indices_do_duke_no_tpm() -> Result<bool, ancora::Erro> {
     no_tpm(|t| {
         ancora::iniciar(t)?;
+        if !ancora::hierarquia_do_dono_ligada(t)? {
+            return Err(ancora::Erro::HierarquiaDoDonoDesligada);
+        }
         for indice in [INDICE_DA_ANCORA, INDICE_DO_NASCIMENTO, INDICE_DA_GERACAO] {
             if ancora::ler_publico(t, indice)?.is_some() {
                 return Ok(true);

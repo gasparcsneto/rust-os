@@ -178,6 +178,11 @@ pub enum Erro {
     /// ou o 23 —, fora da compilação de teste: um selo preso a ele abriria
     /// depois de um `TPM2_PCR_Reset` (R13-I4, A14).
     SelecaoReiniciavel,
+    /// A hierarquia do dono está desligada (`shEnable`, até o próximo
+    /// `TPM2_Startup(CLEAR)`): o TPM diz que nenhum índice do dono existe —
+    /// o mesmo `TPM_RC_HANDLE` de um TPM limpo — e não carrega nada abaixo
+    /// dela. "Ausente" não quer dizer, então, que não há índice.
+    HierarquiaDoDonoDesligada,
 }
 
 impl Erro {
@@ -200,6 +205,9 @@ impl Erro {
             Erro::SeladoEstranho => "o objeto selado nao e o que o Duke cria",
             Erro::SelecaoReiniciavel => {
                 "a medicao do selo tem um PCR reiniciavel (16 ou 23) fora da compilacao de teste"
+            }
+            Erro::HierarquiaDoDonoDesligada => {
+                "a hierarquia do dono do TPM esta desligada: os indices do Duke nao se veem"
             }
         }
     }
@@ -250,6 +258,7 @@ pub mod codigo {
 /// Os comandos, pelo código que a especificação lhes dá.
 mod comando {
     pub const STARTUP: u32 = 0x0000_0144;
+    pub const GET_CAPABILITY: u32 = 0x0000_017A;
     pub const NV_UNDEFINE_SPACE: u32 = 0x0000_0122;
     pub const NV_DEFINE_SPACE: u32 = 0x0000_012A;
     pub const NV_INCREMENT: u32 = 0x0000_0134;
@@ -557,6 +566,43 @@ pub struct Publico {
     /// autorização dela é a senha.
     pub tem_politica: bool,
     pub tamanho: u16,
+}
+
+/// `TPM_CAP_TPM_PROPERTIES`, a capacidade das propriedades do TPM.
+const CAP_PROPRIEDADES: u32 = 0x0000_0006;
+/// `TPM_PT_STARTUP_CLEAR` (`PT_VAR + 1`): os bits que o `TPM2_Startup(CLEAR)`
+/// repõe — o `shEnable`, a hierarquia do dono, é o bit 1.
+const PT_STARTUP_CLEAR: u32 = 0x0000_0201;
+const SH_ENABLE: u32 = 1 << 1;
+
+/// Se a hierarquia do dono está ligada (`shEnable`), pelo
+/// `TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES, TPM_PT_STARTUP_CLEAR)`. O
+/// dono — a senha dele é vazia — a desliga com um `TPM2_HierarchyControl`
+/// em qualquer boot, e com ela desligada o TPM diz `TPM_RC_HANDLE` para
+/// todo índice do dono, que [`ler_publico`] lê como "não existe". Sem
+/// sessão, como o `NV_ReadPublic`: um interposto mente aqui como lá.
+pub fn hierarquia_do_dono_ligada<T: Tpm>(tpm: &mut T) -> Result<bool, Erro> {
+    let mut q = Quadro::novo(SEM_SESSOES, comando::GET_CAPABILITY);
+    q.u32(CAP_PROPRIEDADES);
+    q.u32(PT_STARTUP_CLEAR);
+    q.u32(1);
+    let mut r = [0; MAIOR_QUADRO];
+    let (codigo, mut leitor) = trocar(tpm, q.fechar(), &mut r)?;
+    if codigo != codigo::SUCESSO {
+        return Err(Erro::Codigo(codigo));
+    }
+    let _mais = leitor.u8()?;
+    let capacidade = leitor.u32()?;
+    let quantas = leitor.u32()?;
+    let propriedade = leitor.u32()?;
+    if capacidade != CAP_PROPRIEDADES || quantas != 1 || propriedade != PT_STARTUP_CLEAR {
+        return Err(Erro::RespostaMalformada(
+            "o TPM nao disse o TPM_PT_STARTUP_CLEAR que foi pedido",
+        ));
+    }
+    let valor = leitor.u32()?;
+    leitor.fim()?;
+    Ok(valor & SH_ENABLE != 0)
 }
 
 /// `TPM2_NV_ReadPublic`: o que o índice é, ou `None` se não existe.

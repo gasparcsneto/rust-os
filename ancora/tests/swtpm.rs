@@ -391,6 +391,46 @@ fn definir_a_mao(tpm: &mut Swtpm, indice: u32, atributos: u32) {
     assert!(tam >= 10);
 }
 
+/// `TPM2_HierarchyControl(TPM_RH_OWNER, enable = TPM_RH_OWNER, NO)`, com a
+/// senha vazia do dono: o que qualquer código da localidade 0 faz.
+fn desligar_o_dono_a_mao(tpm: &mut Swtpm) {
+    let mut c = Vec::new();
+    c.extend_from_slice(&0x8002u16.to_be_bytes());
+    c.extend_from_slice(&0u32.to_be_bytes());
+    c.extend_from_slice(&0x0000_0121u32.to_be_bytes());
+    c.extend_from_slice(&0x4000_0001u32.to_be_bytes());
+    c.extend_from_slice(&9u32.to_be_bytes());
+    c.extend_from_slice(&0x4000_0009u32.to_be_bytes());
+    c.extend_from_slice(&[0, 0, 1, 0, 0]);
+    c.extend_from_slice(&0x4000_0001u32.to_be_bytes());
+    c.push(0);
+    let n = (c.len() as u32).to_be_bytes();
+    c[2..6].copy_from_slice(&n);
+    let mut r = [0; MAIOR_QUADRO];
+    tpm.trocar(&c, &mut r).unwrap();
+    assert_eq!(&r[6..10], &[0, 0, 0, 0], "o swtpm nao desligou o dono");
+}
+
+/// A hierarquia do dono desligada esconde os índices dele: o
+/// `NV_ReadPublic` dá o mesmo "não existe" de um TPM limpo, e só o
+/// `TPM_PT_STARTUP_CLEAR` os distingue. O `TPM2_Startup(CLEAR)` de um boot
+/// a liga de novo, e o índice volta (o adversário da I6.1).
+#[test]
+fn a_hierarquia_do_dono_desligada_esconde_os_indices() {
+    let mut tpm = Swtpm::novo("dono");
+    ancora::iniciar(&mut tpm).unwrap();
+    definir_a_mao(&mut tpm, INDICE, atributo::DO_NASCIMENTO);
+    assert!(ancora::ler_publico(&mut tpm, INDICE).unwrap().is_some());
+    assert_eq!(ancora::hierarquia_do_dono_ligada(&mut tpm), Ok(true));
+    desligar_o_dono_a_mao(&mut tpm);
+    assert_eq!(ancora::ler_publico(&mut tpm, INDICE), Ok(None));
+    assert_eq!(ancora::hierarquia_do_dono_ligada(&mut tpm), Ok(false));
+    tpm.reiniciar();
+    ancora::iniciar(&mut tpm).unwrap();
+    assert!(ancora::ler_publico(&mut tpm, INDICE).unwrap().is_some());
+    assert_eq!(ancora::hierarquia_do_dono_ligada(&mut tpm), Ok(true));
+}
+
 #[test]
 fn um_indice_de_outro_tipo_no_lugar_e_recusado() {
     let mut tpm = Swtpm::novo("estranho");

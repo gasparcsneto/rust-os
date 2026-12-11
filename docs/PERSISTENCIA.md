@@ -2039,7 +2039,12 @@ do Duke" em [`OPERACAO.md`](OPERACAO.md).
 - **Nascer.** Só numa instalação nova: nenhum selo inteiro, nenhum
   journal, e nenhum índice do Duke no TPM — a âncora, o nascimento, a
   geração. Uma identidade nova por cima de estado que dependa de outra
-  seria uma máquina que não abre o próprio estado.
+  seria uma máquina que não abre o próprio estado. "Nenhum índice" só se
+  lê com a hierarquia do dono ligada (`TPM_PT_STARTUP_CLEAR`, o
+  `shEnable`): desligada, o TPM diz "não existe" para todo índice do dono,
+  e a identidade é recusada antes da decisão — o mesmo "sem identidade" de
+  qualquer erro do TPM, e o nascimento, que lê o registro de eventos antes
+  do fecho, não começa.
 - **A ordem das descargas.** A chave só entra em uso — a âncora e o
   nascimento definidos no TPM, o primeiro registro do journal — depois de
   a primeira cópia do selo estar descarregada no disco; a segunda é
