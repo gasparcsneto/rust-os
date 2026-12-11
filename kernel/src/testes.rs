@@ -43430,6 +43430,14 @@ static CASOS: &[Caso] = &[
         f: selo_medido::so_o_nascimento_le_o_registro_antes_do_fecho,
     },
     Caso {
+        nome: "identidade: o PCR 8 do registro do nascimento confere o tipo, o dado e o resumo do ev(M), cada um",
+        f: selo_medido::o_pcr8_do_registro_confere_o_tipo_o_dado_e_o_resumo,
+    },
+    Caso {
+        nome: "identidade: o gancho do nascimento le o declarado da instantanea e a coerencia das duas leituras",
+        f: selo_medido::o_gancho_le_o_declarado_e_a_coerencia,
+    },
+    Caso {
         nome: "identidade: a chave em arquivo pela lista da instantanea: a producao recusa, a bancada le a listada, e a ilegivel nao e ausente",
         f: configuracao::a_chave_em_arquivo_pela_lista,
     },

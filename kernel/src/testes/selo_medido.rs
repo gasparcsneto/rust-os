@@ -1424,3 +1424,153 @@ pub fn so_o_nascimento_le_o_registro_antes_do_fecho() -> Resultado {
         Ok(())
     })
 }
+
+/// O PCR 8 do registro do nascimento (a conta da I3, no kernel): o único
+/// evento dele tem de ser o `ev(M)` pelo tipo, pelo dado **e** pelo resumo
+/// — cada um sozinho recusa. O rótulo certo com o resumo de outro, e o
+/// resumo certo com o dado de outro, não passam (o adversário da I6.1, o
+/// vetor 4: a confusão entre o rótulo e o resumo).
+pub fn o_pcr8_do_registro_confere_o_tipo_o_dado_e_o_resumo() -> Resultado {
+    use atualizacao::medicao::{self as m, Origem};
+    let ev_m = m::evento(Origem::Manifesto, crate::slots::ARQUITETURA, &[0x4D; 32]);
+    let outro = m::evento(Origem::Manifesto, crate::slots::ARQUITETURA, &[0x4E; 32]);
+    let algs = algoritmos(REAIS[0].1)?;
+    let (base, lidos) = sintetico(3, &ev_m, 0)?;
+    let certo = ancora::medida::resumo_do_evento(ev_m.bytes());
+    let de_outro = ancora::medida::resumo_do_evento(outro.bytes());
+    let casos = [
+        (m::TIPO_DO_EVENTO, ev_m.bytes(), certo, true, "o ev(M)"),
+        (
+            atualizacao::cadeia_tcg::EV_EFI_ACTION,
+            ev_m.bytes(),
+            certo,
+            false,
+            "o dado e o resumo do ev(M) com outro tipo",
+        ),
+        (
+            m::TIPO_DO_EVENTO,
+            ev_m.bytes(),
+            de_outro,
+            false,
+            "o tipo e o dado do ev(M) com o resumo de outro",
+        ),
+        (
+            m::TIPO_DO_EVENTO,
+            outro.bytes(),
+            certo,
+            false,
+            "o tipo e o resumo do ev(M) com o dado de outro",
+        ),
+    ];
+    for (tipo, dado, resumo, passa, qual) in casos {
+        let mut r = base.clone();
+        r.extend(evento2(&algs, crate::fecho::PCR, tipo, &resumo, dado));
+        let c =
+            registro_tcg::avaliar_o_registro(&r, None, &lidos, Some(&ev_m), Quando::AntesDoFecho);
+        if !falhas_puras(&c)?.is_empty() || c.pcr8.is_none() != passa {
+            crate::log_error!("teste", "{}: {:?} {:?}", qual, c.pcr8, c.falhas());
+            return Err("o PCR 8 do registro nao conferiu o tipo, o dado e o resumo do ev(M)");
+        }
+    }
+    // Um `EV_NO_ACTION` rotulado PCR 8 não estende nada: a conta é a dos
+    // medidos, como a da I3 (o adversário da I6.1, achado 5).
+    let mut r = base.clone();
+    r.extend(evento2(
+        &algs,
+        crate::fecho::PCR,
+        m::TIPO_DO_EVENTO,
+        &certo,
+        ev_m.bytes(),
+    ));
+    r.extend(evento2(
+        &algs,
+        crate::fecho::PCR,
+        atualizacao::registro_tcg::EV_NO_ACTION,
+        &[0; 32],
+        b"nada",
+    ));
+    let c = registro_tcg::avaliar_o_registro(&r, None, &lidos, Some(&ev_m), Quando::AntesDoFecho);
+    if !falhas_puras(&c)?.is_empty() || c.pcr8.is_some() {
+        crate::log_error!(
+            "teste",
+            "EV_NO_ACTION no PCR 8: {:?} {:?}",
+            c.pcr8,
+            c.falhas()
+        );
+        return Err("um EV_NO_ACTION no PCR 8 entrou na conta do ev(M)");
+    }
+    Ok(())
+}
+
+/// O gancho do nascimento inteiro, sem o veredito injetado, sobre os PCR 0–7
+/// deste boot: o iniciador declarado vem da instantânea medida — ausente,
+/// ilegível, outro e o certo —, e a leitura dos PCR 0–7 tem de dar os da
+/// `μ₀`. A cadeia que o nascimento guarda (a do detalhe da auditoria) diz
+/// cada um. Os casos de `Cadeia` sozinha não pegam um gancho que esquece de
+/// ler o declarado ou a coerência (o adversário da I6.1).
+pub fn o_gancho_le_o_declarado_e_a_coerencia() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    let oito_sel =
+        Selecao::nova(&crate::boot_medido::PCRS_DA_CADEIA).ok_or("a selecao dos oito")?;
+    let oito = crate::persistencia::com_uma_ancora(|a, t| {
+        a.ler_pcrs(t, oito_sel, &mut crate::persistencia::Sorteio)
+    })
+    .map_err(|e| e.motivo())?;
+    let v = |p: u32| oito.valor(p).copied().ok_or("um PCR dos oito");
+    let sel = Selecao::nova(&selo::PCRS_DOS_SELOS).ok_or("a selecao")?;
+    let mu0 = Medicao::nova(sel, &[v(0)?, v(2)?, v(4)?, v(7)?, [0x88; 32]]).ok_or("a mu0")?;
+    let mut outro4 = v(4)?;
+    outro4[0] ^= 1;
+    let incoerente =
+        Medicao::nova(sel, &[v(0)?, v(2)?, outro4, v(7)?, [0x88; 32]]).ok_or("a mu0")?;
+    // A imagem do PCR 4 deste boot, se a cadeia de depois do fecho a tem (o
+    // x86, pelo OVMF); pelo `-kernel`, nenhuma.
+    let imagem = registro_tcg::cadeia_depois_do_fecho_de_teste()
+        .and_then(|c| c.avaliacao.ok())
+        .and_then(|a| a.resumo4().map(|r| *r.imagem()));
+    let certo = imagem.map(|i| alloc::format!("{}\n", crate::slots::hex(&i)));
+    let outro = alloc::format!("{}\n", "5a".repeat(32));
+    let injetados = crate::boot_medido::injetar_de_teste(None);
+    let (guardado, _) = crate::configuracao::trocar_de_teste();
+    let r = (|| -> Resultado {
+        let codigos = |declarado: Option<&[u8]>, mu0: &Medicao| {
+            crate::configuracao::aplicar_de_teste(&[("plataforma/iniciador", declarado)]);
+            let _ = crate::boot_medido::conferir_para_nascer(mu0, &oito);
+            registro_tcg::falhas_do_nascimento()
+                .map(|(_, c)| c)
+                .ok_or("a cadeia do nascimento")
+        };
+        let tem = |c: &[String], codigo: &str| c.iter().any(|x| x == codigo);
+        if !tem(&codigos(None, &mu0)?, "declarado=ausente") {
+            return Err("o gancho nao deu o declarado ausente");
+        }
+        if !tem(&codigos(Some(b"XYZ\n"), &mu0)?, "declarado=ilegivel") {
+            return Err("o gancho nao deu o declarado ilegivel");
+        }
+        if !tem(
+            &codigos(Some(outro.as_bytes()), &incoerente)?,
+            "leitura=incoerente",
+        ) {
+            return Err("o gancho nao deu a leitura incoerente");
+        }
+        if let Some(certo) = &certo {
+            if !tem(
+                &codigos(Some(outro.as_bytes()), &mu0)?,
+                "pcr4=nao declarado",
+            ) {
+                return Err("o gancho nao deu o declarado que nao e a imagem do PCR 4");
+            }
+            let c = codigos(Some(certo.as_bytes()), &mu0)?;
+            if c != [String::from("loc=0")] {
+                crate::log_error!("teste", "{:?}", c);
+                return Err("o gancho com o declarado certo nao deu so a localidade 0");
+            }
+        }
+        Ok(())
+    })();
+    crate::configuracao::devolver_de_teste(guardado);
+    crate::boot_medido::injetar_de_teste(injetados);
+    r
+}

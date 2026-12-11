@@ -36,9 +36,13 @@
 //! pelo `cargo xtask invariantes` —, depois da decisão `Nascer`, que só sai
 //! sem nenhum índice do Duke no TPM: sem o índice de geração nenhum S2
 //! abre, sem ele nenhuma semente abre, e o S1 sozinho não serve. Um defeito
-//! do leitor nesse boot só controla o próprio nascimento. O resíduo — um
-//! interpositor que mente "ausente" no `NV_ReadPublic` sem sessão — já abre
-//! tudo num boot legítimo, e não ganha nada novo.
+//! do leitor nesse boot só controla o próprio nascimento. "Nenhum índice"
+//! só se lê com a hierarquia do dono ligada: desligada (`shEnable`, o que
+//! qualquer código da localidade 0 faz, com a senha vazia do dono), o TPM
+//! diz "não existe" para todo índice dele, e
+//! [`crate::persistencia::indices_do_duke_no_tpm`] recusa antes da decisão.
+//! O resíduo — um interpositor que mente "ausente" no `NV_ReadPublic` sem
+//! sessão — já abre tudo num boot legítimo, e não ganha nada novo.
 //!
 //! # A cadeia de medições (a (g))
 //!
@@ -897,7 +901,12 @@ pub(crate) fn avaliar_o_registro(
                 .chain(juntos.into_iter().flatten())
                 .chain(erro_da_juncao.map(Err))
                 .inspect(|e| {
-                    if let Ok(e) = e {
+                    // O `EV_NO_ACTION` não estende PCR nenhum: a conta do
+                    // PCR 8 é a dos medidos, como a da I3 (o adversário da
+                    // I6.1, achado 5).
+                    if let Ok(e) = e
+                        && e.tipo != leitor::EV_NO_ACTION
+                    {
                         ver(e);
                     }
                 });
@@ -942,7 +951,8 @@ fn avaliar_a_copia(
 ///
 /// Fora do fecho, um defeito explorável do leitor com os PCR ainda bons
 /// abriria um selo medido. O nascimento só existe quando a decisão deu
-/// `Nascer` — nenhum índice do Duke no TPM —, e então nenhum S2 nem semente
+/// `Nascer` — nenhum índice do Duke no TPM, com a hierarquia do dono
+/// ligada —, e então nenhum S2 nem semente
 /// abre: o leitor fica fora da TCB das identidades que já existem. Só
 /// [`crate::boot_medido`] chama esta função, e só depois da decisão — o
 /// `cargo xtask invariantes` confere quem a chama.
