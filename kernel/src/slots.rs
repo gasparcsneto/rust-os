@@ -498,8 +498,9 @@ pub fn conferir_e_montar() {
 
 /// As configurações aprovadas que o journal guarda no estado da
 /// atualização (R13-I4, §8.1): o `C_a` da ativa e o `C_c` da candidata, se
-/// há uma. **Só servem às funções de selar** — a previsão do conjunto vivo,
-/// a reconstrução da área, o passo R. Nenhum caminho aceita ou recusa uma
+/// há uma, e a plataforma prevista de cada uma (a C-3 (p), a I6.3). **Só
+/// servem às funções de selar** — a previsão do conjunto vivo, a
+/// reconstrução da área, o passo R. Nenhum caminho aceita ou recusa uma
 /// configuração comparando a raiz com elas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Configuracoes {
@@ -507,35 +508,165 @@ pub struct Configuracoes {
     pub ativa: [u8; TAM_RESUMO],
     /// O `C_c`.
     pub candidata: Option<[u8; TAM_RESUMO]>,
+    /// A plataforma prevista da `C_a` e a da `C_c`.
+    pub plataformas: Plataformas,
 }
 
+/// A plataforma prevista de uma configuração aprovada (a C-3 (p), a I6.3):
+/// os PCR do firmware que a previsão do selo põe no lugar dos lidos agora
+/// para os membros dela ([`crate::selo::prever`]). Um PCR ausente é o de
+/// agora — a linha de base, como antes da (p).
+///
+/// Só o PCR 4 (o iniciador) nesta versão. O lugar do PCR 7 (as variáveis do
+/// Secure Boot, a I6.4) já existe no campo ([`TAM_DA_PLATAFORMA`]): esta
+/// versão nunca o grava, e recusa lê-lo — um journal que o tenha é de uma
+/// versão que o prevê.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Plataforma {
+    /// O PCR 4 previsto; `None`, o de agora.
+    pub pcr4: Option<[u8; TAM_RESUMO]>,
+}
+
+impl Plataforma {
+    /// A plataforma de agora: nenhum PCR previsto.
+    pub const DE_AGORA: Plataforma = Plataforma { pcr4: None };
+
+    /// A forma no campo: a máscara, o PCR 4 e o lugar do PCR 7, sempre zero
+    /// nesta versão.
+    fn em_bytes(&self, v: &mut Vec<u8>) {
+        let mascara = if self.pcr4.is_some() { COM_O_PCR4 } else { 0 };
+        v.push(mascara);
+        v.extend_from_slice(&self.pcr4.unwrap_or([0; TAM_RESUMO]));
+        v.extend_from_slice(&[0; TAM_RESUMO]);
+    }
+
+    /// A plataforma de [`TAM_DA_PLATAFORMA`] bytes. Uma forma só para cada
+    /// plataforma: um bit da máscara que esta versão não conhece, o PCR 7, e
+    /// os bytes de um PCR ausente que não são zero, recusam.
+    fn dos_bytes(b: &[u8]) -> Result<Plataforma, &'static str> {
+        let [mascara, resto @ ..] = b else {
+            return Err("a plataforma prevista no journal nao tem o tamanho");
+        };
+        if resto.len() != 2 * TAM_RESUMO {
+            return Err("a plataforma prevista no journal nao tem o tamanho");
+        }
+        if mascara & COM_O_PCR7 != 0 {
+            return Err("a plataforma prevista no journal tem o PCR 7, que esta versao nao preve");
+        }
+        if mascara & !COM_O_PCR4 != 0 {
+            return Err("a plataforma prevista no journal tem uma marca desconhecida");
+        }
+        let (pcr4, pcr7) = resto.split_at(TAM_RESUMO);
+        if pcr7.iter().any(|&x| x != 0)
+            || (mascara & COM_O_PCR4 == 0 && pcr4.iter().any(|&x| x != 0))
+        {
+            return Err("a plataforma prevista no journal tem bytes num PCR ausente");
+        }
+        Ok(Plataforma {
+            pcr4: (mascara & COM_O_PCR4 != 0).then(|| {
+                let mut r = [0u8; TAM_RESUMO];
+                r.copy_from_slice(pcr4);
+                r
+            }),
+        })
+    }
+}
+
+/// A plataforma prevista da `C_a` e a da `C_c`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Plataformas {
+    /// A da `C_a`.
+    pub ativa: Plataforma,
+    /// A da `C_c`: sem candidata, a de agora.
+    pub candidata: Plataforma,
+}
+
+impl Plataformas {
+    /// As duas de agora: o campo sem a plataforma, como antes da (p).
+    pub const DE_AGORA: Plataformas = Plataformas {
+        ativa: Plataforma::DE_AGORA,
+        candidata: Plataforma::DE_AGORA,
+    };
+}
+
+/// O tamanho de uma plataforma no campo: a máscara (um byte), o PCR 4 e o
+/// lugar do PCR 7.
+pub const TAM_DA_PLATAFORMA: usize = 1 + 2 * TAM_RESUMO;
+/// O bit da máscara do PCR 4 previsto.
+const COM_O_PCR4: u8 = 1;
+/// O bit do PCR 7 previsto: o lugar da I6.4.
+const COM_O_PCR7: u8 = 2;
+
 impl Configuracoes {
-    /// O campo do journal: o `C_a`, e o `C_c` depois dele, se há.
+    /// A plataforma prevista para a configuração `c`: a da `C_a`, a da
+    /// `C_c`, ou, de outra, a de agora.
+    pub fn plataforma_de(&self, c: &[u8; TAM_RESUMO]) -> Plataforma {
+        if *c == self.ativa {
+            self.plataformas.ativa
+        } else if Some(*c) == self.candidata {
+            self.plataformas.candidata
+        } else {
+            Plataforma::DE_AGORA
+        }
+    }
+
+    /// O campo do journal: o `C_a`, e o `C_c` depois dele, se há — como
+    /// antes da (p) quando as duas plataformas são as de agora (32 ou 64
+    /// bytes); senão, cada `C` seguido da plataforma dele (97 ou 194 bytes).
     pub(crate) fn em_bytes(&self) -> Vec<u8> {
+        let com_plataforma = self.plataformas.ativa != Plataforma::DE_AGORA
+            || (self.candidata.is_some() && self.plataformas.candidata != Plataforma::DE_AGORA);
         let mut v = self.ativa.to_vec();
+        if com_plataforma {
+            self.plataformas.ativa.em_bytes(&mut v);
+        }
         if let Some(c) = self.candidata {
             v.extend_from_slice(&c);
+            if com_plataforma {
+                self.plataformas.candidata.em_bytes(&mut v);
+            }
         }
         v
     }
 
-    /// O campo do journal lido: vazio é nenhuma (o journal de antes do
-    /// campo); 32 bytes, o `C_a`; 64, o `C_a` e o `C_c`.
-    fn dos_bytes(b: &[u8]) -> Result<Option<Configuracoes>, &'static str> {
+    /// O campo do journal lido, pelo tamanho: vazio é nenhuma (o journal de
+    /// antes do campo); 32 bytes, o `C_a`; 64, o `C_a` e o `C_c` — as duas
+    /// plataformas as de agora, como antes da (p) —; 97, o `C_a` e a
+    /// plataforma dele; 194, o `C_a` e o `C_c`, cada um com a sua.
+    pub(crate) fn dos_bytes(b: &[u8]) -> Result<Option<Configuracoes>, &'static str> {
         let resumo = |x: &[u8]| -> [u8; TAM_RESUMO] {
             let mut r = [0u8; TAM_RESUMO];
             r.copy_from_slice(x);
             r
         };
+        const COM: usize = TAM_RESUMO + TAM_DA_PLATAFORMA;
         match b.len() {
             0 => Ok(None),
             TAM_RESUMO => Ok(Some(Configuracoes {
                 ativa: resumo(b),
                 candidata: None,
+                plataformas: Plataformas::DE_AGORA,
             })),
             n if n == 2 * TAM_RESUMO => Ok(Some(Configuracoes {
                 ativa: resumo(&b[..TAM_RESUMO]),
                 candidata: Some(resumo(&b[TAM_RESUMO..])),
+                plataformas: Plataformas::DE_AGORA,
+            })),
+            COM => Ok(Some(Configuracoes {
+                ativa: resumo(&b[..TAM_RESUMO]),
+                candidata: None,
+                plataformas: Plataformas {
+                    ativa: Plataforma::dos_bytes(&b[TAM_RESUMO..])?,
+                    candidata: Plataforma::DE_AGORA,
+                },
+            })),
+            n if n == 2 * COM => Ok(Some(Configuracoes {
+                ativa: resumo(&b[..TAM_RESUMO]),
+                candidata: Some(resumo(&b[COM..COM + TAM_RESUMO])),
+                plataformas: Plataformas {
+                    ativa: Plataforma::dos_bytes(&b[TAM_RESUMO..COM])?,
+                    candidata: Plataforma::dos_bytes(&b[COM + TAM_RESUMO..])?,
+                },
             })),
             _ => Err("a configuracao do estado de atualizacao no journal nao tem o tamanho"),
         }
@@ -581,7 +712,9 @@ pub fn configuracoes_do_journal() -> Option<Configuracoes> {
 }
 
 /// O campo das configurações de uma entrada nova do estado da atualização:
-/// as do journal; num journal sem elas, o `C` medido neste boot como `C_a`
+/// as do journal, com a plataforma prevista de cada uma (a C-3 (p): a
+/// compactação e o desfecho de uma versão a levam assim, sem ordem nova);
+/// num journal sem elas, o `C` medido neste boot como `C_a`
 /// — a linha de base, que o nascimento leva (o desenho, §2.5, passo 6): a
 /// identidade deste boot abriu, ou nasceu, nesta configuração. Vazio sem
 /// medição.
@@ -591,6 +724,7 @@ pub fn campo_das_configuracoes() -> Vec<u8> {
             crate::configuracao::medida().map(|m| Configuracoes {
                 ativa: m.c,
                 candidata: None,
+                plataformas: Plataformas::DE_AGORA,
             })
         })
         .map_or(Vec::new(), |c| c.em_bytes())

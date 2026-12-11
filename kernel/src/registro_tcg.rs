@@ -201,6 +201,8 @@ pub unsafe fn destravar() {
         RESULTADO.force_unlock();
         DO_NASCIMENTO.force_unlock();
         DEPOIS_DO_FECHO.force_unlock();
+        #[cfg(feature = "modo-teste")]
+        PLATAFORMA_INJETADA.force_unlock();
     }
 }
 
@@ -992,6 +994,75 @@ pub(crate) fn falhas_do_nascimento() -> Option<(Vec<String>, Vec<String>)> {
             .as_ref()
             .map(|c| (c.falhas(), c.codigos()))
     })
+}
+
+/// O que a (p) do PCR 4 (a C-3, a I6.3) lê da cadeia de depois do fecho
+/// deste boot: pequeno, e extraído dentro da trava — a cadeia tem uns 3 KiB,
+/// e o `configure` roda no fio do gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResumoDaPlataforma {
+    /// Se houve registro conferido: a cadeia foi avaliada. Sem ele — o
+    /// `-kernel`, o firmware sem TCG2, o registro recusado —, nada se prevê.
+    pub avaliada: bool,
+    /// A (g): a cadeia é o boot medido válido ([`Cadeia::valida`]).
+    pub valida: bool,
+    /// Quantas imagens o PCR 4 tem.
+    pub imagens: u32,
+    /// O resumo do PCR 4, se ele reproduziu o lido e passou nas regras.
+    pub resumo4: Option<cadeia_tcg::Resumo4>,
+}
+
+impl ResumoDaPlataforma {
+    /// O resumo de uma cadeia.
+    pub fn da(c: &Cadeia) -> ResumoDaPlataforma {
+        match &c.avaliacao {
+            Ok(a) => ResumoDaPlataforma {
+                avaliada: true,
+                valida: c.valida(),
+                imagens: a.imagens_no_pcr4(),
+                resumo4: a.resumo4().copied(),
+            },
+            Err(_) => ResumoDaPlataforma {
+                avaliada: false,
+                valida: false,
+                imagens: 0,
+                resumo4: None,
+            },
+        }
+    }
+}
+
+/// O resumo da plataforma da cadeia **de depois do fecho** deste boot — a
+/// que [`conferir`] avaliou da cópia do registro contra os PCR 0–7 da
+/// leitura autenticada —, ou `None` antes da conferência. Nenhuma leitura
+/// nova: é a cadeia guardada (a (p) não lê o registro antes do fecho).
+pub(crate) fn plataforma_depois_do_fecho() -> Option<ResumoDaPlataforma> {
+    #[cfg(feature = "modo-teste")]
+    if let Some(injetada) = crate::arch::sem_interrupcoes(|| *PLATAFORMA_INJETADA.lock()) {
+        return injetada;
+    }
+    crate::arch::sem_interrupcoes(|| {
+        DEPOIS_DO_FECHO
+            .lock()
+            .as_deref()
+            .map(ResumoDaPlataforma::da)
+    })
+}
+
+/// O resumo da plataforma que a suíte põe no lugar do deste boot: os boots
+/// simulados no PCR 23 não têm PCR 4.
+#[cfg(feature = "modo-teste")]
+#[allow(clippy::type_complexity)]
+static PLATAFORMA_INJETADA: Mutex<Option<Option<ResumoDaPlataforma>>> = Mutex::new(None);
+
+/// Só para a suíte: o resumo da plataforma de depois do fecho no lugar do
+/// deste boot — `Some(None)`, nenhum registro conferido; `None` volta ao de
+/// verdade. Devolve o de antes.
+#[cfg(feature = "modo-teste")]
+pub fn injetar_a_plataforma_de_teste(
+    p: Option<Option<ResumoDaPlataforma>>,
+) -> Option<Option<ResumoDaPlataforma>> {
+    crate::arch::sem_interrupcoes(|| core::mem::replace(&mut *PLATAFORMA_INJETADA.lock(), p))
 }
 
 /// Só para a suíte: a cadeia de depois do fecho deste boot, numa caixa.

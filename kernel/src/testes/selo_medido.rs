@@ -938,7 +938,7 @@ use atualizacao::cadeia_tcg::{Avaliacao, Falha};
 /// Os registros reais do QEMU da I6.0 (`atualizacao/tests/registros/`, a
 /// origem de cada um na doc dos testes de `cadeia_tcg`): o nome, os bytes,
 /// os PCR 0–7 em texto, e se o firmware mede a imagem no PCR 4.
-const REAIS: [(&str, &[u8], &str, bool); 3] = [
+pub(super) const REAIS: [(&str, &[u8], &str, bool); 3] = [
     (
         "ovmf-2024.02-x86_64-depuracao",
         include_bytes!(
@@ -970,7 +970,7 @@ const REAIS: [(&str, &[u8], &str, bool); 3] = [
 ];
 
 /// Os PCR 0–7 de um `.pcr`: oito linhas de 64 dígitos hexadecimais.
-fn pcrs_do_texto(t: &str) -> Result<[[u8; 32]; 8], &'static str> {
+pub(super) fn pcrs_do_texto(t: &str) -> Result<[[u8; 32]; 8], &'static str> {
     let mut v = [[0u8; 32]; 8];
     let mut n = 0;
     for l in t.lines().filter(|l| !l.trim().is_empty()) {
@@ -995,7 +995,7 @@ fn falhas_puras(c: &Cadeia) -> Result<&[Falha], &'static str> {
 }
 
 /// Os algoritmos que o Spec ID do registro declara, cada um com o tamanho.
-fn algoritmos(registro: &[u8]) -> Result<Vec<(u16, u16)>, &'static str> {
+pub(super) fn algoritmos(registro: &[u8]) -> Result<Vec<(u16, u16)>, &'static str> {
     let u32_em = |i: usize| -> Result<u32, &'static str> {
         Ok(u32::from_le_bytes(
             registro
@@ -1022,7 +1022,13 @@ fn algoritmos(registro: &[u8]) -> Result<Vec<(u16, u16)>, &'static str> {
 
 /// Um `TCG_PCR_EVENT2` com os `algs` do registro: o SHA-256 `sha256`, os
 /// outros resumos zerados.
-fn evento2(algs: &[(u16, u16)], pcr: u32, tipo: u32, sha256: &[u8; 32], dado: &[u8]) -> Vec<u8> {
+pub(super) fn evento2(
+    algs: &[(u16, u16)],
+    pcr: u32,
+    tipo: u32,
+    sha256: &[u8; 32],
+    dado: &[u8],
+) -> Vec<u8> {
     let mut e = Vec::new();
     e.extend_from_slice(&pcr.to_le_bytes());
     e.extend_from_slice(&tipo.to_le_bytes());
@@ -1043,7 +1049,7 @@ fn evento2(algs: &[(u16, u16)], pcr: u32, tipo: u32, sha256: &[u8; 32], dado: &[
 /// O registro real do OVMF com o `StartupLocality` `l` logo depois do Spec
 /// ID e `n_m` eventos do `ev_m` no PCR 8 no fim, e os PCR 0–7 que um TPM
 /// que partiu de `l` leria.
-fn sintetico(
+pub(super) fn sintetico(
     l: u8,
     ev_m: &atualizacao::medicao::Evento,
     n_m: usize,

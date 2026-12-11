@@ -743,13 +743,37 @@ pub fn cresce(antes: &[Membro], depois: &[Membro]) -> bool {
     d.iter().any(|m| !a.contains(m))
 }
 
+/// O PCR do iniciador, que a plataforma prevista pode trocar (a C-3 (p)).
+const PCR_DO_INICIADOR: u32 = 4;
+
 /// A previsão da medição de `m` (§3.1): os PCR do firmware lidos `agora`,
-/// e o PCR 8 pela fórmula do nascimento, `E(E(0, H(ev(M))), H(ev(C)))`, com
-/// a arquitetura deste kernel ([`crate::boot_medido::pcr8_esperado`]).
-pub fn prever(m: &Membro, agora: &Medicao) -> Result<Medicao, &'static str> {
+/// menos o PCR 4 que a plataforma prevista de `m.configuracao` nas
+/// `configuracoes` aprovadas diz (a C-3 (p), a I6.3: o iniciador aprovado
+/// pela configuração) — sem ela, o de agora, a linha de base —, e o PCR 8
+/// pela fórmula do nascimento, `E(E(0, H(ev(M))), H(ev(C)))`, com a
+/// arquitetura deste kernel ([`crate::boot_medido::pcr8_esperado`]).
+///
+/// Por isso o passo R num boot sob a `C_c` sela os membros da `C_a` com o
+/// PCR 4 **de antes**, e o inverso. Uma seleção sem o PCR 4 — a dos boots
+/// simulados da suíte, no PCR 23 — não tem o que trocar. O PCR 0, o 2 e o 7
+/// são sempre os de agora: nenhuma janela os prevê (a C-3).
+pub fn prever(
+    m: &Membro,
+    agora: &Medicao,
+    configuracoes: Option<&crate::slots::Configuracoes>,
+) -> Result<Medicao, &'static str> {
     let ev_m = crate::registro_tcg::evento_do_manifesto(&m.versao);
     let ev_c = crate::configuracao::evento_de(&m.configuracao);
     let mut mu = agora.clone();
+    let plataforma = configuracoes.map_or(crate::slots::Plataforma::DE_AGORA, |c| {
+        c.plataforma_de(&m.configuracao)
+    });
+    if let Some(pcr4) = plataforma.pcr4
+        && mu.selecao().contem(PCR_DO_INICIADOR)
+        && !mu.definir(PCR_DO_INICIADOR, &pcr4)
+    {
+        return Err("a selecao dos selos nao aceitou o PCR 4 previsto");
+    }
     if !mu.definir(8, &crate::boot_medido::pcr8_esperado(&ev_m, &ev_c)) {
         return Err("a selecao dos selos nao tem o PCR 8");
     }
@@ -758,21 +782,30 @@ pub fn prever(m: &Membro, agora: &Medicao) -> Result<Medicao, &'static str> {
 
 /// As medições do conjunto vivo que a área sela ([`selados`]), previstas a
 /// partir do journal — o estado da atualização e as configurações
-/// aprovadas — e dos PCR do firmware lidos agora pela âncora. Sem nenhum
-/// membro, a recusa: nada se sela, e nada avança.
+/// aprovadas, com a plataforma de cada uma — e dos PCR do firmware lidos
+/// agora pela âncora. Sem nenhum membro, a recusa: nada se sela, e nada
+/// avança.
 pub(crate) fn medicoes_vivas() -> Result<Vec<Medicao>, &'static str> {
-    medicoes_de(&selados(
-        crate::slots::estado_do_journal().as_ref(),
-        crate::slots::configuracoes_do_journal().as_ref(),
-    ))
+    let configuracoes = crate::slots::configuracoes_do_journal();
+    medicoes_de(
+        &selados(
+            crate::slots::estado_do_journal().as_ref(),
+            configuracoes.as_ref(),
+        ),
+        configuracoes.as_ref(),
+    )
 }
 
 /// As medições de `membros`, previstas dos PCR do firmware lidos agora pela
-/// âncora e do PCR 8 pela fórmula ([`prever`]). O A2 de um avanço as pede
-/// para os membros de `L₁` — o conjunto vivo depois do registro —, e o passo
-/// R para os do journal ([`medicoes_vivas`]). Sem nenhum membro, a recusa:
-/// nada se sela, e nada avança.
-pub(crate) fn medicoes_de(membros: &[Membro]) -> Result<Vec<Medicao>, &'static str> {
+/// âncora, da plataforma de cada configuração em `configuracoes` e do PCR 8
+/// pela fórmula ([`prever`]). O A2 de um avanço as pede para os membros de
+/// `L₁` — o conjunto vivo depois do registro, com as configurações que ele
+/// grava —, e o passo R para os do journal ([`medicoes_vivas`]). Sem nenhum
+/// membro, a recusa: nada se sela, e nada avança.
+pub(crate) fn medicoes_de(
+    membros: &[Membro],
+    configuracoes: Option<&crate::slots::Configuracoes>,
+) -> Result<Vec<Medicao>, &'static str> {
     let a = ativo().ok_or("a identidade deste boot nao veio do selo")?;
     #[cfg(feature = "modo-teste")]
     if let Some(v) = a.vivas {
@@ -782,7 +815,10 @@ pub(crate) fn medicoes_de(membros: &[Membro]) -> Result<Vec<Medicao>, &'static s
         return Err("o conjunto vivo nao se calcula: sem a versao ou sem a configuracao");
     }
     let agora = persistencia::ler_os_pcrs(a.onde.selecao).map_err(|e| e.motivo())?;
-    membros.iter().map(|m| prever(m, &agora)).collect()
+    membros
+        .iter()
+        .map(|m| prever(m, &agora, configuracoes))
+        .collect()
 }
 
 /// A auditoria do passo R (A15): como `system.identity`, em nome do kernel,

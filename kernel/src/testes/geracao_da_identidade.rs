@@ -739,6 +739,7 @@ pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
     let conf = crate::slots::Configuracoes {
         ativa: [0xCA; 32],
         candidata: None,
+        plataformas: crate::slots::Plataformas::DE_AGORA,
     };
     let membro = |v: u8| Membro {
         versao: [v; 32],
@@ -751,6 +752,7 @@ pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
     let com_cc = crate::slots::Configuracoes {
         ativa: [0xCA; 32],
         candidata: Some([0xCC; 32]),
+        plataformas: crate::slots::Plataformas::DE_AGORA,
     };
     if selo::conjunto_vivo(Some(&so_a), Some(&com_cc)).len() != 2
         || selo::conjunto_vivo(Some(&com_c), Some(&com_cc)).len() != 4
@@ -795,6 +797,7 @@ pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
     let confirmada = crate::slots::Configuracoes {
         ativa: [0xCC; 32],
         candidata: None,
+        plataformas: crate::slots::Plataformas::DE_AGORA,
     };
     if !selo::cresce(&l(&so_a), &l(&com_c))
         || selo::cresce(&l(&com_c), &l(&so_a))
@@ -854,7 +857,7 @@ pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
     let mut agora = Medicao::nova(selecao, &[[0x11; 32]; 5]).ok_or("a medicao de teste")?;
     agora.definir(8, &[0x99; 32]);
     let m = membro(0xA1);
-    let prevista = selo::prever(&m, &agora)?;
+    let prevista = selo::prever(&m, &agora, None)?;
     let ev_m = crate::registro_tcg::evento_do_manifesto(&m.versao);
     let ev_c = crate::configuracao::evento_de(&m.configuracao);
     crate::boot_medido::pcr8_pela_formula(&prevista, Some(&ev_m), Some(&ev_c))?;
@@ -863,7 +866,7 @@ pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
             return Err("a previsao mudou um PCR do firmware");
         }
     }
-    if selo::prever(&membro(0xC1), &agora)? == prevista {
+    if selo::prever(&membro(0xC1), &agora, None)? == prevista {
         return Err("outra versao deu a mesma previsao");
     }
     Ok(())
@@ -1040,6 +1043,7 @@ pub fn o_gatilho_pelo_registro() -> Resultado {
     let conf = crate::slots::Configuracoes {
         ativa: [0xCA; 32],
         candidata: None,
+        plataformas: crate::slots::Plataformas::DE_AGORA,
     };
     let entrada = |e: &Estado| {
         let (a, c) = crate::slots::campos(e);
@@ -1137,6 +1141,7 @@ fn com_o_estado(estado: Estado, f: impl FnOnce() -> Resultado) -> Resultado {
     let conf = crate::slots::Configuracoes {
         ativa: CONF,
         candidata: None,
+        plataformas: crate::slots::Plataformas::DE_AGORA,
     };
     let antes = crate::slots::trocar_o_estado_de_teste(Some(estado), Some(conf));
     let r = f();
@@ -1175,6 +1180,7 @@ fn o_estado_em_memoria(e: Estado) {
     let conf = crate::slots::Configuracoes {
         ativa: CONF,
         candidata: None,
+        plataformas: crate::slots::Plataformas::DE_AGORA,
     };
     crate::slots::trocar_o_estado_de_teste(Some(e), Some(conf));
 }
@@ -1355,6 +1361,7 @@ pub fn o_cancelamento_com_a_vez_antes_da_ordem() -> Resultado {
             let conf = crate::slots::Configuracoes {
                 ativa: CONF,
                 candidata: None,
+                plataformas: crate::slots::Plataformas::DE_AGORA,
             };
             crate::slots::trocar_o_estado_de_teste(Some(com_c), Some(conf));
             crate::persistencia::gravar_a_operacao_de_teste(
@@ -1420,6 +1427,7 @@ pub fn a_instalacao_sela_a_candidata_na_geracao_de_agora() -> Resultado {
             let conf = crate::slots::Configuracoes {
                 ativa: CONF,
                 candidata: None,
+                plataformas: crate::slots::Plataformas::DE_AGORA,
             };
             for corte in [false, true] {
                 if corte {
@@ -2024,6 +2032,7 @@ pub fn o_controle_so_aponta_a_tentativa_com_a_area() -> Resultado {
         let conf = crate::slots::Configuracoes {
             ativa: CONF,
             candidata: None,
+            plataformas: crate::slots::Plataformas::DE_AGORA,
         };
         let r = com_o_estado(so_a, || {
             for corte in [true, false] {
@@ -2104,6 +2113,7 @@ pub fn a_reconciliacao_so_aponta_a_tentativa_com_a_area() -> Resultado {
         let conf = crate::slots::Configuracoes {
             ativa: CONF,
             candidata: None,
+            plataformas: crate::slots::Plataformas::DE_AGORA,
         };
         let r = com_o_estado(real, || {
             selo::ativar_de_teste(Some((
@@ -2198,6 +2208,7 @@ pub fn o_passo_r_antes_do_avanco_nao_acrescenta_a_tentativa() -> Resultado {
         let conf = crate::slots::Configuracoes {
             ativa: CONF,
             candidata: None,
+            plataformas: crate::slots::Plataformas::DE_AGORA,
         };
         let r = com_o_estado(real, || {
             selo::ativar_de_teste(Some((
@@ -2331,6 +2342,7 @@ fn o_fora_sem_a_area(onde_falha: ForaSemArea) -> Resultado {
         let conf = crate::slots::Configuracoes {
             ativa: CONF,
             candidata: None,
+            plataformas: crate::slots::Plataformas::DE_AGORA,
         };
         let r = com_o_estado(real, || {
             let do_journal = alloc::vec![mu_a.clone(), mu_b.clone()];
@@ -2453,10 +2465,12 @@ pub fn o_a3_do_avanco_nao_acrescenta_a_tentativa_sem_a_area() -> Resultado {
         let com_cc = crate::slots::Configuracoes {
             ativa: CONF,
             candidata: Some(CONF_CANDIDATA),
+            plataformas: crate::slots::Plataformas::DE_AGORA,
         };
         let so_ca = crate::slots::Configuracoes {
             ativa: CONF,
             candidata: None,
+            plataformas: crate::slots::Plataformas::DE_AGORA,
         };
         let r = com_o_estado(real, || {
             selo::ativar_de_teste(Some((
@@ -2608,10 +2622,12 @@ pub fn o_cancel_da_configuracao_no_boot_dela_reinicia() -> Resultado {
         let com_cc = crate::slots::Configuracoes {
             ativa: CONF,
             candidata: Some(CONF_CANDIDATA),
+            plataformas: crate::slots::Plataformas::DE_AGORA,
         };
         let so_ca = crate::slots::Configuracoes {
             ativa: CONF,
             candidata: None,
+            plataformas: crate::slots::Plataformas::DE_AGORA,
         };
         let r = com_o_estado(real, || {
             let k = crate::persistencia::geracao_da_selagem_de_teste()?;
@@ -2677,10 +2693,12 @@ pub fn o_passo_r_fora_na_configuracao_para_com_o_motivo() -> Resultado {
         let com_cc = crate::slots::Configuracoes {
             ativa: CONF,
             candidata: Some(CONF_CANDIDATA),
+            plataformas: crate::slots::Plataformas::DE_AGORA,
         };
         let so_ca = crate::slots::Configuracoes {
             ativa: CONF,
             candidata: None,
+            plataformas: crate::slots::Plataformas::DE_AGORA,
         };
         let r = com_o_estado(real, || {
             // A área do `configure`: a medição da `C_a` e a da `C_c` em `k`.

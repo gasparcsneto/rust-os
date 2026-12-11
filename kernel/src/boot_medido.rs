@@ -59,6 +59,17 @@
 //! da localidade 0 não chega ao mesmo PCR 0. O documento das classes da C-4
 //! (a) o escreve.
 //!
+//! # A (p) do PCR 4: a troca do iniciador prevista (a C-3, a I6.3)
+//!
+//! O `configure` que troca o `plataforma/iniciador` prevê o PCR 4 da `C_c`
+//! pelo registro deste boot **conferido depois do fecho** — a cadeia que
+//! [`crate::registro_tcg::conferir`] guardou, sem leitura nova —, com a
+//! imagem trocada pelo Authenticode novo ([`prever_o_pcr4`]); a
+//! confirmação confere a imagem e o PCR 4 do boot sob a `C_c`
+//! ([`conferir_a_plataforma_nova`]). Na produção, as duas pedem a (g) deste
+//! boot válida; nas de bancada, não, como no nascimento. As funções puras
+//! recebem a compilação, e a suíte as confere nos dois sentidos.
+//!
 //! # A suíte
 //!
 //! A suíte simula boots no PCR 23 (`testes/boots_simulados.rs`), sem o PCR 8
@@ -287,6 +298,128 @@ pub fn pcr8_pela_formula(
         Some(_) => Err("o PCR 8 nao e E(E(0, ev(M)), ev(C)) com o M do slot e o C deste boot"),
         None => Err("a medicao nao tem o PCR 8"),
     }
+}
+
+// ---------------------------------------------------------------------------
+// A (p) do PCR 4: a troca do iniciador prevista (a C-3, a I6.3)
+// ---------------------------------------------------------------------------
+
+/// Sem o registro conferido depois do fecho neste boot — o `-kernel`, o
+/// firmware sem TCG2, o registro recusado —, a plataforma nova não se
+/// prevê.
+pub const SEM_REGISTRO_CONFERIDO: &str =
+    "sem o registro de eventos conferido neste boot: a plataforma nova nao se preve";
+/// Na produção, sem a (g) deste boot válida.
+pub const SEM_A_G: &str =
+    "o boot medido deste boot nao e valido (a (g)): a plataforma nova nao se preve";
+/// O PCR 4 sem exatamente uma imagem.
+pub const IMAGENS_NO_PCR4: &str =
+    "o PCR 4 deste boot nao tem exatamente uma imagem: a plataforma nova nao se preve";
+/// O registro que não reproduz o PCR 4 (ou um PCR 4 fora das regras).
+pub const PCR4_NAO_REPRODUZ: &str =
+    "o registro deste boot nao reproduz o PCR 4: a plataforma nova nao se preve";
+/// A imagem do PCR 4 que não é o iniciador declarado da `C_a`.
+pub const NAO_E_A_DECLARADA: &str = "a plataforma de agora nao e a declarada: a imagem do PCR 4 nao e o plataforma/iniciador da configuracao ativa";
+/// Na confirmação, a imagem do PCR 4 que não é a da `C_c`.
+pub const NAO_E_A_APROVADA: &str =
+    "a imagem do PCR 4 deste boot nao e o plataforma/iniciador da configuracao nova";
+/// Na confirmação, o PCR 4 lido que não é o previsto.
+pub const NAO_E_O_PREVISTO: &str = "o PCR 4 deste boot nao e o previsto para a configuracao nova";
+
+/// O PCR 4 deste boot e o previsto com o iniciador novo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pcr4Previsto {
+    /// O de agora, reproduzido pelo registro conferido: o lido.
+    pub agora: [u8; 32],
+    /// O previsto: os mesmos eventos, com a imagem trocada.
+    pub previsto: [u8; 32],
+}
+
+/// O resumo do PCR 4 de um registro conferido, com as recusas comuns à
+/// previsão e à confirmação: sem registro; na `producao`, sem a (g); sem
+/// exatamente uma imagem; sem reproduzir.
+fn resumo4_conferido(
+    p: Option<&crate::registro_tcg::ResumoDaPlataforma>,
+    producao: bool,
+) -> Result<&atualizacao::cadeia_tcg::Resumo4, &'static str> {
+    let p = p.filter(|p| p.avaliada).ok_or(SEM_REGISTRO_CONFERIDO)?;
+    if producao && !p.valida {
+        return Err(SEM_A_G);
+    }
+    if p.imagens != 1 {
+        return Err(IMAGENS_NO_PCR4);
+    }
+    p.resumo4.as_ref().ok_or(PCR4_NAO_REPRODUZ)
+}
+
+/// A (p) do PCR 4, pura (o desenho da I6, §3.2): do resumo `p` do registro
+/// deste boot conferido depois do fecho, o PCR 4 de agora e o que o
+/// iniciador de Authenticode `novo` daria no lugar da imagem
+/// (`atualizacao::cadeia_tcg::prever_pcr4`). Recusa sem o registro
+/// conferido, na `producao` sem a (g) válida, sem exatamente uma imagem no
+/// PCR 4, com o registro que não o reproduz, e com a imagem que não é o
+/// iniciador `declarado` da `C_a` — a linha de base declarada.
+pub fn prever_o_pcr4(
+    p: Option<&crate::registro_tcg::ResumoDaPlataforma>,
+    declarado: Declarado,
+    novo: &[u8; 32],
+    producao: bool,
+) -> Result<Pcr4Previsto, &'static str> {
+    let r = resumo4_conferido(p, producao)?;
+    if declarado != Declarado::Lido(*r.imagem()) {
+        return Err(NAO_E_A_DECLARADA);
+    }
+    Ok(Pcr4Previsto {
+        agora: atualizacao::cadeia_tcg::prever_pcr4(r, r.imagem(), medida::estendido),
+        previsto: atualizacao::cadeia_tcg::prever_pcr4(r, novo, medida::estendido),
+    })
+}
+
+/// A conferência da plataforma nova na confirmação, pura: do resumo `p` do
+/// registro deste boot — que roda sob a `C_c` —, a imagem do PCR 4 tem de
+/// ser o iniciador `declarado` da `C_c`, e o PCR 4 que o registro reproduz
+/// — o lido —, o `previsto` no `configure`. É defesa: o S2 da `C_c` só
+/// abriu com ele. Com as recusas de [`prever_o_pcr4`] para o registro.
+pub fn conferir_a_plataforma_nova(
+    p: Option<&crate::registro_tcg::ResumoDaPlataforma>,
+    declarado: Declarado,
+    previsto: &[u8; 32],
+    producao: bool,
+) -> Result<(), &'static str> {
+    let r = resumo4_conferido(p, producao)?;
+    if declarado != Declarado::Lido(*r.imagem()) {
+        return Err(NAO_E_A_APROVADA);
+    }
+    if atualizacao::cadeia_tcg::prever_pcr4(r, r.imagem(), medida::estendido) != *previsto {
+        return Err(NAO_E_O_PREVISTO);
+    }
+    Ok(())
+}
+
+/// A (p) do PCR 4 no `configure` que troca o iniciador para `novo`: pelo
+/// registro deste boot conferido depois do fecho
+/// ([`crate::registro_tcg::plataforma_depois_do_fecho`] — nenhuma leitura
+/// nova), com o iniciador declarado da configuração medida — a `C_a`, sob
+/// a qual este boot roda —, e a (g) exigida na compilação de produção.
+pub fn conferir_para_trocar_a_plataforma(novo: &[u8; 32]) -> Result<Pcr4Previsto, &'static str> {
+    prever_o_pcr4(
+        crate::registro_tcg::plataforma_depois_do_fecho().as_ref(),
+        iniciador_declarado(),
+        novo,
+        !DE_BANCADA,
+    )
+}
+
+/// A conferência da plataforma nova no `confirm-configuration`, num boot
+/// sob a `C_c`: o registro deste boot, o iniciador declarado da
+/// configuração medida — a `C_c` — e o PCR 4 `previsto` no `configure`.
+pub fn conferir_para_confirmar_a_plataforma(previsto: &[u8; 32]) -> Result<(), &'static str> {
+    conferir_a_plataforma_nova(
+        crate::registro_tcg::plataforma_depois_do_fecho().as_ref(),
+        iniciador_declarado(),
+        previsto,
+        !DE_BANCADA,
+    )
 }
 
 /// Os vereditos injetados pela suíte: o do gancho e o da fórmula.

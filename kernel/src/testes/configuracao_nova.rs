@@ -33,19 +33,19 @@ fn resumo(b: &[u8]) -> [u8; 32] {
 }
 
 /// Os bytes medidos de um arquivo que não é segredo, ou vazio.
-fn medidos(a: Arquivo) -> Vec<u8> {
+pub(super) fn medidos(a: Arquivo) -> Vec<u8> {
     configuracao::bytes(a).unwrap_or_default()
 }
 
 /// Se o kernel veio de um slot: a encenação e a conferência pedem o estado
 /// da atualização no journal e a chave que assinou o boot.
-fn de_um_slot() -> bool {
+pub(super) fn de_um_slot() -> bool {
     crate::slots::arranque().is_some() && crate::slots::estado_do_journal().is_some()
 }
 
 /// Roda `f` com o encenado vazio antes e depois, e `j` no lugar da
 /// sobreposição do journal (`None`: a de verdade).
-fn com_o_encenado(j: Option<Sobreposicao>, f: impl FnOnce() -> Resultado) -> Resultado {
+pub(super) fn com_o_encenado(j: Option<Sobreposicao>, f: impl FnOnce() -> Resultado) -> Resultado {
     configuracao_nova::descartar();
     let antes = crate::persistencia::trocar_a_sobreposicao_de_teste(j);
     let r = f();
@@ -56,7 +56,7 @@ fn com_o_encenado(j: Option<Sobreposicao>, f: impl FnOnce() -> Resultado) -> Res
 
 /// Encena `b` em `c` — ou a ausência, com `None` —, e o caso reprova se a
 /// encenação recusa.
-fn encenar(c: &str, b: Option<&[u8]>) -> Resultado {
+pub(super) fn encenar(c: &str, b: Option<&[u8]>) -> Resultado {
     configuracao_nova::encenar(c, b)
         .map(drop)
         .map_err(|(_, m)| {
@@ -74,7 +74,7 @@ fn passa(conjunto: bool, candidata: Option<[u8; 32]>) -> Result<[u8; 32], &'stat
 }
 
 /// A conferência de agora recusa, com `trecho` no motivo.
-fn recusa(trecho: &str, conjunto: bool, candidata: Option<[u8; 32]>) -> Resultado {
+pub(super) fn recusa(trecho: &str, conjunto: bool, candidata: Option<[u8; 32]>) -> Resultado {
     match configuracao_nova::conferir_de_teste(conjunto, candidata) {
         Err((_, m)) if m.contains(trecho) => Ok(()),
         outro => {
@@ -85,7 +85,7 @@ fn recusa(trecho: &str, conjunto: bool, candidata: Option<[u8; 32]>) -> Resultad
 }
 
 /// Uma sobreposição de teste: nada citado.
-fn nada() -> Sobreposicao {
+pub(super) fn nada() -> Sobreposicao {
     Sobreposicao::default()
 }
 
@@ -104,7 +104,7 @@ fn com(mut s: Sobreposicao, f: impl FnOnce(&mut Sobreposicao)) -> Sobreposicao {
 /// dos agentes de teste das portas (`chave_de_teste`), e a suíte inteira
 /// recusava o `configure` com o agente de `0x62`, que um caso anterior
 /// gravou no journal ([`configurar_com_o_agente`] o confere antes).
-fn agente(k: u8, nome: &str) -> String {
+pub(super) fn agente(k: u8, nome: &str) -> String {
     sigilo::registro::linha(&sigilo::publica_de(&[k; 32]), nome, Some("observador"))
 }
 
@@ -481,7 +481,7 @@ pub fn a_conferencia_sobre_o_efetivo() -> Resultado {
 /// dados: o da configuração nova, com chaves que nenhum caso revoga — a
 /// governança da confirmação conta os ativos pelas lápides do journal da
 /// suíte ([`super::com_o_grupo_da_configuracao`]).
-fn com_o_grupo(papeis: [&str; 3], f: impl FnOnce() -> Resultado) -> Resultado {
+pub(super) fn com_o_grupo(papeis: [&str; 3], f: impl FnOnce() -> Resultado) -> Resultado {
     super::com_o_grupo_da_configuracao(papeis, f)
 }
 
@@ -503,7 +503,7 @@ fn pelo_quorum(params: &str, alvo: &str) -> Result<String, &'static str> {
 }
 
 /// O `system.update` de `acao` com `configuration` = `c`.
-fn acao(acao: &str, c: &[u8; 32]) -> Result<String, &'static str> {
+pub(super) fn acao(acao: &str, c: &[u8; 32]) -> Result<String, &'static str> {
     let hex = crate::slots::hex(c);
     pelo_quorum(
         &format!(r#"{{"action":"{acao}","configuration":"{hex}"}}"#),
@@ -513,7 +513,9 @@ fn acao(acao: &str, c: &[u8; 32]) -> Result<String, &'static str> {
 
 /// As configurações aprovadas do journal de volta a `original`, num
 /// registro — como o caso que mexe no estado da atualização as devolve.
-fn devolver_as_configuracoes(original: Option<crate::slots::Configuracoes>) -> Resultado {
+pub(super) fn devolver_as_configuracoes(
+    original: Option<crate::slots::Configuracoes>,
+) -> Resultado {
     if crate::slots::configuracoes_do_journal() == original {
         return Ok(());
     }
@@ -578,6 +580,7 @@ pub fn o_configure_pelo_quorum() -> Resultado {
                 != Some(crate::slots::Configuracoes {
                     ativa: c_a,
                     candidata: Some(c_c),
+                    plataformas: crate::slots::Plataformas::DE_AGORA,
                 })
             {
                 crate::log_error!("teste", "{:?}", agora);
@@ -605,6 +608,7 @@ pub fn o_configure_pelo_quorum() -> Resultado {
                     != Some(crate::slots::Configuracoes {
                         ativa: c_a,
                         candidata: None,
+                        plataformas: crate::slots::Plataformas::DE_AGORA,
                     })
             {
                 crate::log_error!("teste", "{}", r);
@@ -784,6 +788,7 @@ pub fn a_confirmacao_refaz_a_conferencia() -> Resultado {
                         != Some(crate::slots::Configuracoes {
                             ativa: c_c,
                             candidata: None,
+                            plataformas: crate::slots::Plataformas::DE_AGORA,
                         })
                 {
                     crate::log_error!("teste", "{}", r);
@@ -1127,6 +1132,7 @@ pub fn sem_compactacao_a_confirmacao_passa_com_o_journal_lido_de_novo() -> Resul
                     != Some(crate::slots::Configuracoes {
                         ativa: c_c,
                         candidata: None,
+                        plataformas: crate::slots::Plataformas::DE_AGORA,
                     })
             {
                 crate::log_error!("teste", "{}", r);
@@ -1226,6 +1232,7 @@ fn cenario_da_janela(k: u8, no_c_a: Gravar, no_c_c: Gravar, recusa: Option<&str>
                 == Some(crate::slots::Configuracoes {
                     ativa: c_c,
                     candidata: None,
+                    plataformas: crate::slots::Plataformas::DE_AGORA,
                 });
             match recusa {
                 None if r.contains(r#""executed":true"#) && confirmada => Ok(()),

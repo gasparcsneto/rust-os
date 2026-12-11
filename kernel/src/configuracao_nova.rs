@@ -61,7 +61,8 @@ use politica::{Codigo, Permissao};
 use sigilo::zeroize::Zeroize;
 
 use crate::configuracao::{Arquivo, Troca};
-use crate::slots::Configuracoes;
+use crate::registro_tcg::Declarado;
+use crate::slots::{Configuracoes, Plataforma, Plataformas};
 use crate::trava::Mutex;
 
 /// Uma falha: o código e o motivo, como as das operações de atualização.
@@ -250,6 +251,10 @@ pub(crate) enum Modo {
 pub(crate) struct Conferida {
     pub(crate) c: [u8; 32],
     pub(crate) trocadas: Vec<crate::configuracao::Trocada>,
+    /// Os bytes de `plataforma/iniciador` da mesma cópia do encenado, se o
+    /// pedido o troca: a previsão do PCR 4 usa o que se conferiu, e não uma
+    /// encenação de depois.
+    pub(crate) iniciador: Option<Vec<u8>>,
 }
 
 /// Os bytes que vão vigorar para `arquivo`: os encenados, se o pedido o
@@ -364,10 +369,23 @@ fn interpretar_os_trocados(encenados: &[Encenado]) -> Result<(), Falha> {
                     "a chave do Duke em arquivo nunca se aprova",
                 ));
             }
-            // O iniciador declarado só vale no nascimento, que o lê e o
-            // confere contra a imagem do PCR 4 ([`crate::boot_medido`]); a
-            // troca da plataforma aprovada é a C-3 (p), da I6.3.
-            Arquivo::Iniciador => {}
+            // O Authenticode do iniciador aprovado: a grafia única do
+            // `cargo xtask plataforma` — 64 dígitos hexadecimais minúsculos e
+            // uma quebra de linha —, a mesma que o nascimento lê
+            // ([`crate::boot_medido::ler_o_declarado`]). A previsão do PCR 4
+            // da troca é a C-3 (p) ([`plataformas_previstas`]).
+            Arquivo::Iniciador => {
+                if !matches!(crate::boot_medido::ler_o_declarado(b), Declarado::Lido(_)) {
+                    return Err(falha(
+                        Codigo::DenyPolicy,
+                        format!(
+                            "{}: {}",
+                            arquivo.relativo(),
+                            crate::registro_tcg::INICIADOR_DECLARADO_ILEGIVEL
+                        ),
+                    ));
+                }
+            }
         }
     }
     Ok(())
@@ -763,6 +781,9 @@ fn conferir_com(
             ),
         ));
     }
+    if let Modo::Configurar { .. } = modo {
+        plataforma_so_o_iniciador(&vista.trocadas)?;
+    }
     // Um caminho que esta versão não lê entra só no pedido conjunto: quem o
     // interpreta, na confirmação, é a versão nova.
     if let Modo::Configurar { conjunto: false } = modo
@@ -805,10 +826,108 @@ fn conferir_com(
     }
     governanca(encenados, j, modo)?;
     o_registro_confere(encenados, assinantes)?;
+    let iniciador = os_que_vigoram(encenados, Arquivo::Iniciador).flatten();
     Ok(Conferida {
         c: vista.c,
         trocadas: vista.trocadas,
+        iniciador,
     })
+}
+
+/// Onde mora a plataforma aprovada na configuração medida (a C-3 (p)).
+const DIRETORIO_DA_PLATAFORMA: &str = "plataforma";
+
+/// Em `plataforma/`, só `plataforma/iniciador` se troca nesta versão (a
+/// C-3 (p) do PCR 4, a I6.3), e nunca para ausente: a plataforma aprovada
+/// declara sempre o iniciador, e sem a linha de base declarada nenhuma troca
+/// se prevê. Qualquer outro arquivo ali — as variáveis do Secure Boot são da
+/// I6.4 — é estranho, também no pedido conjunto.
+fn plataforma_so_o_iniciador(trocadas: &[crate::configuracao::Trocada]) -> Result<(), Falha> {
+    for (caminho, arquivo) in trocadas {
+        let em_plataforma = caminho == DIRETORIO_DA_PLATAFORMA
+            || caminho
+                .strip_prefix(DIRETORIO_DA_PLATAFORMA)
+                .is_some_and(|r| r.starts_with('/'));
+        if !em_plataforma {
+            continue;
+        }
+        if caminho != Arquivo::Iniciador.relativo() {
+            return Err(falha(
+                Codigo::DenyPolicy,
+                format!(
+                    "{caminho}: um arquivo estranho em plataforma/: nesta versao so plataforma/iniciador se aprova"
+                ),
+            ));
+        }
+        if arquivo.is_none() {
+            return Err(falha(
+                Codigo::DenyPolicy,
+                "plataforma/iniciador nao se remove: a plataforma aprovada declara sempre o iniciador",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// As plataformas previstas da `C_a` e da `C_c` de um `configure` (a C-3
+/// (p), a I6.3; o desenho, §3.3): a configuração que **não** troca o
+/// iniciador copia a da `C_a` do journal — a de agora, num journal sem ela
+/// —, sem precisar do registro. A que troca prevê, pelo registro deste boot
+/// conferido depois do fecho ([`crate::boot_medido::conferir_para_trocar_a_plataforma`]):
+/// a da `C_a` é o PCR 4 lido agora, num boot que abriu sob ela, e a da
+/// `C_c`, o PCR 4 com a imagem trocada pelo Authenticode novo. O que não se
+/// prevê, a recusa.
+fn plataformas_previstas(conferida: &Conferida) -> Result<Plataformas, Falha> {
+    let da_ativa = crate::slots::configuracoes_do_journal()
+        .map_or(Plataforma::DE_AGORA, |c| c.plataformas.ativa);
+    let troca = conferida
+        .trocadas
+        .iter()
+        .any(|(c, _)| c == Arquivo::Iniciador.relativo());
+    if !troca {
+        return Ok(Plataformas {
+            ativa: da_ativa,
+            candidata: da_ativa,
+        });
+    }
+    let recusa = |m: &str| {
+        falha(
+            Codigo::DenyPolicy,
+            format!("a troca do iniciador nao se preve: {m}"),
+        )
+    };
+    // O iniciador declarado que se lê é o da configuração medida: o da
+    // `C_a`, porque sem candidata a identidade deste boot só abre sob ela (o
+    // único `C` do conjunto vivo), e sem a identidade nada se arma.
+    let novo = match conferida
+        .iniciador
+        .as_deref()
+        .map(crate::boot_medido::ler_o_declarado)
+    {
+        Some(Declarado::Lido(d)) => d,
+        _ => return Err(recusa(crate::registro_tcg::INICIADOR_DECLARADO_ILEGIVEL)),
+    };
+    let p = crate::boot_medido::conferir_para_trocar_a_plataforma(&novo).map_err(recusa)?;
+    crate::log_info!(
+        "configuracao",
+        "a troca do iniciador prevista: o PCR 4 de agora {}, o previsto {}",
+        crate::slots::hex(&p.agora),
+        crate::slots::hex(&p.previsto)
+    );
+    Ok(Plataformas {
+        ativa: Plataforma {
+            pcr4: Some(p.agora),
+        },
+        candidata: Plataforma {
+            pcr4: Some(p.previsto),
+        },
+    })
+}
+
+/// Se as plataformas aprovadas trocam o PCR 4: a `C_c` com um previsto que
+/// não é o da `C_a`. A confirmação dessa troca confere o registro deste boot.
+fn troca_o_pcr4(p: &Plataformas) -> Option<[u8; 32]> {
+    p.candidata.pcr4.filter(|_| p.candidata != p.ativa)
 }
 
 /// Na confirmação, a instantânea deste boot — a `C_c` — inteira pelos
@@ -932,9 +1051,11 @@ pub(crate) fn configurar(c: &str, caminhos: Option<&[String]>) -> Result<String,
             "a configuracao ativa nao se sabe: sem medicao",
         )
     })?;
+    let plataformas = plataformas_previstas(&conferida)?;
     let configuracoes = Configuracoes {
         ativa,
         candidata: Some(conferida.c),
+        plataformas,
     };
     crate::slots::anotar_com_as_configuracoes(&e, configuracoes, "configuracao armada por quorum")?;
     auditar_as_trocas(&conferida);
@@ -978,9 +1099,11 @@ pub(crate) fn armar_junto(
             "a configuracao ativa nao se sabe: sem medicao",
         )
     })?;
+    let plataformas = plataformas_previstas(&conferida)?;
     let configuracoes = Configuracoes {
         ativa,
         candidata: Some(conferida.c),
+        plataformas,
     };
     // Os pares assinados são o conjunto vivo que o registro grava, sem tirar
     // nem pôr (A9).
@@ -1040,11 +1163,25 @@ pub(crate) fn confirmar(c: &str) -> Result<String, Falha> {
             "a instantanea deste boot nao da o C medido",
         ));
     }
+    // A troca do iniciador (a C-3 (p)): na produção a (g) deste boot, a
+    // imagem do PCR 4 que é o iniciador da `C_c`, e o PCR 4 o previsto.
+    if let Some(previsto) = troca_o_pcr4(&conf.plataformas) {
+        crate::boot_medido::conferir_para_confirmar_a_plataforma(&previsto).map_err(|m| {
+            falha(
+                Codigo::DenyPolicy,
+                format!("a troca do iniciador nao se confirma: {m}"),
+            )
+        })?;
+    }
     crate::slots::anotar_com_as_configuracoes(
         &e,
         Configuracoes {
             ativa: candidata,
             candidata: None,
+            plataformas: Plataformas {
+                ativa: conf.plataformas.candidata,
+                candidata: Plataforma::DE_AGORA,
+            },
         },
         "configuracao confirmada por quorum",
     )?;
@@ -1084,6 +1221,10 @@ pub(crate) fn cancelar(c: &str) -> Result<String, Falha> {
         Configuracoes {
             ativa: conf.ativa,
             candidata: None,
+            plataformas: Plataformas {
+                ativa: conf.plataformas.ativa,
+                candidata: Plataforma::DE_AGORA,
+            },
         },
         "configuracao cancelada por quorum",
     )?;

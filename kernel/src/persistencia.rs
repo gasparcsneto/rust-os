@@ -3802,6 +3802,9 @@ struct Proxima {
     /// O estado da atualização que o registro grava, se grava um: o que o
     /// controle de boot passa a dizer no A3.
     estado: Option<atualizacao::estado::Estado>,
+    /// As configurações aprovadas de `L₁` — as que o registro grava, ou as
+    /// do journal —, com a plataforma prevista de cada uma (a C-3 (p)).
+    configuracoes: Option<crate::slots::Configuracoes>,
 }
 
 /// O que o registro de uma operação faz ao conjunto vivo: nada; o
@@ -3811,7 +3814,12 @@ struct Proxima {
 /// de uma chave, ou `L` que encolhe).
 enum Transicao {
     Nenhuma,
-    Crescimento(Vec<crate::selo::Membro>),
+    /// Os membros de `L₁` que a área sela, e as configurações aprovadas
+    /// deles, com a plataforma prevista de cada uma (a C-3 (p)).
+    Crescimento(
+        Vec<crate::selo::Membro>,
+        Option<crate::slots::Configuracoes>,
+    ),
     Avanco(Proxima),
 }
 
@@ -3821,7 +3829,9 @@ impl Transicao {
     fn concluir(self) {
         match self {
             Transicao::Nenhuma => {}
-            Transicao::Crescimento(vivos) => crescer_a_area(&vivos),
+            Transicao::Crescimento(vivos, configuracoes) => {
+                crescer_a_area(&vivos, configuracoes.as_ref())
+            }
             Transicao::Avanco(p) => concluir_a_proxima(p),
         }
     }
@@ -3847,9 +3857,10 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Transicao, &'stat
     let morte = entradas
         .iter()
         .any(|e| tipo_da_entrada(e) == Some(tipo::CHAVE_MORTA));
+    let do_journal = crate::slots::configuracoes_do_journal();
     let antes = crate::selo::conjunto_vivo(
         crate::slots::estado_do_journal().as_ref(),
-        crate::slots::configuracoes_do_journal().as_ref(),
+        do_journal.as_ref(),
     );
     // Uma entrada do estado da atualização que não se lê é a recusa do
     // registro inteiro, também com uma morte (o adversário da I5.1): o boot
@@ -3864,13 +3875,17 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Transicao, &'stat
     if !morte && !encolhe {
         return Ok(match depois {
             Some(d) if crate::selo::cresce(&antes, &d.vivo) => {
-                Transicao::Crescimento(crate::selo::selados_de(&d.vivo))
+                Transicao::Crescimento(crate::selo::selados_de(&d.vivo), d.configuracoes)
             }
             _ => Transicao::Nenhuma,
         });
     }
     // O `L₁` do registro: o do estado que ele grava; sem estado, o de agora.
     let vivos = crate::selo::selados_de(depois.as_ref().map_or(&antes, |d| &d.vivo));
+    let configuracoes = match &depois {
+        Some(d) => d.configuracoes,
+        None => do_journal,
+    };
     let estado = depois.map(|d| d.estado);
     let pendente = com(|p| {
         p.aberta
@@ -3917,6 +3932,7 @@ fn selar_para_a_proxima(entradas: &mut Vec<Vec<u8>>) -> Result<Transicao, &'stat
         selados,
         vivos,
         estado,
+        configuracoes,
     }))
 }
 
@@ -3952,7 +3968,7 @@ fn os_passos_da_proxima(p: Proxima) -> bool {
     // A previsão do A2 — as medições de `L₁`, o do registro — e se a deste
     // boot está fora delas, antes de qualquer escrita: uma falha daqui em
     // diante já sabe se o boot sai (A4 (c)).
-    let previsao = match vivas_da_proxima(&p.vivos) {
+    let previsao = match vivas_da_proxima(&p.vivos, p.configuracoes.as_ref()) {
         Ok(v) => v,
         Err(m) => {
             rebaixar_a_indisponivel(
@@ -4581,7 +4597,7 @@ pub fn cresce_de_teste(
     em_ordem(|| {
         let mut e = entradas.to_vec();
         let r = selar_para_a_proxima(&mut e).map(|p| match p {
-            Transicao::Crescimento(v) => Some(v),
+            Transicao::Crescimento(v, _) => Some(v),
             _ => None,
         });
         for x in e.iter_mut() {
@@ -4643,6 +4659,9 @@ pub(crate) fn ler_os_pcrs(
 struct Depois {
     estado: atualizacao::estado::Estado,
     vivo: Vec<crate::selo::Membro>,
+    /// As configurações aprovadas de `vivo`: as do registro, ou as do
+    /// journal — com a plataforma prevista de cada uma (a C-3 (p)).
+    configuracoes: Option<crate::slots::Configuracoes>,
 }
 
 /// O conjunto vivo que o registro de `entradas` grava (`L₁`, o desenho da
@@ -4665,14 +4684,12 @@ fn depois_do_registro(entradas: &[Vec<u8>]) -> Result<Option<Depois>, &'static s
         [ativo, candidato, _motivo, c] => crate::slots::ler_dos_campos(ativo, candidato, Some(c))?,
         _ => return Err("a entrada do estado da atualizacao nao tem os campos"),
     };
-    let do_journal = crate::slots::configuracoes_do_journal();
-    let vivo = crate::selo::conjunto_vivo(
-        Some(&depois),
-        configuracoes.as_ref().or(do_journal.as_ref()),
-    );
+    let configuracoes = configuracoes.or_else(crate::slots::configuracoes_do_journal);
+    let vivo = crate::selo::conjunto_vivo(Some(&depois), configuracoes.as_ref());
     Ok(Some(Depois {
         estado: depois,
         vivo,
+        configuracoes,
     }))
 }
 
@@ -4782,11 +4799,12 @@ enum QuedaNoMeio {
 #[allow(clippy::type_complexity)]
 fn vivas_da_proxima(
     vivos: &[crate::selo::Membro],
+    configuracoes: Option<&crate::slots::Configuracoes>,
 ) -> Result<Option<(Vec<ancora::medida::Medicao>, bool)>, &'static str> {
     let Some(ativo) = crate::selo::ativo() else {
         return Ok(None);
     };
-    let vivas = crate::selo::medicoes_de(vivos)?;
+    let vivas = crate::selo::medicoes_de(vivos, configuracoes)?;
     let fora = !vivas.contains(&ativo.medicao);
     Ok(Some((vivas, fora)))
 }
@@ -4815,13 +4833,16 @@ fn area_da_proxima(
 /// tentativa ([`crate::slots::depois_da_gravacao`]), e o boot seguinte, na
 /// versão de antes, refaz a área pelo passo R e completa o controle pela
 /// reconciliação.
-fn crescer_a_area(vivos: &[crate::selo::Membro]) {
+fn crescer_a_area(
+    vivos: &[crate::selo::Membro],
+    configuracoes: Option<&crate::slots::Configuracoes>,
+) {
     if crate::selo::ativo().is_none() {
         return;
     }
     let r = (|| -> Result<(), &'static str> {
         let valor = geracao_da_selagem()?;
-        let vivas = crate::selo::medicoes_de(vivos)?;
+        let vivas = crate::selo::medicoes_de(vivos, configuracoes)?;
         let area = area_para(&vivas, &[valor])?;
         #[cfg(feature = "quedas")]
         crate::quedas::aqui(crate::quedas::Ponto::AreaDaProximaSelada);
