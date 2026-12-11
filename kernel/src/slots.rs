@@ -640,36 +640,48 @@ impl Configuracoes {
             r
         };
         const COM: usize = TAM_RESUMO + TAM_DA_PLATAFORMA;
-        match b.len() {
-            0 => Ok(None),
-            TAM_RESUMO => Ok(Some(Configuracoes {
+        let c = match b.len() {
+            0 => return Ok(None),
+            TAM_RESUMO => Configuracoes {
                 ativa: resumo(b),
                 candidata: None,
                 plataformas: Plataformas::DE_AGORA,
-            })),
-            n if n == 2 * TAM_RESUMO => Ok(Some(Configuracoes {
+            },
+            n if n == 2 * TAM_RESUMO => Configuracoes {
                 ativa: resumo(&b[..TAM_RESUMO]),
                 candidata: Some(resumo(&b[TAM_RESUMO..])),
                 plataformas: Plataformas::DE_AGORA,
-            })),
-            COM => Ok(Some(Configuracoes {
+            },
+            COM => Configuracoes {
                 ativa: resumo(&b[..TAM_RESUMO]),
                 candidata: None,
                 plataformas: Plataformas {
                     ativa: Plataforma::dos_bytes(&b[TAM_RESUMO..])?,
                     candidata: Plataforma::DE_AGORA,
                 },
-            })),
-            n if n == 2 * COM => Ok(Some(Configuracoes {
+            },
+            n if n == 2 * COM => Configuracoes {
                 ativa: resumo(&b[..TAM_RESUMO]),
                 candidata: Some(resumo(&b[COM..COM + TAM_RESUMO])),
                 plataformas: Plataformas {
                     ativa: Plataforma::dos_bytes(&b[TAM_RESUMO..COM])?,
                     candidata: Plataforma::dos_bytes(&b[COM + TAM_RESUMO..])?,
                 },
-            })),
-            _ => Err("a configuracao do estado de atualizacao no journal nao tem o tamanho"),
+            },
+            _ => {
+                return Err("a configuracao do estado de atualizacao no journal nao tem o tamanho");
+            }
+        };
+        // A forma com a plataforma só com o PCR 4 da `C_a` previsto (o
+        // adversário da I6.3). Sem ele, as duas de agora já têm a forma de
+        // antes (32 ou 64 bytes); e a `C_c` com o PCR 4 previsto sem o da
+        // `C_a` deixaria o passo R, num boot sob a `C_c`, selar a `C_a` para
+        // o PCR 4 de agora — o do iniciador novo —, e o `cancel` da troca o
+        // manteria. Nenhum caminho a grava ([`anotar_com_as_configuracoes`]).
+        if b.len() > 2 * TAM_RESUMO && c.plataformas.ativa.pcr4.is_none() {
+            return Err("a plataforma prevista no journal nao tem o PCR 4 da configuracao ativa");
         }
+        Ok(Some(c))
     }
 }
 
@@ -2033,13 +2045,19 @@ pub(crate) fn anotar_com_as_configuracoes(
     motivo: &str,
 ) -> Result<(), Falha> {
     let (ativo, candidato) = campos(novo);
-    let entrada = crate::persistencia::entrada_da_atualizacao_com(
-        &ativo,
-        &candidato,
-        motivo,
-        &configuracoes.em_bytes(),
-    )
-    .map_err(|m| falha(Codigo::Error, m))?;
+    let campo = configuracoes.em_bytes();
+    // O campo que se grava é o que se lê de volta (o adversário da I6.3): a
+    // plataforma que ele não leva, ou que o leitor recusa, não vai ao
+    // journal — a recusa é a da operação, e não a do journal no boot.
+    if Configuracoes::dos_bytes(&campo) != Ok(Some(configuracoes)) {
+        return Err(falha(
+            Codigo::Error,
+            "as configuracoes aprovadas nao tem a forma do journal",
+        ));
+    }
+    let entrada =
+        crate::persistencia::entrada_da_atualizacao_com(&ativo, &candidato, motivo, &campo)
+            .map_err(|m| falha(Codigo::Error, m))?;
     crate::persistencia::anotar(Ok(entrada));
     com(|s| s.a_gravar = Some((*novo, Some(configuracoes))));
     Ok(())

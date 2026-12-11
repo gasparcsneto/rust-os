@@ -26,7 +26,7 @@ use super::selo_medido::{REAIS, algoritmos, evento2, pcrs_do_texto, sintetico};
 use crate::boot_medido::{self as bm, Pcr4Previsto};
 use crate::configuracao::{self, Arquivo};
 use crate::registro_tcg::{self, Declarado, Quando, ResumoDaPlataforma};
-use crate::slots::{Configuracoes, Plataforma, Plataformas};
+use crate::slots::{Configuracoes, Plataforma, Plataformas, TAM_DA_PLATAFORMA};
 
 /// O registro real do OVMF de release e os PCR dele: o mesmo firmware que o
 /// `REAIS[0]`, com o iniciador de release — outro Authenticode no PCR 4
@@ -122,19 +122,6 @@ pub fn o_campo_da_plataforma_ida_e_volta() -> Resultado {
             },
             194,
         ),
-        // A da `C_a` de agora e a da `C_c` prevista: a forma com a
-        // plataforma, a da `C_a` com a máscara zero.
-        (
-            Configuracoes {
-                ativa: ca,
-                candidata: Some(cc),
-                plataformas: Plataformas {
-                    ativa: Plataforma::DE_AGORA,
-                    candidata: p(0x42),
-                },
-            },
-            194,
-        ),
     ];
     for (c, tamanho) in casos {
         let b = c.em_bytes();
@@ -181,6 +168,39 @@ pub fn o_campo_da_plataforma_ida_e_volta() -> Resultado {
         if Configuracoes::dos_bytes(&alloc::vec![0u8; tamanho]).is_ok() {
             crate::log_error!("teste", "{} bytes", tamanho);
             return Err("um campo sem tamanho de forma nenhuma foi aceito");
+        }
+    }
+    // As formas com a plataforma sem o PCR 4 da `C_a` previsto (o adversário
+    // da I6.3): a de 97 bytes e a de 194 com as duas de agora são as de 32 e
+    // 64 em outra grafia; a de 194 com o da `C_c` sem o da `C_a` selaria a
+    // `C_a`, num boot sob a `C_c`, para o iniciador dela — o passo R a
+    // refaria com o PCR 4 de agora, e o `cancel` da troca deixaria o
+    // iniciador cancelado com a `C_a`. Nenhum caminho as grava, e nenhuma se
+    // lê.
+    let perigosa = Configuracoes {
+        ativa: ca,
+        candidata: Some(cc),
+        plataformas: Plataformas {
+            ativa: Plataforma::DE_AGORA,
+            candidata: p(0x42),
+        },
+    };
+    let mut so_a_de_agora = ca.to_vec();
+    so_a_de_agora.extend_from_slice(&[0u8; TAM_DA_PLATAFORMA]);
+    let mut as_duas_de_agora = so_a_de_agora.clone();
+    as_duas_de_agora.extend_from_slice(&cc);
+    as_duas_de_agora.extend_from_slice(&[0u8; TAM_DA_PLATAFORMA]);
+    for (qual, b) in [
+        ("97 bytes sem o PCR 4 da C_a", so_a_de_agora),
+        ("194 bytes sem PCR 4 nenhum", as_duas_de_agora),
+        (
+            "194 bytes com o PCR 4 da C_c sem o da C_a",
+            perigosa.em_bytes(),
+        ),
+    ] {
+        if Configuracoes::dos_bytes(&b).is_ok() {
+            crate::log_error!("teste", "{}", qual);
+            return Err("a forma com a plataforma sem o PCR 4 da C_a foi aceita");
         }
     }
     Ok(())
