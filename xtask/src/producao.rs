@@ -803,7 +803,18 @@ pub(crate) fn provisionar(
         .map_err(|e| format!("não foi possível criar {}: {e}", saida.display()))?;
     let mut id = [0u8; 16];
     id.copy_from_slice(&aleatorios()?[..16]);
-    let arquivos = arquivos_da_raiz(&op, &politica, id)?;
+    let mut arquivos = arquivos_da_raiz(&op, &politica, id)?;
+    // A plataforma aprovada (R13-I6, I6.2a): o Authenticode do iniciador que
+    // vai para a ESP desta imagem, na configuração medida. É o resumo que o
+    // firmware mede no PCR 4; o `.efi` é o de `montar_o_disco`, conferido
+    // abaixo.
+    let efi_a_instalar = super::build_do_iniciador(arch, release)?;
+    let (arquivo_da_plataforma, authenticode) =
+        super::plataforma::arquivo_do_iniciador(&efi_a_instalar)?;
+    arquivos.push((
+        super::plataforma::CAMINHO_NA_RAIZ.to_string(),
+        arquivo_da_plataforma,
+    ));
     // O que entrou, antes de montar o disco: um pacote que não se lesse
     // pararia tudo antes da imagem.
     let entrou = o_que_entrou(&bytes_do_slot, &arquivos)?;
@@ -816,6 +827,15 @@ pub(crate) fn provisionar(
     let montada = (|| -> Result<PathBuf, String> {
         let imagem = montagem.join("duke.img");
         let efi = montar_o_disco(arch, release, &imagem, &arquivos, &bytes_do_slot)?;
+        // O iniciador que entrou na ESP é o da plataforma gravada na raiz.
+        let (_, instalado) = super::plataforma::arquivo_do_iniciador(&efi)?;
+        if instalado != authenticode {
+            return Err(format!(
+                "o iniciador da ESP ({}) não é o da plataforma gravada ({}): ele mudou durante a montagem",
+                sigilo::hex_de(&instalado),
+                sigilo::hex_de(&authenticode)
+            ));
+        }
         std::fs::rename(&imagem, saida.join("duke.img"))
             .map_err(|e| format!("não foi possível mover a imagem: {e}"))?;
         Ok(efi)
@@ -826,12 +846,13 @@ pub(crate) fn provisionar(
     let mut registro = format!(
         "# A imagem de producao `{}`, para {}: o que entrou nela.\n\
          # A identidade do Duke nao entra: nasce no primeiro boot, selada no TPM, e a publica aparece no console (system.info, identity.key).\n\
-         id {}\niniciador {}\n\
+         id {}\niniciador {}\niniciador-authenticode {}\n\
          slot-a {} {}\nmanifesto {}\nversao {}\ngeracao {}\nassinada-por {}\nkernel {} bytes\npacote {} bytes\n",
         op.nome,
         arch.nome(),
         sigilo::hex_de(&id),
         resumo(&std::fs::read(&efi).map_err(|e| e.to_string())?),
+        sigilo::hex_de(&authenticode),
         imagem_do_slot.display(),
         resumo(&bytes_do_slot),
         sigilo::hex(&slot.resumo),
@@ -848,6 +869,8 @@ pub(crate) fn provisionar(
         "[xtask] imagem de produção `{}` ({}) em {}\n\
          [xtask] no slot A: a versão {} (geração {}), assinada por `{}`\n\
          [xtask] o que entrou: {}\n\
+         [xtask] o iniciador desta imagem tem o Authenticode {} (em /etc/duke/plataforma/iniciador): é o que o firmware mede no PCR 4\n\
+         [xtask] a máquina precisa da partida medida em hardware (StartupLocality 3 ou 4), que a I6 passa a conferir no nascimento; a conferência antes de instalar (`plataforma avaliar`) chega com a I6.0\n\
          [xtask] a identidade do Duke nasce no primeiro boot, selada no TPM da máquina: leia a pública no console (system.info, identity.key) e a dê aos agentes, que a fixam\n\
          [xtask] a imagem leva os verificadores das senhas das pessoas: guarde-a só com o dono",
         op.nome,
@@ -856,7 +879,8 @@ pub(crate) fn provisionar(
         slot.versao,
         slot.geracao,
         slot.chave,
-        saida.join("registro.txt").display()
+        saida.join("registro.txt").display(),
+        sigilo::hex_de(&authenticode),
     );
     Ok(ExitCode::SUCCESS)
 }
