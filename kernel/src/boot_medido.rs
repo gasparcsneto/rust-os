@@ -358,7 +358,16 @@ fn resumo4_conferido(
 /// (`atualizacao::cadeia_tcg::prever_pcr4`). Recusa sem o registro
 /// conferido, na `producao` sem a (g) válida, sem exatamente uma imagem no
 /// PCR 4, com o registro que não o reproduz, e com a imagem que não é o
-/// iniciador `declarado` da `C_a` — a linha de base declarada.
+/// iniciador `declarado` da `C_a` — a linha de base declarada —, menos
+/// quando `novo` é a própria imagem: o conserto da declaração.
+///
+/// A declaração que não é a imagem deste boot — ausente, ilegível ou de
+/// outro iniciador: a de uma versão de antes da (p), que aprovava o
+/// arquivo sem o ler, ou a do nascimento de bancada — se conserta pelo
+/// quórum declarando o iniciador deste boot, e o previsto é o de agora:
+/// nenhum selo passa a aceitar outro iniciador (o adversário da I6.3). Sem
+/// isso, nenhuma troca se preveria nela, e a ilegível herdada recusaria a
+/// confirmação de toda configuração.
 pub fn prever_o_pcr4(
     p: Option<&crate::registro_tcg::ResumoDaPlataforma>,
     declarado: Declarado,
@@ -366,7 +375,7 @@ pub fn prever_o_pcr4(
     producao: bool,
 ) -> Result<Pcr4Previsto, &'static str> {
     let r = resumo4_conferido(p, producao)?;
-    if declarado != Declarado::Lido(*r.imagem()) {
+    if declarado != Declarado::Lido(*r.imagem()) && novo != r.imagem() {
         return Err(NAO_E_A_DECLARADA);
     }
     Ok(Pcr4Previsto {

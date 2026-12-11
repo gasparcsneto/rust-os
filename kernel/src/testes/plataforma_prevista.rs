@@ -786,3 +786,185 @@ pub fn a_troca_armada_e_a_confirmacao_que_recusa() -> Resultado {
     configuracao::devolver_de_teste(guardado);
     cn::devolver_as_configuracoes(original).and(r)
 }
+
+// ---------------------------------------------------------------------------
+// O adversário da I6.3: a declaração que não é a imagem deste boot
+// ---------------------------------------------------------------------------
+
+/// A declaração do iniciador da `C_a` que não é a imagem deste boot — a
+/// ilegível, a ausente, a de outro iniciador: a de uma versão de antes da
+/// (p), que aprovava `plataforma/iniciador` sem o ler, ou a do nascimento de
+/// uma máquina de bancada — se conserta pelo quórum (o adversário da I6.3).
+/// O `configure` que declara o iniciador deste boot não prevê troca
+/// nenhuma: a `C_a` e a `C_c` ficam com o PCR 4 de agora, e nenhum selo
+/// passa a aceitar outro iniciador. Antes do conserto, a declaração
+/// ilegível herdada recusa a confirmação de qualquer configuração; depois
+/// dele, a confirmação passa. A troca para outro iniciador, com a
+/// declaração errada, continua recusada. Só onde a cadeia de depois do
+/// fecho deste boot tem o PCR 4 (o x86), para o `configure` de verdade.
+pub fn a_declaracao_que_nao_e_a_imagem_se_conserta() -> Resultado {
+    o_conserto_pelo_quorum()?;
+    o_conserto_puro()
+}
+
+/// A função pura: a troca para a imagem do registro não prevê nada, com
+/// qualquer declaração; a troca para outro iniciador pede a declarada.
+fn o_conserto_puro() -> Resultado {
+    let (dep, lidos) = real(0)?;
+    let i0 = imagem(&dep)?;
+    for d in [
+        Declarado::Ausente,
+        Declarado::Ilegivel,
+        Declarado::Lido(NOVO),
+    ] {
+        let conserto = bm::prever_o_pcr4(Some(&dep), d, &i0, false);
+        if conserto
+            != Ok(Pcr4Previsto {
+                agora: lidos[4],
+                previsto: lidos[4],
+            })
+        {
+            crate::log_error!("teste", "{:?} -> {:?}", d, conserto);
+            return Err("a declaracao da imagem deste boot nao se conserta: a previsao recusou");
+        }
+        if bm::prever_o_pcr4(Some(&dep), d, &NOVO, false) != Err(bm::NAO_E_A_DECLARADA) {
+            return Err("a troca para outro iniciador passou com a declaracao errada");
+        }
+    }
+    Ok(())
+}
+
+/// O conserto pelo quórum, onde a cadeia de depois do fecho deste boot tem
+/// o PCR 4 (o x86): ver [`a_declaracao_que_nao_e_a_imagem_se_conserta`].
+fn o_conserto_pelo_quorum() -> Resultado {
+    if !cn::de_um_slot() {
+        return Ok(());
+    }
+    let Some(deste) = registro_tcg::plataforma_depois_do_fecho() else {
+        return Ok(());
+    };
+    let Some(r4) = deste.resumo4 else {
+        return Ok(());
+    };
+    let i = *r4.imagem();
+    let agora = Plataforma {
+        pcr4: Some(cadeia_tcg::prever_pcr4(&r4, &i, ancora::medida::estendido)),
+    };
+    let original = crate::slots::configuracoes_do_journal();
+    let c_a = crate::slots::configuracao_ativa().ok_or("sem a configuracao ativa")?;
+    let medida = configuracao::medida().ok_or("sem medida")?;
+    let agentes_antes = configuracao::bytes(Arquivo::Agentes).ok();
+    let certo = arquivo(&i);
+    let ilegivel: &[u8] = b"XYZ\n";
+    let outra = arquivo(&NOVO);
+    let (guardado, _) = configuracao::trocar_de_teste();
+    let r = cn::com_o_grupo(["administrador", "administrador", "administrador"], || {
+        // 1. A declaração ilegível herdada: a confirmação de outra
+        // configuração recusa por ela.
+        configuracao::aplicar_de_teste(&[("plataforma/iniciador", Some(ilegivel))]);
+        cn::com_o_encenado(None, || {
+            let mais = format!(
+                "{}{}",
+                core::str::from_utf8(agentes_antes.as_deref().unwrap_or(&[])).unwrap_or(""),
+                cn::agente(0xE7, "caso-adv-i63")
+            );
+            cn::encenar("agentes", Some(mais.as_bytes()))?;
+            let c_c = crate::configuracao_nova::c_do_encenado_de_teste()?;
+            if !cn::acao("configure", &c_c)?.contains(r#""executed":true"#) {
+                return Err("o configure de outra configuracao nao executou");
+            }
+            configuracao::aplicar_de_teste(&[("agentes", Some(mais.as_bytes()))]);
+            configuracao::trocar_a_medida_de_teste(Some(configuracao::Medida {
+                c: c_c,
+                evento: medida.evento,
+            }));
+            let r = cn::acao("confirm-configuration", &c_c);
+            configuracao::trocar_a_medida_de_teste(Some(medida));
+            configuracao::aplicar_de_teste(&[("agentes", agentes_antes.as_deref())]);
+            let cancelada = cn::acao("cancel", &c_c)?;
+            let r = r?;
+            if !r.contains(r#""executed":false"#)
+                || !r.contains(registro_tcg::INICIADOR_DECLARADO_ILEGIVEL)
+            {
+                crate::log_error!("teste", "{}", r);
+                return Err("a confirmacao com o iniciador declarado ilegivel nao recusou por ele");
+            }
+            if !cancelada.contains(r#""executed":true"#) {
+                return Err("o cancel da outra configuracao nao executou");
+            }
+            Ok(())
+        })?;
+        // 2. O conserto de cada declaração errada: o `configure` que declara
+        // o iniciador deste boot executa, com o PCR 4 de agora nas duas
+        // plataformas; o `cancel` o tira.
+        for errada in [Some(ilegivel), None, Some(outra.as_bytes())] {
+            configuracao::aplicar_de_teste(&[("plataforma/iniciador", errada)]);
+            cn::com_o_encenado(None, || {
+                cn::encenar("plataforma/iniciador", Some(certo.as_bytes()))?;
+                let c_c = crate::configuracao_nova::c_do_encenado_de_teste()?;
+                let r = cn::acao("configure", &c_c)?;
+                if !r.contains(r#""executed":true"#) {
+                    crate::log_error!("teste", "declarado {:?}: {}", errada, r);
+                    return Err("a declaracao do iniciador deste boot nao se conserta pelo quorum");
+                }
+                let armadas = crate::slots::configuracoes_do_journal();
+                let cancelada = cn::acao("cancel", &c_c)?;
+                if armadas
+                    != Some(Configuracoes {
+                        ativa: c_a,
+                        candidata: Some(c_c),
+                        plataformas: Plataformas {
+                            ativa: agora,
+                            candidata: agora,
+                        },
+                    })
+                {
+                    crate::log_error!("teste", "{:?}", armadas);
+                    return Err("o conserto da declaracao previu uma troca");
+                }
+                if !cancelada.contains(r#""executed":true"#) {
+                    return Err("o cancel do conserto nao executou");
+                }
+                Ok(())
+            })?;
+        }
+        // 3. O conserto da ilegível confirma, num boot sob ele.
+        configuracao::aplicar_de_teste(&[("plataforma/iniciador", Some(ilegivel))]);
+        cn::com_o_encenado(None, || {
+            cn::encenar("plataforma/iniciador", Some(certo.as_bytes()))?;
+            let c_c = crate::configuracao_nova::c_do_encenado_de_teste()?;
+            if !cn::acao("configure", &c_c)?.contains(r#""executed":true"#) {
+                return Err("a declaracao do iniciador deste boot nao se conserta pelo quorum");
+            }
+            configuracao::aplicar_de_teste(&[("plataforma/iniciador", Some(certo.as_bytes()))]);
+            configuracao::trocar_a_medida_de_teste(Some(configuracao::Medida {
+                c: c_c,
+                evento: medida.evento,
+            }));
+            let r = cn::acao("confirm-configuration", &c_c);
+            configuracao::trocar_a_medida_de_teste(Some(medida));
+            let r = r?;
+            let confirmadas = crate::slots::configuracoes_do_journal();
+            if !r.contains(r#""executed":true"#)
+                || confirmadas
+                    != Some(Configuracoes {
+                        ativa: c_c,
+                        candidata: None,
+                        plataformas: Plataformas {
+                            ativa: agora,
+                            candidata: Plataforma::DE_AGORA,
+                        },
+                    })
+            {
+                crate::log_error!("teste", "{} {:?}", r, confirmadas);
+                if confirmadas.is_some_and(|c| c.candidata == Some(c_c)) {
+                    let _ = cn::acao("cancel", &c_c);
+                }
+                return Err("a confirmacao do conserto da declaracao nao passou");
+            }
+            Ok(())
+        })
+    });
+    configuracao::devolver_de_teste(guardado);
+    cn::devolver_as_configuracoes(original).and(r)
+}

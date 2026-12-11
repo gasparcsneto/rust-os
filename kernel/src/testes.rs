@@ -43609,6 +43609,10 @@ static CASOS: &[Caso] = &[
         f: plataforma_prevista::a_troca_armada_e_a_confirmacao_que_recusa,
     },
     Caso {
+        nome: "plataforma prevista: a declaracao do iniciador que nao e a imagem deste boot se conserta pelo quorum, sem prever troca, e a confirmacao passa",
+        f: plataforma_prevista::a_declaracao_que_nao_e_a_imagem_se_conserta,
+    },
+    Caso {
         nome: "configuracao nova: o pedido conjunto confere os pares assinados contra o conjunto vivo, e o registro as duas versoes (A9)",
         f: configuracao_nova::o_pedido_conjunto_confere_os_pares,
     },
