@@ -41,6 +41,16 @@
 //! O caminho do `HashLogExtendEvent` que falha, com o TPM presente, não tem
 //! caso: o `swtpm` não o faz falhar.
 //!
+//! # A imagem do PCR 4
+//!
+//! O firmware mede o iniciador no PCR 4 pelo resumo PE/COFF Authenticode da
+//! imagem, e a plataforma aprovada da I6 (`/etc/duke/plataforma/iniciador`)
+//! guarda esse resumo. [`conferir_a_imagem_do_pcr4`] confere, em todo caso
+//! com TPM, que a **única** imagem do PCR 4 do registro é o Authenticode
+//! SHA-256 do `.efi` construído, calculado aqui por `plataforma` — nas duas
+//! arquiteturas (o OVMF e o AAVMF `secboot`). É a prova do cálculo contra a
+//! medição real: a I0 só tinha observado a convenção.
+//!
 //! A mesma conferência roda na bancada do iniciador (`cargo xtask
 //! iniciador`), no boot do kernel de verdade.
 
@@ -55,7 +65,9 @@ use atualizacao::medicao::{self, Origem};
 use atualizacao::{Arquitetura as ArqDoSlot, Slot};
 
 use super::medicao::{Cenario, Swtpm, analisar, campo, comando, extrair};
-use super::registro_tcg::{self as reg, ALG_SHA256, ALG_SHA384, ALG_SHA512};
+use super::registro_tcg::{
+    self as reg, ALG_SHA256, ALG_SHA384, ALG_SHA512, EV_EFI_BOOT_SERVICES_APPLICATION,
+};
 use super::{Arquitetura, Extras, raiz_do_projeto, slots};
 
 /// Quanto um caso leva, no máximo, até o iniciador saltar para o kernel: no
@@ -349,6 +361,57 @@ pub(crate) fn conferir(
     }
 }
 
+/// Confere, pelo registro do relatório de antes da medição (o do firmware,
+/// antes de o iniciador mexer em qualquer PCR), que a imagem medida no PCR 4
+/// **é** o Authenticode SHA-256 `authenticode` do iniciador: uma imagem só
+/// (`EV_EFI_BOOT_SERVICES_APPLICATION`), com esse resumo no banco SHA-256,
+/// num registro que reproduz os PCR do TPM. Devolve a linha do que foi
+/// conferido — o resumo medido e o calculado —, ou os problemas.
+pub(crate) fn conferir_a_imagem_do_pcr4(
+    texto: &str,
+    authenticode: &[u8; 32],
+) -> Result<String, Vec<String>> {
+    let c1 = extrair(texto).map_err(|e| vec![format!("o relatório de antes não se lê: {e}")])?;
+    let a1 = analisar(&c1).map_err(|e| vec![format!("a análise do relatório de antes: {e}")])?;
+    let mut falhas: Vec<String> = a1
+        .problemas()
+        .into_iter()
+        .map(|p| format!("antes da medição: {p}"))
+        .collect();
+    let imagens: Vec<_> = a1
+        .registro
+        .eventos
+        .iter()
+        .filter(|e| e.pcr == 4 && e.tipo == EV_EFI_BOOT_SERVICES_APPLICATION)
+        .collect();
+    let calculado = reg::hex(authenticode);
+    let mut medido = String::from("nenhum");
+    match imagens.as_slice() {
+        [uma] => match uma.resumo(ALG_SHA256) {
+            Some(r) => {
+                medido = reg::hex(r);
+                if r != authenticode.as_slice() {
+                    falhas.push(format!(
+                        "a imagem do PCR 4 é {medido}, e o Authenticode do .efi construído é {calculado}"
+                    ));
+                }
+            }
+            None => falhas.push("a imagem do PCR 4 não traz o resumo SHA-256".into()),
+        },
+        outras => falhas.push(format!(
+            "o PCR 4 tem {} imagens no registro (EV_EFI_BOOT_SERVICES_APPLICATION), e devia ter 1",
+            outras.len()
+        )),
+    }
+    if falhas.is_empty() {
+        Ok(format!(
+            "a imagem do PCR 4 é o Authenticode do .efi: medido {medido}, calculado {calculado}"
+        ))
+    } else {
+        Err(falhas)
+    }
+}
+
 /// A tabela dos eventos finais (`EFI_TCG2_FINAL_EVENTS_TABLE`): um firmware
 /// com o TCG2 a publica na tabela de configuração — o EDK II sempre, o OVMF e o
 /// AAVMF desta bancada inclusive —, e é dela que o kernel vai tirar os eventos
@@ -419,6 +482,9 @@ struct Base {
     kernel: PathBuf,
     kernel_bytes: Vec<u8>,
     m_a: [u8; 32],
+    /// O Authenticode SHA-256 do `.efi` do iniciador que está na ESP: o que o
+    /// firmware tem de medir no PCR 4.
+    authenticode: [u8; 32],
 }
 
 fn preparar(arch: Arquitetura, release: bool) -> Result<Base, String> {
@@ -436,6 +502,7 @@ fn preparar(arch: Arquitetura, release: bool) -> Result<Base, String> {
     let disco = dir.join("base").join("disco.img");
     super::montar_disco(&disco, &[], Extras::Nenhum)?;
     super::instalar_so_o_iniciador(arch, &disco, &efi)?;
+    let (_, authenticode) = super::plataforma::arquivo_do_iniciador(&efi)?;
     let m_a = slots::instalar_no_slot_a(arch, &disco, &kernel)?;
     Ok(Base {
         arch,
@@ -444,6 +511,7 @@ fn preparar(arch: Arquitetura, release: bool) -> Result<Base, String> {
         kernel,
         kernel_bytes,
         m_a,
+        authenticode,
     })
 }
 
@@ -881,16 +949,25 @@ pub(crate) fn rodar(
                 problemas.push(format!("o iniciador não disse `{trecho}`"));
             }
         }
-        match conferir(&texto, p.esperado.as_ref(), arch, &p.proibidos) {
-            Ok(notas) => {
-                if problemas.is_empty() {
-                    println!("[medida] {nome}: ok");
-                    for n in notas {
-                        println!("    {n}");
-                    }
-                }
+        let mut notas = match conferir(&texto, p.esperado.as_ref(), arch, &p.proibidos) {
+            Ok(notas) => notas,
+            Err(mais) => {
+                problemas.extend(mais);
+                Vec::new()
             }
-            Err(mais) => problemas.extend(mais),
+        };
+        // A imagem do PCR 4 é o iniciador construído (a I6.2a): só com TPM.
+        if p.esperado.is_some() {
+            match conferir_a_imagem_do_pcr4(&texto, &base.authenticode) {
+                Ok(nota) => notas.push(nota),
+                Err(mais) => problemas.extend(mais),
+            }
+        }
+        if problemas.is_empty() {
+            println!("[medida] {nome}: ok");
+            for n in notas {
+                println!("    {n}");
+            }
         }
         if !problemas.is_empty() {
             falhou = true;
@@ -1209,6 +1286,74 @@ mod testes {
             origem: Origem::Manifesto,
             resumo: M,
         }
+    }
+
+    /// O relatório de antes de um firmware que mediu `imagens` no PCR 4.
+    fn antes_com_imagens(imagens: &[[u8; 32]], pcr8: Option<Vec<u8>>) -> String {
+        let mut r = primeiro();
+        r.extend(evento(1, 0x8000_0007, b"acao"));
+        r.extend(evento(
+            4,
+            0x8000_0007,
+            b"Calling EFI Application from Boot Option",
+        ));
+        r.extend(evento(4, 4, &[0, 0, 0, 0]));
+        for i in imagens {
+            r.extend(evento_com(
+                4,
+                EV_EFI_BOOT_SERVICES_APPLICATION,
+                i,
+                b"imagem",
+            ));
+        }
+        r.extend(evento(7, 4, &[0, 0, 0, 0]));
+        format!(
+            "iniciador: tcg2: presente\n{}",
+            bloco("tcg2", &r, pcr8, None)
+        )
+    }
+
+    #[test]
+    fn a_imagem_do_pcr_4_que_e_o_authenticode_confere() {
+        let a = [0x5a; 32];
+        let n = conferir_a_imagem_do_pcr4(&antes_com_imagens(&[a], None), &a).unwrap();
+        assert!(n.contains(&reg::hex(&a)), "{n}");
+        assert!(n.contains("medido") && n.contains("calculado"), "{n}");
+    }
+
+    #[test]
+    fn a_imagem_do_pcr_4_que_nao_e_o_authenticode_reprova() {
+        let a = [0x5a; 32];
+        let mut b = a;
+        b[31] ^= 1;
+        let e = conferir_a_imagem_do_pcr4(&antes_com_imagens(&[b], None), &a).unwrap_err();
+        assert!(
+            e.iter()
+                .any(|m| m.contains(&reg::hex(&a)) && m.contains(&reg::hex(&b))),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn o_pcr_4_sem_imagem_ou_com_duas_reprova() {
+        let a = [0x5a; 32];
+        for imagens in [vec![], vec![a, a], vec![a, [1; 32]]] {
+            let e = conferir_a_imagem_do_pcr4(&antes_com_imagens(&imagens, None), &a).unwrap_err();
+            assert!(
+                e.iter().any(|m| m.contains("imagens no registro")),
+                "{} imagens: {e:?}",
+                imagens.len()
+            );
+        }
+    }
+
+    #[test]
+    fn o_registro_que_nao_reproduz_o_tpm_reprova_mesmo_com_a_imagem() {
+        let a = [0x5a; 32];
+        let e =
+            conferir_a_imagem_do_pcr4(&antes_com_imagens(&[a], Some(vec![9; 32])), &a).unwrap_err();
+        assert!(e.iter().any(|m| m.contains("NÃO reproduz")), "{e:?}");
+        assert!(conferir_a_imagem_do_pcr4("nada", &a).is_err());
     }
 
     #[test]

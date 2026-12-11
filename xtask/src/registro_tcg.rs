@@ -41,6 +41,10 @@ pub(crate) const EV_NO_ACTION: u32 = 0x0000_0003;
 #[cfg(test)]
 pub(crate) const EV_SEPARATOR: u32 = 0x0000_0004;
 
+/// `EV_EFI_BOOT_SERVICES_APPLICATION`: o firmware mediu uma imagem que ele
+/// carregou (o iniciador), pelo resumo PE/COFF Authenticode dela.
+pub(crate) const EV_EFI_BOOT_SERVICES_APPLICATION: u32 = 0x8000_0003;
+
 /// Os algoritmos do TPM que o registro nomeia.
 pub(crate) const ALG_SHA1: u16 = 0x0004;
 pub(crate) const ALG_SHA256: u16 = 0x000B;
@@ -556,7 +560,7 @@ pub(crate) fn nome_do_tipo(tipo: u32) -> String {
         0x12 => "EV_OMIT_BOOT_DEVICE_EVENTS",
         0x8000_0001 => "EV_EFI_VARIABLE_DRIVER_CONFIG",
         0x8000_0002 => "EV_EFI_VARIABLE_BOOT",
-        0x8000_0003 => "EV_EFI_BOOT_SERVICES_APPLICATION",
+        EV_EFI_BOOT_SERVICES_APPLICATION => "EV_EFI_BOOT_SERVICES_APPLICATION",
         0x8000_0004 => "EV_EFI_BOOT_SERVICES_DRIVER",
         0x8000_0005 => "EV_EFI_RUNTIME_SERVICES_DRIVER",
         0x8000_0006 => "EV_EFI_GPT_EVENT",
