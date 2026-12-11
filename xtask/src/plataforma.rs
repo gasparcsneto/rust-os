@@ -47,8 +47,19 @@
 //!   dígitos>`, no molde do `configuracao escrever`) e gravando num nome
 //!   temporário antes de renomear. O FAT não troca de forma atômica: um corte
 //!   no meio pode deixar um `.efi` estragado, e a volta é por mídia externa.
-//! - `plataforma avaliar`: a conferência de uma máquina física antes de
-//!   instalar — depende da função pura da I6.0, que ainda não existe.
+//! - `plataforma avaliar --registro <binary_bios_measurements> --pcrs
+//!   <arquivo> [--iniciador <.efi> | --authenticode <hex>]`: a conferência
+//!   de uma máquina física antes de instalar. O registro de eventos
+//!   (`/sys/kernel/security/tpm0/binary_bios_measurements`) e os PCR 0–7 do
+//!   banco SHA-256 (`tpm2_pcrread sha256:0,1,2,3,4,5,6,7`, ou oito linhas
+//!   hexadecimais — [`ler_os_pcrs`]) passam pela **mesma** função pura que o
+//!   kernel aplica no nascimento, `atualizacao::cadeia_tcg::avaliar`, com o
+//!   SHA-256 do hospedeiro; nenhuma regra mora aqui. Com o iniciador, a
+//!   imagem do PCR 4 tem de ser ele, como o kernel exige do
+//!   `/etc/duke/plataforma/iniciador`. Diz cada critério que falhou e sai
+//!   com falha quando a máquina não nasceria. A leitura dos PCR fora do
+//!   Duke não é autenticada: o `avaliar` é uma previsão para o operador, e
+//!   quem decide é o kernel, com a leitura autenticada dele.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -599,7 +610,7 @@ fn escrever_na_esp_de(esp: &Esp, efi: &Path, aprovado: &[u8; 32]) -> Result<Escr
 
 const USO: &str = "uso: cargo xtask plataforma calcular --iniciador <.efi> [--saida <diretório>] \
      | plataforma escrever <imagem ou ESP montada> --iniciador <.efi> --authenticode <hex> \
-     | plataforma avaliar (depende da I6.0)";
+     | plataforma avaliar --registro <binary_bios_measurements> --pcrs <tpm2_pcrread sha256:0-7> [--iniciador <.efi> | --authenticode <hex>]";
 
 fn calcular(args: &[String]) -> Result<ExitCode, String> {
     let efi =
@@ -663,17 +674,216 @@ fn escrever(alvo: &str, args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+// ---------------------------------------------------------------------
+// O `avaliar`: a máquina física antes de instalar.
+// ---------------------------------------------------------------------
+
+/// O SHA-256 das partes concatenadas: o `resumir` da avaliação.
+fn sha256_das_partes(partes: &[&[u8]]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    for p in partes {
+        h.update(p);
+    }
+    h.finalize().into()
+}
+
+/// `H(PCR ‖ resumo)`: o `estender` da avaliação.
+fn estender_sha256(pcr: &[u8; 32], resumo: &[u8; 32]) -> [u8; 32] {
+    sha256_das_partes(&[pcr, resumo])
+}
+
+/// Os PCR 0–7 do banco SHA-256 que a máquina leu. Duas grafias:
+///
+/// - oito linhas de 64 dígitos hexadecimais, o PCR 0 primeiro (a dos
+///   registros de `atualizacao/tests/registros/`);
+/// - a saída de `tpm2_pcrread sha256:0,1,2,3,4,5,6,7`: um cabeçalho
+///   `sha256:` e as linhas `<n> : 0x<64 dígitos>`. Os outros bancos e os PCR
+///   acima do 7 se ignoram.
+///
+/// Recusa um PCR repetido, um que falta e o que não é um resumo SHA-256.
+pub(crate) fn ler_os_pcrs(texto: &str) -> Result<[[u8; 32]; 8], String> {
+    let hex = |s: &str| atualizacao::resumo_do_hex(&s.to_ascii_lowercase());
+    let mut pcrs: [Option<[u8; 32]>; 8] = [None; 8];
+    let linhas: Vec<&str> = texto
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if linhas.iter().all(|l| !l.contains(':')) {
+        if linhas.len() != 8 {
+            return Err(format!(
+                "os PCR: {} linhas, e a grafia simples são oito resumos (o PCR 0 primeiro)",
+                linhas.len()
+            ));
+        }
+        for (i, l) in linhas.iter().enumerate() {
+            pcrs[i] = Some(hex(l).ok_or_else(|| {
+                format!(
+                    "os PCR: a linha {} não é um resumo SHA-256 em hexadecimal",
+                    i + 1
+                )
+            })?);
+        }
+    } else {
+        let mut no_sha256 = false;
+        for l in linhas {
+            if let Some(banco) = l.strip_suffix(':') {
+                no_sha256 = banco.trim() == "sha256";
+                continue;
+            }
+            if !no_sha256 {
+                continue;
+            }
+            let (n, valor) = l
+                .split_once(':')
+                .ok_or_else(|| format!("os PCR: a linha `{l}` não é `<n> : 0x<resumo>`"))?;
+            let n: usize = n
+                .trim()
+                .parse()
+                .map_err(|_| format!("os PCR: `{}` não é o número de um PCR", n.trim()))?;
+            if n >= 8 {
+                continue;
+            }
+            let valor = valor.trim();
+            let valor = valor
+                .strip_prefix("0x")
+                .or_else(|| valor.strip_prefix("0X"))
+                .unwrap_or(valor);
+            let r =
+                hex(valor).ok_or_else(|| format!("os PCR: o PCR {n} não é um resumo SHA-256"))?;
+            if pcrs[n].replace(r).is_some() {
+                return Err(format!("os PCR: o PCR {n} aparece duas vezes"));
+            }
+        }
+    }
+    let mut saida = [[0u8; 32]; 8];
+    for (i, p) in pcrs.iter().enumerate() {
+        saida[i] = p.ok_or_else(|| format!("os PCR: falta o PCR {i} do banco SHA-256"))?;
+    }
+    Ok(saida)
+}
+
+/// A avaliação de um registro contra os PCR lidos, pela função pura da
+/// cadeia do TCG — a mesma regra que o kernel aplica no nascimento
+/// (`atualizacao::cadeia_tcg`). Com `declarado`, a imagem do PCR 4 tem de
+/// ser esse Authenticode, como o kernel exige do `/etc/duke/plataforma/iniciador`.
+pub(crate) fn avaliar_o_registro(
+    registro: &[u8],
+    lidos: &[[u8; 32]; 8],
+    declarado: Option<&[u8; 32]>,
+) -> atualizacao::cadeia_tcg::Avaliacao {
+    use atualizacao::cadeia_tcg;
+    let mut a = match atualizacao::registro_tcg::ler(registro) {
+        Ok(eventos) => cadeia_tcg::avaliar(eventos, lidos, sha256_das_partes, estender_sha256),
+        // O erro do cabeçalho: a mesma `Ilegivel` que a avaliação dá a um
+        // evento que o leitor recusa.
+        Err(e) => cadeia_tcg::avaliar(
+            core::iter::once(Err(e)),
+            lidos,
+            sha256_das_partes,
+            estender_sha256,
+        ),
+    };
+    if let Some(d) = declarado {
+        a.exigir_iniciador(d);
+    }
+    a
+}
+
+/// O relatório do `avaliar`, linha a linha.
+pub(crate) fn relatorio_da_avaliacao(
+    a: &atualizacao::cadeia_tcg::Avaliacao,
+    declarado: Option<&[u8; 32]>,
+) -> Vec<String> {
+    use atualizacao::cadeia_tcg::EstadoDoSecureBoot as Sb;
+    let mut l = Vec::new();
+    l.push(format!("eventos lidos: {}", a.eventos()));
+    l.push(match a.localidade() {
+        Some(n) => format!("a partida (StartupLocality): a localidade {n}"),
+        None => "a partida (StartupLocality): nenhuma conferida — o PCR 0 partiu de zero".into(),
+    });
+    l.push(format!(
+        "o Secure Boot (só relatório, não decide): {}",
+        match a.secure_boot() {
+            Sb::Ausente => "sem o evento conferido",
+            Sb::Vazio => "vazio",
+            Sb::Desligado => "desligado",
+            Sb::Ligado => "ligado",
+            Sb::Outro => "um valor estranho",
+        }
+    ));
+    l.push(format!("as imagens no PCR 4: {}", a.imagens_no_pcr4()));
+    if let Some(r4) = a.resumo4() {
+        l.push(format!(
+            "a imagem do PCR 4 (o Authenticode do iniciador que bootou): {}",
+            sigilo::hex_de(r4.imagem())
+        ));
+    }
+    if let Some(d) = declarado {
+        l.push(format!("o iniciador declarado: {}", sigilo::hex_de(d)));
+    }
+    if a.aprovada() {
+        l.push("o boot medido é válido: esta máquina nasce na produção".into());
+    } else {
+        l.push(format!(
+            "o boot medido NÃO é válido ({} critério(s)): esta máquina não nasce na produção",
+            a.falhas().len()
+        ));
+        for f in a.falhas() {
+            l.push(format!("  - {f}"));
+        }
+        if a.transbordou() {
+            l.push("  - (e mais: a lista transbordou)".into());
+        }
+    }
+    l
+}
+
+fn avaliar(args: &[String]) -> Result<ExitCode, String> {
+    let caminho_do_registro = super::extrair_valor(args, "--registro")
+        .ok_or("avaliar pede --registro <binary_bios_measurements>")?;
+    let caminho_dos_pcrs = super::extrair_valor(args, "--pcrs")
+        .ok_or("avaliar pede --pcrs <a saída de `tpm2_pcrread sha256:0,1,2,3,4,5,6,7`>")?;
+    let registro =
+        std::fs::read(caminho_do_registro).map_err(|e| format!("{caminho_do_registro}: {e}"))?;
+    let pcrs = std::fs::read_to_string(caminho_dos_pcrs)
+        .map_err(|e| format!("{caminho_dos_pcrs}: {e}"))
+        .and_then(|t| ler_os_pcrs(&t))?;
+    let declarado = match (
+        super::extrair_valor(args, "--iniciador"),
+        super::extrair_valor(args, "--authenticode"),
+    ) {
+        (Some(_), Some(_)) => {
+            return Err("avaliar pede --iniciador ou --authenticode, não os dois".into());
+        }
+        (Some(efi), None) => Some(arquivo_do_iniciador(Path::new(efi))?.1),
+        (None, Some(hex)) => Some(
+            atualizacao::resumo_do_hex(hex)
+                .ok_or("--authenticode: 64 dígitos hexadecimais minúsculos")?,
+        ),
+        (None, None) => None,
+    };
+    let a = avaliar_o_registro(&registro, &pcrs, declarado.as_ref());
+    for linha in relatorio_da_avaliacao(&a, declarado.as_ref()) {
+        println!("[xtask] {linha}");
+    }
+    if declarado.is_none() {
+        println!(
+            "[xtask] sem --iniciador nem --authenticode, o iniciador declarado não se conferiu: o kernel exige que a imagem do PCR 4 seja a de /etc/duke/plataforma/iniciador"
+        );
+    }
+    Ok(if a.aprovada() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
 pub(crate) fn plataforma(posicionais: &[&str], args: &[String]) -> Result<ExitCode, String> {
     match (posicionais.get(1).copied(), posicionais.get(2).copied()) {
         (Some("calcular"), None) => calcular(args),
         (Some("escrever"), Some(alvo)) => escrever(alvo, args),
-        // O lugar do `avaliar`: o registro de uma máquina física e os PCR,
-        // pela mesma função pura da conferência do kernel (I6.0). Sem ela,
-        // dizer que uma máquina serve seria inventar o critério.
-        (Some("avaliar"), _) => Err(
-            "plataforma avaliar ainda não existe: ele chama a função pura da cadeia do TCG (a I6.0), que a imagem de agora não tem"
-                .into(),
-        ),
+        (Some("avaliar"), None) => avaliar(args),
         _ => Err(USO.into()),
     }
 }
@@ -1423,10 +1633,311 @@ mod testes {
         );
     }
 
+    // ----- o `avaliar` ---------------------------------------------------
+
+    use atualizacao::cadeia_tcg::Falha;
+
+    /// Os registros reais da I6.0 (`atualizacao/tests/registros/`, a origem
+    /// de cada um na doc da função `real` dos testes de `cadeia_tcg`): os
+    /// bytes e o texto dos PCR 0–7.
+    const REAIS: [(&str, &[u8], &str); 6] = [
+        (
+            "ovmf-2024.02-x86_64-depuracao",
+            include_bytes!(
+                "../../atualizacao/tests/registros/ovmf-2024.02-x86_64-depuracao.registro"
+            ),
+            include_str!("../../atualizacao/tests/registros/ovmf-2024.02-x86_64-depuracao.pcr"),
+        ),
+        (
+            "ovmf-2024.02-x86_64-release",
+            include_bytes!(
+                "../../atualizacao/tests/registros/ovmf-2024.02-x86_64-release.registro"
+            ),
+            include_str!("../../atualizacao/tests/registros/ovmf-2024.02-x86_64-release.pcr"),
+        ),
+        (
+            "aavmf-2024.02-secboot-aarch64-depuracao",
+            include_bytes!(
+                "../../atualizacao/tests/registros/aavmf-2024.02-secboot-aarch64-depuracao.registro"
+            ),
+            include_str!(
+                "../../atualizacao/tests/registros/aavmf-2024.02-secboot-aarch64-depuracao.pcr"
+            ),
+        ),
+        (
+            "aavmf-2024.02-secboot-aarch64-release",
+            include_bytes!(
+                "../../atualizacao/tests/registros/aavmf-2024.02-secboot-aarch64-release.registro"
+            ),
+            include_str!(
+                "../../atualizacao/tests/registros/aavmf-2024.02-secboot-aarch64-release.pcr"
+            ),
+        ),
+        (
+            "aavmf-2025.11-secboot-aarch64-depuracao",
+            include_bytes!(
+                "../../atualizacao/tests/registros/aavmf-2025.11-secboot-aarch64-depuracao.registro"
+            ),
+            include_str!(
+                "../../atualizacao/tests/registros/aavmf-2025.11-secboot-aarch64-depuracao.pcr"
+            ),
+        ),
+        (
+            "aavmf-2024.02-no-secboot-aarch64-depuracao",
+            include_bytes!(
+                "../../atualizacao/tests/registros/aavmf-2024.02-no-secboot-aarch64-depuracao.registro"
+            ),
+            include_str!(
+                "../../atualizacao/tests/registros/aavmf-2024.02-no-secboot-aarch64-depuracao.pcr"
+            ),
+        ),
+    ];
+
+    /// Os mesmos PCR na grafia de `tpm2_pcrread`, com outro banco antes, o
+    /// hexadecimal em maiúsculas e um PCR acima do 7 no meio.
+    fn como_o_pcrread(pcrs: &[[u8; 32]; 8]) -> String {
+        let mut t = String::from("  sha1:\n    0 : 0x");
+        t.push_str(&"AB".repeat(20));
+        t.push_str("\n  sha256:\n");
+        for (i, p) in pcrs.iter().enumerate().rev() {
+            t.push_str(&format!(
+                "    {i} : 0x{}\n",
+                sigilo::hex_de(p).to_ascii_uppercase()
+            ));
+            if i == 4 {
+                t.push_str(&format!("    16 : 0x{}\n", "00".repeat(32)));
+            }
+        }
+        t
+    }
+
     #[test]
-    fn o_avaliar_ainda_nao_existe_e_diz_por_que() {
-        let e = plataforma(&["plataforma", "avaliar"], &[]).unwrap_err();
-        assert!(e.contains("I6.0"), "{e}");
+    fn o_avaliar_diz_so_a_localidade_nos_registros_reais_do_qemu() {
+        for (nome, registro, pcr) in REAIS {
+            let lidos = ler_os_pcrs(pcr).unwrap();
+            assert_eq!(
+                ler_os_pcrs(&como_o_pcrread(&lidos)).unwrap(),
+                lidos,
+                "{nome}"
+            );
+            let a = avaliar_o_registro(registro, &lidos, None);
+            let sem_imagem = nome.contains("no-secboot");
+            let esperadas: &[Falha] = if sem_imagem {
+                &[Falha::Localidade(0), Falha::SemImagemNoPcr4]
+            } else {
+                &[Falha::Localidade(0)]
+            };
+            assert_eq!(a.falhas(), esperadas, "{nome}");
+            assert!(!a.aprovada(), "{nome}");
+            let texto = relatorio_da_avaliacao(&a, None).join("\n");
+            assert!(
+                texto.contains("  - o PCR 0 partiu da localidade 0"),
+                "{nome}: {texto}"
+            );
+            assert!(texto.contains("não nasce"), "{nome}: {texto}");
+            // O iniciador declarado: a imagem deste boot passa, outra não.
+            let imagem = a.resumo4().map(|r| *r.imagem());
+            assert_eq!(imagem.is_none(), sem_imagem, "{nome}");
+            let outro = [0x5a; 32];
+            let com_outro = avaliar_o_registro(registro, &lidos, Some(&outro));
+            assert_eq!(
+                com_outro.falhas().last(),
+                Some(&Falha::IniciadorNaoDeclarado),
+                "{nome}"
+            );
+            assert_eq!(com_outro.falhas().len(), esperadas.len() + 1, "{nome}");
+            if let Some(i) = imagem {
+                let certo = avaliar_o_registro(registro, &lidos, Some(&i));
+                assert_eq!(certo.falhas(), esperadas, "{nome}");
+                let texto = relatorio_da_avaliacao(&certo, Some(&i)).join("\n");
+                assert!(texto.contains(&sigilo::hex_de(&i)), "{nome}");
+            }
+        }
+    }
+
+    #[test]
+    fn o_avaliar_recusa_o_registro_contra_outros_pcrs_e_o_ilegivel() {
+        let (_, registro, pcr) = REAIS[0];
+        let mut lidos = ler_os_pcrs(pcr).unwrap();
+        lidos[5][0] ^= 1;
+        let a = avaliar_o_registro(registro, &lidos, None);
+        assert!(
+            a.falhas().contains(&Falha::NaoReproduz(5)),
+            "{:?}",
+            a.falhas()
+        );
+        // O registro de um firmware contra os PCR de outro.
+        let outros = ler_os_pcrs(REAIS[2].2).unwrap();
+        let a = avaliar_o_registro(registro, &outros, None);
+        assert!(
+            a.falhas()
+                .iter()
+                .any(|f| matches!(f, Falha::NaoReproduz(_)))
+        );
+        // O ilegível: só ele, e o relatório diz que não nasce.
+        for ruim in [&[][..], &[0u8; 64][..], &registro[..40]] {
+            let a = avaliar_o_registro(ruim, &lidos, None);
+            assert!(
+                matches!(a.falhas(), [Falha::Ilegivel(_)]),
+                "{:?}",
+                a.falhas()
+            );
+            assert!(
+                relatorio_da_avaliacao(&a, None)
+                    .join("\n")
+                    .contains("não nasce")
+            );
+        }
+    }
+
+    /// O registro real do OVMF com o `StartupLocality` `l` logo depois do
+    /// Spec ID — o que um firmware com a partida pelo ACM (3) ou pelo H-CRTM
+    /// (4) registra —, e os PCR que um TPM que partiu dela leria.
+    fn com_a_partida(l: u8) -> (Vec<u8>, [[u8; 32]; 8]) {
+        let (_, registro, pcr) = REAIS[0];
+        let u32_em = |i: usize| u32::from_le_bytes(registro[i..i + 4].try_into().unwrap());
+        // O Spec ID: o cabeçalho de 32 bytes, e no dado a assinatura (16),
+        // a classe (4), as versões (4), a contagem e os pares (alg, tamanho).
+        let fim_do_spec = 32 + u32_em(28) as usize;
+        let n = u32_em(32 + 24) as usize;
+        let mut evento = Vec::new();
+        evento.extend_from_slice(&0u32.to_le_bytes());
+        evento.extend_from_slice(&3u32.to_le_bytes()); // EV_NO_ACTION
+        evento.extend_from_slice(&(n as u32).to_le_bytes());
+        for i in 0..n {
+            let par = 32 + 28 + 4 * i;
+            let tam = u16::from_le_bytes([registro[par + 2], registro[par + 3]]);
+            evento.extend_from_slice(&registro[par..par + 2]);
+            evento.extend(std::iter::repeat_n(0u8, tam as usize));
+        }
+        evento.extend_from_slice(&17u32.to_le_bytes());
+        evento.extend_from_slice(b"StartupLocality\0");
+        evento.push(l);
+        let mut novo = registro[..fim_do_spec].to_vec();
+        novo.extend_from_slice(&evento);
+        novo.extend_from_slice(&registro[fim_do_spec..]);
+        // O TPM que partiu da localidade `l`: o PCR 0 recomeça de `00…0l`
+        // e recebe as mesmas extensões; os outros não mudam.
+        let mut lidos = ler_os_pcrs(pcr).unwrap();
+        let mut pcr0 = [0u8; 32];
+        pcr0[31] = l;
+        for e in atualizacao::registro_tcg::ler(registro).unwrap() {
+            let e = e.unwrap();
+            if e.pcr == 0 && e.tipo != 3 {
+                pcr0 = estender_sha256(&pcr0, e.sha256.unwrap());
+            }
+        }
+        lidos[0] = pcr0;
+        (novo, lidos)
+    }
+
+    #[test]
+    fn o_avaliar_aprova_a_partida_medida_em_hardware() {
+        for l in [3, 4] {
+            let (registro, lidos) = com_a_partida(l);
+            let a = avaliar_o_registro(&registro, &lidos, None);
+            assert!(a.aprovada(), "{l}: {:?}", a.falhas());
+            assert_eq!(a.localidade(), Some(l));
+            let texto = relatorio_da_avaliacao(&a, None).join("\n");
+            assert!(texto.contains("esta máquina nasce"), "{texto}");
+            assert!(texto.contains(&format!("a localidade {l}")), "{texto}");
+            // O mesmo registro contra o TPM de antes (partiu de zero): o
+            // PCR 0 não se reproduz — o reset pelo software.
+            let antes = ler_os_pcrs(REAIS[0].2).unwrap();
+            let a = avaliar_o_registro(&registro, &antes, None);
+            assert_eq!(a.falhas(), &[Falha::NaoReproduz(0)]);
+        }
+        let (registro, lidos) = com_a_partida(0);
+        let a = avaliar_o_registro(&registro, &lidos, None);
+        assert_eq!(a.falhas(), &[Falha::Localidade(0)]);
+    }
+
+    #[test]
+    fn os_pcrs_tem_duas_grafias_e_as_recusas() {
+        let lidos = ler_os_pcrs(REAIS[0].2).unwrap();
+        let linhas: Vec<String> = lidos.iter().map(|p| sigilo::hex_de(p)).collect();
+        let simples = linhas.join("\n");
+        assert_eq!(ler_os_pcrs(&simples).unwrap(), lidos);
+        // Sete linhas, nove, uma que não é resumo.
+        assert!(ler_os_pcrs(&linhas[..7].join("\n")).is_err());
+        assert!(ler_os_pcrs(&format!("{simples}\n{}", linhas[0])).is_err());
+        let mut curta = linhas.clone();
+        curta[3].pop();
+        assert!(ler_os_pcrs(&curta.join("\n")).is_err());
+        // A do `tpm2_pcrread`: um PCR que falta, repetido, ou só no outro banco.
+        let pcrread = como_o_pcrread(&lidos);
+        let sem_o_6: String = pcrread
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("6 :"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert!(ler_os_pcrs(&sem_o_6).unwrap_err().contains("PCR 6"));
+        let repetido = format!("{pcrread}    2 : 0x{}\n", "11".repeat(32));
+        assert!(ler_os_pcrs(&repetido).unwrap_err().contains("PCR 2"));
+        let so_sha1 = pcrread.replace("sha256:", "sha384:");
+        assert!(ler_os_pcrs(&so_sha1).is_err());
+        assert!(ler_os_pcrs(&pcrread.replace(" : 0x", " : 0xZ")).is_err());
+    }
+
+    #[test]
+    fn o_comando_avaliar_le_os_arquivos_e_sai_pelo_veredito() {
+        let t = Temporario::novo("plataforma-avaliar");
+        let gravar = |nome: &str, bytes: &[u8]| {
+            let c = t.join(nome);
+            std::fs::write(&c, bytes).unwrap();
+            c.display().to_string()
+        };
+        let (_, registro, pcr) = REAIS[0];
+        let real = gravar("real.registro", registro);
+        let pcrs = gravar("real.pcr", pcr.as_bytes());
+        let args = |r: &str, p: &str, mais: &[&str]| {
+            let mut v: Vec<String> = ["plataforma", "avaliar", "--registro", r, "--pcrs", p]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+            v.extend(mais.iter().map(|s| s.to_string()));
+            v
+        };
+        let rodar = |v: Vec<String>| plataforma(&["plataforma", "avaliar"], &v);
+        assert_eq!(rodar(args(&real, &pcrs, &[])).unwrap(), ExitCode::FAILURE);
+        let (bom, lidos) = com_a_partida(3);
+        let bom = gravar("bom.registro", &bom);
+        let pcrread = gravar("bom.pcr", como_o_pcrread(&lidos).as_bytes());
+        assert_eq!(rodar(args(&bom, &pcrread, &[])).unwrap(), ExitCode::SUCCESS);
+        // O iniciador declarado: o desta imagem passa; outro reprova.
+        let imagem = avaliar_o_registro(registro, &ler_os_pcrs(pcr).unwrap(), None)
+            .resumo4()
+            .map(|r| sigilo::hex_de(r.imagem()))
+            .unwrap();
+        assert_eq!(
+            rodar(args(&bom, &pcrread, &["--authenticode", &imagem])).unwrap(),
+            ExitCode::SUCCESS
+        );
+        let zero = "0".repeat(64);
+        assert_eq!(
+            rodar(args(&bom, &pcrread, &["--authenticode", &zero])).unwrap(),
+            ExitCode::FAILURE
+        );
+        // O `.efi` declarado: o Authenticode dele, que não é a imagem.
+        let (efi, _) = gravar_efi(&t, "x.efi", &Pe::novo());
+        let efi = efi.display().to_string();
+        assert_eq!(
+            rodar(args(&bom, &pcrread, &["--iniciador", &efi])).unwrap(),
+            ExitCode::FAILURE
+        );
+        // As recusas do uso.
+        assert!(
+            rodar(args(
+                &bom,
+                &pcrread,
+                &["--iniciador", &efi, "--authenticode", &zero]
+            ))
+            .is_err()
+        );
+        assert!(rodar(args(&bom, &pcrread, &["--authenticode", "XYZ"])).is_err());
+        assert!(rodar(args(&bom, &t.join("nao-ha").display().to_string(), &[])).is_err());
+        assert!(plataforma(&["plataforma", "avaliar"], &[]).is_err());
+        assert!(plataforma(&["plataforma", "avaliar", "a-mais"], &[]).is_err());
         assert!(plataforma(&["plataforma"], &[]).is_err());
         assert!(plataforma(&["plataforma", "outra"], &[]).is_err());
     }

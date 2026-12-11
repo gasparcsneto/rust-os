@@ -455,8 +455,26 @@ PCR 4 é o Authenticode do `.efi` construído.
   dele. O FAT não troca de forma atômica: um corte no meio da escrita pode
   deixar um `.efi` estragado, e o firmware então não boota — a recuperação é
   por mídia externa.
-- `cargo xtask plataforma avaliar` (a conferência de uma máquina física
-  antes de instalar) chega com a I6.0; hoje o comando diz que não existe.
+- `cargo xtask plataforma avaliar --registro <binary_bios_measurements>
+  --pcrs <arquivo> [--iniciador <.efi> | --authenticode <hex>]` diz,
+  **antes de instalar**, se a máquina nasce na produção. Num sistema de
+  diagnóstico bootado na própria máquina, pelo mesmo caminho de boot que o
+  Duke vai usar, copie `/sys/kernel/security/tpm0/binary_bios_measurements`
+  e a saída de `tpm2_pcrread sha256:0,1,2,3,4,5,6,7` (ou oito linhas com os
+  PCR 0–7 em hexadecimal). O comando os passa pela **mesma** avaliação da
+  cadeia que o kernel aplica no nascimento (`atualizacao::cadeia_tcg`): a
+  partida medida em hardware (o `StartupLocality` 3 ou 4 como primeiro
+  evento, e o PCR 0 que se reproduz a partir dela), um separador em cada PCR
+  de 0 a 7, uma imagem só no PCR 4, nada opaco no PCR 7, e o registro que
+  reproduz os PCR lidos. Com `--iniciador` ou `--authenticode`, a imagem do
+  PCR 4 tem de ser a do iniciador aprovado. Ele diz a localidade, o estado do
+  Secure Boot (só relatório: não decide), a imagem do PCR 4, e **cada**
+  critério que falhou, e sai com falha quando a máquina não nasceria. O
+  sistema de diagnóstico bootou outro iniciador: a imagem do PCR 4 do
+  registro dele é a dele, e a conferência do iniciador declarado só vale com
+  o registro de um boot do iniciador do Duke. A leitura dos PCR fora do Duke
+  não é autenticada: o `avaliar` é uma previsão para o operador, e quem decide
+  é o kernel, com a leitura autenticada dele.
 
 O `provisionar` grava `/etc/duke/plataforma/iniciador` na imagem de produção
 com o Authenticode do iniciador que ele instala na ESP, e diz o mesmo no

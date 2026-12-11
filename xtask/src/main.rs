@@ -265,6 +265,8 @@ fn main() -> ExitCode {
             "--pcr-max",
             "--iniciador",
             "--authenticode",
+            "--registro",
+            "--pcrs",
         ]
         .contains(&a.as_str())
         {
@@ -681,7 +683,12 @@ COMANDOS:
     plataforma escrever <imagem ou ESP montada> --iniciador <.efi> --authenticode <hex>
                               grava o .efi na ESP só se ele é o aprovado,
                               guarda o de antes e troca por um temporário
-    plataforma avaliar        (depende da I6.0: ainda não existe)
+    plataforma avaliar --registro <binary_bios_measurements> --pcrs <arquivo> [--iniciador <.efi> | --authenticode <hex>]
+                              diz, antes de instalar, se a máquina nasce na
+                              produção: o registro de eventos e os PCR 0–7
+                              (tpm2_pcrread sha256:0,1,2,3,4,5,6,7) pela mesma
+                              avaliação da cadeia que o kernel aplica; falha
+                              com cada critério que não passa
     mainnet                   a rede principal do IC, de verdade: uma consulta
                               verificada ao livro-razão do ICP, à mão e fora da
                               CI — precisa de DNS e da porta 443 sem proxy;
