@@ -319,6 +319,10 @@ const CENARIOS: &[Cenario] = &[
         rodar: a_troca_do_iniciador_cancelada,
     },
     Cenario {
+        nome: "a troca do iniciador cancelada num boot sob ela (A4 (c)): depois, a raiz de antes com o iniciador novo nao abre, nem a raiz e o iniciador novos; a raiz e o iniciador de antes abrem",
+        rodar: a_troca_do_iniciador_cancelada_sob_ela,
+    },
+    Cenario {
         nome: "a troca do iniciador com um Driver#### antes (so no x86): o PCR 2 muda e nada abre; sem ele, a troca prevista abre",
         rodar: a_troca_do_iniciador_com_um_driver_antes,
     },
@@ -2788,6 +2792,62 @@ fn a_troca_do_iniciador_cancelada(b: &Bancada) -> Result<String, String> {
             "a C_c {} cancelada nao abre; a C_a {} abre",
             &sigilo::hex(&t.c_c)[..8],
             &sigilo::hex(&t.c_a)[..8]
+        ))
+    })();
+    t.pr.apagar();
+    r
+}
+
+/// A troca do iniciador cancelada num boot sob ela (A4 (c); o adversário da
+/// I6.3): a raiz e o iniciador novos cancelam a própria troca. O avanço sela
+/// a `C_a` com o PCR 4 que o journal guarda para ela — o do iniciador de
+/// antes —, e não com o deste boot: depois, a raiz de antes com o iniciador
+/// novo não abre, nem a raiz e o iniciador novos, e a raiz e o iniciador de
+/// antes abrem. A máquina reinicia ao fim do avanço (A4 (c)), e a resposta
+/// do `cancel` pode não chegar: o que decide são os boots seguintes.
+fn a_troca_do_iniciador_cancelada_sob_ela(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let t = Troca::montar(b, "troca-cancelada-sob-ela", None)?;
+    let r = (|| -> Result<String, String> {
+        let publica = t.nascer_e_configurar(arch)?;
+        t.escrever(true, &t.b)?;
+        let mut m = t.pr.subir(arch)?;
+        let r = (|| -> Result<(), String> {
+            t.pr.conferir(&mut m, "sob a troca armada", "a", 1, &publica)?;
+            let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &t.pr.sistema, &publica)?;
+            match t.pr.quorum_da_configuracao(&mut agente, "cancel", &t.c_c) {
+                Ok(r) if !p::executou(&r) => Err(format!(
+                    "o cancel da troca num boot sob ela nao executou\n  {r}"
+                )),
+                _ => Ok(()),
+            }
+        })();
+        m.cortar_a_energia()?;
+        r?;
+        t.nao_abre(
+            arch,
+            false,
+            &t.b,
+            "a raiz de antes com o iniciador novo, depois do cancel sob a troca",
+        )?;
+        t.nao_abre(
+            arch,
+            true,
+            &t.b,
+            "a raiz e o iniciador novos, depois do cancel sob eles",
+        )?;
+        t.abre(
+            arch,
+            false,
+            &t.a,
+            "a raiz e o iniciador de antes, depois do cancel sob a troca",
+            &publica,
+        )?;
+        Ok(format!(
+            "o iniciador {} cancelou a propria troca; a C_a {} so abre com o de antes {}",
+            &sigilo::hex(&t.b.authenticode)[..8],
+            &sigilo::hex(&t.c_a)[..8],
+            &sigilo::hex(&t.a.authenticode)[..8]
         ))
     })();
     t.pr.apagar();
