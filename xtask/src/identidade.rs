@@ -741,8 +741,10 @@ fn cadeia_do_nascimento(m: &mut Ligada) -> Result<CadeiaVista, String> {
 
 /// A recusa da produção (a (f1)) num disco novo do molde de produção, pelo
 /// `firmware` — o de sempre, sem ele —: a identidade `none` com
-/// [`INVALIDO`], a cadeia do nascimento `invalid`, antes do fecho, com os
-/// critérios que `esperados` dá para a palavra do iniciador, **e só eles**,
+/// [`INVALIDO`], a cadeia do nascimento antes do fecho, com os critérios
+/// que `esperados` dá para a palavra do iniciador, **e só eles**, e o
+/// veredito deles: `not_evaluated` quando o critério é o registro que o
+/// firmware não entregou — não há o que avaliar —, `invalid` nos outros,
 /// o detalhe da auditoria exato — a forma curta de cada critério, em ordem —, o
 /// fecho do PCR 8 feito, e nada na área. Devolve o detalhe.
 fn recusa_da_producao(
@@ -766,9 +768,16 @@ fn recusa_da_producao(
         let c = cadeia_do_nascimento(&mut m)?;
         let esperados = esperados(&c.palavra);
         let textos: Vec<String> = esperados.iter().map(|(t, _)| t.clone()).collect();
-        if c.veredito != "invalid" || c.quando != "before_closure" || c.falhas != textos {
+        // O registro que falta não se avalia: a recusa é a mesma, e o
+        // veredito, o do kernel (`registro_tcg::relato_da`).
+        let veredito = if textos == [SEM_REGISTRO.0] {
+            "not_evaluated"
+        } else {
+            "invalid"
+        };
+        if c.veredito != veredito || c.quando != "before_closure" || c.falhas != textos {
             return Err(format!(
-                "a cadeia do nascimento da producao nao e a esperada: {} {} {:?}, e nao {:?} (o iniciador diz {})",
+                "a cadeia do nascimento da producao nao e a esperada: {} {} {:?}, e nao {veredito} {:?} (o iniciador diz {})",
                 c.veredito, c.quando, c.falhas, esperados, c.palavra
             ));
         }
