@@ -43513,6 +43513,10 @@ static CASOS: &[Caso] = &[
         f: geracao_da_identidade::o_boot_fora_sem_a_area_antes_do_avanco_nao_acrescenta_a_tentativa,
     },
     Caso {
+        nome: "versao: o A3 de um avanco em tempo de execucao nao acrescenta a tentativa sem a area refeita",
+        f: geracao_da_identidade::o_a3_do_avanco_nao_acrescenta_a_tentativa_sem_a_area,
+    },
+    Caso {
         nome: "configuracao nova: o cancel da C_c no boot dela completa o avanco e forca o reinicio, com o C_a a escrever (A4 (c))",
         f: geracao_da_identidade::o_cancel_da_configuracao_no_boot_dela_reinicia,
     },

@@ -777,12 +777,25 @@ fn com_controle() -> bool {
 /// sai. Só com a vez do slot na mão, tomada antes da ordem das gravações
 /// (A13). Sem as partições da atualização, nada. Uma falha não deixa
 /// avançar: o boot seguinte faz o A3 pelo passo R.
+///
+/// Com a área por refazer, sem acrescentar uma tentativa que o controle não
+/// tem (a revisão adversarial da 2ª rodada de correções do lote da troca,
+/// o último resto do B-5): o A3 vem antes do A2, e a área deste boot não
+/// está selada para a candidata — o `cancel` só da `C_c` de um pedido
+/// conjunto cujo G2 se perdeu, num boot cujo passo R não refez a área,
+/// apontava para a tentativa que a reconciliação segurou. O que sai sai; a
+/// que entra espera a área: a gravação depois do avanço
+/// ([`depois_da_gravacao`], com o A2 feito) ou a reconciliação do boot
+/// seguinte ([`gravar_se_ha`]) a acrescenta.
 pub(crate) fn controle_do_avanco(novo: &Estado) -> Result<(), &'static str> {
     if !com_controle() {
         return Ok(());
     }
     if !vez_na_mao() {
         return Err("o controle de boot sem a vez do slot: tomada antes da ordem das gravacoes");
+    }
+    if crate::selo::area_por_refazer() {
+        return controle_para_sem_tentativa_nova(novo);
     }
     controle_para(novo)
 }

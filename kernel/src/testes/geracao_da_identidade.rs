@@ -2422,6 +2422,119 @@ fn o_fora_sem_a_area(onde_falha: ForaSemArea) -> Resultado {
     })
 }
 
+/// O A3 de um avanço em tempo de execução não acrescenta uma tentativa com
+/// a área por refazer (a revisão adversarial da 2ª rodada de correções do
+/// lote da troca, o último resto do B-5): o pedido conjunto — a versão nova
+/// e a `C_c` no mesmo registro — grava o G1, e a área não recebe os membros
+/// novos (G2 cortado); no boot seguinte, o passo R não refaz a área, e a
+/// reconciliação segura o G3. Nele, o `cancel` só da `C_c` — permitido num
+/// boot da `C_a` com a versão armada — encolhe o conjunto vivo e guarda a
+/// versão no A1; o A3 (`slots::controle_do_avanco`) vem antes do A2 (§2.4),
+/// e o A2 não grava: o controle não aponta para a candidata sem a área
+/// selada para ela — que não abriria, acabaria, e a volta desfaria a versão
+/// que o quórum não cancelou. No boot seguinte, o passo R completa o avanço
+/// e refaz a área, e a reconciliação acrescenta a tentativa.
+pub fn o_a3_do_avanco_nao_acrescenta_a_tentativa_sem_a_area() -> Resultado {
+    if !crate::tpm::presente() || crate::slots::controle_de_teste().is_none() {
+        return Ok(());
+    }
+    let Some(real) = o_estado_deste_boot()? else {
+        return Ok(());
+    };
+    com_o_selo_ativo(|| {
+        let mu_a = super::boots_simulados::prevista(&BOOT_A);
+        let mu_b = super::boots_simulados::prevista(&BOOT_B);
+        if crate::slots::controle_de_teste().is_some_and(|c| c.tentativa.is_some()) {
+            return Err("o controle da suite ja apontava para uma tentativa");
+        }
+        let candidata = Imagem::nova(real.inativo(), real.ativo.geracao + 1, [0xCF; 32], "2.0")
+            .ok_or("a imagem do caso")?;
+        let com_c = Estado::novo(real.ativo, Some(candidata)).ok_or("o estado do caso")?;
+        let com_cc = crate::slots::Configuracoes {
+            ativa: CONF,
+            candidata: Some(CONF_CANDIDATA),
+        };
+        let so_ca = crate::slots::Configuracoes {
+            ativa: CONF,
+            candidata: None,
+        };
+        let r = com_o_estado(real, || {
+            selo::ativar_de_teste(Some((
+                onde(),
+                mu_a.clone(),
+                alloc::vec![mu_a.clone(), mu_b.clone()],
+            )));
+            crate::slots::trocar_o_estado_de_teste(Some(real), Some(so_ca));
+            // O pedido conjunto: o G1 gravado, o G2 cortado.
+            crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+            crate::slots::a_gravar_de_teste(com_c);
+            let gravada = crate::persistencia::gravar_a_operacao_de_teste(
+                "system.update",
+                &mut [entrada_com(&com_c, com_cc)],
+            );
+            desarmar();
+            let _ = crate::slots::depois_da_gravacao(gravada.is_ok());
+            gravada?;
+            // O boot seguinte, com o passo R que não refaz a área: a
+            // persistência disponível, e a tentativa fora do controle (B-5).
+            crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+            let aberta = boot_de_teste();
+            desarmar();
+            aberta?;
+            if crate::persistencia::estado() != crate::persistencia::Estado::Disponivel
+                || !selo::area_por_refazer()
+            {
+                return Err(
+                    "o passo R que nao grava a area impediu o boot, ou nao deixou a area por refazer",
+                );
+            }
+            if crate::slots::configuracoes_do_journal() != Some(com_cc) {
+                return Err("o pedido conjunto do caso nao ficou no journal");
+            }
+            crate::slots::reconciliar();
+            if crate::slots::controle_de_teste().is_some_and(|c| c.tentativa.is_some()) {
+                return Err("sem a area refeita, a reconciliacao apontou a tentativa (B-5)");
+            }
+            // Nele, o `cancel` só da `C_c`, com a versão armada, e o A2 que
+            // não grava: o avanço pendente no journal, o índice em `k`.
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            crate::persistencia::falhar_a_escrita_da_area_de_teste(1);
+            let cancel = crate::slots::vez_de_teste().and_then(|_vez| {
+                crate::persistencia::gravar_a_operacao_de_teste(
+                    "system.update",
+                    &mut [entrada_com(&com_c, so_ca)],
+                )
+            });
+            desarmar();
+            let sem_area = crate::slots::controle_de_teste().and_then(|c| c.tentativa);
+            cancel?;
+            if crate::persistencia::geracao_no_tpm_de_teste()? != k {
+                return Err("o A2 que nao gravou avancou o indice");
+            }
+            // O boot seguinte: o passo R completa o avanço e refaz a área, e
+            // a reconciliação completa o controle. A reprovação do A3 vem
+            // depois dele: o journal da suíte não fica com o avanço pendente.
+            abre()?;
+            a_geracao_e(k + 1)?;
+            crate::slots::reconciliar();
+            let tentativa = crate::slots::controle_de_teste().and_then(|c| c.tentativa);
+            if sem_area.is_some() {
+                crate::log_error!("teste", "tentativa {:?}", sem_area);
+                return Err(
+                    "o A3 do avanco em tempo de execucao apontou o controle para a tentativa sem a area selada para ela",
+                );
+            }
+            if selo::area_por_refazer() || tentativa != Some(candidata.slot) {
+                crate::log_error!("teste", "tentativa {:?}", tentativa);
+                return Err("com a area refeita, a reconciliacao nao completou o controle");
+            }
+            Ok(())
+        });
+        de_volta_ao_boot_a()?;
+        r
+    })
+}
+
 // ---------------------------------------------------------------------------
 // A dimensão da configuração (a I5.2)
 // ---------------------------------------------------------------------------
