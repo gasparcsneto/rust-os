@@ -9342,7 +9342,7 @@ jobs:
         );
         // Sem os pacotes dos testes do hospedeiro.
         let sem_pacotes = canario.replace(
-            "sudo apt-get install -y --no-install-recommends swtpm nghttp2-server",
+            "sudo apt-get install -y --no-install-recommends swtpm nghttp2-server mtools",
             "true",
         );
         assert_ne!(sem_pacotes, canario);

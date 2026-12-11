@@ -224,9 +224,10 @@ jobs:
           } 2>&1 | tee "$REGISTROS/formatacao.log"
 
       # Os de fora com que os testes do hospedeiro conversam: o `swtpm` (a
-      # âncora da persistência) e o `nghttpd` (o HTTP/2 dos programas) — ver
-      # o job `qualidade` da CI oficial.
-      - name: O TPM e o servidor HTTP/2 dos testes do hospedeiro
+      # âncora da persistência), o `nghttpd` (o HTTP/2 dos programas) e o
+      # `mtools` (a ESP de uma imagem de disco) — ver o job `qualidade` da
+      # CI oficial.
+      - name: O TPM, o servidor HTTP/2 e o mtools dos testes do hospedeiro
         id: ferramentas
         if: steps.instalacao.outcome == 'success'
         continue-on-error: true
@@ -234,7 +235,7 @@ jobs:
           {
             echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends swtpm nghttp2-server
+            sudo apt-get install -y --no-install-recommends swtpm nghttp2-server mtools
           } 2>&1 | tee "$REGISTROS/ferramentas.log"
 
       # Com `--no-fail-fast`, pelo mesmo motivo dos `falhou:`: um pacote que
@@ -739,7 +740,7 @@ jobs:
               ("instalacao", "Instalação do compilador candidato"),
               ("invariantes", "Invariantes de fonte"),
               ("formatacao", "Formatação"),
-              ("ferramentas", "O TPM e o servidor HTTP/2 dos testes (apt)"),
+              ("ferramentas", "O TPM, o servidor HTTP/2 e o mtools dos testes (apt)"),
               ("testes", "Testes no hospedeiro"),
               ("clippy_hospedeiro", "Clippy do hospedeiro e do protocolo"),
               ("clippy_iniciador", "Clippy do iniciador, nos dois alvos UEFI"),

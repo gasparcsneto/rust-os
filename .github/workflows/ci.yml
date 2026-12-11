@@ -150,12 +150,14 @@ jobs:
       #
       # E o HTTP/2 dos programas, que conversa nos testes com o `nghttpd` —
       # o servidor da nghttp2, a biblioteca de HTTP/2 do `curl` —, pela
-      # mesma razão.
-      - name: O TPM e o servidor HTTP/2 dos testes do hospedeiro
+      # mesma razão. E o `mtools`, com que o `cargo xtask plataforma
+      # escrever` grava o iniciador na ESP de uma imagem de disco, e que o
+      # teste dele usa de verdade.
+      - name: O TPM, o servidor HTTP/2 e o mtools dos testes do hospedeiro
         run: |
           echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-tentativas > /dev/null
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends swtpm nghttp2-server
+          sudo apt-get install -y --no-install-recommends swtpm nghttp2-server mtools
 
       - name: Testes no hospedeiro
         run: cargo test -p xtask -p tipografia -p aparencia -p toolkit -p sigilo -p politica -p ancora -p diario -p armazem -p seguranca -p hora -p tls -p http -p web3 -p atualizacao -p protocolo --features protocolo/alloc,atualizacao/assinar
