@@ -2251,7 +2251,7 @@ antes do A2**:
 | Passo | O que se faz | Onde |
 |---|---|---|
 | A1 | o registro: a operação (a lápide, ou o estado novo da atualização), as sementes vivas seladas de novo para `k+1` e `SELAGEM_PENDENTE(k+1)`, confirmado pela âncora | `selar_para_a_proxima`; a confirmação e a volta, pelo kernel, em `slots::registrar_no_journal` → `gravar_atualizacao` |
-| A3 | o controle de boot passa a dizer o estado do registro (na confirmação, "a nova"); com a vez do slot tomada **antes** da `em_ordem` | `slots::controle_do_avanco` |
+| A3 | o controle de boot passa a dizer o estado do registro (na confirmação, "a nova"); com a vez do slot tomada **antes** da `em_ordem`; com a área por refazer, sem acrescentar uma tentativa que o controle não tem (`slots::controle_para_sem_tentativa_nova`) | `slots::controle_do_avanco` |
 | A2 | a área com o S1, o S2 de `k` e o S2 de `k+1` de cada membro de `L₁`, a cópia 0 gravada, descarregada e relida, e depois a 1 | `area_da_proxima` |
 | A4 | o índice avança, e o valor lido de volta é `k+1`. **A revogação vale aqui** | `avancar_a_geracao` |
 | A5 | `SELAGEM_CONFIRMADA(k+1)` | o mesmo registro do ICP-5 |

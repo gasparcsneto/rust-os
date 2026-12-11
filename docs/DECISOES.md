@@ -3144,6 +3144,29 @@ uma:
   ajudante do `configure` reprova o caso, com o motivo, se o journal já
   cita o agente dele.
 
+**A terceira rodada, curta, e o fim da linha** (11/12/2026). Um adversário
+(Opus, esforço máximo) tentou quebrar a segunda rodada (`775cc0b..f8bcaa8`).
+A recusa da pessoa tirada resiste: nem a citação antes do `configure`, nem
+uma `PESSOA_REGISTRADA` que não venha de um administrador, nem a 65ª
+pessoa, nem a compactação no meio dão um falso negativo, e nenhum falso
+positivo fica sem saída. Os consertos da suíte não tornam nenhum caso de
+segurança vacuamente verdadeiro. **Um resíduo baixo, [B]**: o A3 de um
+avanço em tempo de execução (`slots::controle_do_avanco`) era a quarta
+porta que escreve o controle, e a única sem o guarda — o `cancel` só da
+`C_c` de um pedido conjunto cujo G2 se perdeu, num boot cujo passo R não
+refez a área, apontava o controle para a tentativa sem a área selada para
+ela. Com a área por refazer, ele agora diz o journal sem acrescentar a
+tentativa, como o A3 do passo R e o boot fora do conjunto vivo; a gravação
+depois do avanço, com o A2 feito, ou a reconciliação do boot seguinte a
+acrescenta. A ordem da persistência não muda. O caso
+(`o_a3_do_avanco_nao_acrescenta_a_tentativa_sem_a_area`) reprovou sem a
+correção (33 de 34 na suíte filtrada do x86) e passou com ela (34 de 34).
+Informativo: as sementes do grupo novo dos casos da configuração são as dos
+dispositivos 1 a 3 da suíte, que os casos do enlace revogam — hoje sem
+efeito, em espaços de nomes separados. **A linha de rodadas adversariais
+do lote da troca se encerra aqui** (6.2 do `CLAUDE.md`): esta rodada só
+achou o que é baixo.
+
 #### A proposta nova (1/12/2026)
 
 > **Decidida em 7/12/2026** — ver [a fechada](#a-persistência-a-p-historia-e-a-c-compacta-fechadas). O texto
