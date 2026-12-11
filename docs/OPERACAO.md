@@ -478,8 +478,12 @@ PCR 4 é o Authenticode do `.efi` construído.
   Secure Boot (só relatório: não decide), a imagem do PCR 4, e **cada**
   critério que falhou, e sai com falha quando a máquina não nasceria. O
   sistema de diagnóstico bootou outro iniciador: a imagem do PCR 4 do
-  registro dele é a dele, e a conferência do iniciador declarado só vale com
-  o registro de um boot do iniciador do Duke. A leitura dos PCR fora do Duke
+  registro dele é a dele — às vezes mais de uma, como o shim e o grub —, e
+  os critérios do PCR 4 desse registro não dizem nada do boot do Duke. Ali,
+  rode sem `--iniciador` e sem `--authenticode`, e leia o veredito da
+  plataforma na partida, nos separadores, no PCR 7 e na reprodução; a
+  conferência do iniciador declarado só vale com o registro de um boot do
+  iniciador do Duke, e o kernel a faz no nascimento. A leitura dos PCR fora do Duke
   não é autenticada: o `avaliar` é uma previsão para o operador, e quem decide
   é o kernel, com a leitura autenticada dele.
 

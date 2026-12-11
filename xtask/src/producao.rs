@@ -870,7 +870,7 @@ pub(crate) fn provisionar(
          [xtask] no slot A: a versão {} (geração {}), assinada por `{}`\n\
          [xtask] o que entrou: {}\n\
          [xtask] o iniciador desta imagem tem o Authenticode {} (em /etc/duke/plataforma/iniciador): é o que o firmware mede no PCR 4\n\
-         [xtask] a máquina precisa da partida medida em hardware (StartupLocality 3 ou 4), que o kernel confere no nascimento: confira-a antes de instalar com `cargo xtask plataforma avaliar --registro <binary_bios_measurements> --pcrs <tpm2_pcrread sha256:0,1,2,3,4,5,6,7> --authenticode <o desta imagem>`, num sistema de diagnóstico bootado na máquina\n\
+         [xtask] a máquina precisa da partida medida em hardware (StartupLocality 3 ou 4), que o kernel confere no nascimento: confira-a antes de instalar com `cargo xtask plataforma avaliar --registro <binary_bios_measurements> --pcrs <tpm2_pcrread sha256:0,1,2,3,4,5,6,7>`, num sistema de diagnóstico bootado na máquina: a partida, os separadores, o PCR 7 e a reprodução falam da plataforma; o PCR 4 é o do iniciador do diagnóstico, e o desta imagem o kernel confere no nascimento\n\
          [xtask] a identidade do Duke nasce no primeiro boot, selada no TPM da máquina: leia a pública no console (system.info, identity.key) e a dê aos agentes, que a fixam\n\
          [xtask] a imagem leva os verificadores das senhas das pessoas: guarde-a só com o dono",
         op.nome,
