@@ -1293,6 +1293,11 @@ mod testes {
     ///   iniciador de depuração e o de release (263 168 e 91 136 bytes);
     /// - `aavmf-2024.02-secboot-aarch64-depuracao`: o AAVMF 2024.02 `secboot`
     ///   (04/12/2026), o cenário `base`;
+    /// - `aavmf-2024.02-secboot-aarch64-release`: o mesmo firmware, o cenário
+    ///   `outro-iniciador` (11/12/2026, `cargo xtask medicao rodar --arch
+    ///   aarch64 --cenarios base,outro-iniciador --vezes 1`): o iniciador de
+    ///   release (78 848 bytes), de outra rodada e de outro commit que o de
+    ///   depuração acima;
     /// - `aavmf-2025.11-secboot-aarch64-depuracao`: o AAVMF 2025.11
     ///   (`2025.11-3ubuntu7.4`) `secboot`, o cenário `intel-com-rom`
     ///   (04/12/2026), o mesmo iniciador;
@@ -1316,6 +1321,10 @@ mod testes {
                     "../tests/registros/aavmf-2024.02-secboot-aarch64-depuracao.registro"
                 ),
                 include_str!("../tests/registros/aavmf-2024.02-secboot-aarch64-depuracao.pcr"),
+            ),
+            "aavmf-2024-secboot-release" => (
+                include_bytes!("../tests/registros/aavmf-2024.02-secboot-aarch64-release.registro"),
+                include_str!("../tests/registros/aavmf-2024.02-secboot-aarch64-release.pcr"),
             ),
             "aavmf-2025-secboot" => (
                 include_bytes!(
@@ -1342,10 +1351,11 @@ mod testes {
         (registro, lidos)
     }
 
-    const QUE_MEDEM_A_IMAGEM: [&str; 4] = [
+    const QUE_MEDEM_A_IMAGEM: [&str; 5] = [
         "ovmf-depuracao",
         "ovmf-release",
         "aavmf-2024-secboot",
+        "aavmf-2024-secboot-release",
         "aavmf-2025-secboot",
     ];
 
@@ -1447,6 +1457,15 @@ mod testes {
             l2[4]
         );
         assert_ne!(l1[0], l2[0]);
+        // E o release do ARM, de outra rodada: o registro de depuração com o
+        // Authenticode do release prevê o PCR 4 medido, e o inverso.
+        let (a3, l3) = real("aavmf-2024-secboot-release");
+        let z = avaliar_bytes(a3, &l3);
+        let (x4, z4) = (x.resumo4().unwrap(), z.resumo4().unwrap());
+        assert_ne!(l1[4], l3[4]);
+        assert_eq!(prever_pcr4(x4, z4.imagem(), estender), l3[4]);
+        assert_eq!(prever_pcr4(z4, x4.imagem(), estender), l1[4]);
+        assert_eq!(l1[7], l3[7]);
     }
 
     #[test]
