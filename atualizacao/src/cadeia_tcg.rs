@@ -464,6 +464,48 @@ impl Falha {
     }
 }
 
+/// A forma curta de uma [`Falha`] — `loc=0`, `pcr4=sem imagem`,
+/// `pcr3=sem separador` —: a do detalhe da auditoria, que tem teto, onde
+/// cabem vários critérios. O texto inteiro é o `Display` da falha.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Codigo(pub Falha);
+
+impl Falha {
+    /// A [`Codigo`] desta falha.
+    pub const fn codigo(self) -> Codigo {
+        Codigo(self)
+    }
+}
+
+impl core::fmt::Display for Codigo {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Falha::Ilegivel(_) => f.write_str("registro=ilegivel"),
+            Falha::NaoReproduz(p) => write!(f, "pcr{p}=nao reproduz"),
+            Falha::Localidade(l) => write!(f, "loc={l}"),
+            Falha::LocalidadeForaDoLugar => f.write_str("loc=fora do lugar"),
+            Falha::LocalidadeRepetida => f.write_str("loc=repetida"),
+            Falha::LocalidadeMalFormada => f.write_str("loc=mal formada"),
+            Falha::SemSeparador(p) => write!(f, "pcr{p}=sem separador"),
+            Falha::SeparadorDeErro(p) => write!(f, "pcr{p}=separador de erro"),
+            Falha::SeparadoresDemais(p) => write!(f, "pcr{p}=separadores"),
+            Falha::OpacoAntesDoSeparadorNoPcr4 => f.write_str("pcr4=opaco antes"),
+            Falha::SemImagemNoPcr4 => f.write_str("pcr4=sem imagem"),
+            Falha::ImagensDemaisNoPcr4 => f.write_str("pcr4=imagens"),
+            Falha::NaoPermitidoNoPcr4 => f.write_str("pcr4=nao permitido"),
+            Falha::Pcr4Longo => f.write_str("pcr4=longo"),
+            Falha::IniciadorNaoDeclarado => f.write_str("pcr4=nao declarado"),
+            Falha::OpacoNoPcr7 => f.write_str("pcr7=opaco"),
+            Falha::ModoDeDepuracao => f.write_str("pcr7=depuracao"),
+            Falha::VariavelForaDaLista => f.write_str("pcr7=variavel fora"),
+            Falha::VariavelRepetida(v) => write!(f, "pcr7={} repetida", v.nome()),
+            Falha::VariavelAusente(v) => write!(f, "pcr7=sem {}", v.nome()),
+            Falha::NaoPermitidoNoPcr7 => f.write_str("pcr7=nao permitido"),
+            Falha::Pcr7Longo => f.write_str("pcr7=longo"),
+        }
+    }
+}
+
 impl core::fmt::Display for Falha {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -2381,13 +2423,28 @@ mod testes {
             Falha::Pcr7Longo,
             Falha::IniciadorNaoDeclarado,
         ];
+        let mut codigos = Vec::new();
         for f in todas {
             let s: String = format!("{f}");
             assert!(
                 s.is_ascii() && f.motivo().is_ascii() && !s.is_empty(),
                 "{f:?}"
             );
+            // A forma curta: ASCII, sem o separador da lista, curta, e uma
+            // por falha.
+            let c = format!("{}", f.codigo());
+            assert!(
+                c.is_ascii() && !c.contains(';') && c.contains('=') && c.len() <= 24,
+                "{f:?}: {c}"
+            );
+            assert!(!codigos.contains(&c), "{c}");
+            codigos.push(c);
         }
+        assert_eq!(format!("{}", Falha::Localidade(0).codigo()), "loc=0");
+        assert_eq!(
+            format!("{}", Falha::SemSeparador(3).codigo()),
+            "pcr3=sem separador"
+        );
         let mut a = Avaliacao::nova();
         a.falhar(Falha::Pcr4Longo);
         a.falhar(Falha::Pcr4Longo);

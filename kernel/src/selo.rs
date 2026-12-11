@@ -475,8 +475,14 @@ fn pelo_selo(onde: &Onde, journal: Option<bool>) -> Result<Estabelecida, Recusad
     match area::decidir(&copias, journal, tpm) {
         Decisao::Recusar(r) => Err(r.motivo().into()),
         Decisao::Abrir { reparar } => abrir(onde, &copias, reparar),
+        // O nascimento — e só ele — lê o registro de eventos antes do fecho
+        // (a (g), em `boot_medido`): depois desta decisão, sem índice do
+        // Duke no TPM, nenhum selo de identidade existente abre.
         Decisao::Nascer => {
-            let (chave, medicao) = nascer(onde)?;
+            let (chave, medicao) = nascer(onde).map_err(|motivo| Recusado {
+                motivo,
+                detalhe: crate::boot_medido::detalhe_da_recusa(motivo),
+            })?;
             Ok(Estabelecida {
                 chave,
                 origem: OrigemDaChave::Nascida,
@@ -553,8 +559,8 @@ fn gravar_o_nascimento(
     chave: &[u8; 32],
 ) -> Result<Medicao, &'static str> {
     let (nova, mu0) =
-        persistencia::nascer_no_selo_medido(chave, onde.selecao, onde.indice, ek, |mu0| {
-            crate::boot_medido::conferir_para_nascer(mu0)?;
+        persistencia::nascer_no_selo_medido(chave, onde.selecao, onde.indice, ek, |mu0, oito| {
+            crate::boot_medido::conferir_para_nascer(mu0, oito)?;
             crate::boot_medido::pcr8_do_nascimento(mu0)
         })?;
     let mut bytes = alloc::vec![0u8; area::TAM_COPIA];

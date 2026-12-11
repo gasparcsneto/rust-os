@@ -43406,6 +43406,29 @@ static CASOS: &[Caso] = &[
         nome: "identidade: o gancho da C-4 e a formula do PCR 8 puros: o minimo pede o ev(C) e os PCR do firmware, a formula o M do slot e o C",
         f: selo_medido::o_gancho_e_a_formula_puros,
     },
+    // A (g) e a (f1) da C-4 (R13-I6, I6.1): a cadeia de medições pela
+    // regra pura, o iniciador declarado, e a leitura antes do fecho só no
+    // nascimento.
+    Caso {
+        nome: "identidade: a cadeia dos registros reais do QEMU pela regra do kernel: so a localidade 0, o declarado e o detalhe com cada criterio",
+        f: selo_medido::a_cadeia_dos_registros_reais_pela_regra_do_kernel,
+    },
+    Caso {
+        nome: "identidade: a cadeia com a partida medida em hardware passa, e cada desvio recusa pelo criterio dele",
+        f: selo_medido::a_cadeia_com_a_partida_medida_em_hardware,
+    },
+    Caso {
+        nome: "identidade: o iniciador declarado tem uma grafia so, e a leitura dos PCR 0 a 7 do nascimento e a da medicao",
+        f: selo_medido::o_iniciador_declarado_e_a_leitura_do_nascimento,
+    },
+    Caso {
+        nome: "identidade: a cadeia deste boot depois do fecho: no QEMU, so a localidade 0",
+        f: selo_medido::a_cadeia_deste_boot_depois_do_fecho,
+    },
+    Caso {
+        nome: "identidade: so o nascimento le o registro antes do fecho, e o detalhe da recusa e o da cadeia dele",
+        f: selo_medido::so_o_nascimento_le_o_registro_antes_do_fecho,
+    },
     Caso {
         nome: "identidade: a chave em arquivo pela lista da instantanea: a producao recusa, a bancada le a listada, e a ilegivel nao e ausente",
         f: configuracao::a_chave_em_arquivo_pela_lista,

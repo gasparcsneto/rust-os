@@ -11,11 +11,17 @@
 //! máquina sem TPM, o disco clonado noutra máquina, e a reinstalação — com o
 //! TPM limpo e sem ele.
 //!
-//! **O kernel é o das imagens de bancada** (`quedas`): na compilação de
-//! produção nada nasce até a (g) do lote da C-4 (o desenho, §5). Os
-//! cenários da produção sobem o kernel sem feature nenhuma sobre o mesmo
-//! disco: ele recusa nascer, e recusa a chave em arquivo; o de bancada lê a
-//! chave em arquivo.
+//! **O kernel é o das imagens de bancada** (`quedas`): ele nasce pelo
+//! mínimo da I4, e só relata a (g) da C-4. Na compilação de produção, o
+//! nascimento exige a (g) — a cadeia de medições com a partida medida em
+//! hardware (R13-I6, I6.1) —, que nenhum firmware do QEMU dá: o QEMU parte
+//! da localidade 0. Os cenários da produção sobem o kernel sem feature
+//! nenhuma sobre o mesmo disco: ele recusa nascer **pelo motivo exato** —
+//! só a localidade 0, pelo OVMF e pelo AAVMF `secboot`; pelo AAVMF
+//! `no-secboot`, o registro que falta (o 2025.11) ou a imagem que ele não
+//! mede (o 2024.02) — e recusa a chave em arquivo; o de bancada lê a chave
+//! em arquivo. O molde leva o iniciador declarado
+//! (`/etc/duke/plataforma/iniciador`), como o `provisionar`.
 //!
 //! O que a máquina mostra é lido como o operador o lê: o `system.info`,
 //! campo `identity`, pela serial — o console. O agente `sistema` do
@@ -42,6 +48,7 @@ use ancora::area::{Area, Leitura, Recusa, SETORES_DA_COPIA, TAM_COPIA};
 use super::disco_hostil::{Corte, DiscoHostil, Gatilho};
 use super::persistencia::{self as p, Ligada, ponto};
 use super::{AgenteNaPorta, Ambiente, Arquitetura, Artefato, disco, producao};
+use atualizacao::cadeia_tcg::Falha;
 
 /// Quanto esperar o aviso de uma queda no primeiro boot.
 const ESPERA_PELA_QUEDA: Duration = Duration::from_secs(120);
@@ -53,10 +60,29 @@ const SEM_ESTADO: &str = "aberta sem estado anterior: reinstalacao ou injecao";
 /// O aviso do nascimento.
 const NASCIDA: &str = "nascida neste boot";
 
-/// A recusa de todo nascimento na compilação de produção, até a (g) —
-/// `kernel/src/boot_medido.rs`.
-const SEM_A_G: &str =
-    "a conferencia do boot medido nao existe nesta versao: a identidade nao nasce";
+/// A recusa do nascimento na compilação de produção sem a (g) válida (a
+/// (f1)) — `kernel/src/boot_medido.rs`, `INVALIDO`.
+const INVALIDO: &str = "o boot medido nao e valido: a identidade nao nasce";
+
+/// O critério do firmware que não entregou o registro —
+/// `kernel/src/registro_tcg.rs`, `SEM_REGISTRO` —, e a forma curta dele.
+const SEM_REGISTRO: (&str, &str) = (
+    "o firmware nao entregou o registro de eventos",
+    "registro=ausente",
+);
+
+/// Um critério da (g) que falhou: o texto do `system.info` e a forma curta
+/// do detalhe da auditoria (`atualizacao::cadeia_tcg::Codigo`).
+fn criterio(f: Falha) -> (String, String) {
+    (f.to_string(), f.codigo().to_string())
+}
+
+/// O detalhe da recusa da (f1) com as formas curtas dos `criterios`, como o
+/// kernel o escreve (`boot_medido::detalhe_de`), quando cabem no teto.
+fn detalhe_da_f1(criterios: &[(String, String)]) -> String {
+    let curtos: Vec<&str> = criterios.iter().map(|(_, c)| c.as_str()).collect();
+    format!("boot medido invalido: {}", curtos.join("; "))
+}
 
 /// A recusa da chave em arquivo na compilação de produção (A2 (a)) —
 /// `kernel/src/identidade.rs`.
@@ -183,6 +209,12 @@ impl Bancada {
         };
         let de_bancada = assinar(&kernel)?;
         let de_producao = assinar(kernel_de_producao)?;
+        // O iniciador declarado, como o `provisionar` o grava: o Authenticode
+        // do `.efi` que `montar_o_disco` instala (o de depuração).
+        let efi = super::build_do_iniciador(arch, false)?;
+        let (plataforma, _) = super::plataforma::arquivo_do_iniciador(&efi)?;
+        let mut arquivos = arquivos;
+        arquivos.push((super::plataforma::CAMINHO_NA_RAIZ.to_string(), plataforma));
         // A chave do Duke em arquivo, como a do disco de testes.
         let mut privada = [0u8; 32];
         privada.copy_from_slice(&super::aleatorios()?[..32]);
@@ -247,6 +279,18 @@ impl Bancada {
             self.arch,
             &self.artefato(),
             Ambiente::ligar(self.arch, None)?.com_disco(self.disco.clone()),
+        )
+    }
+
+    /// Liga a máquina pelo firmware de `codigo`, com o modelo das variáveis
+    /// `variaveis`, e o TPM dela.
+    fn ligar_com_o_firmware(&self, codigo: &str, variaveis: &str) -> Result<Ligada, String> {
+        Ligada::subir_com(
+            self.arch,
+            &self.artefato(),
+            Ambiente::ligar(self.arch, None)?
+                .com_disco(self.disco.clone())
+                .com_firmware(PathBuf::from(codigo), PathBuf::from(variaveis)),
         )
     }
 
@@ -507,8 +551,12 @@ const CENARIOS: &[Cenario] = &[
         rodar: os_agentes_ao_mesmo_tempo,
     },
     Cenario {
-        nome: "a compilacao de producao nao nasce ate a (g), pelo firmware com o TCG2: recusa, nada na area nem no TPM, e o fecho vem; a de bancada nasce no mesmo TPM",
+        nome: "a compilacao de producao so nasce com a (g), pelo firmware com o TCG2: recusa so pela localidade 0, o detalhe exato, nada na area nem no TPM, e o fecho vem; a de bancada nasce no mesmo TPM e relata a mesma (g)",
         rodar: a_producao_nao_nasce,
+    },
+    Cenario {
+        nome: "a compilacao de producao pelo AAVMF no-secboot: recusa pelo registro que falta, ou pela imagem que ele nao mede, com o detalhe exato",
+        rodar: a_producao_pelo_aavmf_sem_secboot,
     },
     Cenario {
         nome: "a chave em arquivo: a compilacao de producao a recusa antes do selo; a de bancada a usa",
@@ -645,40 +693,184 @@ fn as_quedas_na_geracao(b: &Bancada) -> Result<String, String> {
     ))
 }
 
-/// A compilação de produção não nasce até a (g) (o desenho da R13-I4, §5),
-/// e o mínimo das compilações de bancada não é a (g): pelo firmware com o
-/// TCG2 — que mede de verdade, e o mínimo passaria —, a de produção recusa
-/// pelo gancho, antes de qualquer escrita, e o fecho vem. No mesmo TPM, sem
-/// limpar, a de bancada nasce: a recusa não definiu índice nenhum.
-fn a_producao_nao_nasce(b: &Bancada) -> Result<String, String> {
+/// A cadeia do nascimento como o `system.info` a mostra
+/// (`measured_boot.chain_at_birth`), e a palavra do iniciador.
+struct CadeiaVista {
+    veredito: String,
+    quando: String,
+    falhas: Vec<String>,
+    /// O `measured_boot.loader_said`: `no_tcg2` num firmware sem o TCG2.
+    palavra: String,
+}
+
+/// A [`CadeiaVista`] do nascimento deste boot de `m`.
+fn cadeia_do_nascimento(m: &mut Ligada) -> Result<CadeiaVista, String> {
+    use protocolo::json::Json;
+    let r = m.pedir("system.info", "{}")?;
+    let boot = Json(r.as_bytes())
+        .member("result")
+        .and_then(|j| j.member("measured_boot"))
+        .ok_or_else(|| format!("o system.info nao diz o boot medido\n  {r}"))?;
+    let c = boot
+        .member("chain_at_birth")
+        .ok_or_else(|| format!("o boot medido nao diz a cadeia do nascimento\n  {r}"))?;
+    let texto = |j: Json, campo: &str| {
+        j.member(campo)
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .ok_or_else(|| format!("o system.info nao diz `{campo}`\n  {r}"))
+    };
+    let lista = c
+        .member("failures")
+        .ok_or_else(|| format!("a cadeia do nascimento sem `failures`\n  {r}"))?;
+    let mut falhas = Vec::new();
+    while let Some(f) = lista.item(falhas.len()) {
+        falhas.push(
+            f.as_str()
+                .ok_or_else(|| format!("uma falha da cadeia nao e texto\n  {r}"))?
+                .to_string(),
+        );
+    }
+    Ok(CadeiaVista {
+        veredito: texto(c, "verdict")?,
+        quando: texto(c, "when")?,
+        falhas,
+        palavra: texto(boot, "loader_said")?,
+    })
+}
+
+/// A recusa da produção (a (f1)) num disco novo do molde de produção, pelo
+/// `firmware` — o de sempre, sem ele —: a identidade `none` com
+/// [`INVALIDO`], a cadeia do nascimento `invalid`, antes do fecho, com os
+/// critérios que `esperados` dá para a palavra do iniciador, **e só eles**,
+/// o detalhe da auditoria exato — a forma curta de cada critério, em ordem —, o
+/// fecho do PCR 8 feito, e nada na área. Devolve o detalhe.
+fn recusa_da_producao(
+    b: &Bancada,
+    firmware: Option<(&str, &str)>,
+    esperados: impl FnOnce(&str) -> Vec<(String, String)>,
+) -> Result<String, String> {
     b.disco_novo_de(&b.molde_de_producao)?;
-    let mut m = b.ligar()?;
+    let mut m = match firmware {
+        Some((codigo, variaveis)) => b.ligar_com_o_firmware(codigo, variaveis)?,
+        None => b.ligar()?,
+    };
     let r = (|| {
         let vista = p::identidade_vista(&mut m)?;
-        if vista.origem != "none" || vista.erro.as_deref() != Some(SEM_A_G) {
+        if vista.origem != "none" || vista.erro.as_deref() != Some(INVALIDO) {
             return Err(format!(
-                "a compilacao de producao nao recusou nascer: {} ({:?})",
+                "a compilacao de producao nao recusou nascer pela (g): {} ({:?})",
                 vista.origem, vista.erro
             ));
         }
-        recusa_na_auditoria(&mut m, SEM_A_G)?;
+        let c = cadeia_do_nascimento(&mut m)?;
+        let esperados = esperados(&c.palavra);
+        let textos: Vec<String> = esperados.iter().map(|(t, _)| t.clone()).collect();
+        if c.veredito != "invalid" || c.quando != "before_closure" || c.falhas != textos {
+            return Err(format!(
+                "a cadeia do nascimento da producao nao e a esperada: {} {} {:?}, e nao {:?} (o iniciador diz {})",
+                c.veredito, c.quando, c.falhas, esperados, c.palavra
+            ));
+        }
+        let detalhe = detalhe_da_f1(&esperados);
+        // O detalhe exato: as aspas de fecho depois dele.
+        recusa_na_auditoria(&mut m, &format!("{detalhe}\""))?;
         let (fecho, via) = p::fecho_visto(&mut m)?;
         if (fecho.as_str(), via.as_str()) != ("done", "boot") {
             return Err(format!(
                 "na producao que nao nasce, o fecho do PCR 8 e {fecho} ({via})"
             ));
         }
-        Ok(())
+        Ok(detalhe)
     })();
     m.cortar_a_energia()?;
-    r?;
+    let detalhe = r?;
     if b.area()? != [vec![0; TAM_COPIA], vec![0; TAM_COPIA]] {
         return Err("a recusa da producao gravou alguma coisa na area".into());
     }
+    Ok(detalhe)
+}
+
+/// O nascimento da bancada no TPM em que a produção recusou, sem limpá-lo:
+/// a recusa não definiu índice nenhum. E ele relata a (g) — os mesmos
+/// `esperados` —, sem decidir por ela: a bancada nasce pelo mínimo.
+fn a_bancada_nasce_no_mesmo_tpm(b: &Bancada, esperados: &[String]) -> Result<[u8; 32], String> {
+    b.disco_novo()?;
+    let mut m = b.ligar()?;
+    let r = (|| {
+        let publica = p::identidade_com_origem(&mut m, "born")?;
+        let c = cadeia_do_nascimento(&mut m)?;
+        if c.veredito != "invalid" || c.quando != "before_closure" || c.falhas != esperados {
+            return Err(format!(
+                "a bancada nao relatou a (g) do nascimento: {} {} {:?}",
+                c.veredito, c.quando, c.falhas
+            ));
+        }
+        Ok(publica)
+    })();
+    m.cortar_a_energia()?;
+    let publica = r?;
+    if b.area_inteira()?.publica != publica {
+        return Err("a area do selo da bancada guarda outra publica".into());
+    }
+    Ok(publica)
+}
+
+/// A (f1) da C-4 (R13-I6, I6.1): a compilação de produção só nasce com a
+/// (g) — a cadeia de medições com a partida medida em hardware —, e o
+/// mínimo das compilações de bancada não é a (g). Pelo firmware com o TCG2
+/// — o OVMF, o AAVMF `secboot` —, que mede de verdade e passaria o mínimo,
+/// a produção recusa antes de qualquer escrita, com o motivo exato: **só**
+/// a localidade 0, a partida do QEMU; o iniciador declarado é o da imagem.
+/// No mesmo TPM, sem limpar, a de bancada nasce, e relata a mesma (g).
+fn a_producao_nao_nasce(b: &Bancada) -> Result<String, String> {
+    let esperados = vec![criterio(Falha::Localidade(0))];
+    let detalhe = recusa_da_producao(b, None, |_| esperados.clone())?;
+    let textos: Vec<String> = esperados.iter().map(|(t, _)| t.clone()).collect();
+    let publica = a_bancada_nasce_no_mesmo_tpm(b, &textos)?;
+    Ok(format!(
+        "a producao recusou ({detalhe}); a de bancada, no mesmo TPM, nasceu {} e relatou a mesma (g)",
+        &sigilo::hex(&publica)[..8]
+    ))
+}
+
+/// O AAVMF `no-secboot` (só no ARM): pelo de 2025.11, que não publica o
+/// TCG2, a produção recusa porque o firmware não entregou o registro; pelo
+/// de 2024.02, que o publica e não mede a imagem, pela localidade 0, pela
+/// imagem que falta no PCR 4 e pelo iniciador declarado que não se acha
+/// nele. A palavra do iniciador só escolhe qual dos dois motivos exatos se
+/// espera: a recusa vem do kernel, nos dois.
+fn a_producao_pelo_aavmf_sem_secboot(b: &Bancada) -> Result<String, String> {
+    if b.arch != Arquitetura::Aarch64 {
+        return Ok("so no ARM: o x86 nao tem a variante".into());
+    }
+    let codigo = [
+        "/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd",
+        "/usr/share/AAVMF/AAVMF_CODE.fd",
+    ]
+    .into_iter()
+    .find(|c| std::path::Path::new(c).is_file())
+    .ok_or("o AAVMF no-secboot nao esta na maquina")?;
+    let variaveis = "/usr/share/AAVMF/AAVMF_VARS.fd";
+    let mut palavra = String::new();
+    let detalhe = recusa_da_producao(b, Some((codigo, variaveis)), |p| {
+        palavra = p.to_string();
+        if p == "no_tcg2" {
+            vec![(SEM_REGISTRO.0.to_string(), SEM_REGISTRO.1.to_string())]
+        } else {
+            vec![
+                criterio(Falha::Localidade(0)),
+                criterio(Falha::SemImagemNoPcr4),
+                criterio(Falha::IniciadorNaoDeclarado),
+            ]
+        }
+    })?;
+    // Nada no TPM: sem limpá-lo, a bancada nasce nele, pelo firmware de
+    // sempre.
     b.disco_novo()?;
     let (publica, _) = nascer(b)?;
     Ok(format!(
-        "a producao recusou ({SEM_A_G}); a de bancada, no mesmo TPM, nasceu {}",
+        "pelo {codigo} (o iniciador diz {palavra}): a producao recusou ({detalhe}); a de bancada nasceu {}",
         &sigilo::hex(&publica)[..8]
     ))
 }

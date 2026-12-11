@@ -364,6 +364,10 @@ fn interpretar_os_trocados(encenados: &[Encenado]) -> Result<(), Falha> {
                     "a chave do Duke em arquivo nunca se aprova",
                 ));
             }
+            // O iniciador declarado só vale no nascimento, que o lê e o
+            // confere contra a imagem do PCR 4 ([`crate::boot_medido`]); a
+            // troca da plataforma aprovada é a C-3 (p), da I6.3.
+            Arquivo::Iniciador => {}
         }
     }
     Ok(())

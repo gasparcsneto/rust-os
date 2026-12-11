@@ -328,6 +328,15 @@ pub fn resumo_do_evento(dado: &[u8]) -> [u8; TAM] {
     cripto::resumo(&[dado])
 }
 
+/// O SHA-256 da concatenação de `partes`, sem juntá-las: o mesmo resumo de
+/// [`resumo_do_evento`], para quem confere um evento cujo dado vem em
+/// pedaços — a `UEFI_VARIABLE_DATA` da avaliação da cadeia de medições
+/// (`atualizacao::cadeia_tcg`), que o kernel faz no nascimento. Nenhuma
+/// primitiva nova: a mesma conta, por partes.
+pub fn resumo_das_partes(partes: &[&[u8]]) -> [u8; TAM] {
+    cripto::resumo(partes)
+}
+
 /// Confere os parâmetros da resposta de um `TPM2_PCR_Event(dado)` — um
 /// `TPML_DIGEST_VALUES`, um resumo por algoritmo de hash implementado pelo
 /// TPM: cada algoritmo é um dos [`BANCOS_CONHECIDOS`], com o tamanho dele, e
@@ -1003,6 +1012,21 @@ mod testes {
             b[i] = u8::from_str_radix(core::str::from_utf8(par).unwrap(), 16).unwrap();
         }
         b
+    }
+
+    /// O resumo por partes é o SHA-256 da concatenação (o vetor "abc" da
+    /// FIPS 180-2), qualquer que seja o corte, e o mesmo de
+    /// [`resumo_do_evento`].
+    #[test]
+    fn o_resumo_das_partes_e_o_da_concatenacao() {
+        let abc = hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(resumo_das_partes(&[b"abc"]), abc);
+        assert_eq!(resumo_das_partes(&[b"a", b"", b"bc"]), abc);
+        assert_eq!(resumo_das_partes(&[b"ab", b"c"]), resumo_do_evento(b"abc"));
+        assert_ne!(resumo_das_partes(&[b"ab"]), abc);
+        let a = [1u8; TAM];
+        let b = [2u8; TAM];
+        assert_eq!(resumo_das_partes(&[&a, &b]), estendido(&a, &b));
     }
 
     #[test]

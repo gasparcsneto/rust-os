@@ -1,5 +1,5 @@
 //! O gancho da C-4 (f1)+(g) no nascimento da identidade (R13-BOOT; o
-//! desenho da R13-I4, §5 e §2.5; a I4.3).
+//! desenho da R13-I4, §5 e §2.5; a I4.3; a (g) e a (f1) da R13-I6, I6.1).
 //!
 //! # A compilação decide, e nunca o disco
 //!
@@ -11,15 +11,36 @@
 //!
 //! # O que se confere antes de nascer
 //!
-//! - **Na produção, nada nasce** até o lote da C-4 trazer a (g) — a
-//!   condição de plataforma, o registro de eventos conferido antes do fecho,
-//!   os separadores, o evento do iniciador e o Secure Boot por classe. Sem
-//!   ela, [`conferir_para_nascer`] recusa sempre ([`SEM_A_G`]). Sem
-//!   instalação a preservar (a (e2)), o custo é nenhum.
-//! - **Nas compilações de bancada**, o mínimo da I4 ([`minimo`]): o `ev(C)`
-//!   estendido neste boot, e os PCR 0, 2, 4 e 7 diferentes de zero. O TPM
-//!   presente é o que deu a medição. O byte `estado` da entrega é a palavra
-//!   do iniciador e não entra na conta.
+//! - **A (g), em toda compilação** ([`avaliar_a_cadeia`]): o registro de
+//!   eventos, lido **antes do fecho** e só aqui
+//!   ([`crate::registro_tcg::avaliar_para_nascer`]), contra os PCR 0–7 da
+//!   leitura autenticada do nascimento, pela regra pura
+//!   `atualizacao::cadeia_tcg` — a partida medida em hardware (o
+//!   `StartupLocality` 3 ou 4 como primeiro evento, e o PCR 0 que se
+//!   reproduz a partir dela), um separador conferido em cada PCR de 0 a 7,
+//!   uma imagem só no PCR 4, nada opaco no PCR 7, o registro que reproduz os
+//!   PCR —, o PCR 8 do registro só com o `ev(M)`, e a imagem do PCR 4 que é
+//!   o iniciador declarado em `/etc/duke/plataforma/iniciador`. O byte
+//!   `estado` da entrega é a palavra do iniciador e não entra na conta.
+//! - **Na produção, a (f1)**: sem a (g) válida, [`conferir_para_nascer`]
+//!   recusa ([`INVALIDO`]), antes de qualquer escrita no TPM ou na área, e
+//!   o detalhe da auditoria leva **todos** os critérios que falharam
+//!   ([`detalhe_da_recusa`]).
+//! - **Nas compilações de bancada**, o mínimo da I4 ([`minimo`]) decide: o
+//!   `ev(C)` estendido neste boot, e os PCR 0, 2, 4 e 7 diferentes de zero.
+//!   A (g) roda e só se relata — o QEMU parte da localidade 0, e nenhuma
+//!   bancada que nasce passa a recusar.
+//!
+//! # Por que a leitura antes do fecho só aqui
+//!
+//! O registro vem do firmware e do disco, e um defeito explorável do leitor
+//! com os PCR ainda bons abriria um selo medido. O nascimento só existe
+//! depois da decisão `Nascer` — nenhum índice do Duke no TPM —, e então
+//! nenhum S2 e nenhuma semente abre: o leitor fica fora da TCB das
+//! identidades que já existem. A avaliação roda dentro do nascimento, que
+//! roda depois da decisão; o `cargo xtask invariantes` confere que só este
+//! módulo chama a leitura antes do fecho, e a suíte, que fora do nascimento
+//! ninguém a faz.
 //! - **Em toda compilação**, a fórmula do PCR 8 ([`pcr8_do_nascimento`]): o
 //!   valor lido é `E(E(0, H(ev(M))), H(ev(C)))`, com o `M` que o kernel
 //!   conferiu no slot e o `C` medido neste boot. Uma medição fora da fórmula
@@ -32,8 +53,11 @@
 //! PCR 0, 2, 4 e 7 com valores diferentes de zero e o 8 com o `ev(M)`, e
 //! encadeia o iniciador legítimo: o mínimo passa, e a identidade nasce
 //! selada para valores que o programa repete. Por isso a produção não
-//! nasce com ele. A abertura tem o mesmo limite (um firmware que repete as
-//! medições abre todo selo); o documento das classes da C-4 (a) o escreve.
+//! nasce com ele, e sim com a (g). A abertura tem o mesmo limite (um
+//! firmware que repete as medições abre todo selo), menos o PCR 0: uma
+//! identidade nascida sob a (g) partiu da localidade 3 ou 4, e uma partida
+//! da localidade 0 não chega ao mesmo PCR 0. O documento das classes da C-4
+//! (a) o escreve.
 //!
 //! # A suíte
 //!
@@ -41,8 +65,14 @@
 //! de um boot de verdade: ela injeta os dois vereditos (`injetar_de_teste`,
 //! só na suíte) e confere as funções puras com medições sintéticas.
 
+use alloc::boxed::Box;
+use alloc::string::String;
+
 use ancora::medida::{self, Medicao};
+use atualizacao::cadeia_tcg::PCRS_AVALIADOS;
 use atualizacao::medicao::Evento;
+
+use crate::registro_tcg::{Cadeia, Declarado};
 
 /// Se esta é uma compilação de bancada: com `modo-teste`, `quedas` ou
 /// `imagem-de-bancada`. A de produção é a sem as três.
@@ -52,9 +82,20 @@ pub const DE_BANCADA: bool = cfg!(any(
     feature = "imagem-de-bancada"
 ));
 
-/// A recusa de todo nascimento na compilação de produção, até a (g).
-pub const SEM_A_G: &str =
-    "a conferencia do boot medido nao existe nesta versao: a identidade nao nasce";
+/// A recusa do nascimento na compilação de produção sem a (g) válida (a
+/// (f1)). O detalhe da auditoria começa por ela e leva cada critério que
+/// falhou: ver [`detalhe_da_recusa`].
+pub const INVALIDO: &str = "o boot medido nao e valido: a identidade nao nasce";
+
+/// A leitura dos PCR 0–7 do nascimento que não dá, nos PCR da medição
+/// `μ₀`, os mesmos valores: entre as duas leituras autenticadas, alguém
+/// estendeu um PCR do firmware.
+pub const LEITURAS_DIFERENTES: &str =
+    "a leitura dos PCR 0 a 7 do nascimento nao e a da medicao do selo";
+
+/// Os PCR que a (g) avalia: os 0–7, lidos no nascimento numa leitura
+/// autenticada só deles — só para ler, nunca para selar.
+pub const PCRS_DA_CADEIA: [u32; PCRS_AVALIADOS] = [0, 1, 2, 3, 4, 5, 6, 7];
 
 /// Os PCR do firmware que o mínimo exige diferentes de zero.
 const PCRS_DO_FIRMWARE: [u32; 4] = [0, 2, 4, 7];
@@ -62,17 +103,120 @@ const PCRS_DO_FIRMWARE: [u32; 4] = [0, 2, 4, 7];
 /// O PCR do Duke.
 const PCR_DO_DUKE: u32 = 8;
 
-/// O gancho da C-4 antes do nascimento (§5), com a medição `mu0` lida neste
-/// boot. Na produção, a recusa; nas de bancada, o [`minimo`].
-pub fn conferir_para_nascer(mu0: &Medicao) -> Result<(), &'static str> {
+/// O gancho da C-4 antes do nascimento (§5), com a medição `mu0` do selo e
+/// os PCR 0–7 `oito`, das leituras autenticadas do nascimento: a (g) em
+/// toda compilação, guardada para o `system.info` e escrita no log; na
+/// produção, ela decide (a (f1)); nas de bancada, o [`minimo`].
+pub fn conferir_para_nascer(mu0: &Medicao, oito: &Medicao) -> Result<(), &'static str> {
     #[cfg(feature = "modo-teste")]
     if let Some((gancho, _)) = injetado() {
         return gancho;
     }
-    if !DE_BANCADA {
-        return Err(SEM_A_G);
+    let cadeia = avaliar_a_cadeia(mu0, oito);
+    let valida = cadeia.valida();
+    crate::registro_tcg::relatar_a_cadeia_no_log(&cadeia);
+    crate::registro_tcg::guardar_a_do_nascimento(cadeia);
+    decidir(valida, mu0, configuracao_estendida())
+}
+
+/// A decisão do gancho, pura: na produção, a (g); nas de bancada, o
+/// [`minimo`], com a (g) só relatada.
+pub fn decidir(cadeia_valida: bool, mu0: &Medicao, estendido: bool) -> Result<(), &'static str> {
+    if DE_BANCADA {
+        return minimo(mu0, estendido);
     }
-    minimo(mu0, configuracao_estendida())
+    if cadeia_valida { Ok(()) } else { Err(INVALIDO) }
+}
+
+/// A (g) do nascimento: a leitura do registro antes do fecho contra os PCR
+/// 0–7 `oito`, a coerência deles com a `mu0`, e o iniciador declarado na
+/// configuração medida. Chamada só por [`conferir_para_nascer`], dentro do
+/// nascimento — depois da decisão `Nascer`.
+fn avaliar_a_cadeia(mu0: &Medicao, oito: &Medicao) -> Box<Cadeia> {
+    let lidos: [[u8; 32]; PCRS_AVALIADOS] =
+        core::array::from_fn(|i| oito.valor(i as u32).copied().unwrap_or([0; 32]));
+    let mut c = crate::registro_tcg::avaliar_para_nascer(&lidos);
+    c.leitura = coerencia(mu0, oito);
+    c.exigir_o_declarado(iniciador_declarado());
+    c
+}
+
+/// Os PCR 0–7 de `oito`, todos lidos, e os que a `mu0` também tem, iguais
+/// aos dela.
+pub fn coerencia(mu0: &Medicao, oito: &Medicao) -> Option<&'static str> {
+    for pcr in 0..PCRS_AVALIADOS as u32 {
+        match (oito.valor(pcr), mu0.valor(pcr)) {
+            (None, _) => return Some("a leitura dos PCR 0 a 7 do nascimento nao tem todos"),
+            (Some(a), Some(b)) if a != b => return Some(LEITURAS_DIFERENTES),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// O iniciador que a configuração medida declara.
+pub fn iniciador_declarado() -> Declarado {
+    use crate::configuracao::{self, Arquivo, Presenca};
+    match configuracao::presenca(Arquivo::Iniciador) {
+        Presenca::Ausente => Declarado::Ausente,
+        Presenca::Ilegivel => Declarado::Ilegivel,
+        Presenca::Listada => match configuracao::bytes(Arquivo::Iniciador) {
+            Ok(b) => ler_o_declarado(&b),
+            Err(_) => Declarado::Ilegivel,
+        },
+    }
+}
+
+/// O Authenticode de `/etc/duke/plataforma/iniciador`: 64 dígitos
+/// hexadecimais minúsculos e uma quebra de linha — a grafia única do
+/// `cargo xtask plataforma`, que entra no `C`. Qualquer outra é ilegível.
+pub fn ler_o_declarado(bytes: &[u8]) -> Declarado {
+    bytes
+        .strip_suffix(b"\n")
+        .and_then(|h| core::str::from_utf8(h).ok())
+        .and_then(atualizacao::resumo_do_hex)
+        .map_or(Declarado::Ilegivel, Declarado::Lido)
+}
+
+/// O começo do detalhe da recusa da (f1) na auditoria.
+pub const PREFIXO_DO_DETALHE: &str = "boot medido invalido: ";
+
+/// O detalhe da recusa `motivo` para a auditoria: com a [`INVALIDO`], os
+/// critérios que falharam na (g) deste nascimento — **todos**, em ordem, na
+/// forma curta ([`detalhe_de`]); com outra, nada a acrescentar.
+pub fn detalhe_da_recusa(motivo: &str) -> Option<String> {
+    if motivo != INVALIDO {
+        return None;
+    }
+    crate::registro_tcg::falhas_do_nascimento().map(|(_, codigos)| detalhe_de(&codigos))
+}
+
+/// O detalhe com os `codigos` das falhas, em ordem, separados por "; ",
+/// depois de [`PREFIXO_DO_DETALHE`]. O detalhe da auditoria tem teto
+/// (`politica::auditoria::MAIOR_DETALHE`): os que não cabem viram "+n" no
+/// fim — quantos ficaram de fora —, e nunca um corte no meio de um. A lista
+/// inteira, com os textos, vai ao log e ao `system.info`
+/// (`measured_boot.chain_at_birth`).
+pub fn detalhe_de(codigos: &[String]) -> String {
+    const TETO: usize = politica::auditoria::MAIOR_DETALHE;
+    let mut d = String::from(PREFIXO_DO_DETALHE);
+    for (i, c) in codigos.iter().enumerate() {
+        let sep = if i == 0 { "" } else { "; " };
+        let restam = codigos.len() - i - 1;
+        // O que este ocupa, e o "; +n" dos que viriam depois, se viessem.
+        let marca = if restam == 0 {
+            0
+        } else {
+            alloc::format!("; +{restam}").len()
+        };
+        if d.len() + sep.len() + c.len() + marca > TETO {
+            d.push_str(&alloc::format!("{sep}+{}", codigos.len() - i));
+            return d;
+        }
+        d.push_str(sep);
+        d.push_str(c);
+    }
+    d
 }
 
 /// O mínimo da I4, das compilações de bancada: o `ev(C)` estendido neste

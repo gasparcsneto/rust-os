@@ -926,3 +926,501 @@ pub fn as_contas_das_candidatas_na_auditoria_e_na_recusa() -> Resultado {
         }
     })
 }
+
+// ---------------------------------------------------------------------------
+// A cadeia de medições, a (g) da C-4 (R13-I6, I6.1)
+// ---------------------------------------------------------------------------
+
+use crate::registro_tcg::{self, Cadeia, Declarado, Quando};
+use alloc::string::String;
+use atualizacao::cadeia_tcg::{Avaliacao, Falha};
+
+/// Os registros reais do QEMU da I6.0 (`atualizacao/tests/registros/`, a
+/// origem de cada um na doc dos testes de `cadeia_tcg`): o nome, os bytes,
+/// os PCR 0–7 em texto, e se o firmware mede a imagem no PCR 4.
+const REAIS: [(&str, &[u8], &str, bool); 3] = [
+    (
+        "ovmf-2024.02-x86_64-depuracao",
+        include_bytes!(
+            "../../../atualizacao/tests/registros/ovmf-2024.02-x86_64-depuracao.registro"
+        ),
+        include_str!("../../../atualizacao/tests/registros/ovmf-2024.02-x86_64-depuracao.pcr"),
+        true,
+    ),
+    (
+        "aavmf-2024.02-secboot-aarch64-depuracao",
+        include_bytes!(
+            "../../../atualizacao/tests/registros/aavmf-2024.02-secboot-aarch64-depuracao.registro"
+        ),
+        include_str!(
+            "../../../atualizacao/tests/registros/aavmf-2024.02-secboot-aarch64-depuracao.pcr"
+        ),
+        true,
+    ),
+    (
+        "aavmf-2024.02-no-secboot-aarch64-depuracao",
+        include_bytes!(
+            "../../../atualizacao/tests/registros/aavmf-2024.02-no-secboot-aarch64-depuracao.registro"
+        ),
+        include_str!(
+            "../../../atualizacao/tests/registros/aavmf-2024.02-no-secboot-aarch64-depuracao.pcr"
+        ),
+        false,
+    ),
+];
+
+/// Os PCR 0–7 de um `.pcr`: oito linhas de 64 dígitos hexadecimais.
+fn pcrs_do_texto(t: &str) -> Result<[[u8; 32]; 8], &'static str> {
+    let mut v = [[0u8; 32]; 8];
+    let mut n = 0;
+    for l in t.lines().filter(|l| !l.trim().is_empty()) {
+        if n == 8 {
+            return Err("o .pcr tem mais de oito linhas");
+        }
+        v[n] = atualizacao::resumo_do_hex(l.trim()).ok_or("uma linha do .pcr nao e um resumo")?;
+        n += 1;
+    }
+    if n != 8 {
+        return Err("o .pcr nao tem oito linhas");
+    }
+    Ok(v)
+}
+
+/// As falhas da regra pura de uma cadeia avaliada.
+fn falhas_puras(c: &Cadeia) -> Result<&[Falha], &'static str> {
+    c.avaliacao
+        .as_ref()
+        .map(Avaliacao::falhas)
+        .map_err(|_| "a cadeia nao foi avaliada")
+}
+
+/// Os algoritmos que o Spec ID do registro declara, cada um com o tamanho.
+fn algoritmos(registro: &[u8]) -> Result<Vec<(u16, u16)>, &'static str> {
+    let u32_em = |i: usize| -> Result<u32, &'static str> {
+        Ok(u32::from_le_bytes(
+            registro
+                .get(i..i + 4)
+                .ok_or("o registro curto")?
+                .try_into()
+                .map_err(|_| "u32")?,
+        ))
+    };
+    // O cabeçalho: 32 bytes, e no dado a assinatura (16), a classe (4), as
+    // versões (4), a contagem e os pares (alg, tamanho).
+    let n = u32_em(32 + 24)? as usize;
+    let mut v = Vec::new();
+    for i in 0..n {
+        let par = 32 + 28 + 4 * i;
+        let b = registro.get(par..par + 4).ok_or("o Spec ID curto")?;
+        v.push((
+            u16::from_le_bytes([b[0], b[1]]),
+            u16::from_le_bytes([b[2], b[3]]),
+        ));
+    }
+    Ok(v)
+}
+
+/// Um `TCG_PCR_EVENT2` com os `algs` do registro: o SHA-256 `sha256`, os
+/// outros resumos zerados.
+fn evento2(algs: &[(u16, u16)], pcr: u32, tipo: u32, sha256: &[u8; 32], dado: &[u8]) -> Vec<u8> {
+    let mut e = Vec::new();
+    e.extend_from_slice(&pcr.to_le_bytes());
+    e.extend_from_slice(&tipo.to_le_bytes());
+    e.extend_from_slice(&(algs.len() as u32).to_le_bytes());
+    for (alg, tam) in algs {
+        e.extend_from_slice(&alg.to_le_bytes());
+        if *alg == atualizacao::registro_tcg::ALG_SHA256 {
+            e.extend_from_slice(sha256);
+        } else {
+            e.extend(core::iter::repeat_n(0u8, *tam as usize));
+        }
+    }
+    e.extend_from_slice(&(dado.len() as u32).to_le_bytes());
+    e.extend_from_slice(dado);
+    e
+}
+
+/// O registro real do OVMF com o `StartupLocality` `l` logo depois do Spec
+/// ID e `n_m` eventos do `ev_m` no PCR 8 no fim, e os PCR 0–7 que um TPM
+/// que partiu de `l` leria.
+fn sintetico(
+    l: u8,
+    ev_m: &atualizacao::medicao::Evento,
+    n_m: usize,
+) -> Result<(Vec<u8>, [[u8; 32]; 8]), &'static str> {
+    let base = REAIS[0].1;
+    let algs = algoritmos(base)?;
+    let fim_do_spec = 32 + u32::from_le_bytes(base[28..32].try_into().map_err(|_| "u32")?) as usize;
+    let mut dado = Vec::from(&b"StartupLocality\0"[..]);
+    dado.push(l);
+    let mut r = Vec::from(&base[..fim_do_spec]);
+    r.extend(evento2(
+        &algs,
+        0,
+        atualizacao::registro_tcg::EV_NO_ACTION,
+        &[0; 32],
+        &dado,
+    ));
+    r.extend_from_slice(&base[fim_do_spec..]);
+    for _ in 0..n_m {
+        r.extend(evento2(
+            &algs,
+            crate::fecho::PCR,
+            atualizacao::medicao::TIPO_DO_EVENTO,
+            &ancora::medida::resumo_do_evento(ev_m.bytes()),
+            ev_m.bytes(),
+        ));
+    }
+    // O TPM do teste: o PCR 0 recomeça de `00…0l` e recebe as mesmas
+    // extensões do registro real; os outros são os lidos dele.
+    let mut lidos = pcrs_do_texto(REAIS[0].2)?;
+    let mut pcr0 = [0u8; 32];
+    pcr0[31] = l;
+    for e in atualizacao::registro_tcg::ler(base).map_err(|e| e.motivo())? {
+        let e = e.map_err(|e| e.motivo())?;
+        if e.pcr == 0 && e.tipo != atualizacao::registro_tcg::EV_NO_ACTION {
+            pcr0 = ancora::medida::estendido(&pcr0, e.sha256.ok_or("sem SHA-256")?);
+        }
+    }
+    lidos[0] = pcr0;
+    Ok((r, lidos))
+}
+
+/// A cadeia dos registros reais do QEMU pela regra do kernel: só a
+/// localidade 0 nos que medem a imagem, e a imagem ausente no AAVMF
+/// `no-secboot`; o PCR 8 deles não tem o `ev(M)` (o registro foi tirado
+/// antes dele); o iniciador declarado certo não acrescenta nada, o outro
+/// acrescenta a falha dele, e o ausente e o ilegível, as do kernel; o
+/// detalhe da recusa leva cada critério, em ordem, depois do motivo.
+pub fn a_cadeia_dos_registros_reais_pela_regra_do_kernel() -> Resultado {
+    for (nome, registro, pcr, mede_a_imagem) in REAIS {
+        let lidos = pcrs_do_texto(pcr)?;
+        let c =
+            registro_tcg::avaliar_o_registro(registro, None, &lidos, None, Quando::AntesDoFecho);
+        let esperadas: &[Falha] = if mede_a_imagem {
+            &[Falha::Localidade(0)]
+        } else {
+            &[Falha::Localidade(0), Falha::SemImagemNoPcr4]
+        };
+        if falhas_puras(&c)? != esperadas
+            || c.pcr8 != Some(registro_tcg::PCR8_SEM_SO_O_EV_M)
+            || c.valida()
+        {
+            crate::log_error!("teste", "{}: {:?}", nome, c.falhas());
+            return Err("a cadeia de um registro real nao deu so o que o QEMU tem");
+        }
+        let imagem = c
+            .avaliacao
+            .as_ref()
+            .ok()
+            .and_then(Avaliacao::resumo4)
+            .map(|r| *r.imagem());
+        if imagem.is_some() != mede_a_imagem {
+            return Err("a imagem do PCR 4 de um registro real");
+        }
+        let base = c.falhas();
+        // O declarado: o certo, outro, ausente, ilegível.
+        let mut casos: Vec<(Declarado, Option<String>)> = alloc::vec![
+            (
+                Declarado::Lido([0x5A; 32]),
+                Some(alloc::format!("{}", Falha::IniciadorNaoDeclarado))
+            ),
+            (
+                Declarado::Ausente,
+                Some(String::from(registro_tcg::SEM_INICIADOR_DECLARADO))
+            ),
+            (
+                Declarado::Ilegivel,
+                Some(String::from(registro_tcg::INICIADOR_DECLARADO_ILEGIVEL))
+            ),
+        ];
+        if let Some(i) = imagem {
+            casos.push((Declarado::Lido(i), None));
+        }
+        for (declarado, a_mais) in casos {
+            let mut d = c.clone();
+            d.exigir_o_declarado(declarado);
+            let f = d.falhas();
+            let mut esperado = base.clone();
+            if let Some(m) = &a_mais {
+                // A falha do declarado vem antes das do kernel quando é da
+                // regra pura; as do kernel, depois do PCR 8.
+                if matches!(declarado, Declarado::Lido(_)) {
+                    esperado.insert(esperadas.len(), m.clone());
+                } else {
+                    esperado.push(m.clone());
+                }
+            }
+            if f != esperado || d.declarado != declarado {
+                crate::log_error!("teste", "{}: {:?} -> {:?}", nome, declarado, f);
+                return Err("o iniciador declarado nao deu a falha dele");
+            }
+            // O detalhe: o prefixo, e a forma curta de cada critério, em
+            // ordem, uma por falha, e nada mais.
+            let codigos = d.codigos();
+            if codigos.len() != f.len() {
+                return Err("as formas curtas nao sao uma por falha");
+            }
+            let detalhe = crate::boot_medido::detalhe_de(&codigos);
+            let esperado = alloc::format!(
+                "{}{}",
+                crate::boot_medido::PREFIXO_DO_DETALHE,
+                codigos.join("; ")
+            );
+            if detalhe != esperado || detalhe.len() > politica::auditoria::MAIOR_DETALHE {
+                crate::log_error!("teste", "{} != {}", detalhe, esperado);
+                return Err("o detalhe da recusa nao leva cada criterio, em ordem");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A partida medida em hardware passa: o registro real do OVMF com o
+/// `StartupLocality` 3 — e 4 — e o `ev(M)` deste boot no PCR 8, contra o
+/// TPM que partiu dela, com o iniciador declarado, é válido. Cada desvio
+/// recusa pelo critério dele: a localidade 0, o mesmo registro contra o TPM
+/// que partiu de zero (o reset pelo software), o PCR 8 sem o `ev(M)`, com
+/// dois, com outro, o declarado ausente, e a leitura dos PCR 0–7 que não é
+/// a da `μ₀`.
+pub fn a_cadeia_com_a_partida_medida_em_hardware() -> Resultado {
+    use atualizacao::medicao::{self as m, Origem};
+    let ev_m = m::evento(Origem::Manifesto, crate::slots::ARQUITETURA, &[0x4D; 32]);
+    let outro = m::evento(Origem::Manifesto, crate::slots::ARQUITETURA, &[0x4E; 32]);
+    let avaliar = |r: &[u8], lidos: &[[u8; 32]; 8], ev: &m::Evento| {
+        registro_tcg::avaliar_o_registro(r, None, lidos, Some(ev), Quando::AntesDoFecho)
+    };
+    for l in [3u8, 4] {
+        let (r, lidos) = sintetico(l, &ev_m, 1)?;
+        let mut c = avaliar(&r, &lidos, &ev_m);
+        let a = c.avaliacao.as_ref().map_err(|_| "nao avaliou")?;
+        let imagem = *a.resumo4().ok_or("sem a imagem")?.imagem();
+        if a.localidade() != Some(l) {
+            return Err("a localidade da partida");
+        }
+        c.exigir_o_declarado(Declarado::Lido(imagem));
+        if !c.valida() || !c.falhas().is_empty() {
+            crate::log_error!("teste", "{}: {:?}", l, c.falhas());
+            return Err("a partida medida em hardware nao passou");
+        }
+        // O mesmo registro contra o TPM que partiu de zero.
+        let zero = pcrs_do_texto(REAIS[0].2)?;
+        if falhas_puras(&avaliar(&r, &zero, &ev_m))? != [Falha::NaoReproduz(0)] {
+            return Err("o reset pelo software passou");
+        }
+        // O PCR 8: sem o `ev(M)`, com dois, com outro.
+        for (n, ev, qual) in [
+            (0, &ev_m, "sem o ev(M)"),
+            (2, &ev_m, "com dois"),
+            (1, &outro, "com outro"),
+        ] {
+            let (r, lidos) = sintetico(l, ev, n)?;
+            let c = avaliar(&r, &lidos, &ev_m);
+            if c.pcr8 != Some(registro_tcg::PCR8_SEM_SO_O_EV_M) || c.valida() {
+                crate::log_error!("teste", "{}", qual);
+                return Err("o PCR 8 do registro fora da conta passou");
+            }
+        }
+        // O declarado ausente recusa.
+        let mut d = avaliar(&r, &lidos, &ev_m);
+        d.exigir_o_declarado(Declarado::Ausente);
+        if d.valida() {
+            return Err("o nascimento sem o iniciador declarado passou");
+        }
+        // A leitura incoerente.
+        let mut d = avaliar(&r, &lidos, &ev_m);
+        d.exigir_o_declarado(Declarado::Lido(imagem));
+        d.leitura = Some(crate::boot_medido::LEITURAS_DIFERENTES);
+        if d.valida() || d.falhas() != [String::from(crate::boot_medido::LEITURAS_DIFERENTES)] {
+            return Err("a leitura incoerente passou");
+        }
+    }
+    let (r, lidos) = sintetico(0, &ev_m, 1)?;
+    if falhas_puras(&avaliar(&r, &lidos, &ev_m))? != [Falha::Localidade(0)] {
+        return Err("a localidade 0 declarada passou");
+    }
+    // O não avaliado: só o motivo, e não é válido.
+    let n = Cadeia::nao_avaliada(Quando::AntesDoFecho, registro_tcg::SEM_REGISTRO);
+    if n.valida()
+        || n.falhas() != [String::from(registro_tcg::SEM_REGISTRO)]
+        || n.codigos() != [String::from("registro=ausente")]
+    {
+        return Err("a cadeia nao avaliada");
+    }
+    // O teto do detalhe: os que não cabem viram "+n", sem corte no meio de
+    // um, e todos os que cabem estão lá, em ordem.
+    let muitos: Vec<String> = (0..12u8)
+        .map(|p| alloc::format!("{}", Falha::SemSeparador(p).codigo()))
+        .collect();
+    let d = crate::boot_medido::detalhe_de(&muitos);
+    let teto = politica::auditoria::MAIOR_DETALHE;
+    let corpo = d
+        .strip_prefix(crate::boot_medido::PREFIXO_DO_DETALHE)
+        .ok_or("o prefixo do detalhe")?;
+    let partes: Vec<&str> = corpo.split("; ").collect();
+    let (ultima, cabem) = partes.split_last().ok_or("o detalhe vazio")?;
+    let fora = alloc::format!("+{}", muitos.len() - cabem.len());
+    if d.len() > teto
+        || *ultima != fora
+        || cabem.iter().zip(&muitos).any(|(a, b)| *a != b.as_str())
+        || cabem.is_empty()
+    {
+        crate::log_error!("teste", "{}", d);
+        return Err("o detalhe acima do teto");
+    }
+    // Um a mais que o que cabe não cabe: o "+n" não esconde quem caberia.
+    let mais_um = alloc::format!(
+        "{}{}; {}",
+        crate::boot_medido::PREFIXO_DO_DETALHE,
+        cabem.join("; "),
+        muitos[cabem.len()]
+    );
+    if mais_um.len() + alloc::format!("; +{}", muitos.len() - cabem.len() - 1).len() <= teto {
+        return Err("o detalhe deixou de fora um criterio que cabia");
+    }
+    Ok(())
+}
+
+/// O iniciador declarado tem uma grafia só — a do `cargo xtask
+/// plataforma`: 64 dígitos hexadecimais minúsculos e uma quebra de linha —,
+/// e a leitura dos PCR 0–7 do nascimento tem de dar, nos PCR da `μ₀`, os
+/// mesmos valores.
+pub fn o_iniciador_declarado_e_a_leitura_do_nascimento() -> Resultado {
+    use crate::boot_medido::{coerencia, ler_o_declarado};
+    let hex = "0123456789abcdef".repeat(4);
+    let mut bom = String::from(hex.as_str());
+    bom.push('\n');
+    let esperado = atualizacao::resumo_do_hex(&hex).ok_or("o hex")?;
+    if ler_o_declarado(bom.as_bytes()) != Declarado::Lido(esperado) {
+        return Err("o iniciador declarado bem escrito nao se leu");
+    }
+    let maiusculas = bom.to_uppercase();
+    let crlf = alloc::format!("{hex}\r\n");
+    let dois = alloc::format!("{hex}\n\n");
+    let curto = alloc::format!("{}\n", &hex[1..]);
+    for ruim in [
+        hex.as_bytes(),
+        maiusculas.as_bytes(),
+        crlf.as_bytes(),
+        dois.as_bytes(),
+        curto.as_bytes(),
+        b"",
+        b"\n",
+    ] {
+        if ler_o_declarado(ruim) != Declarado::Ilegivel {
+            return Err("uma grafia estranha do iniciador declarado se leu");
+        }
+    }
+    // A coerência: a `μ₀` dos selos contra os oito.
+    let sel = Selecao::nova(&selo::PCRS_DOS_SELOS).ok_or("a selecao")?;
+    let oito_sel =
+        Selecao::nova(&crate::boot_medido::PCRS_DA_CADEIA).ok_or("a selecao dos oito")?;
+    let oito_v: [[u8; 32]; 8] = core::array::from_fn(|i| [i as u8 + 1; 32]);
+    let oito = Medicao::nova(oito_sel, &oito_v).ok_or("os oito")?;
+    let dos_selos =
+        |sete: [u8; 32]| Medicao::nova(sel, &[[1; 32], [3; 32], [5; 32], sete, [0x88; 32]]);
+    let mu0 = dos_selos([8; 32]).ok_or("a mu0")?;
+    if coerencia(&mu0, &oito).is_some() {
+        return Err("a leitura coerente foi recusada");
+    }
+    let mu0 = dos_selos([9; 32]).ok_or("a mu0")?;
+    if coerencia(&mu0, &oito) != Some(crate::boot_medido::LEITURAS_DIFERENTES) {
+        return Err("a leitura incoerente passou");
+    }
+    // Os oito sem um deles.
+    let sete = Medicao::nova(sel, &[[1; 32], [3; 32], [5; 32], [8; 32], [0x88; 32]]).ok_or("x")?;
+    if coerencia(&mu0, &sete).is_none() {
+        return Err("a leitura sem os oito passou");
+    }
+    Ok(())
+}
+
+/// A cadeia deste boot, avaliada depois do fecho: guardada, sem o
+/// iniciador declarado, e — no x86, que boota pelo OVMF com o registro
+/// conferido — com a estrutura válida e só a localidade 0, o PCR 8 do
+/// registro como a conta da I3 diz; pelo `-kernel`, sem entrega.
+pub fn a_cadeia_deste_boot_depois_do_fecho() -> Resultado {
+    use crate::registro_tcg::Registro;
+    let c = registro_tcg::cadeia_depois_do_fecho_de_teste()
+        .ok_or("a conferencia depois do fecho nao guardou a cadeia")?;
+    if c.quando != Quando::DepoisDoFecho || c.declarado != Declarado::NaoConferido {
+        return Err("a cadeia de depois do fecho nao e a dela");
+    }
+    let r = registro_tcg::resultado();
+    crate::log_info!(
+        "teste",
+        "a cadeia deste boot: {:?} ({:?})",
+        c.falhas(),
+        r.registro
+    );
+    match r.registro {
+        Registro::Conferido => {
+            let f = falhas_puras(&c)?;
+            let so_a_localidade = match crate::slots::ARQUITETURA {
+                atualizacao::Arquitetura::X86_64 => f == [Falha::Localidade(0)],
+                // O AAVMF `no-secboot` de 2024.02 não mede a imagem.
+                atualizacao::Arquitetura::Aarch64 => {
+                    f.first() == Some(&Falha::Localidade(0))
+                        && f[1..].iter().all(|x| *x == Falha::SemImagemNoPcr4)
+                }
+            };
+            if !so_a_localidade {
+                return Err("a cadeia do QEMU nao deu so a localidade 0");
+            }
+            if c.pcr8.is_none() != r.o_do_pcr8_e_o_de_m {
+                return Err("a cadeia e a I3 discordam do PCR 8 do registro");
+            }
+        }
+        Registro::SemEntrega | Registro::SemTpm | Registro::NaoLido | Registro::Ausente
+            if c.avaliacao != Err(r.motivo) =>
+        {
+            return Err("sem registro, a cadeia nao diz o motivo da conferencia");
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Só o nascimento lê o registro antes do fecho (o desenho da I6, §1.9):
+/// pelo selo, com os índices do Duke no TPM, a decisão não dá `Nascer`, e
+/// nada se lê; o nascimento, sem o veredito injetado, lê uma vez, guarda a
+/// cadeia do nascimento e — a suíte é de bancada — decide pelo mínimo, que
+/// a seleção simulada não passa, sem escrever nada. O detalhe da recusa da
+/// (f1) é o dessa cadeia.
+pub fn so_o_nascimento_le_o_registro_antes_do_fecho() -> Resultado {
+    if !crate::tpm::presente() {
+        return Ok(());
+    }
+    no_selo_da_suite(|| {
+        boot(&BOOT_A)?;
+        let antes = registro_tcg::leituras_antes_do_fecho_de_teste();
+        if !crate::persistencia::indices_do_duke_no_tpm().map_err(|e| e.motivo())? {
+            return Err("a suite nao tem indice do Duke no TPM");
+        }
+        for journal in [None, Some(true), Some(false)] {
+            let _ = selo::pelo_selo_de_teste(&onde(), journal);
+        }
+        if registro_tcg::leituras_antes_do_fecho_de_teste() != antes {
+            return Err("o registro se leu antes do fecho fora do nascimento");
+        }
+        let area_antes = area_crua()?;
+        let injetados = crate::boot_medido::injetar_de_teste(None);
+        let r = selo::nascer_de_teste(&onde());
+        crate::boot_medido::injetar_de_teste(injetados);
+        if registro_tcg::leituras_antes_do_fecho_de_teste() != antes + 1 {
+            return Err("o nascimento nao leu o registro uma vez");
+        }
+        if r.is_ok() || indice_existe(INDICE_DA_SUITE)? || area_crua()? != area_antes {
+            crate::log_error!("teste", "{:?}", r);
+            return Err("o nascimento pela selecao simulada passou, ou escreveu");
+        }
+        let (_, codigos) = registro_tcg::falhas_do_nascimento().ok_or("a cadeia do nascimento")?;
+        if crate::boot_medido::detalhe_da_recusa(crate::boot_medido::INVALIDO)
+            != Some(crate::boot_medido::detalhe_de(&codigos))
+            || crate::boot_medido::detalhe_da_recusa("outra").is_some()
+        {
+            return Err("o detalhe da recusa nao e o da cadeia do nascimento");
+        }
+        Ok(())
+    })
+}

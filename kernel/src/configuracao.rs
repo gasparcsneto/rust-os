@@ -81,6 +81,10 @@ const CAMINHO_DA_POLITICA: &str = "/etc/duke/politica";
 const CAMINHO_DAS_PESSOAS: &str = "/etc/duke/privado/pessoas";
 /// A chave do Duke da imagem — ver [`crate::selo`].
 const CAMINHO_DA_CHAVE: &str = "/etc/duke/privado/chave";
+/// O iniciador declarado: o Authenticode SHA-256 do `.efi` aprovado, em 64
+/// dígitos hexadecimais minúsculos e uma quebra de linha (R13-I6) — ver
+/// [`crate::boot_medido`].
+const CAMINHO_DO_INICIADOR: &str = "/etc/duke/plataforma/iniciador";
 
 /// Se dois textos são iguais, numa constante.
 const fn iguais(a: &str, b: &str) -> bool {
@@ -124,11 +128,13 @@ pub enum Arquivo {
     Pessoas,
     /// `/etc/duke/privado/chave`: um segredo.
     Chave,
+    /// `/etc/duke/plataforma/iniciador`: o iniciador declarado.
+    Iniciador,
 }
 
 impl Arquivo {
     /// Todos.
-    pub const TODOS: [Arquivo; 9] = [
+    pub const TODOS: [Arquivo; 10] = [
         Arquivo::Atualizacao,
         Arquivo::Administradores,
         Arquivo::Agentes,
@@ -138,6 +144,7 @@ impl Arquivo {
         Arquivo::Politica,
         Arquivo::Pessoas,
         Arquivo::Chave,
+        Arquivo::Iniciador,
     ];
 
     /// O caminho, para o log.
@@ -152,6 +159,7 @@ impl Arquivo {
             Arquivo::Politica => CAMINHO_DA_POLITICA,
             Arquivo::Pessoas => CAMINHO_DAS_PESSOAS,
             Arquivo::Chave => CAMINHO_DA_CHAVE,
+            Arquivo::Iniciador => CAMINHO_DO_INICIADOR,
         }
     }
 

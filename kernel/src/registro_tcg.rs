@@ -20,7 +20,7 @@
 //!    o compara com o lido. Pelo `-kernel`, sem entrega nem `ev(M)`:
 //!    `E(E(0, H(ev(C))), H(fecho))`.
 //!
-//! # Por que só depois do fecho
+//! # Por que só depois do fecho — e a exceção do nascimento
 //!
 //! Os bytes do registro são do firmware e do disco: o `Boot####` no PCR 1, os
 //! nomes das partições da GPT no PCR 5. Um defeito explorável no leitor, com
@@ -29,18 +29,42 @@
 //! M se calcula da forma fixa. Por isso [`conferir`] não lê nada sem o fecho
 //! feito (ou sem TPM, quando não há o que fechar).
 //!
+//! **A exceção é o nascimento** (R13-I6, I6.1; o desenho, §1.9). A (g) da
+//! C-4 precisa do registro antes do fecho, porque o nascimento sela e abre
+//! de volta a `μ₀` antes dele. [`avaliar_para_nascer`] faz essa leitura, e
+//! só o gancho do nascimento ([`crate::boot_medido`]) a chama — conferido
+//! pelo `cargo xtask invariantes` —, depois da decisão `Nascer`, que só sai
+//! sem nenhum índice do Duke no TPM: sem o índice de geração nenhum S2
+//! abre, sem ele nenhuma semente abre, e o S1 sozinho não serve. Um defeito
+//! do leitor nesse boot só controla o próprio nascimento. O resíduo — um
+//! interpositor que mente "ausente" no `NV_ReadPublic` sem sessão — já abre
+//! tudo num boot legítimo, e não ganha nada novo.
+//!
+//! # A cadeia de medições (a (g))
+//!
+//! Da mesma cópia, a regra pura `atualizacao::cadeia_tcg` avalia o
+//! registro contra os PCR 0–7 da leitura autenticada ([`Cadeia`]): a
+//! partida medida em hardware, os separadores, a imagem única do PCR 4, o
+//! PCR 7 sem opacos, a reprodução; o kernel acrescenta o PCR 8 do registro
+//! só com o `ev(M)`, e, no nascimento, o iniciador declarado. Depois do
+//! fecho, em todo boot, ela é só relatório (`measured_boot.chain`); no
+//! nascimento, a produção decide por ela (`measured_boot.chain_at_birth`).
+//!
 //! # O que não é
 //!
-//! **Informação, e nunca decisão.** Nada recusa, nem rebaixa, pelo que sai
-//! daqui: decidir o que fazer numa máquina sem boot medido válido é a
-//! C-4(f), do dono. O resultado vai ao log e ao `system.info`
-//! (`measured_boot`), como um aviso. E o byte `estado` da entrega — a
-//! palavra do iniciador — não prova nada: "TPM presente e o PCR 8 sem o
-//! evento esperado" se diz como tal, e não como "sem boot medido".
+//! **Informação, e nunca decisão**, fora do nascimento da produção. Nada
+//! recusa, nem rebaixa, pelo que a conferência depois do fecho dá. O
+//! resultado vai ao log e ao `system.info` (`measured_boot`), como um
+//! aviso. E o byte `estado` da entrega — a palavra do iniciador — não prova
+//! nada: "TPM presente e o PCR 8 sem o evento esperado" se diz como tal, e
+//! não como "sem boot medido".
 
+use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use atualizacao::cadeia_tcg::{self, Avaliacao};
 use atualizacao::medicao;
 use atualizacao::registro_tcg as leitor;
 use protocolo::{FaixasDoRegistro, RegistroTcg};
@@ -171,6 +195,8 @@ pub unsafe fn destravar() {
     unsafe {
         ENTREGUE.force_unlock();
         RESULTADO.force_unlock();
+        DO_NASCIMENTO.force_unlock();
+        DEPOIS_DO_FECHO.force_unlock();
     }
 }
 
@@ -244,6 +270,53 @@ fn copiar_a_viva(em: u64, teto: u64) -> Result<Vec<u8>, &'static str> {
     Ok(area)
 }
 
+/// O bloco copiado: o registro, a cópia dos eventos finais logo depois
+/// dele, e a tabela viva, se a entrega a deu — tudo no heap, antes de
+/// qualquer leitura.
+struct Copiado {
+    bloco: Vec<u8>,
+    /// Onde o registro acaba no bloco.
+    eventos: usize,
+    /// Onde a cópia dos finais começa no bloco.
+    desvio: usize,
+    /// O tamanho da cópia dos finais.
+    finais: u64,
+    viva: Option<Vec<u8>>,
+}
+
+impl Copiado {
+    fn registro(&self) -> &[u8] {
+        &self.bloco[..self.eventos]
+    }
+
+    fn copia_dos_finais(&self) -> &[u8] {
+        &self.bloco[self.desvio..]
+    }
+}
+
+/// Copia o registro, a cópia dos finais e a tabela viva para o heap.
+fn copiar(
+    em: u64,
+    eventos: u64,
+    finais: u64,
+    vivos: Option<(u64, u64)>,
+) -> Result<Copiado, &'static str> {
+    let desvio =
+        FaixasDoRegistro::desvio_dos_finais(eventos).ok_or("o desvio dos finais estoura")?;
+    let bloco = copiar_fisico(em, (desvio + finais) as usize)?;
+    let viva = match vivos {
+        Some((v, teto)) => Some(copiar_a_viva(v, teto)?),
+        None => None,
+    };
+    Ok(Copiado {
+        bloco,
+        eventos: eventos as usize,
+        desvio: desvio as usize,
+        finais,
+        viva,
+    })
+}
+
 /// O evento esperado no PCR 8 deste boot, do M que o kernel conferiu — e
 /// não do registro. O nascimento da identidade confere a fórmula do PCR 8
 /// com ele ([`crate::boot_medido::pcr8_do_nascimento`]).
@@ -266,7 +339,17 @@ pub(crate) fn evento_do_manifesto(manifesto: &[u8; 32]) -> medicao::Evento {
 /// A conferência, depois do fecho. Não decide nada: escreve o resultado no
 /// log e deixa-o para o `system.info`.
 pub fn conferir() {
-    let r = conferir_de_fato();
+    let mut cadeia = Cadeia::nao_avaliada(Quando::DepoisDoFecho, "");
+    let r = conferir_de_fato(&mut cadeia);
+    if matches!(cadeia.avaliacao, Err("")) {
+        cadeia.avaliacao = Err(if r.motivo.is_empty() {
+            "o registro nao foi avaliado"
+        } else {
+            r.motivo
+        });
+    }
+    relatar_a_cadeia_no_log(&cadeia);
+    crate::arch::sem_interrupcoes(|| *DEPOIS_DO_FECHO.lock() = Some(cadeia));
     crate::arch::sem_interrupcoes(|| *RESULTADO.lock() = r);
     let lido = r.pcr8_lido.map(|p| crate::slots::hex(&p));
     let lido = lido.as_deref().unwrap_or("-");
@@ -379,7 +462,7 @@ pub fn classificar_o_pcr8_de_teste(lido: &[u8; 32]) -> Pcr8 {
     classificar_o_pcr8(lido, evento_da_configuracao().as_ref()).0
 }
 
-fn conferir_de_fato() -> Resultado {
+fn conferir_de_fato(cadeia: &mut Box<Cadeia>) -> Resultado {
     let mut r = PENDENTE;
     match fecho::estado() {
         fecho::Estado::Feito => {}
@@ -458,11 +541,23 @@ fn conferir_de_fato() -> Resultado {
         };
         return r;
     };
+    let copiado = match copiar(em, eventos, finais, faixas.vivos) {
+        Ok(c) => c,
+        Err(m) => {
+            r.registro = Registro::Recusado;
+            r.motivo = m;
+            *cadeia = Cadeia::nao_avaliada(Quando::DepoisDoFecho, m);
+            return r;
+        }
+    };
+    // A cadeia (a (g)), da mesma cópia e dos PCR 0–7 da mesma leitura: só
+    // relatório depois do fecho, e o resumo da plataforma deste boot.
+    let oito: &[[u8; 32]; cadeia_tcg::PCRS_AVALIADOS] = lidos[..cadeia_tcg::PCRS_AVALIADOS]
+        .try_into()
+        .expect("os 16 lidos tem os 8 primeiros");
+    *cadeia = avaliar_a_copia(&copiado, oito, esperado.as_ref(), Quando::DepoisDoFecho);
     match conferir_o_registro(
-        em,
-        eventos,
-        finais,
-        faixas.vivos,
+        &copiado,
         &lidos,
         esperado.as_ref(),
         da_configuracao.as_ref(),
@@ -498,26 +593,18 @@ struct Conferencia {
     diferente: Option<u32>,
 }
 
-/// Copia, lê, junta e reproduz; compara os 16 PCR com os `lidos` — o 8 com
-/// o evento da configuração, se o kernel o estendeu, e o fecho por cima.
+/// Lê, junta e reproduz a cópia; compara os 16 PCR com os `lidos` — o 8
+/// com o evento da configuração, se o kernel o estendeu, e o fecho por cima.
 fn conferir_o_registro(
-    em: u64,
-    eventos: u64,
-    finais: u64,
-    vivos: Option<(u64, u64)>,
+    copiado: &Copiado,
     lidos: &[[u8; 32]; CONFERIDOS],
     esperado: Option<&medicao::Evento>,
     da_configuracao: Option<&medicao::Evento>,
 ) -> Result<Conferencia, &'static str> {
-    let desvio =
-        FaixasDoRegistro::desvio_dos_finais(eventos).ok_or("o desvio dos finais estoura")?;
-    let bloco = copiar_fisico(em, (desvio + finais) as usize)?;
-    let registro = &bloco[..eventos as usize];
-    let copia_dos_finais = &bloco[desvio as usize..];
-    let viva = match vivos {
-        Some((v, teto)) => Some(copiar_a_viva(v, teto)?),
-        None => None,
-    };
+    let registro = copiado.registro();
+    let copia_dos_finais = copiado.copia_dos_finais();
+    let finais = copiado.finais;
+    let viva = &copiado.viva;
 
     let mut pcrs = [[0u8; 32]; leitor::PCRS];
     let mut do_8 = 0u32;
@@ -591,6 +678,436 @@ fn conferir_o_registro(
     Ok(c)
 }
 
+// ---------------------------------------------------------------------------
+// A cadeia de medições: a (g) da C-4 (R13-I6, I6.1)
+// ---------------------------------------------------------------------------
+
+/// Quando a cadeia foi avaliada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quando {
+    /// No nascimento, antes do fecho ([`avaliar_para_nascer`]).
+    AntesDoFecho,
+    /// Na conferência de todo boot, depois do fecho ([`conferir`]).
+    DepoisDoFecho,
+}
+
+impl Quando {
+    fn em_ingles(self) -> &'static str {
+        match self {
+            Quando::AntesDoFecho => "before_closure",
+            Quando::DepoisDoFecho => "after_closure",
+        }
+    }
+}
+
+/// O iniciador que a configuração medida declara
+/// (`/etc/duke/plataforma/iniciador`), como o nascimento o leu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declarado {
+    /// Não se conferiu: a avaliação de depois do fecho não o exige — a
+    /// confirmação de uma plataforma nova é da C-3 (p).
+    NaoConferido,
+    /// A configuração medida não tem o arquivo.
+    Ausente,
+    /// O arquivo não é 64 dígitos hexadecimais minúsculos e uma quebra de
+    /// linha, ou não se leu.
+    Ilegivel,
+    /// O Authenticode declarado.
+    Lido([u8; 32]),
+}
+
+/// A falha do arquivo ausente, para o detalhe.
+pub const SEM_INICIADOR_DECLARADO: &str =
+    "a configuracao medida nao declara o iniciador (plataforma/iniciador)";
+/// A falha do arquivo ilegível, para o detalhe.
+pub const INICIADOR_DECLARADO_ILEGIVEL: &str =
+    "o iniciador declarado nao e 64 digitos hexadecimais minusculos e uma quebra de linha";
+/// A falha do PCR 8 no registro do nascimento: a conta da I3 — um evento só,
+/// o `ev(M)` deste boot.
+pub const PCR8_SEM_SO_O_EV_M: &str = "o registro nao tem so o evento do M no PCR 8";
+/// O firmware não entregou o registro: o iniciador não o copiou.
+pub const SEM_REGISTRO: &str = "o firmware nao entregou o registro de eventos";
+/// O kernel não veio de uma entrega: o `-kernel`.
+pub const SEM_ENTREGA: &str = "o kernel nao veio de uma entrega do iniciador: sem registro";
+
+/// A cadeia de medições avaliada: a avaliação pura do registro contra os
+/// PCR 0–7 da leitura autenticada (`atualizacao::cadeia_tcg`), e o que o
+/// kernel acrescenta — o PCR 8 do registro e o iniciador declarado. Mora
+/// numa caixa: a `Avaliacao` tem uns 3 KiB.
+#[derive(Clone, Copy, Debug)]
+pub struct Cadeia {
+    pub quando: Quando,
+    /// A avaliação, ou por que não houve.
+    pub avaliacao: Result<Avaliacao, &'static str>,
+    /// O PCR 8 do registro fora da conta da I3.
+    pub pcr8: Option<&'static str>,
+    /// Uma falha da leitura do kernel — os PCR 0–7 que não são os da
+    /// medição do nascimento.
+    pub leitura: Option<&'static str>,
+    pub declarado: Declarado,
+}
+
+impl Cadeia {
+    /// A cadeia não avaliada, pelo `motivo`.
+    pub fn nao_avaliada(quando: Quando, motivo: &'static str) -> Box<Cadeia> {
+        Box::new(Cadeia {
+            quando,
+            avaliacao: Err(motivo),
+            pcr8: None,
+            leitura: None,
+            declarado: Declarado::NaoConferido,
+        })
+    }
+
+    /// Exige que a imagem do PCR 4 seja o iniciador `declarado` — o que
+    /// a configuração medida diz —; sem ele, ou ilegível, a falha.
+    pub fn exigir_o_declarado(&mut self, declarado: Declarado) {
+        self.declarado = declarado;
+        if let (Declarado::Lido(d), Ok(a)) = (declarado, self.avaliacao.as_mut()) {
+            a.exigir_iniciador(&d);
+        }
+    }
+
+    /// Se a cadeia é o boot medido válido: avaliada, aprovada pela regra
+    /// pura, o PCR 8 do registro na conta, a leitura coerente e, quando se
+    /// exige, o iniciador declarado lido.
+    pub fn valida(&self) -> bool {
+        matches!(&self.avaliacao, Ok(a) if a.aprovada())
+            && self.pcr8.is_none()
+            && self.leitura.is_none()
+            && !matches!(self.declarado, Declarado::Ausente | Declarado::Ilegivel)
+    }
+
+    /// Cada critério que falhou, em ordem fixa: o motivo de não ter
+    /// avaliado, ou as falhas da regra pura e depois as do kernel. Todos,
+    /// e não só o primeiro: o detalhe da recusa os leva.
+    pub fn falhas(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        match &self.avaliacao {
+            Err(m) => v.push(String::from(*m)),
+            Ok(a) => {
+                v.extend(a.falhas().iter().map(|f| alloc::format!("{f}")));
+                if a.transbordou() {
+                    v.push(String::from("e mais criterios: a lista transbordou"));
+                }
+            }
+        }
+        v.extend(self.pcr8.map(String::from));
+        v.extend(self.leitura.map(String::from));
+        match self.declarado {
+            Declarado::Ausente => v.push(String::from(SEM_INICIADOR_DECLARADO)),
+            Declarado::Ilegivel => v.push(String::from(INICIADOR_DECLARADO_ILEGIVEL)),
+            Declarado::NaoConferido | Declarado::Lido(_) => {}
+        }
+        v
+    }
+
+    /// As mesmas [`Cadeia::falhas`], na forma curta — `loc=0`,
+    /// `pcr4=sem imagem` (`atualizacao::cadeia_tcg::Codigo`) —, uma por
+    /// falha, na mesma ordem: a do detalhe da auditoria, que tem teto.
+    pub fn codigos(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        match &self.avaliacao {
+            Err(m) if *m == SEM_REGISTRO => v.push(String::from("registro=ausente")),
+            Err(m) if *m == SEM_ENTREGA => v.push(String::from("registro=sem entrega")),
+            Err(_) => v.push(String::from("registro=recusado")),
+            Ok(a) => {
+                v.extend(a.falhas().iter().map(|f| alloc::format!("{}", f.codigo())));
+                if a.transbordou() {
+                    v.push(String::from("mais=transbordou"));
+                }
+            }
+        }
+        if self.pcr8.is_some() {
+            v.push(String::from("pcr8=nao so o ev(M)"));
+        }
+        if self.leitura.is_some() {
+            v.push(String::from("leitura=incoerente"));
+        }
+        match self.declarado {
+            Declarado::Ausente => v.push(String::from("declarado=ausente")),
+            Declarado::Ilegivel => v.push(String::from("declarado=ilegivel")),
+            Declarado::NaoConferido | Declarado::Lido(_) => {}
+        }
+        v
+    }
+}
+
+/// A cadeia do nascimento deste boot, se ele avaliou, e a de depois do fecho.
+static DO_NASCIMENTO: Mutex<Option<Box<Cadeia>>> = Mutex::new(None);
+static DEPOIS_DO_FECHO: Mutex<Option<Box<Cadeia>>> = Mutex::new(None);
+
+/// Quantas vezes o registro foi lido antes do fecho, neste boot: a suíte
+/// confere que fora do caminho do nascimento ninguém o lê (o desenho da
+/// I6, §1.9).
+#[cfg(feature = "modo-teste")]
+static LEITURAS_ANTES_DO_FECHO: core::sync::atomic::AtomicU32 =
+    core::sync::atomic::AtomicU32::new(0);
+
+/// Só para a suíte: quantas leituras do registro antes do fecho.
+#[cfg(feature = "modo-teste")]
+pub fn leituras_antes_do_fecho_de_teste() -> u32 {
+    LEITURAS_ANTES_DO_FECHO.load(core::sync::atomic::Ordering::SeqCst)
+}
+
+/// A avaliação de um registro já no heap — o `registro` e, com os finais, a
+/// cópia deles e a tabela viva — contra os PCR 0–7 `lidos`, com o `ev(M)`
+/// esperado no PCR 8. Pura: não lê memória do firmware nem o TPM. A leitura
+/// que o kernel faz, a junção dos finais sem dobrar, é a mesma da I3.
+pub(crate) fn avaliar_o_registro(
+    registro: &[u8],
+    finais: Option<(&[u8], &[u8])>,
+    lidos: &[[u8; 32]; cadeia_tcg::PCRS_AVALIADOS],
+    ev_m: Option<&medicao::Evento>,
+    quando: Quando,
+) -> Box<Cadeia> {
+    let mut c = Cadeia::nao_avaliada(quando, "");
+    let mut do_8 = 0u32;
+    let mut do_8_bate = true;
+    let mut ver = |e: &leitor::Evento| {
+        if e.pcr == fecho::PCR {
+            do_8 += 1;
+            do_8_bate &= ev_m.is_some_and(|ev| {
+                e.tipo == medicao::TIPO_DO_EVENTO
+                    && e.dado == ev.bytes()
+                    && e.sha256 == Some(&ancora::medida::resumo_do_evento(ev.bytes()))
+            });
+        }
+    };
+    let leitura = leitor::ler(registro);
+    let avaliacao = match leitura {
+        // O cabeçalho que o leitor recusa: a mesma `Ilegivel` que a
+        // avaliação dá a um evento recusado.
+        Err(e) => cadeia_tcg::avaliar(
+            core::iter::once(Err(e)),
+            lidos,
+            ancora::medida::resumo_das_partes,
+            ancora::medida::estendido,
+        ),
+        Ok(eventos) => {
+            let spec = *eventos.spec();
+            let (juntos, erro_da_juncao) = match finais {
+                Some((copia, viva)) => match leitor::juntar(copia, viva, &spec) {
+                    Ok(j) => (Some(j), None),
+                    Err(e) => (None, Some(e)),
+                },
+                None => (None, None),
+            };
+            let todos = eventos
+                .chain(juntos.into_iter().flatten())
+                .chain(erro_da_juncao.map(Err))
+                .inspect(|e| {
+                    if let Ok(e) = e {
+                        ver(e);
+                    }
+                });
+            cadeia_tcg::avaliar(
+                todos,
+                lidos,
+                ancora::medida::resumo_das_partes,
+                ancora::medida::estendido,
+            )
+        }
+    };
+    // O PCR 8 só se conta num registro que se leu até o fim: um ilegível
+    // já recusa pela `Ilegivel`, e a conta dele seria a de um pedaço.
+    let ilegivel = avaliacao
+        .falhas()
+        .iter()
+        .any(|f| matches!(f, cadeia_tcg::Falha::Ilegivel(_)));
+    if !ilegivel && !(do_8 == 1 && do_8_bate) {
+        c.pcr8 = Some(PCR8_SEM_SO_O_EV_M);
+    }
+    c.avaliacao = Ok(avaliacao);
+    c
+}
+
+/// A avaliação da cópia, com os finais se a entrega os deu.
+fn avaliar_a_copia(
+    copiado: &Copiado,
+    lidos: &[[u8; 32]; cadeia_tcg::PCRS_AVALIADOS],
+    ev_m: Option<&medicao::Evento>,
+    quando: Quando,
+) -> Box<Cadeia> {
+    let finais = match &copiado.viva {
+        Some(viva) if copiado.finais > 0 => Some((copiado.copia_dos_finais(), viva.as_slice())),
+        _ => None,
+    };
+    avaliar_o_registro(copiado.registro(), finais, lidos, ev_m, quando)
+}
+
+/// **A leitura do registro antes do fecho**, só para o nascimento (o
+/// desenho da I6, §1.9): copia o registro da entrega para o heap e o avalia
+/// contra os PCR 0–7 `lidos` pela leitura autenticada do nascimento.
+///
+/// Fora do fecho, um defeito explorável do leitor com os PCR ainda bons
+/// abriria um selo medido. O nascimento só existe quando a decisão deu
+/// `Nascer` — nenhum índice do Duke no TPM —, e então nenhum S2 nem semente
+/// abre: o leitor fica fora da TCB das identidades que já existem. Só
+/// [`crate::boot_medido`] chama esta função, e só depois da decisão — o
+/// `cargo xtask invariantes` confere quem a chama.
+pub(crate) fn avaliar_para_nascer(lidos: &[[u8; 32]; cadeia_tcg::PCRS_AVALIADOS]) -> Box<Cadeia> {
+    // A conta da suíte é das chamadas, e não só das cópias: pelo
+    // `-kernel`, sem entrega, a chamada fora do nascimento também conta.
+    #[cfg(feature = "modo-teste")]
+    LEITURAS_ANTES_DO_FECHO.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+    let q = Quando::AntesDoFecho;
+    let Some(entregue) = crate::arch::sem_interrupcoes(|| *ENTREGUE.lock()) else {
+        return Cadeia::nao_avaliada(q, SEM_ENTREGA);
+    };
+    let faixas = match entregue.faixas {
+        Ok(f) => f,
+        Err(m) => return Cadeia::nao_avaliada(q, m),
+    };
+    let Some((em, eventos, finais)) = faixas.bloco else {
+        return Cadeia::nao_avaliada(q, SEM_REGISTRO);
+    };
+    match copiar(em, eventos, finais, faixas.vivos) {
+        Ok(copiado) => avaliar_a_copia(&copiado, lidos, evento_esperado().as_ref(), q),
+        Err(m) => Cadeia::nao_avaliada(q, m),
+    }
+}
+
+/// Guarda a cadeia do nascimento, para o `system.info`.
+pub(crate) fn guardar_a_do_nascimento(c: Box<Cadeia>) {
+    crate::arch::sem_interrupcoes(|| *DO_NASCIMENTO.lock() = Some(c));
+}
+
+/// O que a cadeia do nascimento deste boot falhou, se ele avaliou: os
+/// textos inteiros e as formas curtas.
+pub(crate) fn falhas_do_nascimento() -> Option<(Vec<String>, Vec<String>)> {
+    crate::arch::sem_interrupcoes(|| {
+        DO_NASCIMENTO
+            .lock()
+            .as_ref()
+            .map(|c| (c.falhas(), c.codigos()))
+    })
+}
+
+/// Só para a suíte: a cadeia de depois do fecho deste boot, numa caixa.
+#[cfg(feature = "modo-teste")]
+pub fn cadeia_depois_do_fecho_de_teste() -> Option<Box<Cadeia>> {
+    crate::arch::sem_interrupcoes(|| DEPOIS_DO_FECHO.lock().clone())
+}
+
+/// A linha da cadeia no log: o veredito e cada critério que falhou.
+pub(crate) fn relatar_a_cadeia_no_log(c: &Cadeia) {
+    let falhas = c.falhas();
+    let veredito = match (&c.avaliacao, c.valida()) {
+        (Err(_), _) => "not_evaluated",
+        (Ok(_), true) => "valid",
+        (Ok(_), false) => "invalid",
+    };
+    let _ = crate::log::registrar(
+        crate::log::Level::Info,
+        "medicao",
+        format_args!(
+            "a cadeia de medicoes ({}): {} — {}",
+            c.quando.em_ingles(),
+            veredito,
+            if falhas.is_empty() {
+                String::from("nenhum criterio falhou")
+            } else {
+                falhas.join("; ")
+            }
+        ),
+    );
+}
+
+/// O que o `system.info` diz de uma cadeia, tirado dela sem a copiar.
+struct RelatoDaCadeia {
+    quando: Quando,
+    veredito: &'static str,
+    falhas: Vec<String>,
+    localidade: Option<u8>,
+    secure_boot: &'static str,
+    imagens: u32,
+    imagem: Option<[u8; 32]>,
+    declarado: Declarado,
+    variaveis: Vec<&'static str>,
+}
+
+fn relato_da(c: &Cadeia) -> RelatoDaCadeia {
+    use cadeia_tcg::EstadoDoSecureBoot as Sb;
+    let a = c.avaliacao.as_ref().ok();
+    RelatoDaCadeia {
+        quando: c.quando,
+        veredito: match (a, c.valida()) {
+            (None, _) => "not_evaluated",
+            (Some(_), true) => "valid",
+            (Some(_), false) => "invalid",
+        },
+        falhas: c.falhas(),
+        localidade: a.and_then(|a| a.localidade()),
+        secure_boot: match a.map(|a| a.secure_boot()) {
+            None => "unknown",
+            Some(Sb::Ausente) => "absent",
+            Some(Sb::Vazio) => "empty",
+            Some(Sb::Desligado) => "off",
+            Some(Sb::Ligado) => "on",
+            Some(Sb::Outro) => "other",
+        },
+        imagens: a.map_or(0, |a| a.imagens_no_pcr4()),
+        imagem: a.and_then(|a| a.resumo4()).map(|r| *r.imagem()),
+        declarado: c.declarado,
+        variaveis: a
+            .and_then(|a| a.resumo7())
+            .map(|r| {
+                r.eventos()
+                    .iter()
+                    .filter_map(|e| e.variavel.map(|(v, _)| v.nome()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+fn relatar_a_cadeia(
+    w: &mut crate::agent::json::JsonWriter,
+    chave: &str,
+    c: &Mutex<Option<Box<Cadeia>>>,
+) -> core::fmt::Result {
+    let Some(r) = crate::arch::sem_interrupcoes(|| c.lock().as_ref().map(|c| relato_da(c))) else {
+        return Ok(());
+    };
+    w.key(chave)?;
+    w.begin_object()?;
+    w.field_str("verdict", r.veredito)?;
+    w.field_str("when", r.quando.em_ingles())?;
+    w.key("failures")?;
+    w.begin_array()?;
+    for f in &r.falhas {
+        w.str_value(f)?;
+    }
+    w.end_array()?;
+    w.key("startup_locality")?;
+    match r.localidade {
+        Some(l) => w.u64_value(u64::from(l))?,
+        None => w.null_value()?,
+    }
+    w.field_str("secure_boot", r.secure_boot)?;
+    w.field_u64("pcr4_images", u64::from(r.imagens))?;
+    w.key("pcr4_image")?;
+    match r.imagem {
+        Some(i) => w.str_value(&crate::slots::hex(&i))?,
+        None => w.null_value()?,
+    }
+    w.key("declared_loader")?;
+    match r.declarado {
+        Declarado::NaoConferido => w.null_value()?,
+        Declarado::Ausente => w.str_value("absent")?,
+        Declarado::Ilegivel => w.str_value("unreadable")?,
+        Declarado::Lido(d) => w.str_value(&crate::slots::hex(&d))?,
+    }
+    w.key("pcr7_variables")?;
+    w.begin_array()?;
+    for v in &r.variaveis {
+        w.str_value(v)?;
+    }
+    w.end_array()?;
+    w.end_object()
+}
+
 /// O objeto `measured_boot` do `system.info`.
 pub fn relatar(w: &mut crate::agent::json::JsonWriter) -> core::fmt::Result {
     let r = resultado();
@@ -643,6 +1160,10 @@ pub fn relatar(w: &mut crate::agent::json::JsonWriter) -> core::fmt::Result {
             None => w.null_value()?,
         }
     }
+    // A cadeia de medições (R13-I6): a de todo boot, depois do fecho, e a
+    // do nascimento, antes dele, quando este boot nasceu ou recusou nascer.
+    relatar_a_cadeia(w, "chain", &DEPOIS_DO_FECHO)?;
+    relatar_a_cadeia(w, "chain_at_birth", &DO_NASCIMENTO)?;
     // A configuração medida (R13-I4): o `C`, o evento e as entradas.
     crate::configuracao::relatar(w)?;
     w.end_object()

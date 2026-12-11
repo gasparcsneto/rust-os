@@ -5342,9 +5342,10 @@ pub(crate) fn abrir_o_selo_medido(
 ///
 /// 1. a conexão, com a EK conferida com `ek` — a deste boot, fixada na
 ///    medição da configuração (o I1);
-/// 2. a medição `μ₀` lida pela âncora na `selecao`, e `conferir` — o gancho
-///    da C-4 e a fórmula do PCR 8, que o selo dá — antes de qualquer
-///    escrita no TPM;
+/// 2. a medição `μ₀` lida pela âncora na `selecao`, e os PCR 0–7 numa
+///    segunda leitura autenticada (o TPM dá oito resumos por leitura), e
+///    `conferir(μ₀, PCR 0–7)` — o gancho da C-4, com a (g), e a fórmula do
+///    PCR 8, que o selo dá — antes de qualquer escrita no TPM;
 /// 3. o índice de geração `indice` **definido aqui**, com a senha
 ///    `P = HKDF(I)`, avançado e lido: `k₀`. O `PolicyNV` precisa do índice
 ///    escrito — o nome dele com `ESCRITO` — e do valor; um contador novo
@@ -5362,14 +5363,22 @@ pub(crate) fn nascer_no_selo_medido(
     selecao: ancora::medida::Selecao,
     indice: u32,
     ek: &[u8; 64],
-    conferir: impl FnOnce(&ancora::medida::Medicao) -> Result<(), &'static str>,
+    conferir: impl FnOnce(
+        &ancora::medida::Medicao,
+        &ancora::medida::Medicao,
+    ) -> Result<(), &'static str>,
 ) -> Result<(ancora::area::Area, ancora::medida::Medicao), &'static str> {
     use ancora::area::{Area, Entrada};
     let mut conexao = conectar_a_identidade(Some(ek)).map_err(motivo_do_selo)?;
     let mu0 = conexao
         .passo(|a, _, t| a.ler_pcrs(t, selecao, &mut Sorteio))
         .map_err(motivo_do_selo)?;
-    conferir(&mu0)?;
+    let do_firmware = ancora::medida::Selecao::nova(&crate::boot_medido::PCRS_DA_CADEIA)
+        .ok_or("a selecao dos PCR 0 a 7")?;
+    let oito = conexao
+        .passo(|a, _, t| a.ler_pcrs(t, do_firmware, &mut Sorteio))
+        .map_err(motivo_do_selo)?;
+    conferir(&mu0, &oito)?;
     let mut g = ancora::cofre::Geracao::nova(indice, senha_da_geracao_de(chave));
     if conexao
         .passo(|a, _, t| a.geracao_existe(t, &mut g))

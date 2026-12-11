@@ -1747,13 +1747,21 @@ fn kernel_para_a_esp(kernel: &Path) -> Result<PathBuf, String> {
     kernel_do_slot::copiar(kernel, kernel_do_slot::OPCOES_DO_OBJCOPY)
 }
 
-/// Acha o firmware UEFI e prepara uma cópia gravável das variáveis.
+/// Acha o firmware UEFI — o `escolhido` pelo ambiente, ou o primeiro de
+/// [`firmwares`] que está no disco — e prepara uma cópia gravável das
+/// variáveis.
 ///
 /// O arquivo de variáveis **precisa** ser gravável e nosso: o firmware
 /// escreve nele durante o boot, e apontar o QEMU para o do sistema ou falha
 /// por permissão ou suja a instalação da máquina.
-fn firmware_uefi(arch: Arquitetura) -> Result<(PathBuf, PathBuf), String> {
-    let (codigo, variaveis) = achar_o_firmware(arch)?;
+fn firmware_uefi(
+    arch: Arquitetura,
+    escolhido: Option<&(PathBuf, PathBuf)>,
+) -> Result<(PathBuf, PathBuf), String> {
+    let (codigo, variaveis) = match escolhido {
+        Some(f) => f.clone(),
+        None => achar_o_firmware(arch)?,
+    };
     let nossas = raiz_do_estado().join(format!("uefi-vars-{}.fd", arch.nome()));
     std::fs::copy(&variaveis, &nossas).map_err(|e| {
         format!(
@@ -4719,6 +4727,19 @@ const CHAMADAS_PROTEGIDAS: &[(&str, &[&str])] = &[
         "conferir_para_nascer(",
         &["kernel/src/boot_medido.rs", "kernel/src/selo.rs"],
     ),
+    // A leitura do registro de eventos antes do fecho (R13-I6, I6.1, o
+    // desenho §1.9): só o gancho do nascimento a chama, depois da decisão
+    // `Nascer` — sem índice do Duke no TPM, nenhum selo existente abre, e o
+    // leitor fica fora da TCB das identidades que já existem. Fora dela, o
+    // registro só se lê depois do fecho (`registro_tcg::conferir`).
+    (
+        "avaliar_para_nascer(",
+        &["kernel/src/registro_tcg.rs", "kernel/src/boot_medido.rs"],
+    ),
+    (
+        "guardar_a_do_nascimento(",
+        &["kernel/src/registro_tcg.rs", "kernel/src/boot_medido.rs"],
+    ),
     // O registro antes do efeito: a assinatura (`key.sign`) e o pedido de
     // reiniciar ou desligar, que a energia leva ao journal antes de acordar
     // o fio que para a máquina, nascido no boot — e a energia só é chamada
@@ -6013,12 +6034,17 @@ fn conferir_quedas_so_na_bancada(raiz: &Path) -> Result<Vec<String>, String> {
 const LINHA_DOS_PCRS_DOS_SELOS: &str = "pub const PCRS_DOS_SELOS: [u32; 5] = [0, 2, 4, 7, 8];";
 
 /// Onde o kernel, fora da suíte, monta uma seleção de PCR, e como: o fecho
-/// (o PCR dele), a conferência do registro (os PCR 0 a 15, para ler) e a
-/// seleção dos selos (a constante). Uma nova é revisada.
-const SELECOES_DO_KERNEL: [(&str, &str); 3] = [
+/// (o PCR dele), a conferência do registro (os PCR 0 a 15, para ler), a
+/// seleção dos selos (a constante) e a leitura dos PCR 0 a 7 do nascimento,
+/// para a (g) (R13-I6, I6.1: só ler, nunca selar). Uma nova é revisada.
+const SELECOES_DO_KERNEL: [(&str, &str); 4] = [
     ("kernel/src/fecho.rs", "Selecao::nova(&[pcr])"),
     ("kernel/src/registro_tcg.rs", "Selecao::nova(&pcrs)"),
     ("kernel/src/selo.rs", "Selecao::nova(&PCRS_DOS_SELOS)"),
+    (
+        "kernel/src/persistencia.rs",
+        "Selecao::nova(&crate::boot_medido::PCRS_DA_CADEIA)",
+    ),
 ];
 
 /// O que uma fonte do kernel de fora da suíte tem contra a seleção dos
@@ -6747,7 +6773,7 @@ mod testes_da_selecao_dos_selos {
         assert_eq!(conferir_publicacao_so_de_producao(&raiz), Ok(Vec::new()));
     }
 
-    fn fora(relativo: &str, texto: &str) -> (Vec<String>, [usize; 4]) {
+    fn fora(relativo: &str, texto: &str) -> (Vec<String>, [usize; SELECOES_DO_KERNEL.len() + 1]) {
         let mut achados = [0; SELECOES_DO_KERNEL.len() + 1];
         (
             selecao_dos_selos_fora(relativo, texto, &mut achados),
@@ -6762,7 +6788,28 @@ mod testes_da_selecao_dos_selos {
     fn a_selecao_23_fora_da_suite_reprova() {
         let selo = "pub const PCRS_DOS_SELOS: [u32; 5] = [0, 2, 4, 7, 8];\n\
                     pub fn s() -> S { ancora::medida::Selecao::nova(&PCRS_DOS_SELOS).expect(\"\") }\n";
-        assert_eq!(fora("kernel/src/selo.rs", selo), (Vec::new(), [0, 0, 1, 1]));
+        assert_eq!(
+            fora("kernel/src/selo.rs", selo),
+            (Vec::new(), [0, 0, 1, 0, 1])
+        );
+        // A leitura dos PCR 0 a 7 do nascimento (R13-I6): a constante da (g)
+        // conta; outra seleção na persistência reprova.
+        let oito = "let s = ancora::medida::Selecao::nova(&crate::boot_medido::PCRS_DA_CADEIA);\n";
+        assert_eq!(
+            fora("kernel/src/persistencia.rs", oito),
+            (Vec::new(), [0, 0, 0, 1, 0])
+        );
+        assert!(
+            !fora(
+                "kernel/src/persistencia.rs",
+                &oito.replace(
+                    "&crate::boot_medido::PCRS_DA_CADEIA",
+                    "&[0, 2, 4, 7, 8, 23]"
+                )
+            )
+            .0
+            .is_empty()
+        );
         for mutante in [
             selo.replace("7, 8]", "7, 23]"),
             selo.replace("[u32; 5] = [0, 2, 4, 7, 8]", "[u32; 1] = [23]"),
@@ -25050,6 +25097,10 @@ struct Ambiente {
     /// duas máquinas — o `hostfwd` da 7071 do destino, e o `guestfwd` da
     /// origem com a ponte até ele. Ver [`enlace`].
     encaminhamento: Option<String>,
+    /// O firmware UEFI — o código e o modelo das variáveis — no lugar do
+    /// primeiro de [`firmwares`]: o cenário da produção pelo AAVMF
+    /// `no-secboot` (`cargo xtask identidade`).
+    firmware: Option<(PathBuf, PathBuf)>,
 }
 
 impl Ambiente {
@@ -25109,6 +25160,7 @@ impl Ambiente {
             disco_hostil: None,
             placa_intel: false,
             encaminhamento: None,
+            firmware: None,
         };
         // O QEMU recusa um chardev cujo socket ainda não existe.
         let limite = Instant::now() + Duration::from_secs(10);
@@ -25153,12 +25205,20 @@ impl Ambiente {
             disco_hostil: None,
             placa_intel: false,
             encaminhamento: None,
+            firmware: None,
         }
     }
 
     /// O mesmo ambiente, com este disco no lugar do de testes.
     fn com_disco(mut self, disco: PathBuf) -> Ambiente {
         self.disco = Some(disco);
+        self
+    }
+
+    /// O mesmo ambiente, com o firmware de `codigo` e o modelo das variáveis
+    /// `variaveis` no lugar do de sempre.
+    pub(crate) fn com_firmware(mut self, codigo: PathBuf, variaveis: PathBuf) -> Ambiente {
+        self.firmware = Some((codigo, variaveis));
         self
     }
 
@@ -25575,7 +25635,7 @@ fn comando_qemu(
             // O firmware, em duas partes: o código, que é somente leitura, e
             // as variáveis, que ele escreve durante o boot e por isso são uma
             // cópia nossa.
-            let (codigo, variaveis) = firmware_uefi(arch)?;
+            let (codigo, variaveis) = firmware_uefi(arch, ambiente.firmware.as_ref())?;
             qemu.args([
                 "-drive",
                 &format!("if=pflash,format=raw,readonly=on,file={}", codigo.display()),
@@ -25595,7 +25655,7 @@ fn comando_qemu(
             // O mesmo caminho do x86: o firmware é quem carrega, e o
             // iniciador está na ESP deste disco — o `disco0`, mais abaixo. O
             // que difere é a máquina.
-            let (codigo, variaveis) = firmware_uefi(arch)?;
+            let (codigo, variaveis) = firmware_uefi(arch, ambiente.firmware.as_ref())?;
             qemu.args([
                 "-machine",
                 // `acpi=off` não é detalhe: é o que faz o firmware publicar
