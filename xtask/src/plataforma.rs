@@ -604,6 +604,18 @@ fn escrever_na_esp_de(esp: &Esp, efi: &Path, aprovado: &[u8; 32]) -> Result<Escr
     Ok(Escrito::Gravou { guardado })
 }
 
+/// O `escrever` sem a saída do comando: grava o `.efi` `efi` na ESP de
+/// `alvo` — uma imagem de disco ou o diretório de uma ESP montada —, só com
+/// o Authenticode `aprovado`, guardando o de antes. Os cenários da troca do
+/// iniciador (a C-3 (p), a I6.3) o usam como o operador.
+pub(crate) fn escrever_o_iniciador(
+    alvo: &Path,
+    efi: &Path,
+    aprovado: &[u8; 32],
+) -> Result<(), String> {
+    escrever_na_esp_de(&Esp::de(alvo)?, efi, aprovado).map(drop)
+}
+
 // ---------------------------------------------------------------------
 // Os comandos.
 // ---------------------------------------------------------------------

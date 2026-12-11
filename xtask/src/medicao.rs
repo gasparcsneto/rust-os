@@ -845,6 +845,40 @@ pub(crate) fn registrar_o_driver(
     acrescentar_variavel(vars, "DriverOrder", &0u16.to_le_bytes())
 }
 
+/// Põe o driver benigno na ESP do `disco` e devolve as variáveis do
+/// firmware `modelo` com ele registrado como `Driver0000`: o caso
+/// `um_driver_antes` numa máquina de outro cenário (a troca do iniciador da
+/// I6.3), que sobe com elas.
+pub(crate) fn variaveis_com_o_driver(
+    arch: Arquitetura,
+    disco: &Path,
+    modelo: &Path,
+    destino: &Path,
+) -> Result<(), String> {
+    let driver = destino.with_extension("nulo.efi");
+    std::fs::write(&driver, pe_do_driver(arch))
+        .map_err(|e| format!("{}: {e}", driver.display()))?;
+    let imagem = format!("{}@@1M", disco.display());
+    let _ = Command::new("mmd")
+        .args(["-i", &imagem, "::/EFI/drv"])
+        .output();
+    super::ferramenta(
+        "mcopy",
+        &[
+            "-o",
+            "-i",
+            &imagem,
+            &driver.display().to_string(),
+            CAMINHO_DO_DRIVER,
+        ],
+    )?;
+    let _ = std::fs::remove_file(&driver);
+    let mut vars = std::fs::read(modelo).map_err(|e| format!("{}: {e}", modelo.display()))?;
+    let bytes = std::fs::read(disco).map_err(|e| format!("{}: {e}", disco.display()))?;
+    registrar_o_driver(&mut vars, &bytes, CAMINHO_NA_OPCAO)?;
+    std::fs::write(destino, vars).map_err(|e| format!("{}: {e}", destino.display()))
+}
+
 // ---------------------------------------------------------------------
 // `medicao rodar`: os cenários.
 // ---------------------------------------------------------------------

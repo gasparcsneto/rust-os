@@ -49,6 +49,7 @@ mod morte;
 mod nascimento;
 mod orcamento;
 mod pareamento;
+mod plataforma_prevista;
 mod rastro;
 mod recolhimento;
 mod residuais;
@@ -43574,6 +43575,38 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "configuracao nova: a confirmacao so no boot sob a C_c, com a conferencia refeita sobre o efetivo de agora",
         f: configuracao_nova::a_confirmacao_refaz_a_conferencia,
+    },
+    Caso {
+        nome: "plataforma prevista: o campo das configuracoes com a plataforma faz a ida e a volta, e recusa o PCR 7 e o que nao tem forma",
+        f: plataforma_prevista::o_campo_da_plataforma_ida_e_volta,
+    },
+    Caso {
+        nome: "plataforma prevista: a compactacao leva a plataforma prevista da C_a",
+        f: plataforma_prevista::a_compactacao_leva_a_plataforma,
+    },
+    Caso {
+        nome: "plataforma prevista: selo::prever usa o PCR 4 da plataforma do journal, e sem ela o de agora",
+        f: plataforma_prevista::prever_com_e_sem_a_plataforma,
+    },
+    Caso {
+        nome: "plataforma prevista: a previsao do PCR 4 pelos registros reais, a cruzada contra a medicao, e cada recusa",
+        f: plataforma_prevista::a_previsao_do_pcr4_e_as_recusas,
+    },
+    Caso {
+        nome: "plataforma prevista: a conferencia da plataforma nova na confirmacao e cada recusa",
+        f: plataforma_prevista::a_confirmacao_da_plataforma_e_as_recusas,
+    },
+    Caso {
+        nome: "plataforma prevista: o interpretador de plataforma/ recusa o iniciador malformado, o removido e o arquivo estranho",
+        f: plataforma_prevista::o_interpretador_de_plataforma,
+    },
+    Caso {
+        nome: "plataforma prevista: o configure da troca do iniciador recusa o que nao preve; o que nao troca copia a plataforma da C_a",
+        f: plataforma_prevista::o_configure_da_plataforma_recusa_o_que_nao_preve,
+    },
+    Caso {
+        nome: "plataforma prevista: a troca armada grava o PCR 4 de agora e o previsto; a confirmacao sem o registro ou com outra imagem recusa",
+        f: plataforma_prevista::a_troca_armada_e_a_confirmacao_que_recusa,
     },
     Caso {
         nome: "configuracao nova: o pedido conjunto confere os pares assinados contra o conjunto vivo, e o registro as duas versoes (A9)",

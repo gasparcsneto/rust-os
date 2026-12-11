@@ -306,6 +306,22 @@ const CENARIOS: &[Cenario] = &[
         nome: "a atualizacao conjunta pelo quorum: a versao e a configuracao num pedido so, com os quatro pares; os quatro boots (M_a|M_c) x (C_a|C_c) abrem; a versao confirmada e depois a configuracao, e so a final abre; o configure que tira a chave de M_a recusado",
         rodar: a_atualizacao_conjunta,
     },
+    Cenario {
+        nome: "a troca do iniciador prevista (C-3 (p) do PCR 4): o configure com o plataforma/iniciador novo, o .efi novo e a raiz nova abrem; a volta antes de confirmar abre; a confirmacao; depois dela o iniciador de antes nao abre",
+        rodar: a_troca_do_iniciador_prevista,
+    },
+    Cenario {
+        nome: "a troca do iniciador a meio caminho: a raiz nova sem a ESP e a ESP nova sem a raiz nao abrem; o iniciador nao aprovado nao abre nada; o de antes abre",
+        rodar: a_troca_do_iniciador_a_meio_caminho,
+    },
+    Cenario {
+        nome: "a troca do iniciador cancelada: o iniciador aprovado e a raiz nova nao abrem mais, e o de antes abre",
+        rodar: a_troca_do_iniciador_cancelada,
+    },
+    Cenario {
+        nome: "a troca do iniciador com um Driver#### antes (so no x86): o PCR 2 muda e nada abre; sem ele, a troca prevista abre",
+        rodar: a_troca_do_iniciador_com_um_driver_antes,
+    },
 ];
 
 /// Os cenários que precisam do kernel com os pontos de queda.
@@ -365,6 +381,10 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
     Cenario {
         nome: "a volta da tentativa da atualizacao conjunta com a raiz nova: a versao 2 em panico nas tentativas volta para a 1 sob a C_c, com a identidade; a configuracao se confirma, e a C_a nao abre mais",
         rodar: a_volta_da_conjunta_com_a_raiz_nova,
+    },
+    Cenario {
+        nome: "a troca do iniciador com a energia caindo: no configure (G1-G2) e em cada passo da confirmacao (A1-A6); a troca termina prevista e confirmada, e o iniciador de antes nao abre",
+        rodar: a_troca_do_iniciador_com_a_energia_caindo,
     },
 ];
 
@@ -1703,6 +1723,13 @@ struct Producao {
 
 impl Producao {
     fn montar(b: &Bancada, nome: &str) -> Result<Producao, String> {
+        Producao::montar_com(b, nome, false)
+    }
+
+    /// A imagem de [`Producao::montar`]; com `plataforma`, a raiz leva a
+    /// plataforma aprovada, `/etc/duke/plataforma/iniciador` com o
+    /// Authenticode do iniciador que vai para a ESP, como o `provisionar`.
+    fn montar_com(b: &Bancada, nome: &str, plataforma: bool) -> Result<Producao, String> {
         let arch = b.arch;
         let dir = super::raiz_do_estado().join(format!("operador-{nome}-{}", arch.nome()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1738,7 +1765,12 @@ impl Producao {
         let politica = producao::conferir(&op)?;
         let mut id = [0u8; 16];
         id.copy_from_slice(&super::aleatorios()?[..16]);
-        let arquivos = producao::arquivos_da_raiz(&op, &politica, id)?;
+        let mut arquivos = producao::arquivos_da_raiz(&op, &politica, id)?;
+        if plataforma {
+            let efi = super::build_do_iniciador(arch, false)?;
+            let (arquivo, _) = super::plataforma::arquivo_do_iniciador(&efi)?;
+            arquivos.push((super::plataforma::CAMINHO_NA_RAIZ.to_string(), arquivo));
+        }
         let privada = producao::chave_de_atualizacao_de_texto(&publicador)?;
         let kernel = slots::kernel_da_imagem(&slots::imagem_do_slot(&b.disco()?, Slot::A)?)?;
         let pacote = producao::pacote_do_produto(arch)?;
@@ -2414,6 +2446,546 @@ fn a_volta_da_conjunta_com_a_raiz_nova(b: &Bancada) -> Result<String, String> {
     })();
     pr.apagar();
     r
+}
+
+// ---------------------------------------------------------------------------
+// A troca do iniciador prevista (R13-I6, I6.3: a C-3 (p) do PCR 4)
+// ---------------------------------------------------------------------------
+
+/// Um `.efi` do iniciador, fora da árvore de build, e o Authenticode dele.
+#[derive(Clone)]
+struct Efi {
+    caminho: PathBuf,
+    authenticode: [u8; 32],
+}
+
+/// Uma ligação nova do iniciador de depuração, copiada para `destino`: o
+/// mesmo código, ligado de novo — o ligador grava no PE a hora da ligação e
+/// um identificador novo do PDB, e cada ligação dá outro Authenticode, sem
+/// nada artificial. O Authenticode não é nenhum de `outros`.
+fn outra_ligacao(arch: Arquitetura, destino: &Path, outros: &[[u8; 32]]) -> Result<Efi, String> {
+    let fonte = super::raiz_do_projeto().join("iniciador/src/main.rs");
+    for _ in 0..3 {
+        // A hora da ligação tem segundos: duas no mesmo segundo podem
+        // repetir o cabeçalho, e o identificador do PDB ainda as separa.
+        std::thread::sleep(Duration::from_millis(1100));
+        std::fs::File::options()
+            .append(true)
+            .open(&fonte)
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()))
+            .map_err(|e| format!("{}: {e}", fonte.display()))?;
+        let efi = super::build_do_iniciador(arch, false)?;
+        std::fs::copy(&efi, destino).map_err(|e| format!("{}: {e}", destino.display()))?;
+        let (_, authenticode) = super::plataforma::arquivo_do_iniciador(destino)?;
+        if !outros.contains(&authenticode) {
+            return Ok(Efi {
+                caminho: destino.to_path_buf(),
+                authenticode,
+            });
+        }
+    }
+    Err("tres ligacoes do iniciador deram um Authenticode repetido".into())
+}
+
+/// Onde as ligações do iniciador dos cenários da troca ficam: fora do
+/// diretório de cada máquina, que o cenário apaga.
+fn dir_das_ligacoes(arch: Arquitetura) -> Result<PathBuf, String> {
+    let d = super::raiz_do_estado().join(format!("troca-do-iniciador-{}", arch.nome()));
+    std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+    Ok(d)
+}
+
+/// A máquina da troca do iniciador: a imagem com a plataforma aprovada, a
+/// raiz de antes (`velho`, a `C_a`, com o iniciador `a`) e a nova (`novo`,
+/// a `C_c`, com o `plataforma/iniciador` de `b`), e uma ligação que o
+/// quórum não aprovou (`x`), quando o cenário a pede.
+struct Troca {
+    pr: Producao,
+    velho: PathBuf,
+    c_a: [u8; 32],
+    novo: PathBuf,
+    c_c: [u8; 32],
+    a: Efi,
+    b: Efi,
+    x: Option<Efi>,
+}
+
+impl Troca {
+    /// A máquina, com o `a` da montagem — a última ligação — e, de
+    /// `reusar`, o `b` de uma máquina anterior do mesmo cenário (que não é a
+    /// última ligação); sem ele, o `b` e o `x` ligados agora.
+    fn montar(b: &Bancada, nome: &str, reusar: Option<&Efi>) -> Result<Troca, String> {
+        let pr = Producao::montar_com(b, nome, true)?;
+        #[allow(clippy::type_complexity)]
+        let partes =
+            (|| -> Result<(PathBuf, [u8; 32], PathBuf, [u8; 32], Efi, Efi, Option<Efi>), String> {
+                let velho = pr.etc_duke_em("plataforma-velha")?;
+                let c_a = super::configuracao::c_do_diretorio(&velho)?;
+                let declarado = std::fs::read(velho.join(super::plataforma::CAMINHO_NO_ETC_DUKE))
+                    .map_err(|e| format!("o iniciador declarado: {e}"))?;
+                // O `.efi` que a montagem pôs na ESP: o declarado da `C_a`.
+                let a_efi = pr.dir.join("iniciador-a.efi");
+                std::fs::copy(super::build_do_iniciador(b.arch, false)?, &a_efi)
+                    .map_err(|e| format!("{}: {e}", a_efi.display()))?;
+                let (arquivo_a, authenticode) = super::plataforma::arquivo_do_iniciador(&a_efi)?;
+                if arquivo_a != declarado {
+                    return Err("o iniciador da ESP nao e o declarado da raiz".into());
+                }
+                let a = Efi {
+                    caminho: a_efi,
+                    authenticode,
+                };
+                let (b_, x) = match reusar {
+                    Some(e) if e.authenticode != a.authenticode => (e.clone(), None),
+                    Some(_) => return Err("o iniciador reusado e o da montagem".into()),
+                    None => {
+                        let ligacoes = dir_das_ligacoes(b.arch)?;
+                        let b_ = outra_ligacao(b.arch, &ligacoes.join("b.efi"), &[a.authenticode])?;
+                        let x = outra_ligacao(
+                            b.arch,
+                            &ligacoes.join("x.efi"),
+                            &[a.authenticode, b_.authenticode],
+                        )?;
+                        (b_, Some(x))
+                    }
+                };
+                // A `C_c`: a raiz de antes com o `plataforma/iniciador` de `b`,
+                // como o `plataforma calcular --saida` o grava.
+                let novo = pr.etc_duke_em("plataforma-nova")?;
+                std::fs::write(
+                    novo.join(super::plataforma::CAMINHO_NO_ETC_DUKE),
+                    super::plataforma::texto_do_arquivo(&b_.authenticode),
+                )
+                .map_err(|e| format!("o iniciador novo: {e}"))?;
+                let c_c = super::configuracao::c_do_diretorio(&novo)?;
+                Ok((velho, c_a, novo, c_c, a, b_, x))
+            })();
+        match partes {
+            Ok((velho, c_a, novo, c_c, a, b, x)) => Ok(Troca {
+                pr,
+                velho,
+                c_a,
+                novo,
+                c_c,
+                a,
+                b,
+                x,
+            }),
+            Err(e) => {
+                pr.apagar();
+                Err(e)
+            }
+        }
+    }
+
+    /// O primeiro boot: a identidade nasce, e o operador encena a `C_c`
+    /// pela ferramenta e a arma pelo quórum. Devolve a pública.
+    fn nascer_e_configurar(&self, arch: Arquitetura) -> Result<[u8; 32], String> {
+        let mut m = self.pr.subir(arch)?;
+        let r = (|| -> Result<[u8; 32], String> {
+            let publica = p::identidade_com_origem(&mut m, "born")?;
+            let mut agente =
+                AgenteNaPorta::conectar_com_publica(arch, 1, &self.pr.sistema, &publica)?;
+            let (c_c, caminhos) = super::configuracao::encenar(&mut agente, &self.novo)?;
+            // O `encenar` do operador leva também o registro de pessoas, um
+            // segredo cujo resumo a máquina não mostra.
+            if c_c != self.c_c
+                || !caminhos
+                    .iter()
+                    .any(|c| c == super::plataforma::CAMINHO_NO_ETC_DUKE)
+            {
+                return Err(format!(
+                    "o encenado da troca do iniciador nao tem o plataforma/iniciador, ou da outro C: {caminhos:?}"
+                ));
+            }
+            let r = self
+                .pr
+                .quorum_da_configuracao(&mut agente, "configure", &self.c_c)?;
+            if !p::executou(&r) {
+                return Err(format!(
+                    "o configure da troca do iniciador nao executou\n  {r}"
+                ));
+            }
+            Ok(publica)
+        })();
+        m.cortar_a_energia()?;
+        r
+    }
+
+    /// A raiz `raiz` (a velha ou a nova) e o `.efi` `efi` na ESP, pelas
+    /// ferramentas do operador, com a máquina desligada.
+    fn escrever(&self, nova: bool, efi: &Efi) -> Result<(), String> {
+        if nova {
+            self.pr.escrever_a_raiz(&self.novo, &self.c_c)?;
+        } else {
+            self.pr.escrever_a_raiz(&self.velho, &self.c_a)?;
+        }
+        super::plataforma::escrever_o_iniciador(&self.pr.disco, &efi.caminho, &efi.authenticode)
+    }
+
+    /// Com a raiz e o `.efi`, a identidade `publica` abre do selo.
+    fn abre(
+        &self,
+        arch: Arquitetura,
+        nova: bool,
+        efi: &Efi,
+        o_que: &str,
+        publica: &[u8; 32],
+    ) -> Result<(), String> {
+        self.escrever(nova, efi)?;
+        let mut m = self.pr.subir(arch)?;
+        let r = self.pr.conferir(&mut m, o_que, "a", 1, publica);
+        m.cortar_a_energia()?;
+        r
+    }
+
+    /// Com a raiz e o `.efi`, nada abre.
+    fn nao_abre(
+        &self,
+        arch: Arquitetura,
+        nova: bool,
+        efi: &Efi,
+        o_que: &str,
+    ) -> Result<(), String> {
+        self.escrever(nova, efi)?;
+        nao_abre(&self.pr, arch, o_que)
+    }
+}
+
+/// A troca do iniciador prevista (o desenho da I6, §3.4): o operador
+/// calcula o Authenticode do `.efi` novo — outra ligação do iniciador —,
+/// encena o `plataforma/iniciador` novo e o arma pelo quórum; escreve a raiz
+/// e a ESP pelas ferramentas; sob a `C_c` e o iniciador novo a identidade
+/// abre; a volta antes de confirmar — a raiz e o `.efi` de antes — abre a
+/// `C_a`, selada com o PCR 4 de antes também pelo passo R do boot sob a
+/// `C_c`; de novo sob a nova, a confirmação; e então o iniciador de antes
+/// não abre mais, nem com a raiz de antes, nem com a nova.
+fn a_troca_do_iniciador_prevista(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let t = Troca::montar(b, "troca-prevista", None)?;
+    let r = (|| -> Result<String, String> {
+        let publica = t.nascer_e_configurar(arch)?;
+        t.abre(
+            arch,
+            true,
+            &t.b,
+            "a troca prevista: a raiz e o iniciador novos",
+            &publica,
+        )?;
+        t.abre(
+            arch,
+            false,
+            &t.a,
+            "a volta antes de confirmar: a raiz e o iniciador de antes",
+            &publica,
+        )?;
+        t.escrever(true, &t.b)?;
+        let mut m = t.pr.subir(arch)?;
+        let r = (|| -> Result<(), String> {
+            t.pr.conferir(&mut m, "de novo sob a troca", "a", 1, &publica)?;
+            let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &t.pr.sistema, &publica)?;
+            let r =
+                t.pr.quorum_da_configuracao(&mut agente, "confirm-configuration", &t.c_c)?;
+            if !p::executou(&r) {
+                return Err(format!(
+                    "a confirmacao da troca do iniciador nao executou\n  {r}"
+                ));
+            }
+            Ok(())
+        })();
+        m.cortar_a_energia()?;
+        r?;
+        t.nao_abre(
+            arch,
+            false,
+            &t.a,
+            "a raiz e o iniciador de antes, depois da confirmacao",
+        )?;
+        t.nao_abre(
+            arch,
+            true,
+            &t.a,
+            "o iniciador de antes com a raiz nova, depois da confirmacao",
+        )?;
+        t.abre(arch, true, &t.b, "a troca confirmada", &publica)?;
+        Ok(format!(
+            "iniciador {} -> {} pela C_c {}; a volta abriu antes da confirmacao, e o de antes nao abre depois",
+            &sigilo::hex(&t.a.authenticode)[..8],
+            &sigilo::hex(&t.b.authenticode)[..8],
+            &sigilo::hex(&t.c_c)[..8]
+        ))
+    })();
+    t.pr.apagar();
+    r
+}
+
+/// A troca a meio caminho (o desenho da I6, §3.4): com a `C_c` armada, a
+/// raiz nova com a ESP de antes — o PCR 4 não é o previsto da `C_c`, e o
+/// PCR 8 não é o da `C_a` — não abre; a ESP nova com a raiz de antes, o
+/// mesmo; a raiz nova com um iniciador que o quórum não aprovou — outra
+/// ligação — não abre nada; e a raiz e o iniciador de antes abrem.
+fn a_troca_do_iniciador_a_meio_caminho(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let t = Troca::montar(b, "troca-meio", None)?;
+    let Some(x) = t.x.clone() else {
+        t.pr.apagar();
+        return Err("a maquina da troca sem o iniciador nao aprovado".into());
+    };
+    let r = (|| -> Result<String, String> {
+        let publica = t.nascer_e_configurar(arch)?;
+        t.nao_abre(arch, true, &t.a, "a raiz nova sem a ESP nova")?;
+        t.nao_abre(arch, false, &t.b, "a ESP nova sem a raiz nova")?;
+        t.nao_abre(arch, true, &x, "a raiz nova com o iniciador nao aprovado")?;
+        t.nao_abre(
+            arch,
+            false,
+            &x,
+            "a raiz de antes com o iniciador nao aprovado",
+        )?;
+        t.abre(arch, false, &t.a, "a raiz e o iniciador de antes", &publica)?;
+        Ok(format!(
+            "a meio caminho nada abre; o nao aprovado {} nao abre; o de antes {} abre",
+            &sigilo::hex(&x.authenticode)[..8],
+            &sigilo::hex(&t.a.authenticode)[..8]
+        ))
+    })();
+    t.pr.apagar();
+    r
+}
+
+/// A troca cancelada: armada, e cancelada pelo quórum num boot sob a `C_a`
+/// — o conjunto vivo encolhe, e o avanço revoga a `C_c` —; a raiz e o
+/// iniciador aprovados não abrem mais, e os de antes abrem.
+fn a_troca_do_iniciador_cancelada(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let t = Troca::montar(b, "troca-cancelada", None)?;
+    let r = (|| -> Result<String, String> {
+        let publica = t.nascer_e_configurar(arch)?;
+        // O boot ainda sob a `C_a`: o cancelamento.
+        let mut m = t.pr.subir(arch)?;
+        let r = (|| -> Result<(), String> {
+            t.pr.conferir(&mut m, "a maquina com a troca armada", "a", 1, &publica)?;
+            let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &t.pr.sistema, &publica)?;
+            let r = t.pr.quorum_da_configuracao(&mut agente, "cancel", &t.c_c)?;
+            if !p::executou(&r) {
+                return Err(format!(
+                    "o cancel da troca do iniciador nao executou\n  {r}"
+                ));
+            }
+            Ok(())
+        })();
+        m.cortar_a_energia()?;
+        r?;
+        t.nao_abre(arch, true, &t.b, "a troca cancelada")?;
+        t.abre(
+            arch,
+            false,
+            &t.a,
+            "a raiz e o iniciador de antes, depois do cancelamento",
+            &publica,
+        )?;
+        Ok(format!(
+            "a C_c {} cancelada nao abre; a C_a {} abre",
+            &sigilo::hex(&t.c_c)[..8],
+            &sigilo::hex(&t.c_a)[..8]
+        ))
+    })();
+    t.pr.apagar();
+    r
+}
+
+/// O `um_driver_antes` da I0 na troca do iniciador (só no x86: o AAVMF não
+/// mede drivers): com a troca armada, um `Driver0000` benigno carregado
+/// antes do iniciador muda o PCR 2, que nenhuma previsão toca — nem a raiz
+/// e o iniciador novos, nem os de antes abrem com ele; sem ele, a troca
+/// prevista abre.
+fn a_troca_do_iniciador_com_um_driver_antes(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    if arch != Arquitetura::X86_64 {
+        return Ok("so no x86: o AAVMF nao mede os drivers no PCR 2".into());
+    }
+    let t = Troca::montar(b, "troca-driver", None)?;
+    let r = (|| -> Result<String, String> {
+        let publica = t.nascer_e_configurar(arch)?;
+        let (codigo, modelo) = super::achar_o_firmware(arch)?;
+        let vars = t.pr.dir.join("vars-com-o-driver.fd");
+        super::medicao::variaveis_com_o_driver(arch, &t.pr.disco, &modelo, &vars)?;
+        let com_o_driver = |nova: bool, efi: &Efi, o_que: &str| -> Result<(), String> {
+            t.escrever(nova, efi)?;
+            let mut m = Ligada::subir_esperando(
+                arch,
+                &Artefato::Disco(t.pr.disco.clone()),
+                Ambiente::ligar(arch, None)?
+                    .com_disco(t.pr.disco.clone())
+                    .com_firmware(codigo.clone(), vars.clone()),
+                espera(arch),
+            )?;
+            let vista = p::identidade_vista(&mut m);
+            m.cortar_a_energia()?;
+            let vista = vista?;
+            if vista.origem != "none" {
+                return Err(format!(
+                    "{o_que}: abriu com o driver antes ({})",
+                    vista.origem
+                ));
+            }
+            Ok(())
+        };
+        com_o_driver(true, &t.b, "a troca prevista com o driver")?;
+        com_o_driver(false, &t.a, "a raiz e o iniciador de antes com o driver")?;
+        t.abre(arch, true, &t.b, "a troca prevista sem o driver", &publica)?;
+        Ok("o Driver0000 muda o PCR 2 e nada abre; sem ele, a troca prevista abre".into())
+    })();
+    t.pr.apagar();
+    r
+}
+
+/// A troca do iniciador com a energia caindo (a C-3 (p) do PCR 4, com a
+/// bancada de quedas da R13-I4): no `configure` da troca, entre o registro
+/// (G1) e a área (G2) e no meio dela — o boot seguinte, sob a `C_a`, refaz a
+/// área pelo passo R com a plataforma do journal, e então tanto a `C_a` com
+/// o iniciador de antes quanto a `C_c` com o novo abrem —; e na confirmação,
+/// num boot sob a `C_c`, em cada passo do avanço — entre o A3 e o A2, no
+/// meio do A2, antes do avanço do índice (A4), antes da confirmação (A5),
+/// antes da limpeza (A6) e no meio dela —: a máquina termina com a troca
+/// confirmada, a identidade aberta sob a `C_c` e o iniciador novo, e o de
+/// antes não abre mais.
+fn a_troca_do_iniciador_com_a_energia_caindo(b: &Bancada) -> Result<String, String> {
+    use p::ponto::{AREA_ANTES_DA_LIMPEZA, AREA_DA_PROXIMA_NA_COPIA_0, AREA_DA_PROXIMA_SELADA};
+    use p::ponto::{AREA_LIMPA_NA_COPIA_0, GERACAO_AVANCADA, GERACAO_PENDENTE};
+    const SELAGEM: u16 = diario::estado::tipo::SELAGEM;
+    let arch = b.arch;
+    let no_configure: [(u8, &str); 2] = [
+        (AREA_DA_PROXIMA_SELADA, "entre G1 e G2"),
+        (AREA_DA_PROXIMA_NA_COPIA_0, "no meio do G2"),
+    ];
+    let na_confirmacao: [(u8, u16, &str); 6] = [
+        (AREA_DA_PROXIMA_SELADA, OPERACAO, "entre A3 e A2"),
+        (AREA_DA_PROXIMA_NA_COPIA_0, OPERACAO, "no meio do A2"),
+        (GERACAO_PENDENTE, OPERACAO, "entre A2 e A4"),
+        (GERACAO_AVANCADA, OPERACAO, "entre A4 e A5"),
+        (AREA_ANTES_DA_LIMPEZA, SELAGEM, "entre A5 e A6"),
+        (AREA_LIMPA_NA_COPIA_0, SELAGEM, "no meio do A6"),
+    ];
+    // O quórum de `acao` sobre a `C_c` por um agente do operador, num fio:
+    // a máquina cai no meio dele.
+    let pelo_quorum = |t: &Troca, publica: [u8; 32], acao: &'static str, encenar: bool| {
+        let (sistema, administradores, novo, c_c) = (
+            t.pr.sistema,
+            t.pr.administradores.clone(),
+            t.novo.clone(),
+            t.c_c,
+        );
+        std::thread::spawn(move || {
+            let mut a = AgenteNaPorta::conectar_com_publica(arch, 1, &sistema, &publica)?;
+            if encenar {
+                super::configuracao::encenar(&mut a, &novo)?;
+            }
+            super::quorum_pelo_operador(
+                &mut a,
+                "system.update",
+                &format!(
+                    r#"{{"action":"{acao}","configuration":"{}"}}"#,
+                    sigilo::hex(&c_c)
+                ),
+                &administradores[..2],
+            )
+        })
+    };
+    let mut reusado: Option<Efi> = None;
+    let mut feitos = Vec::new();
+    for (ponto, caso) in no_configure {
+        zerar_o_estado(arch)?;
+        let t = Troca::montar(b, "troca-corte-g", reusado.as_ref())?;
+        reusado = Some(t.b.clone());
+        let r = (|| -> Result<(), String> {
+            let mut m = t.pr.subir(arch)?;
+            let publica = p::identidade_com_origem(&mut m, "born");
+            m.cortar_a_energia()?;
+            let publica = publica?;
+            p::plano(
+                &t.pr.disco,
+                p::Plano {
+                    ponto,
+                    tipo: OPERACAO,
+                    gravacao: 1,
+                    ..p::Plano::default()
+                },
+            )?;
+            let m = t.pr.subir(arch)?;
+            let fio = pelo_quorum(&t, publica, "configure", true);
+            let caiu = m.esperar_a_queda();
+            let _ = fio.join();
+            p::sem_plano(&t.pr.disco)?;
+            match caiu? {
+                c if c == ponto => {}
+                outro => return Err(format!("caiu no ponto {outro}, e nao no {ponto}")),
+            }
+            t.abre(
+                arch,
+                false,
+                &t.a,
+                "a C_a e o iniciador de antes depois da queda",
+                &publica,
+            )?;
+            t.abre(
+                arch,
+                true,
+                &t.b,
+                "a troca prevista depois da queda",
+                &publica,
+            )
+        })();
+        t.pr.apagar();
+        r.map_err(|e| format!("o configure, {caso}: {e}"))?;
+        feitos.push(caso);
+    }
+    for (ponto, tipo, caso) in na_confirmacao {
+        zerar_o_estado(arch)?;
+        let t = Troca::montar(b, "troca-corte-a", reusado.as_ref())?;
+        let r = (|| -> Result<(), String> {
+            let publica = t.nascer_e_configurar(arch)?;
+            t.escrever(true, &t.b)?;
+            p::plano(
+                &t.pr.disco,
+                p::Plano {
+                    ponto,
+                    tipo,
+                    gravacao: 1,
+                    ..p::Plano::default()
+                },
+            )?;
+            let m = t.pr.subir(arch)?;
+            let fio = pelo_quorum(&t, publica, "confirm-configuration", false);
+            let caiu = m.esperar_a_queda();
+            let _ = fio.join();
+            p::sem_plano(&t.pr.disco)?;
+            match caiu? {
+                c if c == ponto => {}
+                outro => return Err(format!("caiu no ponto {outro}, e nao no {ponto}")),
+            }
+            for volta in ["no boot seguinte", "em mais um boot"] {
+                let mut m = t.pr.subir(arch)?;
+                let r = t.pr.conferir(&mut m, volta, "a", 1, &publica);
+                m.cortar_a_energia()?;
+                r?;
+            }
+            t.nao_abre(
+                arch,
+                false,
+                &t.a,
+                "a C_a e o iniciador de antes depois da confirmacao",
+            )
+        })();
+        t.pr.apagar();
+        r.map_err(|e| format!("a confirmacao, {caso}: {e}"))?;
+        feitos.push(caso);
+    }
+    Ok(format!(
+        "{} quedas ({}): a troca do iniciador termina prevista e confirmada, e o de antes nao abre",
+        feitos.len(),
+        feitos.join("; ")
+    ))
 }
 
 /// O byte do começo da área do selo na partição de estado.
