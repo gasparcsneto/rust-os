@@ -824,3 +824,139 @@ pub fn as_variaveis_armadas_e_a_confirmacao_que_recusa() -> Resultado {
     configuracao::devolver_de_teste(guardado);
     cn::devolver_as_configuracoes(original).and(r)
 }
+
+// ---------------------------------------------------------------------------
+// O adversário da I6.4
+// ---------------------------------------------------------------------------
+
+/// O OVMF com o iniciador de release (`atualizacao/tests/registros`, a
+/// I6.0): o mesmo firmware dos registros do `dbx`, outro Authenticode no
+/// PCR 4, e o `dbx` vazio no PCR 7.
+const OVMF_RELEASE: Real = (
+    include_bytes!("../../../atualizacao/tests/registros/ovmf-2024.02-x86_64-release.registro"),
+    include_str!("../../../atualizacao/tests/registros/ovmf-2024.02-x86_64-release.pcr"),
+);
+
+/// A imagem do PCR 4 de um resumo.
+fn imagem_de(p: &ResumoDaPlataforma) -> Result<[u8; 32], &'static str> {
+    p.resumo4
+        .as_ref()
+        .map(|r| *r.imagem())
+        .ok_or("o registro nao tem o resumo do PCR 4")
+}
+
+/// O texto de `plataforma/iniciador` de um Authenticode.
+fn declaracao(a: &[u8; 32]) -> alloc::string::String {
+    format!("{}\n", crate::slots::hex(a))
+}
+
+/// O PCR 7 herdado na troca só do iniciador (o adversário da I6.4): depois
+/// de um `dbx` confirmado — o boot do registro `dbx-b`, e a `C_a` do journal
+/// com a plataforma dele —, o `configure` que troca só o iniciador (para o
+/// de release) grava o PCR 7 da `C_a` nas duas plataformas, sem relê-lo, e o
+/// PCR 4 pelo registro: o de agora e o do release. A confirmação dessa
+/// troca, num boot sob a `C_c` com o iniciador novo e o PCR 4 previsto mas o
+/// `dbx` de antes (o registro de release, com o `dbx` vazio), confere também
+/// o PCR 7 herdado — que não é o deste boot — e recusa; o journal não muda.
+pub fn o_pcr7_herdado_na_troca_do_iniciador() -> Resultado {
+    if !cn::de_um_slot() {
+        return Ok(());
+    }
+    let (_, b) = DBX[0];
+    let (pb, lb) = real(b)?;
+    let (prel, lrel) = real(OVMF_RELEASE)?;
+    let (ib, irel) = (imagem_de(&pb)?, imagem_de(&prel)?);
+    let r4 = pb.resumo4.as_ref().ok_or("o resumo do PCR 4")?;
+    if cadeia_tcg::prever_pcr4(r4, &irel, ancora::medida::estendido) != lrel[4] {
+        return Err("o registro do dbx com o Authenticode do release nao preve o PCR 4 do release");
+    }
+    if lrel[7] == lb[7] {
+        return Err("o registro do release tem o PCR 7 do dbx novo");
+    }
+    let herdada = Plataforma {
+        pcr4: Some(lb[4]),
+        pcr7: Some(lb[7]),
+    };
+    let original = crate::slots::configuracoes_do_journal();
+    let c_a = crate::slots::configuracao_ativa().ok_or("sem a configuracao ativa")?;
+    let medida = configuracao::medida().ok_or("sem medida")?;
+    // O journal depois do `dbx` confirmado: a `C_a` com a plataforma dele.
+    cn::devolver_as_configuracoes(Some(Configuracoes {
+        ativa: c_a,
+        candidata: None,
+        plataformas: Plataformas {
+            ativa: herdada,
+            candidata: Plataforma::DE_AGORA,
+        },
+    }))?;
+    let (guardado, _) = configuracao::trocar_de_teste();
+    configuracao::aplicar_de_teste(&[("plataforma/iniciador", Some(declaracao(&ib).as_bytes()))]);
+    let injetada = registro_tcg::injetar_a_plataforma_de_teste(Some(Some(pb.clone())));
+    let r = cn::com_o_grupo(["administrador", "administrador", "administrador"], || {
+        cn::com_o_encenado(Some(cn::nada()), || {
+            cn::encenar("plataforma/iniciador", Some(declaracao(&irel).as_bytes()))?;
+            let c_c = crate::configuracao_nova::c_do_encenado_de_teste()?;
+            let r = cn::acao("configure", &c_c)?;
+            if !r.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{}", r);
+                return Err("o configure da troca do iniciador depois do dbx nao executou");
+            }
+            let esperadas = Configuracoes {
+                ativa: c_a,
+                candidata: Some(c_c),
+                plataformas: Plataformas {
+                    ativa: herdada,
+                    candidata: Plataforma {
+                        pcr4: Some(lrel[4]),
+                        pcr7: Some(lb[7]),
+                    },
+                },
+            };
+            let armadas = crate::slots::configuracoes_do_journal();
+            let confirmacao = (|| -> Resultado {
+                if armadas != Some(esperadas) {
+                    crate::log_error!("teste", "{:?}", armadas);
+                    return Err(
+                        "a troca do iniciador nao levou o PCR 7 herdado as duas plataformas",
+                    );
+                }
+                // O boot sob a `C_c` simulado: o iniciador novo declarado e
+                // medido, com o `dbx` de antes.
+                configuracao::aplicar_de_teste(&[(
+                    "plataforma/iniciador",
+                    Some(declaracao(&irel).as_bytes()),
+                )]);
+                configuracao::trocar_a_medida_de_teste(Some(configuracao::Medida {
+                    c: c_c,
+                    evento: medida.evento,
+                }));
+                let antes = registro_tcg::injetar_a_plataforma_de_teste(Some(Some(prel.clone())));
+                let r = cn::acao("confirm-configuration", &c_c);
+                registro_tcg::injetar_a_plataforma_de_teste(antes);
+                configuracao::trocar_a_medida_de_teste(Some(medida));
+                configuracao::aplicar_de_teste(&[(
+                    "plataforma/iniciador",
+                    Some(declaracao(&ib).as_bytes()),
+                )]);
+                let r = r?;
+                if !r.contains(r#""executed":false"#) || !r.contains(bm::NAO_E_O_PREVISTO7) {
+                    crate::log_error!("teste", "{}", r);
+                    return Err("a confirmacao da troca do iniciador nao conferiu o PCR 7 herdado");
+                }
+                if crate::slots::configuracoes_do_journal() != Some(esperadas) {
+                    return Err("a confirmacao recusada mudou o journal");
+                }
+                Ok(())
+            })();
+            let cancelada = cn::acao("cancel", &c_c)?;
+            confirmacao?;
+            if !cancelada.contains(r#""executed":true"#) {
+                return Err("o cancel da troca do iniciador nao executou");
+            }
+            Ok(())
+        })
+    });
+    registro_tcg::injetar_a_plataforma_de_teste(injetada);
+    configuracao::devolver_de_teste(guardado);
+    cn::devolver_as_configuracoes(original).and(r)
+}
