@@ -219,6 +219,11 @@ fn rodar(arch: Arquitetura, disco: &Path, codigo: &Path, vars: &Path) -> Result<
 /// `SetVariable` do programa, no modo de configuração — conferido antes e
 /// depois —; no x86, na loja do `OVMF_VARS`. `trabalho` é um diretório
 /// para o disco do programa. Devolve o que se fez, para o log.
+///
+/// Parte do `modelo`, e não das variáveis de uma máquina que já subiu: um
+/// `Driver####` registrado antes nelas se perderia. Nenhum cenário junta
+/// hoje o driver e o `dbx`; o que juntar parte das variáveis com o driver
+/// (o A6 do adversário da I6.4).
 pub(crate) fn variaveis_com_o_dbx(
     arch: Arquitetura,
     codigo: &Path,

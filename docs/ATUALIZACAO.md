@@ -386,7 +386,15 @@ setup do firmware ou por uma ferramenta do fabricante, fora do sistema.
   a (g) válida; com o PCR 7 que o registro não reproduz, ou fora das regras
   — um evento de variável sem a forma do resumo que se detecta, uma
   variável fora da lista, **sem evento** neste boot ou repetida (a regra
-  pura exige o evento de cada uma das quatro) —; e com as recusas do PCR 4.
+  pura exige o evento de cada uma das quatro) —; com uma variável declarada
+  que a configuração nova herda sem trocar e que não é a deste boot — a
+  linha de base do PCR 7, como a do iniciador no PCR 4: "a plataforma de
+  agora nao e a declarada: uma variavel que a configuracao ativa declara
+  ...", que se conserta no mesmo `configure`, declarando a de agora ou
+  tirando a declaração —; e com as recusas do PCR 4. Um `PK` declarado que
+  esvazia ou enche a chave muda o modo do Secure Boot sem declarar o
+  `SecureBoot`: o `configure` o aceita e a `C_c` nunca abre — falha
+  fechada, como toda previsão que o firmware não confirma.
   O iniciador e o `dbx` se trocam juntos num `configure` só: cada PCR se
   prevê pelos eventos dele.
 - **A forma única** do campo (ver

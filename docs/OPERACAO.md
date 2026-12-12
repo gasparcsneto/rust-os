@@ -521,8 +521,10 @@ uma ferramenta do fabricante, fora do sistema, como a raiz.
    uma decisão em aberto (a C-c) —; outra variável; sem o registro de
    eventos conferido neste boot; na produção, a (g) inválida; o PCR 7 que o
    registro não reproduz, ou com uma variável sem evento ou com um evento
-   sem a forma que se detecta; e as recusas do PCR 4 da troca do iniciador
-   (a linha de base declarada vale também aqui). O iniciador e as variáveis
+   sem a forma que se detecta; uma variável declarada que fica sem trocar e
+   que não é a deste boot (a linha de base: declare a de agora ou tire a
+   declaração); e as recusas do PCR 4 da troca do iniciador (a linha de
+   base declarada vale também aqui). O iniciador e as variáveis
    se trocam juntos num `configure` só, se for o caso.
 3. Com a máquina desligada: `cargo xtask configuracao escrever` (a raiz), e
    as variáveis novas pelo firmware.
