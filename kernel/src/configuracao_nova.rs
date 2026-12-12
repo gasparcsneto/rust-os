@@ -1032,6 +1032,17 @@ fn plataformas_previstas(conferida: &Conferida) -> Result<Plataformas, Falha> {
         ));
     }
     let (pcr7_da_ativa, pcr7_da_candidata) = if conferida.variaveis.is_empty() {
+        // O PCR 7 herdado, sem o reler: o mesmo cruzamento, com a medição com
+        // que a identidade abriu (o adversário da I6.4). O selo da `C_a` só
+        // abriu com o do journal; um que não seja o dela não se perpetua na
+        // `C_c`.
+        if let (Some(herdado), Some(m)) = (da_ativa.pcr7, medido(7))
+            && herdado != m
+        {
+            return Err(recusa7(
+                &"o PCR 7 que o journal guarda para a configuracao ativa nao e o da medicao com que a identidade abriu",
+            ));
+        }
         (da_ativa.pcr7, da_ativa.pcr7)
     } else {
         let novas: Vec<(Variavel, &[u8])> = conferida
