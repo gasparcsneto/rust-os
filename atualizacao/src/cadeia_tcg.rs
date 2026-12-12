@@ -1344,7 +1344,16 @@ mod testes {
     ///   (`2025.11-3ubuntu7.4`) `secboot`, o cenário `intel-com-rom`
     ///   (04/12/2026), o mesmo iniciador;
     /// - `aavmf-2024.02-no-secboot-aarch64-depuracao`: o AAVMF 2024.02
-    ///   `no-secboot`, o cenário `base` da I0, que não mede a imagem.
+    ///   `no-secboot`, o cenário `base` da I0, que não mede a imagem;
+    /// - `ovmf-2024.02-x86_64-dbx-a` e `-dbx-b`, e
+    ///   `aavmf-2024.02-secboot-aarch64-dbx-a` e `-dbx-b`: os cenários `base`
+    ///   e `dbx` de uma rodada só (12/12/2026, `cargo xtask medicao rodar
+    ///   --arch <a> --cenarios base,dbx --vezes 2`, a I6.4): o mesmo firmware
+    ///   e o mesmo iniciador de depuração, com o `dbx` vazio das variáveis
+    ///   da bancada (`-a`) e com a lista [`dbx_da_medicao`] (`-b`) — no ARM
+    ///   gravada pelo `SetVariable` do programa EFI de bancada, no modo de
+    ///   configuração; no x86, cujo OVMF não tem o Secure Boot, posta na
+    ///   loja de variáveis (`xtask/src/bancada_efi.rs`).
     ///
     /// O `.registro` são os bytes do registro; o `.pcr`, os PCR 0–7 lidos,
     /// um por linha, em hexadecimal.
@@ -1373,6 +1382,22 @@ mod testes {
                     "../tests/registros/aavmf-2025.11-secboot-aarch64-depuracao.registro"
                 ),
                 include_str!("../tests/registros/aavmf-2025.11-secboot-aarch64-depuracao.pcr"),
+            ),
+            "ovmf-dbx-a" => (
+                include_bytes!("../tests/registros/ovmf-2024.02-x86_64-dbx-a.registro"),
+                include_str!("../tests/registros/ovmf-2024.02-x86_64-dbx-a.pcr"),
+            ),
+            "ovmf-dbx-b" => (
+                include_bytes!("../tests/registros/ovmf-2024.02-x86_64-dbx-b.registro"),
+                include_str!("../tests/registros/ovmf-2024.02-x86_64-dbx-b.pcr"),
+            ),
+            "aavmf-dbx-a" => (
+                include_bytes!("../tests/registros/aavmf-2024.02-secboot-aarch64-dbx-a.registro"),
+                include_str!("../tests/registros/aavmf-2024.02-secboot-aarch64-dbx-a.pcr"),
+            ),
+            "aavmf-dbx-b" => (
+                include_bytes!("../tests/registros/aavmf-2024.02-secboot-aarch64-dbx-b.registro"),
+                include_str!("../tests/registros/aavmf-2024.02-secboot-aarch64-dbx-b.pcr"),
             ),
             "aavmf-2024-no-secboot" => (
                 include_bytes!(
@@ -1508,6 +1533,110 @@ mod testes {
         assert_eq!(prever_pcr4(x4, z4.imagem(), estender), l3[4]);
         assert_eq!(prever_pcr4(z4, x4.imagem(), estender), l1[4]);
         assert_eq!(l1[7], l3[7]);
+    }
+
+    /// O `dbx` dos registros `-dbx-b`: uma `EFI_SIGNATURE_LIST` de resumos
+    /// SHA-256 (`EFI_CERT_SHA256_GUID`), o dono `duke-bancada-dbx` e o
+    /// SHA-256 de cada semente do cenário `dbx` da medição
+    /// (`xtask/src/medicao.rs`, `DBX_DA_MEDICAO`) — montada aqui de novo,
+    /// sem o `xtask`.
+    fn dbx_da_medicao() -> Vec<u8> {
+        let sementes: [&[u8]; 2] = [b"duke: o dbx da medicao, 1", b"duke: o dbx da medicao, 2"];
+        let mut v = Vec::new();
+        v.extend_from_slice(&[
+            0x26, 0x16, 0xc4, 0xc1, 0x4c, 0x50, 0x92, 0x40, 0xac, 0xa9, 0x41, 0xf9, 0x36, 0x93,
+            0x43, 0x28,
+        ]);
+        v.extend_from_slice(&(28u32 + 48 * 2).to_le_bytes());
+        v.extend_from_slice(&0u32.to_le_bytes());
+        v.extend_from_slice(&48u32.to_le_bytes());
+        for semente in sementes {
+            v.extend_from_slice(b"duke-bancada-dbx");
+            v.extend_from_slice(&h(&[semente]));
+        }
+        v
+    }
+
+    /// A previsão cruzada do PCR 7 com dois registros reais de cada firmware
+    /// (o desenho da I6, §3.6): o registro com o `dbx` vazio e a lista nova
+    /// declarada prevê o PCR 7 medido no boot com ela, e o inverso; os
+    /// outros PCR não mudam com o `dbx`. O `dbx` do registro `-b` é, byte a
+    /// byte, a lista declarada, na forma da estrutura inteira. E o que a
+    /// previsão não pode fazer: a forma do dado, o GUID global, e o `db` no
+    /// lugar do `dbx` dariam outro PCR 7. (As autoridades que ficam como
+    /// estão: `a_previsao_do_pcr_7_troca_as_variaveis_declaradas`; estes
+    /// registros, no modo de configuração, não as têm.)
+    #[test]
+    fn a_previsao_cruzada_do_dbx_confere_com_a_medicao() {
+        let dbx = dbx_da_medicao();
+        for (a, b) in [("ovmf-dbx-a", "ovmf-dbx-b"), ("aavmf-dbx-a", "aavmf-dbx-b")] {
+            let (ra, la) = real(a);
+            let (rb, lb) = real(b);
+            let (x, y) = (avaliar_bytes(ra, &la), avaliar_bytes(rb, &lb));
+            assert_eq!(x.falhas(), &[Falha::Localidade(0)], "{a}");
+            assert_eq!(y.falhas(), &[Falha::Localidade(0)], "{b}");
+            let (xa, yb) = (x.resumo7().unwrap(), y.resumo7().unwrap());
+            // O dbx muda o PCR 7, e só ele.
+            assert_ne!(la[7], lb[7], "{a}");
+            for p in [0, 1, 2, 3, 4, 5, 6] {
+                assert_eq!(la[p], lb[p], "{a}: PCR {p}");
+            }
+            // O evento do dbx no registro -b: a lista declarada, a estrutura.
+            let evento = ler(rb)
+                .unwrap()
+                .filter_map(Result::ok)
+                .find(|e| {
+                    e.pcr == 7
+                        && e.tipo == EV_EFI_VARIABLE_DRIVER_CONFIG
+                        && ler_variavel(e.dado)
+                            .is_some_and(|v| v.nome_utf16 == Variavel::Dbx.nome_utf16())
+                })
+                .unwrap();
+            assert_eq!(ler_variavel(evento.dado).unwrap().dado, &dbx[..], "{b}");
+            assert!(
+                yb.eventos()
+                    .iter()
+                    .any(|e| e.variavel == Some((Variavel::Dbx, Forma::Estrutura))),
+                "{b}"
+            );
+            // A previsão cruzada, nos dois sentidos.
+            assert_eq!(
+                prever_pcr7(xa, &[(Variavel::Dbx, &dbx)], h, estender),
+                Ok(lb[7]),
+                "{a}"
+            );
+            assert_eq!(
+                prever_pcr7(yb, &[(Variavel::Dbx, &[])], h, estender),
+                Ok(la[7]),
+                "{b}"
+            );
+            assert_eq!(prever_pcr7(yb, &[], h, estender), Ok(lb[7]), "{b}");
+            // O que não daria o PCR 7 medido: a forma do dado no lugar da
+            // estrutura; o GUID global no lugar do da base de segurança; e
+            // o dbx no lugar do db.
+            let mut pcr_dado = [0u8; 32];
+            let mut pcr_guid = [0u8; 32];
+            for e in xa.eventos() {
+                let (r_dado, r_guid) = match e.variavel {
+                    Some((Variavel::Dbx, _)) => {
+                        let nome = Variavel::Dbx.nome_utf16();
+                        let n_nome = ((nome.len() / 2) as u64).to_le_bytes();
+                        let n_dado = (dbx.len() as u64).to_le_bytes();
+                        (h(&[&dbx]), h(&[&GUID_GLOBAL, &n_nome, &n_dado, nome, &dbx]))
+                    }
+                    _ => (e.resumo, e.resumo),
+                };
+                pcr_dado = estender(&pcr_dado, &r_dado);
+                pcr_guid = estender(&pcr_guid, &r_guid);
+            }
+            assert_ne!(pcr_dado, lb[7], "{a}: a forma do dado");
+            assert_ne!(pcr_guid, lb[7], "{a}: o GUID global");
+            assert_ne!(
+                prever_pcr7(xa, &[(Variavel::Db, &dbx)], h, estender),
+                Ok(lb[7]),
+                "{a}: o db no lugar do dbx"
+            );
+        }
     }
 
     #[test]

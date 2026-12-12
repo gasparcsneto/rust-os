@@ -326,6 +326,22 @@ const CENARIOS: &[Cenario] = &[
         nome: "a troca do iniciador com um Driver#### antes (so no x86): o PCR 2 muda e nada abre; sem ele, a troca prevista abre",
         rodar: a_troca_do_iniciador_com_um_driver_antes,
     },
+    Cenario {
+        nome: "o dbx previsto (C-3 (p) do PCR 7): o configure com o plataforma/variaveis/dbx novo; a raiz e as variaveis novas abrem; a volta antes de confirmar abre; a confirmacao; depois dela as variaveis de antes nao abrem",
+        rodar: o_dbx_previsto,
+    },
+    Cenario {
+        nome: "o dbx trocado sem o configure nao abre nada, e o de antes abre; ligar o SecureBoot, a variavel desconhecida e o arquivo estranho recusados no configure; a meio caminho nada abre",
+        rodar: o_dbx_sem_o_configure_e_as_recusas,
+    },
+    Cenario {
+        nome: "o dbx cancelado num boot sob ele (A4 (c)): depois, a raiz de antes com as variaveis novas nao abre, nem a raiz e as variaveis novas; as de antes abrem",
+        rodar: o_dbx_cancelado_sob_ele,
+    },
+    Cenario {
+        nome: "o iniciador e o dbx trocados juntos num configure so: so os dois novos abrem, e se confirmam; depois os de antes nao abrem",
+        rodar: o_iniciador_e_o_dbx_juntos,
+    },
 ];
 
 /// Os cenários que precisam do kernel com os pontos de queda.
@@ -389,6 +405,10 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
     Cenario {
         nome: "a troca do iniciador com a energia caindo: no configure (G1-G2) e em cada passo da confirmacao (A1-A6); a troca termina prevista e confirmada, e o iniciador de antes nao abre",
         rodar: a_troca_do_iniciador_com_a_energia_caindo,
+    },
+    Cenario {
+        nome: "o dbx previsto com a energia caindo: no configure (G1-G2) e em cada passo da confirmacao (A1-A6); o dbx termina previsto e confirmado, e as variaveis de antes nao abrem",
+        rodar: o_dbx_com_a_energia_caindo,
     },
 ];
 
@@ -1987,9 +2007,14 @@ fn encenar_um(agente: &mut AgenteNaPorta, caminho: &str, bytes: &[u8]) -> Result
 /// confere — o S2 dela morreu no avanço.
 fn nao_abre(pr: &Producao, arch: Arquitetura, o_que: &str) -> Result<(), String> {
     let mut m = pr.subir(arch)?;
-    let vista = p::identidade_vista(&mut m);
+    let r = nao_abre_nesta(&mut m, o_que);
     m.cortar_a_energia()?;
-    let vista = vista?;
+    r
+}
+
+/// Na máquina de pé `m`, nenhum selo da identidade abriu: [`nao_abre`].
+fn nao_abre_nesta(m: &mut Ligada, o_que: &str) -> Result<(), String> {
+    let vista = p::identidade_vista(m)?;
     // A medição saiu do conjunto vivo no avanço: nem o S1 dela confere (a
     // versão ou a configuração não são as aprovadas), ou o S2 morreu.
     let recusas = [
@@ -2512,6 +2537,51 @@ struct Troca {
     a: Efi,
     b: Efi,
     x: Option<Efi>,
+    /// As variáveis do firmware com o `dbx` da `C_c`, quando ela o declara
+    /// (a C-3 (p) do PCR 7, a I6.4): o que o operador escreve pelo setup do
+    /// firmware, fora do Duke.
+    vars: Option<PathBuf>,
+    /// O que a `C_c` muda na plataforma.
+    muda: Muda,
+}
+
+/// O que a configuração nova da troca muda na plataforma: o iniciador (o
+/// PCR 4, a I6.3), o `dbx` (o PCR 7, a I6.4), ou os dois.
+#[derive(Clone, Copy)]
+struct Muda {
+    iniciador: bool,
+    dbx: bool,
+}
+
+/// O `dbx` que a `C_c` da troca declara: uma lista de resumos que o firmware
+/// aceita no modo de configuração.
+fn dbx_da_troca() -> Vec<u8> {
+    super::bancada_efi::lista_de_resumos(&[b"duke: o dbx da troca"])
+}
+
+/// As variáveis do firmware desta máquina com o [`dbx_da_troca`]: uma vez
+/// por execução da bancada — no ARM, um boot do programa EFI de bancada —,
+/// ao lado das ligações do iniciador.
+fn variaveis_com_o_dbx_da_troca(arch: Arquitetura) -> Result<PathBuf, String> {
+    static FEITAS: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    let mut feitas = FEITAS.lock().map_err(|_| "a trava das variaveis do dbx")?;
+    if let Some(v) = feitas.as_ref().filter(|v| v.exists()) {
+        return Ok(v.clone());
+    }
+    let dir = dir_das_ligacoes(arch)?;
+    let destino = dir.join("vars-com-o-dbx.fd");
+    let (codigo, modelo) = super::achar_o_firmware(arch)?;
+    let feito = super::bancada_efi::variaveis_com_o_dbx(
+        arch,
+        &codigo,
+        &modelo,
+        &dbx_da_troca(),
+        &destino,
+        &dir.join("bancada-efi"),
+    )?;
+    println!("[atualizacao] as variaveis com o dbx novo: {feito}");
+    *feitas = Some(destino.clone());
+    Ok(destino)
 }
 
 impl Troca {
@@ -2519,6 +2589,27 @@ impl Troca {
     /// `reusar`, o `b` de uma máquina anterior do mesmo cenário (que não é a
     /// última ligação); sem ele, o `b` e o `x` ligados agora.
     fn montar(b: &Bancada, nome: &str, reusar: Option<&Efi>) -> Result<Troca, String> {
+        Troca::montar_com(
+            b,
+            nome,
+            reusar,
+            Muda {
+                iniciador: true,
+                dbx: false,
+            },
+        )
+    }
+
+    /// A máquina de [`Troca::montar`], com a `C_c` que muda o que `muda`
+    /// diz: sem o iniciador, o `b` é o `a` e não há ligação nova; com o
+    /// `dbx`, a raiz nova declara `plataforma/variaveis/dbx` com o
+    /// [`dbx_da_troca`], e as variáveis do firmware com ele ficam prontas.
+    fn montar_com(
+        b: &Bancada,
+        nome: &str,
+        reusar: Option<&Efi>,
+        muda: Muda,
+    ) -> Result<Troca, String> {
         let pr = Producao::montar_com(b, nome, true)?;
         #[allow(clippy::type_complexity)]
         let partes =
@@ -2540,6 +2631,7 @@ impl Troca {
                     authenticode,
                 };
                 let (b_, x) = match reusar {
+                    _ if !muda.iniciador => (a.clone(), None),
                     Some(e) if e.authenticode != a.authenticode => (e.clone(), None),
                     Some(_) => return Err("o iniciador reusado e o da montagem".into()),
                     None => {
@@ -2561,11 +2653,18 @@ impl Troca {
                     super::plataforma::texto_do_arquivo(&b_.authenticode),
                 )
                 .map_err(|e| format!("o iniciador novo: {e}"))?;
+                if muda.dbx {
+                    super::escrever_na_arvore(&novo, "plataforma/variaveis/dbx", &dbx_da_troca())?;
+                }
                 let c_c = super::configuracao::c_do_diretorio(&novo)?;
                 Ok((velho, c_a, novo, c_c, a, b_, x))
             })();
-        match partes {
-            Ok((velho, c_a, novo, c_c, a, b, x)) => Ok(Troca {
+        let vars = match partes {
+            Ok(_) if muda.dbx => variaveis_com_o_dbx_da_troca(b.arch).map(Some),
+            _ => Ok(None),
+        };
+        match (partes, vars) {
+            (Ok((velho, c_a, novo, c_c, a, b, x)), Ok(vars)) => Ok(Troca {
                 pr,
                 velho,
                 c_a,
@@ -2574,8 +2673,10 @@ impl Troca {
                 a,
                 b,
                 x,
+                vars,
+                muda,
             }),
-            Err(e) => {
+            (Err(e), _) | (_, Err(e)) => {
                 pr.apagar();
                 Err(e)
             }
@@ -2593,13 +2694,13 @@ impl Troca {
             let (c_c, caminhos) = super::configuracao::encenar(&mut agente, &self.novo)?;
             // O `encenar` do operador leva também o registro de pessoas, um
             // segredo cujo resumo a máquina não mostra.
+            let tem = |caminho: &str| caminhos.iter().any(|c| c == caminho);
             if c_c != self.c_c
-                || !caminhos
-                    .iter()
-                    .any(|c| c == super::plataforma::CAMINHO_NO_ETC_DUKE)
+                || (self.muda.iniciador && !tem(super::plataforma::CAMINHO_NO_ETC_DUKE))
+                || (self.muda.dbx && !tem("plataforma/variaveis/dbx"))
             {
                 return Err(format!(
-                    "o encenado da troca do iniciador nao tem o plataforma/iniciador, ou da outro C: {caminhos:?}"
+                    "o encenado da troca nao tem o que ela muda, ou da outro C: {caminhos:?}"
                 ));
             }
             let r = self
@@ -2653,6 +2754,66 @@ impl Troca {
     ) -> Result<(), String> {
         self.escrever(nova, efi)?;
         nao_abre(&self.pr, arch, o_que)
+    }
+
+    /// A máquina, com as variáveis do firmware com o `dbx` novo
+    /// (`dbx_novo`) ou com as de fábrica, as de antes.
+    fn subir_com(&self, arch: Arquitetura, dbx_novo: bool) -> Result<Ligada, String> {
+        if !dbx_novo {
+            return self.pr.subir(arch);
+        }
+        let vars = self
+            .vars
+            .clone()
+            .ok_or("a maquina da troca nao tem as variaveis com o dbx novo")?;
+        let (codigo, _) = super::achar_o_firmware(arch)?;
+        Ligada::subir_esperando(
+            arch,
+            &Artefato::Disco(self.pr.disco.clone()),
+            Ambiente::ligar(arch, None)?
+                .com_disco(self.pr.disco.clone())
+                .com_firmware(codigo, vars),
+            espera(arch),
+        )
+    }
+
+    /// Com a raiz, o `.efi` e as variáveis, a identidade `publica` abre.
+    fn abre_com(
+        &self,
+        arch: Arquitetura,
+        nova: bool,
+        efi: &Efi,
+        dbx_novo: bool,
+        o_que: &str,
+        publica: &[u8; 32],
+    ) -> Result<(), String> {
+        self.escrever(nova, efi)?;
+        let mut m = self.subir_com(arch, dbx_novo)?;
+        let r = self.pr.conferir(&mut m, o_que, "a", 1, publica);
+        m.cortar_a_energia()?;
+        r
+    }
+
+    /// Com a raiz, o `.efi` e as variáveis, nada abre.
+    fn nao_abre_com(
+        &self,
+        arch: Arquitetura,
+        nova: bool,
+        efi: &Efi,
+        dbx_novo: bool,
+        o_que: &str,
+    ) -> Result<(), String> {
+        self.escrever(nova, efi)?;
+        let mut m = self.subir_com(arch, dbx_novo)?;
+        let r = nao_abre_nesta(&mut m, o_que);
+        m.cortar_a_energia()?;
+        r
+    }
+
+    /// O quórum de `acao` sobre a `C_c`, com a máquina de pé.
+    fn quorum(&self, arch: Arquitetura, publica: &[u8; 32], acao: &str) -> Result<String, String> {
+        let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &self.pr.sistema, publica)?;
+        self.pr.quorum_da_configuracao(&mut agente, acao, &self.c_c)
     }
 }
 
@@ -3043,6 +3204,492 @@ fn a_troca_do_iniciador_com_a_energia_caindo(b: &Bancada) -> Result<String, Stri
     }
     Ok(format!(
         "{} quedas ({}): a troca do iniciador termina prevista e confirmada, e o de antes nao abre",
+        feitos.len(),
+        feitos.join("; ")
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// O `dbx` previsto (R13-I6, I6.4: a C-3 (p) do PCR 7)
+// ---------------------------------------------------------------------------
+
+/// A confirmação da troca num boot sob a raiz nova, o `.efi` `efi` e as
+/// variáveis com o `dbx` novo: a identidade abre, e o quórum confirma.
+fn confirmar_a_troca(
+    t: &Troca,
+    arch: Arquitetura,
+    efi: &Efi,
+    publica: &[u8; 32],
+) -> Result<(), String> {
+    t.escrever(true, efi)?;
+    let mut m = t.subir_com(arch, true)?;
+    let r = (|| -> Result<(), String> {
+        t.pr.conferir(&mut m, "sob a troca, para confirmar", "a", 1, publica)?;
+        let r = t.quorum(arch, publica, "confirm-configuration")?;
+        if !p::executou(&r) {
+            return Err(format!("a confirmacao da troca nao executou\n  {r}"));
+        }
+        Ok(())
+    })();
+    m.cortar_a_energia()?;
+    r
+}
+
+/// O `dbx` previsto (o desenho da I6, §3.4 e §3.6): o operador declara o
+/// `dbx` novo em `plataforma/variaveis/dbx`, o arma pelo quórum, escreve a
+/// raiz e muda as variáveis pelo firmware — aqui, o programa EFI de
+/// bancada —; sob a `C_c` e o `dbx` novo a identidade abre; a volta antes
+/// de confirmar — a raiz e as variáveis de antes — abre a `C_a`, selada com
+/// o PCR 7 de antes também pelo passo R do boot sob a `C_c`; de novo sob a
+/// nova, a confirmação; e então as variáveis de antes não abrem mais, nem
+/// com a raiz de antes, nem com a nova.
+fn o_dbx_previsto(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let t = Troca::montar_com(
+        b,
+        "dbx-previsto",
+        None,
+        Muda {
+            iniciador: false,
+            dbx: true,
+        },
+    )?;
+    let r = (|| -> Result<String, String> {
+        let publica = t.nascer_e_configurar(arch)?;
+        t.abre_com(
+            arch,
+            true,
+            &t.a,
+            true,
+            "o dbx previsto: a raiz e as variaveis novas",
+            &publica,
+        )?;
+        t.abre_com(
+            arch,
+            false,
+            &t.a,
+            false,
+            "a volta antes de confirmar: a raiz e as variaveis de antes",
+            &publica,
+        )?;
+        confirmar_a_troca(&t, arch, &t.a, &publica)?;
+        t.nao_abre_com(
+            arch,
+            false,
+            &t.a,
+            false,
+            "a raiz e as variaveis de antes, depois da confirmacao",
+        )?;
+        t.nao_abre_com(
+            arch,
+            true,
+            &t.a,
+            false,
+            "as variaveis de antes com a raiz nova, depois da confirmacao",
+        )?;
+        t.abre_com(arch, true, &t.a, true, "o dbx confirmado", &publica)?;
+        Ok(format!(
+            "o dbx de {} bytes pela C_c {}; a volta abriu antes da confirmacao, e as variaveis de antes nao abrem depois",
+            dbx_da_troca().len(),
+            &sigilo::hex(&t.c_c)[..8]
+        ))
+    })();
+    t.pr.apagar();
+    r
+}
+
+/// O `configure` da plataforma recusado pelo quórum com `trecho` — o
+/// encenado é `caminho` com `bytes` —, num boot de pé.
+fn configure_recusado(
+    t: &Troca,
+    arch: Arquitetura,
+    publica: &[u8; 32],
+    caminho: &str,
+    bytes: &[u8],
+    trecho: &str,
+) -> Result<(), String> {
+    let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &t.pr.sistema, publica)?;
+    let r = agente.pedir("configuration.stage", r#"{"clear":true}"#)?;
+    if !r.contains("descartado") {
+        return Err(format!("o configuration.stage nao descartou\n  {r}"));
+    }
+    encenar_um(&mut agente, caminho, bytes)?;
+    // A conferência recusa antes de comparar o `C`: o assinado aqui é o da
+    // `C_c` da máquina, que não é o do encenado.
+    let r =
+        t.pr.quorum_da_configuracao(&mut agente, "configure", &t.c_c)?;
+    if p::executou(&r) || !r.contains(trecho) {
+        return Err(format!(
+            "o configure de {caminho} nao recusou com `{trecho}`\n  {r}"
+        ));
+    }
+    let r = agente.pedir("configuration.stage", r#"{"clear":true}"#)?;
+    if !r.contains("descartado") {
+        return Err(format!("o configuration.stage nao descartou\n  {r}"));
+    }
+    Ok(())
+}
+
+/// O `dbx` trocado fora do quórum, e as recusas do `configure`: sem o
+/// `configure`, o `dbx` novo não abre nada, e o de antes abre; ligar o
+/// `SecureBoot` (o `plataforma/variaveis/SecureBoot` com o byte 1), uma
+/// variável fora de `PK`, `KEK`, `db` e `dbx`, e um arquivo estranho em
+/// `plataforma/` são recusados no `configure`, antes de gravar; e com a
+/// troca armada, a meio caminho — a raiz nova com as variáveis de antes, as
+/// variáveis novas com a raiz de antes — nada abre, e as de antes abrem. A
+/// variável sem evento no registro deste boot não se monta no QEMU — os
+/// dois firmwares medem as quatro, e a regra pura exige as quatro —: ela é
+/// da suíte (`variaveis previstas: ...`).
+fn o_dbx_sem_o_configure_e_as_recusas(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let t = Troca::montar_com(
+        b,
+        "dbx-recusas",
+        None,
+        Muda {
+            iniciador: false,
+            dbx: true,
+        },
+    )?;
+    let r = (|| -> Result<String, String> {
+        let mut m = t.pr.subir(arch)?;
+        let publica = p::identidade_com_origem(&mut m, "born");
+        m.cortar_a_energia()?;
+        let publica = publica?;
+        t.nao_abre_com(arch, false, &t.a, true, "o dbx novo sem o configure")?;
+        let mut m = t.subir_com(arch, false)?;
+        let r = (|| -> Result<(), String> {
+            t.pr.conferir(&mut m, "as variaveis de antes", "a", 1, &publica)?;
+            for (caminho, bytes, trecho) in [
+                (
+                    "plataforma/variaveis/SecureBoot",
+                    &[1u8][..],
+                    "mudar o SecureBoot fica fora da previsao",
+                ),
+                (
+                    "plataforma/variaveis/dbt",
+                    &dbx_da_troca()[..],
+                    "uma variavel desconhecida",
+                ),
+                (
+                    "plataforma/outro",
+                    b"x\n",
+                    "um arquivo estranho em plataforma/",
+                ),
+            ] {
+                configure_recusado(&t, arch, &publica, caminho, bytes, trecho)?;
+            }
+            // E a troca de verdade, armada.
+            let mut agente = AgenteNaPorta::conectar_com_publica(arch, 1, &t.pr.sistema, &publica)?;
+            let (c_c, _) = super::configuracao::encenar(&mut agente, &t.novo)?;
+            if c_c != t.c_c {
+                return Err("o encenado do dbx da outro C".into());
+            }
+            let r =
+                t.pr.quorum_da_configuracao(&mut agente, "configure", &t.c_c)?;
+            if !p::executou(&r) {
+                return Err(format!("o configure do dbx nao executou\n  {r}"));
+            }
+            Ok(())
+        })();
+        m.cortar_a_energia()?;
+        r?;
+        t.nao_abre_com(
+            arch,
+            true,
+            &t.a,
+            false,
+            "a raiz nova com as variaveis de antes",
+        )?;
+        t.nao_abre_com(
+            arch,
+            false,
+            &t.a,
+            true,
+            "as variaveis novas com a raiz de antes",
+        )?;
+        t.abre_com(
+            arch,
+            false,
+            &t.a,
+            false,
+            "a raiz e as variaveis de antes",
+            &publica,
+        )?;
+        Ok("o dbx sem o configure nao abre; o SecureBoot, a desconhecida e o estranho recusados; a meio caminho nada abre; o de antes abre".into())
+    })();
+    t.pr.apagar();
+    r
+}
+
+/// O `dbx` cancelado num boot sob ele (o A4 (c) do adversário da I6.3, no
+/// PCR 7): a raiz e as variáveis novas cancelam a própria troca. O avanço
+/// sela a `C_a` com o PCR 7 que o journal guarda para ela — o das variáveis
+/// de antes —, e não com o deste boot: depois, a raiz de antes com as
+/// variáveis novas não abre, nem a raiz e as variáveis novas, e as de antes
+/// abrem. A máquina reinicia ao fim do avanço, e a resposta do `cancel` pode
+/// não chegar: o que decide são os boots seguintes.
+fn o_dbx_cancelado_sob_ele(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let t = Troca::montar_com(
+        b,
+        "dbx-cancelado",
+        None,
+        Muda {
+            iniciador: false,
+            dbx: true,
+        },
+    )?;
+    let r = (|| -> Result<String, String> {
+        let publica = t.nascer_e_configurar(arch)?;
+        t.escrever(true, &t.a)?;
+        let mut m = t.subir_com(arch, true)?;
+        let r = (|| -> Result<(), String> {
+            t.pr.conferir(&mut m, "sob o dbx armado", "a", 1, &publica)?;
+            match t.quorum(arch, &publica, "cancel") {
+                Ok(r) if !p::executou(&r) => Err(format!(
+                    "o cancel do dbx num boot sob ele nao executou\n  {r}"
+                )),
+                _ => Ok(()),
+            }
+        })();
+        m.cortar_a_energia()?;
+        r?;
+        t.nao_abre_com(
+            arch,
+            false,
+            &t.a,
+            true,
+            "a raiz de antes com as variaveis novas, depois do cancel",
+        )?;
+        t.nao_abre_com(
+            arch,
+            true,
+            &t.a,
+            true,
+            "a raiz e as variaveis novas, depois do cancel sob elas",
+        )?;
+        t.abre_com(
+            arch,
+            false,
+            &t.a,
+            false,
+            "a raiz e as variaveis de antes, depois do cancel",
+            &publica,
+        )?;
+        Ok(format!(
+            "o dbx novo cancelou a propria troca; a C_a {} so abre com as variaveis de antes",
+            &sigilo::hex(&t.c_a)[..8]
+        ))
+    })();
+    t.pr.apagar();
+    r
+}
+
+/// O iniciador e o `dbx` trocados juntos, num `configure` só (o desenho,
+/// §3.2: o PCR 4 e o PCR 7 se preveem cada um pelos eventos dele): com os
+/// dois novos a identidade abre e se confirma; com só o iniciador novo, ou
+/// só o `dbx` novo, nada abre; depois da confirmação, os de antes não
+/// abrem, e os novos abrem.
+fn o_iniciador_e_o_dbx_juntos(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let t = Troca::montar_com(
+        b,
+        "iniciador-e-dbx",
+        None,
+        Muda {
+            iniciador: true,
+            dbx: true,
+        },
+    )?;
+    let r = (|| -> Result<String, String> {
+        let publica = t.nascer_e_configurar(arch)?;
+        t.nao_abre_com(
+            arch,
+            true,
+            &t.b,
+            false,
+            "a raiz e o iniciador novos com as variaveis de antes",
+        )?;
+        t.nao_abre_com(
+            arch,
+            true,
+            &t.a,
+            true,
+            "a raiz e as variaveis novas com o iniciador de antes",
+        )?;
+        confirmar_a_troca(&t, arch, &t.b, &publica)?;
+        t.nao_abre_com(
+            arch,
+            false,
+            &t.a,
+            false,
+            "a raiz, o iniciador e as variaveis de antes, depois da confirmacao",
+        )?;
+        t.abre_com(
+            arch,
+            true,
+            &t.b,
+            true,
+            "o iniciador e o dbx confirmados",
+            &publica,
+        )?;
+        Ok(format!(
+            "o iniciador {} -> {} e o dbx novo pela C_c {}, num configure so; so os dois juntos abrem",
+            &sigilo::hex(&t.a.authenticode)[..8],
+            &sigilo::hex(&t.b.authenticode)[..8],
+            &sigilo::hex(&t.c_c)[..8]
+        ))
+    })();
+    t.pr.apagar();
+    r
+}
+
+/// O `dbx` previsto com a energia caindo, nos pontos da troca do iniciador
+/// ([`a_troca_do_iniciador_com_a_energia_caindo`]): no `configure` (entre o
+/// G1 e o G2, e no meio do G2) — o boot seguinte, sob a `C_a`, refaz a área pelo passo R com a plataforma do journal, e então
+/// tanto a `C_a` com as variáveis de antes quanto a `C_c` com as novas
+/// abrem —; e na confirmação, num boot sob a `C_c` e o `dbx` novo, em cada
+/// passo do avanço (A3-A2, A2, A2-A4, A4-A5, A5-A6, A6): a máquina termina
+/// com o `dbx` confirmado, e as variáveis de antes não abrem mais.
+fn o_dbx_com_a_energia_caindo(b: &Bancada) -> Result<String, String> {
+    use p::ponto::{AREA_ANTES_DA_LIMPEZA, AREA_DA_PROXIMA_NA_COPIA_0, AREA_DA_PROXIMA_SELADA};
+    use p::ponto::{AREA_LIMPA_NA_COPIA_0, GERACAO_AVANCADA, GERACAO_PENDENTE};
+    const SELAGEM: u16 = diario::estado::tipo::SELAGEM;
+    let arch = b.arch;
+    let muda = Muda {
+        iniciador: false,
+        dbx: true,
+    };
+    let no_configure: [(u8, &str); 2] = [
+        (AREA_DA_PROXIMA_SELADA, "entre G1 e G2"),
+        (AREA_DA_PROXIMA_NA_COPIA_0, "no meio do G2"),
+    ];
+    let na_confirmacao: [(u8, u16, &str); 6] = [
+        (AREA_DA_PROXIMA_SELADA, OPERACAO, "entre A3 e A2"),
+        (AREA_DA_PROXIMA_NA_COPIA_0, OPERACAO, "no meio do A2"),
+        (GERACAO_PENDENTE, OPERACAO, "entre A2 e A4"),
+        (GERACAO_AVANCADA, OPERACAO, "entre A4 e A5"),
+        (AREA_ANTES_DA_LIMPEZA, SELAGEM, "entre A5 e A6"),
+        (AREA_LIMPA_NA_COPIA_0, SELAGEM, "no meio do A6"),
+    ];
+    // O quórum de `acao` sobre a `C_c` por um agente do operador, num fio:
+    // a máquina cai no meio dele.
+    let pelo_quorum = |t: &Troca, publica: [u8; 32], acao: &'static str, encenar: bool| {
+        let (sistema, administradores, novo, c_c) = (
+            t.pr.sistema,
+            t.pr.administradores.clone(),
+            t.novo.clone(),
+            t.c_c,
+        );
+        std::thread::spawn(move || {
+            let mut a = AgenteNaPorta::conectar_com_publica(arch, 1, &sistema, &publica)?;
+            if encenar {
+                super::configuracao::encenar(&mut a, &novo)?;
+            }
+            super::quorum_pelo_operador(
+                &mut a,
+                "system.update",
+                &format!(
+                    r#"{{"action":"{acao}","configuration":"{}"}}"#,
+                    sigilo::hex(&c_c)
+                ),
+                &administradores[..2],
+            )
+        })
+    };
+    let mut feitos = Vec::new();
+    for (ponto, caso) in no_configure {
+        zerar_o_estado(arch)?;
+        let t = Troca::montar_com(b, "dbx-corte-g", None, muda)?;
+        let r = (|| -> Result<(), String> {
+            let mut m = t.pr.subir(arch)?;
+            let publica = p::identidade_com_origem(&mut m, "born");
+            m.cortar_a_energia()?;
+            let publica = publica?;
+            p::plano(
+                &t.pr.disco,
+                p::Plano {
+                    ponto,
+                    tipo: OPERACAO,
+                    gravacao: 1,
+                    ..p::Plano::default()
+                },
+            )?;
+            let m = t.pr.subir(arch)?;
+            let fio = pelo_quorum(&t, publica, "configure", true);
+            let caiu = m.esperar_a_queda();
+            let _ = fio.join();
+            p::sem_plano(&t.pr.disco)?;
+            match caiu? {
+                c if c == ponto => {}
+                outro => return Err(format!("caiu no ponto {outro}, e nao no {ponto}")),
+            }
+            t.abre_com(
+                arch,
+                false,
+                &t.a,
+                false,
+                "a C_a e as variaveis de antes depois da queda",
+                &publica,
+            )?;
+            t.abre_com(
+                arch,
+                true,
+                &t.a,
+                true,
+                "o dbx previsto depois da queda",
+                &publica,
+            )
+        })();
+        t.pr.apagar();
+        r.map_err(|e| format!("o configure, {caso}: {e}"))?;
+        feitos.push(caso);
+    }
+    for (ponto, tipo, caso) in na_confirmacao {
+        zerar_o_estado(arch)?;
+        let t = Troca::montar_com(b, "dbx-corte-a", None, muda)?;
+        let r = (|| -> Result<(), String> {
+            let publica = t.nascer_e_configurar(arch)?;
+            t.escrever(true, &t.a)?;
+            p::plano(
+                &t.pr.disco,
+                p::Plano {
+                    ponto,
+                    tipo,
+                    gravacao: 1,
+                    ..p::Plano::default()
+                },
+            )?;
+            let m = t.subir_com(arch, true)?;
+            let fio = pelo_quorum(&t, publica, "confirm-configuration", false);
+            let caiu = m.esperar_a_queda();
+            let _ = fio.join();
+            p::sem_plano(&t.pr.disco)?;
+            match caiu? {
+                c if c == ponto => {}
+                outro => return Err(format!("caiu no ponto {outro}, e nao no {ponto}")),
+            }
+            for volta in ["no boot seguinte", "em mais um boot"] {
+                let mut m = t.subir_com(arch, true)?;
+                let r = t.pr.conferir(&mut m, volta, "a", 1, &publica);
+                m.cortar_a_energia()?;
+                r?;
+            }
+            t.nao_abre_com(
+                arch,
+                false,
+                &t.a,
+                false,
+                "a C_a e as variaveis de antes depois da confirmacao",
+            )
+        })();
+        t.pr.apagar();
+        r.map_err(|e| format!("a confirmacao, {caso}: {e}"))?;
+        feitos.push(caso);
+    }
+    Ok(format!(
+        "{} quedas ({}): o dbx termina previsto e confirmado, e as variaveis de antes nao abrem",
         feitos.len(),
         feitos.join("; ")
     ))

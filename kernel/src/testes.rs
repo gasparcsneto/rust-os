@@ -57,6 +57,7 @@ mod sdk;
 mod selo_medido;
 mod trava_da_auditoria;
 mod vagas;
+mod variaveis_previstas;
 mod zumbis;
 
 /// O que um teste devolve. A mensagem de erro é estática porque não há heap
@@ -43611,6 +43612,30 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "plataforma prevista: a declaracao do iniciador que nao e a imagem deste boot se conserta pelo quorum, sem prever troca, e a confirmacao passa",
         f: plataforma_prevista::a_declaracao_que_nao_e_a_imagem_se_conserta,
+    },
+    Caso {
+        nome: "variaveis previstas: o campo com o PCR 7 faz a ida e a volta, e recusa o que esta fora da forma unica",
+        f: variaveis_previstas::o_campo_com_o_pcr7_ida_e_volta,
+    },
+    Caso {
+        nome: "variaveis previstas: selo::prever usa o PCR 7 da plataforma do journal, e sem ele o de agora",
+        f: variaveis_previstas::prever_com_o_pcr7,
+    },
+    Caso {
+        nome: "variaveis previstas: a previsao do PCR 7 pelos registros reais do dbx, a cruzada contra a medicao, a autoridade que fica, e cada recusa",
+        f: variaveis_previstas::a_previsao_do_pcr7_e_as_recusas,
+    },
+    Caso {
+        nome: "variaveis previstas: o interpretador de plataforma/variaveis/ aprova as quatro e recusa o SecureBoot, a desconhecida e o estranho",
+        f: variaveis_previstas::o_interpretador_das_variaveis,
+    },
+    Caso {
+        nome: "variaveis previstas: o configure do dbx recusa o que nao preve; a remocao da declaracao copia a plataforma da C_a",
+        f: variaveis_previstas::o_configure_das_variaveis_recusa_o_que_nao_preve,
+    },
+    Caso {
+        nome: "variaveis previstas: o dbx armado grava o PCR 7 de agora e o previsto; a confirmacao sem o registro ou com outro PCR 7 recusa; o iniciador e o dbx juntos",
+        f: variaveis_previstas::as_variaveis_armadas_e_a_confirmacao_que_recusa,
     },
     Caso {
         nome: "configuracao nova: o pedido conjunto confere os pares assinados contra o conjunto vivo, e o registro as duas versoes (A9)",
