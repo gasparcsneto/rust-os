@@ -7010,14 +7010,21 @@ fn conferir_servidor_de_hora_so_na_suite(raiz: &Path) -> Result<Vec<String>, Str
 /// bancada da atualização, pela da identidade e pela medição, e nenhuma
 /// outra fonte do `xtask` — o `publicar`, o `provisionar`, a montagem da
 /// imagem de produção — o cita. Devolve as linhas que o citam fora delas.
+///
+/// O `main.rs`, que tem as montagens da ESP e do disco, só declara o módulo,
+/// lista a fonte dele nas árvores e tem esta conferência: nada mais nele o
+/// cita — nem uma chamada, nem uma reexportação (o adversário da I6.4). E as
+/// fontes da produção (`producao.rs`, `codigo.rs`) não chamam as bancadas
+/// que o alcançam: um envoltório numa delas o levaria à produção sem citá-lo.
 fn conferir_bancada_efi_so_na_bancada(raiz: &Path) -> Result<Vec<String>, String> {
-    const QUEM_USA: [&str; 5] = [
+    const QUEM_USA: [&str; 4] = [
         "xtask/src/bancada_efi.rs",
         "xtask/src/atualizar.rs",
         "xtask/src/medicao.rs",
         "xtask/src/identidade.rs",
-        "xtask/src/main.rs",
     ];
+    const DA_PRODUCAO: [&str; 2] = ["xtask/src/producao.rs", "xtask/src/codigo.rs"];
+    const ESTA: &str = "fn conferir_bancada_efi_so_na_bancada(";
     let mut fora = Vec::new();
     let mut usado = 0;
     percorrer_fontes(&raiz.join("xtask/src"), &mut |caminho| {
@@ -7028,22 +7035,54 @@ fn conferir_bancada_efi_so_na_bancada(raiz: &Path) -> Result<Vec<String>, String
             .to_string();
         let texto = std::fs::read_to_string(caminho)
             .map_err(|e| format!("não foi possível ler {relativo}: {e}"))?;
+        let mut nesta = false;
         for (n, linha) in texto.lines().enumerate() {
             let codigo = linha.split("//").next().unwrap_or("");
-            if !codigo.contains("bancada_efi") && !codigo.contains("bancada-efi") {
-                continue;
-            }
-            if QUEM_USA.contains(&relativo.as_str()) {
-                if QUEM_USA[1..4].contains(&relativo.as_str()) {
-                    usado += 1;
+            if relativo == "xtask/src/main.rs" {
+                if codigo.contains(ESTA) {
+                    nesta = true;
+                } else if nesta && linha == "}" {
+                    nesta = false;
+                    continue;
                 }
-            } else {
+            }
+            let uma_bancada = ["atualizar::", "identidade::", "medicao::"]
+                .iter()
+                .any(|m| {
+                    codigo.contains(&format!("super::{m}"))
+                        || codigo.contains(&format!("crate::{m}"))
+                });
+            if DA_PRODUCAO.contains(&relativo.as_str()) && uma_bancada {
                 fora.push(format!(
-                    "{relativo}:{}: o programa EFI de bancada fora das bancadas: {}",
+                    "{relativo}:{}: a produção chama uma bancada que alcança o programa EFI de bancada: {}",
                     n + 1,
                     linha.trim()
                 ));
             }
+            if !codigo.contains("bancada_efi") && !codigo.contains("bancada-efi") {
+                continue;
+            }
+            if QUEM_USA.contains(&relativo.as_str()) {
+                if QUEM_USA[1..].contains(&relativo.as_str()) {
+                    usado += 1;
+                }
+                continue;
+            }
+            if relativo == "xtask/src/main.rs" {
+                let t = codigo.trim();
+                if nesta
+                    || t == "mod bancada_efi;"
+                    || t == "\"bancada-efi/src\","
+                    || t == "fora.extend(conferir_bancada_efi_so_na_bancada(&raiz)?);"
+                {
+                    continue;
+                }
+            }
+            fora.push(format!(
+                "{relativo}:{}: o programa EFI de bancada fora das bancadas: {}",
+                n + 1,
+                linha.trim()
+            ));
         }
         Ok(())
     })?;
