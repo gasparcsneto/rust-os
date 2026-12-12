@@ -345,6 +345,13 @@ const CENARIOS: &[Cenario] = &[
 ];
 
 /// Os cenários que precisam do kernel com os pontos de queda.
+///
+/// A ordem conta para as partes da CI (`DUKE_PARTE`, o índice `i % n`, os de
+/// queda depois dos normais): os três mais longos — a imagem de produção com
+/// a identidade, a troca do iniciador e o `dbx` previsto, com a energia
+/// caindo, uns 35 a 42 minutos cada no ARM da CI 631 — caem em partes
+/// diferentes do ARM, em três. Um cenário novo vai ao fim; se ele for longo,
+/// confira a soma de cada parte.
 const CENARIOS_DE_QUEDA: &[Cenario] = &[
     Cenario {
         nome: "a queda em cada fronteira da instalacao: armada exatamente quando o registro esta no disco, e o controle segue o journal",
@@ -399,12 +406,12 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
         rodar: o_cancelamento_da_configuracao_no_corte,
     },
     Cenario {
-        nome: "a volta da tentativa da atualizacao conjunta com a raiz nova: a versao 2 em panico nas tentativas volta para a 1 sob a C_c, com a identidade; a configuracao se confirma, e a C_a nao abre mais",
-        rodar: a_volta_da_conjunta_com_a_raiz_nova,
-    },
-    Cenario {
         nome: "a troca do iniciador com a energia caindo: no configure (G1-G2) e em cada passo da confirmacao (A1-A6); a troca termina prevista e confirmada, e o iniciador de antes nao abre",
         rodar: a_troca_do_iniciador_com_a_energia_caindo,
+    },
+    Cenario {
+        nome: "a volta da tentativa da atualizacao conjunta com a raiz nova: a versao 2 em panico nas tentativas volta para a 1 sob a C_c, com a identidade; a configuracao se confirma, e a C_a nao abre mais",
+        rodar: a_volta_da_conjunta_com_a_raiz_nova,
     },
     Cenario {
         nome: "o dbx previsto com a energia caindo: no configure (G1-G2) e em cada passo da confirmacao (A1-A6); o dbx termina previsto e confirmado, e as variaveis de antes nao abrem",
