@@ -428,6 +428,10 @@ pub fn conferir_a_plataforma_nova(
 pub const PCR7_NAO_REPRODUZ: &str = "o registro deste boot nao reproduz o PCR 7, ou o PCR 7 nao passa nas regras (um evento sem a forma conferida, uma variavel sem evento ou repetida): as variaveis novas nao se preveem";
 /// Na confirmação, o PCR 7 lido que não é o previsto.
 pub const NAO_E_O_PREVISTO7: &str = "o PCR 7 deste boot nao e o previsto para a configuracao nova";
+/// A linha de base do PCR 7 (o adversário da I6.4): uma variável que a
+/// configuração ativa declara, e a nova herda sem trocar, que não é a do
+/// evento deste boot.
+pub const VARIAVEL_NAO_E_A_DECLARADA: &str = "a plataforma de agora nao e a declarada: uma variavel que a configuracao ativa declara, e a nova herda sem trocar, nao e a deste boot; declare a de agora ou tire a declaracao";
 
 /// O PCR 7 deste boot e o previsto com as variáveis novas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

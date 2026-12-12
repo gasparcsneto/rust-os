@@ -43642,6 +43642,10 @@ static CASOS: &[Caso] = &[
         f: variaveis_previstas::o_pcr7_herdado_na_troca_do_iniciador,
     },
     Caso {
+        nome: "variaveis previstas: a variavel que a C_a declara e este boot nao tem recusa o configure que preve o PCR 7, e se conserta nele",
+        f: variaveis_previstas::a_variavel_declarada_que_nao_e_a_deste_boot,
+    },
+    Caso {
         nome: "configuracao nova: o pedido conjunto confere os pares assinados contra o conjunto vivo, e o registro as duas versoes (A9)",
         f: configuracao_nova::o_pedido_conjunto_confere_os_pares,
     },

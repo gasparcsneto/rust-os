@@ -960,3 +960,101 @@ pub fn o_pcr7_herdado_na_troca_do_iniciador() -> Resultado {
     configuracao::devolver_de_teste(guardado);
     cn::devolver_as_configuracoes(original).and(r)
 }
+
+/// A variável que a `C_a` declara e este boot não tem (o adversário da
+/// I6.4): o nascimento, ou uma versão de antes da (p) — que aprovava
+/// `plataforma/` sem o ler —, deixa na `C_a` um `plataforma/variaveis/dbx`
+/// que não é o deste boot (o registro `dbx-a`, com o `dbx` vazio). O
+/// `configure` que troca outra variável (o `db`) previa o PCR 7 com o `dbx`
+/// de agora, e a `C_c` declararia um `dbx` que o selo dela não exige — que
+/// o quórum leria como em vigor. A recusa, como a do iniciador declarado; o
+/// journal não muda. A declaração se conserta no mesmo `configure`,
+/// declarando a de agora (vazia) ou tirando-a: só o `db` se prevê.
+pub fn a_variavel_declarada_que_nao_e_a_deste_boot() -> Resultado {
+    if !cn::de_um_slot() {
+        return Ok(());
+    }
+    let (a, _) = DBX[0];
+    let (pa, la) = real(a)?;
+    let ia = imagem_de(&pa)?;
+    let r7 = pa.resumo7.as_deref().ok_or("o resumo do PCR 7")?;
+    let db = dbx_da_medicao();
+    let com_o_db = cadeia_tcg::prever_pcr7(
+        r7,
+        &[(Variavel::Db, &db)],
+        ancora::medida::resumo_das_partes,
+        ancora::medida::estendido,
+    )
+    .map_err(|_| "o PCR 7 com o db novo")?;
+    let original = crate::slots::configuracoes_do_journal();
+    let c_a = crate::slots::configuracao_ativa().ok_or("sem a configuracao ativa")?;
+    let (guardado, _) = configuracao::trocar_de_teste();
+    // A `C_a` declara o iniciador deste boot e um `dbx` que ele não tem.
+    configuracao::aplicar_de_teste(&[
+        ("plataforma/iniciador", Some(declaracao(&ia).as_bytes())),
+        ("plataforma/variaveis/dbx", Some(&dbx_da_medicao())),
+    ]);
+    let injetada = registro_tcg::injetar_a_plataforma_de_teste(Some(Some(pa.clone())));
+    let r = cn::com_o_grupo(["administrador", "administrador", "administrador"], || {
+        cn::com_o_encenado(Some(cn::nada()), || {
+            cn::encenar("plataforma/variaveis/db", Some(&db))?;
+            let c_c = crate::configuracao_nova::c_do_encenado_de_teste()?;
+            let r = cn::acao("configure", &c_c)?;
+            if r.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{:?}", crate::slots::configuracoes_do_journal());
+                let _ = cn::acao("cancel", &c_c);
+                return Err(
+                    "a C_c herdou um dbx declarado que nao e o deste boot, e o configure executou",
+                );
+            }
+            if !r.contains(bm::VARIAVEL_NAO_E_A_DECLARADA) {
+                crate::log_error!("teste", "{}", r);
+                return Err("o configure com o dbx declarado falso nao recusou pelo que e");
+            }
+            if crate::slots::configuracoes_do_journal() != original {
+                return Err("o configure recusado mudou o journal");
+            }
+            Ok(())
+        })?;
+        for conserto in [Some(&[][..]), None] {
+            cn::com_o_encenado(Some(cn::nada()), || {
+                cn::encenar("plataforma/variaveis/db", Some(&db))?;
+                cn::encenar("plataforma/variaveis/dbx", conserto)?;
+                let c_c = crate::configuracao_nova::c_do_encenado_de_teste()?;
+                let r = cn::acao("configure", &c_c)?;
+                let armadas = crate::slots::configuracoes_do_journal();
+                let cancelada = cn::acao("cancel", &c_c)?;
+                if !r.contains(r#""executed":true"#) {
+                    crate::log_error!("teste", "{:?}: {}", conserto, r);
+                    return Err("o conserto da declaracao do dbx nao executou");
+                }
+                let esperadas = Configuracoes {
+                    ativa: c_a,
+                    candidata: Some(c_c),
+                    plataformas: Plataformas {
+                        ativa: Plataforma {
+                            pcr4: Some(la[4]),
+                            pcr7: Some(la[7]),
+                        },
+                        candidata: Plataforma {
+                            pcr4: Some(la[4]),
+                            pcr7: Some(com_o_db),
+                        },
+                    },
+                };
+                if armadas != Some(esperadas) {
+                    crate::log_error!("teste", "{:?}", armadas);
+                    return Err("o conserto da declaracao do dbx nao previu so o db");
+                }
+                if !cancelada.contains(r#""executed":true"#) {
+                    return Err("o cancel do conserto nao executou");
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    });
+    registro_tcg::injetar_a_plataforma_de_teste(injetada);
+    configuracao::devolver_de_teste(guardado);
+    cn::devolver_as_configuracoes(original).and(r)
+}

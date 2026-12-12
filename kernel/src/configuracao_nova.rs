@@ -260,6 +260,11 @@ pub(crate) struct Conferida {
     /// e trocadas —, com os bytes da mesma cópia do encenado: a previsão do
     /// PCR 7 (a I6.4).
     pub(crate) variaveis: Vec<(Variavel, Vec<u8>)>,
+    /// As variáveis que a configuração alvo declara sem trocá-las — as da
+    /// `C_a` —, com os bytes medidos deste boot: a linha de base do PCR 7,
+    /// conferida quando ele se prevê (o adversário da I6.4). Só no
+    /// `configure`.
+    pub(crate) herdadas: Vec<(Variavel, Vec<u8>)>,
 }
 
 /// Os bytes que vão vigorar para `arquivo`: os encenados, se o pedido o
@@ -854,11 +859,27 @@ fn conferir_com(
             os_que_vigoram(encenados, a).flatten().map(|b| (v, b))
         })
         .collect();
+    // As declaradas que o pedido não troca: as medidas deste boot — a `C_a`,
+    // sob a qual o `configure` roda.
+    let herdadas = match modo {
+        Modo::Configurar { .. } => Arquivo::TODOS
+            .into_iter()
+            .filter_map(|a| {
+                let v = a.variavel()?;
+                if vista.trocadas.iter().any(|(c, _)| c == a.relativo()) {
+                    return None;
+                }
+                medidos(a).map(|b| (v, b))
+            })
+            .collect(),
+        Modo::Confirmar { .. } => Vec::new(),
+    };
     Ok(Conferida {
         c: vista.c,
         trocadas: vista.trocadas,
         iniciador,
         variaveis,
+        herdadas,
     })
 }
 
@@ -946,7 +967,9 @@ fn plataforma_conhecida(trocadas: &[crate::configuracao::Trocada]) -> Result<(),
 ///   declarado, que confere a linha de base);
 /// - o PCR 7, se uma variável se declara de novo: o de agora para a `C_a` e
 ///   para a `C_c` o com as variáveis trocadas
-///   ([`crate::boot_medido::prever_o_pcr7`]); se nenhuma, o da `C_a` do
+///   ([`crate::boot_medido::prever_o_pcr7`]), e as declaradas que ficam —
+///   a linha de base — têm de ser as deste boot
+///   ([`crate::boot_medido::VARIAVEL_NAO_E_A_DECLARADA`]); se nenhuma, o da `C_a` do
 ///   journal, nas duas — a forma única do campo
 ///   ([`crate::slots::Configuracoes`]).
 ///
@@ -1018,6 +1041,25 @@ fn plataformas_previstas(conferida: &Conferida) -> Result<Plataformas, Falha> {
             .collect();
         let p7 = crate::boot_medido::prever_o_pcr7(registro.as_ref(), &novas, producao)
             .map_err(|e| recusa7(&e))?;
+        // A linha de base do PCR 7 (o adversário da I6.4), como a do PCR 4:
+        // cada variável que a configuração alvo declara sem trocar — herdada
+        // da `C_a`, do nascimento ou de uma versão que aprovava `plataforma/`
+        // sem a ler — é a deste boot. Senão a `C_c` declararia um valor que
+        // o selo dela não exige, e o quórum o leria como em vigor. Conserta-se
+        // no mesmo `configure`: declarando a de agora, ou tirando a
+        // declaração.
+        if !conferida.herdadas.is_empty() {
+            let herdadas: Vec<(Variavel, &[u8])> = conferida
+                .herdadas
+                .iter()
+                .map(|(v, b)| (*v, b.as_slice()))
+                .collect();
+            let base = crate::boot_medido::prever_o_pcr7(registro.as_ref(), &herdadas, producao)
+                .map_err(|e| recusa7(&e))?;
+            if base.previsto != base.agora {
+                return Err(recusa7(&crate::boot_medido::VARIAVEL_NAO_E_A_DECLARADA));
+            }
+        }
         // O mesmo cruzamento, para o PCR 7.
         if medido(7).is_some_and(|m| m != p7.agora) {
             return Err(recusa7(
