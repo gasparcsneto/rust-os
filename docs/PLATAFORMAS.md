@@ -191,13 +191,16 @@ falha alcançável antes do selo (a rede e o USB sobem antes) ou a memória.
 ## A operação até a C-3
 
 Os selos pedem os PCR 0, 2, 4 e 7 que o firmware mede. O PCR 4 se prevê
-numa troca do iniciador aprovada pelo quórum — a C-3 (p) do PCR 4, a I6.3,
-com o registro de eventos deste boot conferido depois do fecho (ver
-[ATUALIZACAO](ATUALIZACAO.md#a-troca-do-iniciador-a-c-3-p-do-pcr-4)) —; o
-resto, não: **atualizar o firmware, pôr um driver ou mudar as variáveis do
-Secure Boot tranca a identidade e as sementes**, e um firmware sem o
-registro de eventos (o ARM pelo `-kernel`, o firmware sem TCG2) não troca
-nem o iniciador. A regra para o operador está em
+numa troca do iniciador aprovada pelo quórum — a C-3 (p) do PCR 4, a I6.3 —,
+e o PCR 7 numa troca das variáveis `PK`, `KEK`, `db` e `dbx` aprovada pelo
+quórum — a C-3 (p) do PCR 7, a I6.4 —, os dois com o registro de eventos
+deste boot conferido depois do fecho (ver
+[ATUALIZACAO](ATUALIZACAO.md#a-troca-do-iniciador-a-c-3-p-do-pcr-4)); o
+resto, não: **atualizar o firmware, pôr um driver, ligar ou desligar o
+Secure Boot, ou mudar as variáveis fora do quórum, tranca a identidade e as
+sementes**, e um firmware sem o registro de eventos (o ARM pelo `-kernel`,
+o firmware sem TCG2) não troca nem o iniciador nem as variáveis. A regra
+para o operador está em
 [OPERACAO](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot);
-a previsão do Secure Boot (PCR 7) é a I6.4, e o estudo da (j), só para o
-firmware (PCR 0), trabalho seguinte; o PCR 2 não tem janela.
+o estudo da (j), só para o firmware (PCR 0), é trabalho seguinte; o PCR 2
+não tem janela, e prever as autoridades de um Secure Boot ligado é a C-c.

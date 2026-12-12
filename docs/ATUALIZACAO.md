@@ -320,17 +320,19 @@ hexadecimais minúsculos e uma quebra de linha), e a troca dele é um
 a mesma ordem A1–A6, o mesmo passo R e a mesma compactação. O que ela
 acrescenta é a **previsão** do PCR 4 da `C_c`:
 
-- **O interpretador de `plataforma/`** (`configuracao_nova`): só
-  `plataforma/iniciador` se troca nesta versão, com a grafia única; o
-  malformado, o removido e qualquer outro arquivo em `plataforma/` — também
-  no pedido conjunto — recusam na conferência. As variáveis do Secure Boot
-  (`plataforma/variaveis/`) são da I6.4.
-- **O `configure` que não troca o iniciador** copia a plataforma prevista da
-  `C_a` para a `C_c`, sem precisar do registro de eventos.
+- **O interpretador de `plataforma/`** (`configuracao_nova`): se trocam
+  `plataforma/iniciador`, com a grafia única, e as variáveis do Secure Boot
+  (a seção seguinte); o malformado, o iniciador removido e qualquer outro
+  arquivo em `plataforma/` — também no pedido conjunto — recusam na
+  conferência.
+- **O `configure` que não muda a plataforma** — nem o iniciador, nem uma
+  variável — copia a plataforma prevista da `C_a` para a `C_c`, sem precisar
+  do registro de eventos.
 - **O `configure` que troca** (e o pedido conjunto que troca) prevê, pelo
   registro de eventos **deste boot conferido depois do fecho** — nenhuma
   leitura nova, nem antes do fecho: um registro que não reproduz o PCR 4 não
-  dá previsão (`boot_medido::conferir_para_trocar_a_plataforma`). O PCR 4
+  dá previsão (`configuracao_nova::plataformas_previstas`, com
+  `boot_medido::prever_o_pcr4`). O PCR 4
   previsto é o dos mesmos eventos com a imagem trocada pelo Authenticode
   novo (`cadeia_tcg::prever_pcr4`), e o da `C_a`, o PCR 4 lido agora. Recusa,
   antes de gravar: sem o registro conferido; na compilação de produção, com
@@ -352,6 +354,49 @@ acrescenta é a **previsão** do PCR 4 da `C_c`:
 - O PCR 0 e o PCR 2 continuam os lidos agora, sempre: nenhuma janela os
   remove. O fluxo do operador está em
   [OPERACAO](OPERACAO.md#a-troca-do-iniciador-a-c-3-p-do-pcr-4).
+
+### As variáveis do Secure Boot (a C-3 (p) do PCR 7)
+
+As variáveis aprovadas moram na configuração medida, em
+`/etc/duke/plataforma/variaveis/<PK|KEK|db|dbx>` — os bytes **exatos** de
+cada uma, como o firmware as guarda e mede (para o `dbx`, a lista de
+assinaturas, sem o cabeçalho de autenticação) —, e a troca delas é o mesmo
+`configure` (R13-I6, I6.4). A declaração é declarativa: a variável omitida
+fica como a de agora, e remover o arquivo só tira a declaração, sem prever
+nada. O Duke **não** escreve as variáveis (a C-e): o operador as muda pelo
+setup do firmware ou por uma ferramenta do fabricante, fora do sistema.
+
+- **O interpretador** aceita os quatro arquivos com quaisquer bytes; o que
+  se confere é a previsão. Recusa na conferência, também no pedido
+  conjunto: `plataforma/variaveis/SecureBoot` — ligar ou desligar o Secure
+  Boot muda as autoridades, e prevê-las é a C-c —; outra variável
+  (desconhecida, fora de `PK`, `KEK`, `db` e `dbx`); e um arquivo estranho.
+- **O `configure` que declara uma variável** prevê o PCR 7 pelo mesmo
+  registro conferido depois do fecho (`boot_medido::prever_o_pcr7`, com a
+  `cadeia_tcg::prever_pcr7` pura): os eventos do PCR 7 deste boot, com o
+  resumo do `DRIVER_CONFIG` de cada variável declarada trocado pelo da
+  `UEFI_VARIABLE_DATA` com os bytes novos, **na forma que o evento de agora
+  usa** (a estrutura inteira ou só o dado); as `AUTHORITY` e as variáveis
+  não declaradas ficam como estão. A `C_a` guarda o PCR 7 lido agora —
+  cruzado com o da medição com que a identidade deste boot abriu —, e a
+  `C_c`, o previsto. O PCR 4 se prevê junto, sempre: o da `C_a` e o da `C_c`
+  são o de agora se o iniciador fica, e a linha de base vale também aqui (a
+  imagem do PCR 4 tem de ser o `plataforma/iniciador` da `C_a`). Recusa,
+  antes de gravar: sem o registro conferido; na compilação de produção, sem
+  a (g) válida; com o PCR 7 que o registro não reproduz, ou fora das regras
+  — um evento de variável sem a forma do resumo que se detecta, uma
+  variável fora da lista, **sem evento** neste boot ou repetida (a regra
+  pura exige o evento de cada uma das quatro) —; e com as recusas do PCR 4.
+  O iniciador e o `dbx` se trocam juntos num `configure` só: cada PCR se
+  prevê pelos eventos dele.
+- **A forma única** do campo (ver
+  [PERSISTENCIA](PERSISTENCIA.md#o-conjunto-vivo-e-a-previsão)): com a
+  candidata, as duas plataformas têm o PCR 7, ou nenhuma. O `configure`
+  que não declara variável copia o PCR 7 da `C_a` do journal para as duas.
+- **A confirmação** de uma `C_c` que muda a plataforma confere, no boot sob
+  ela, o PCR 4 (como na troca do iniciador) e o PCR 7 que o registro
+  reproduz igual ao previsto — defesa, como a do PCR 4. Depois, o A1–A6 de
+  sempre revoga as variáveis de antes.
 
 Os parâmetros assinados que a ação não usa recusam o pedido, com o
 motivo, antes de qualquer efeito — `pairs` fora da instalação conjunta,

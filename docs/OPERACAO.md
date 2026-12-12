@@ -409,15 +409,18 @@ Os selos da identidade pedem os PCR 0, 2, 4 e 7 que o firmware mede — o
 código do firmware (0), as ROMs das placas e os drivers que ele carrega
 (2), o iniciador na ESP (4) e as variáveis do Secure Boot (7) —, e o
 kernel, a cada selagem, os sela com os valores **de agora**, menos o PCR 4
-de uma troca do iniciador aprovada pelo quórum: a C-3 (p) do PCR 4 (R13-I6,
-I6.3) — ver [A troca do iniciador](#a-troca-do-iniciador-a-c-3-p-do-pcr-4),
-abaixo. Para o resto, até a (p) do Secure Boot (PCR 7, a I6.4) e o estudo
-da (j), só para o firmware (PCR 0) — trabalho seguinte; o PCR 2 não tem
-janela —:
+de uma troca do iniciador aprovada pelo quórum (a C-3 (p) do PCR 4, R13-I6,
+I6.3 — ver [A troca do iniciador](#a-troca-do-iniciador-a-c-3-p-do-pcr-4)) e
+o PCR 7 de uma troca das variáveis do Secure Boot aprovada pelo quórum (a
+C-3 (p) do PCR 7, a I6.4 — ver [As variáveis do Secure
+Boot](#as-variáveis-do-secure-boot-a-c-3-p-do-pcr-7)), abaixo. Para o resto,
+até o estudo da (j), só para o firmware (PCR 0) — trabalho seguinte; o PCR 2
+não tem janela —:
 
 - **Atualizar o firmware, pôr um driver ou uma placa com ROM, mudar as
-  variáveis do Secure Boot, ou trocar o iniciador por fora do quórum,
-  tranca a identidade e as chaves de assinatura.** O boot
+  variáveis do Secure Boot ou trocar o iniciador por fora do quórum, ou
+  ligar ou desligar o Secure Boot, tranca a identidade e as chaves de
+  assinatura.** O boot
   seguinte diz "a versao ou a configuracao nao sao as aprovadas para este
   selo", e a máquina sobe sem identidade nem persistência.
 - **Voltar ao que era** — quando o fabricante deixa voltar ao firmware de
@@ -461,8 +464,8 @@ O kernel não grava a ESP nem variável nenhuma.
    o registro que não reproduz o PCR 4; e com a imagem do PCR 4 que não é o
    `plataforma/iniciador` da `C_a` — "a plataforma de agora nao e a
    declarada". O arquivo tem de ter 64 dígitos hexadecimais minúsculos e uma
-   quebra de linha, não se remove, e nenhum outro arquivo entra em
-   `plataforma/` nesta versão. A configuração que não troca o iniciador não
+   quebra de linha, não se remove, e em `plataforma/` só entram, além dele,
+   as variáveis do Secure Boot (abaixo). A configuração que não troca o iniciador não
    precisa do registro. **A declaração errada** — ausente, ilegível ou de
    outro iniciador, herdada de uma versão de antes da previsão, que aprovava
    o arquivo sem o ler, ou de um nascimento de bancada — se conserta pelo
@@ -496,6 +499,51 @@ meio caminho", "a troca do iniciador cancelada", "a troca do iniciador
 cancelada num boot sob ela" e "a troca do iniciador com um Driver####
 antes" (`cargo xtask atualizacao`) a conferem, nas duas
 arquiteturas (o ARM pelo AAVMF `secboot`; o driver, só no x86).
+
+### As variáveis do Secure Boot (a C-3 (p) do PCR 7)
+
+As variáveis `PK`, `KEK`, `db` e `dbx` se trocam pelo mesmo caminho (R13-I6,
+I6.4): o operador declara os bytes **exatos** de cada uma que muda em
+`/etc/duke/plataforma/variaveis/<nome>` — para o `dbx`, a lista de
+assinaturas que o firmware guarda, sem o cabeçalho de autenticação do
+`SetVariable` —, e o kernel prevê o PCR 7 das variáveis novas pelo registro
+de eventos deste boot (os eventos do PCR 7, com o de cada variável declarada
+trocado pelo dos bytes novos, na forma que o firmware usa; as autoridades
+ficam como estão). A variável que não se declara fica como a de agora. **O
+Duke não escreve as variáveis**: elas mudam pelo setup do firmware ou por
+uma ferramenta do fabricante, fora do sistema, como a raiz.
+
+1. Grave os bytes novos em `<o /etc/duke novo>/plataforma/variaveis/dbx` (ou
+   `db`, `KEK`, `PK`).
+2. `configuration.stage` e o `configure` pelo quórum. O kernel recusa, antes
+   de gravar: `plataforma/variaveis/SecureBoot` — **ligar ou desligar o
+   Secure Boot fica fora da previsão**: muda as autoridades, e prevê-las é
+   uma decisão em aberto (a C-c) —; outra variável; sem o registro de
+   eventos conferido neste boot; na produção, a (g) inválida; o PCR 7 que o
+   registro não reproduz, ou com uma variável sem evento ou com um evento
+   sem a forma que se detecta; e as recusas do PCR 4 da troca do iniciador
+   (a linha de base declarada vale também aqui). O iniciador e as variáveis
+   se trocam juntos num `configure` só, se for o caso.
+3. Com a máquina desligada: `cargo xtask configuracao escrever` (a raiz), e
+   as variáveis novas pelo firmware.
+4. Reiniciar: sob a `C_c` e as variáveis novas, a identidade abre.
+5. `confirm-configuration` pelo quórum, nesse boot: o PCR 7 que o registro
+   reproduz tem de ser o previsto (e o PCR 4 o dele). Depois dela, as
+   variáveis de antes não abrem mais.
+6. **Voltar**, antes de confirmar: a raiz de antes e as variáveis de antes
+   abrem a `C_a`. O `cancel` revoga a `C_c` — também num boot sob ela: o
+   avanço sela a `C_a` com o PCR 7 que o journal guarda para ela.
+
+A meio caminho — a raiz nova com as variáveis de antes, ou as novas com a
+raiz de antes — nada abre. Os cenários "o dbx previsto", "o dbx trocado sem
+o configure ...", "o dbx cancelado num boot sob ele", "o iniciador e o dbx
+trocados juntos" e "o dbx previsto com a energia caindo" (`cargo xtask
+atualizacao`) a conferem nas duas arquiteturas: no ARM, o AAVMF `secboot`
+com as variáveis sem chaves está no modo de configuração, e o programa EFI
+de bancada (`bancada-efi/`, nunca publicado) grava o `dbx` pelo
+`SetVariable`; no x86, o OVMF da bancada não tem o Secure Boot (recusa o
+`SetVariable` do `dbx`), e a bancada põe o `dbx` na loja de variáveis — o
+firmware o mede igual.
 
 **O Authenticode do iniciador e a plataforma aprovada** (R13-I6, I6.2a). O
 firmware mede o iniciador no PCR 4 pelo resumo PE/COFF **Authenticode**
