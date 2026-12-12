@@ -770,23 +770,38 @@ fn opcao_de_carga(disco: &[u8], caminho: &str) -> Result<Vec<u8>, String> {
     Ok(o)
 }
 
-/// Acrescenta uma variável (NV, de boot e de execução) ao fim da loja de
-/// variáveis autenticadas do `vars` — o `OVMF_VARS`. A loja é a que começa no
-/// GUID `gEfiAuthenticatedVariableGuid`; as variáveis vêm depois do
-/// cabeçalho de 28 bytes, cada uma com o cabeçalho de 60, o nome, o valor e o
-/// alinhamento de 4.
+/// Acrescenta uma variável global (NV, de boot e de execução) ao fim da
+/// loja de variáveis do `vars` ([`acrescentar_variavel_com`]).
 fn acrescentar_variavel(vars: &mut [u8], nome: &str, valor: &[u8]) -> Result<(), String> {
-    let loja = guid(
-        0xaaf3_2c78,
-        0x947b,
-        0x439a,
-        [0xa1, 0x80, 0x2e, 0x14, 0x4e, 0xc3, 0x77, 0x92],
-    );
     let global = guid(
         0x8be4_df61,
         0x93ca,
         0x11d2,
         [0xaa, 0x0d, 0x00, 0xe0, 0x98, 0x03, 0x2b, 0x8c],
+    );
+    acrescentar_variavel_com(vars, &global, nome, 7, valor)
+}
+
+/// Acrescenta a variável `nome` do fornecedor `fornecedor`, com os
+/// `atributos`, ao fim da loja de variáveis autenticadas do `vars` — o
+/// `OVMF_VARS`. A loja é a que começa no GUID
+/// `gEfiAuthenticatedVariableGuid`; as variáveis vêm depois do cabeçalho de
+/// 28 bytes, cada uma com o cabeçalho de 60 — o contador monotônico, a hora
+/// e o índice da chave zerados —, o nome, o valor e o alinhamento de 4. O
+/// `dbx` dos cenários da C-3 (p) do PCR 7 no x86 entra por aqui
+/// ([`super::bancada_efi`]).
+pub(crate) fn acrescentar_variavel_com(
+    vars: &mut [u8],
+    fornecedor: &[u8; 16],
+    nome: &str,
+    atributos: u32,
+    valor: &[u8],
+) -> Result<(), String> {
+    let loja = guid(
+        0xaaf3_2c78,
+        0x947b,
+        0x439a,
+        [0xa1, 0x80, 0x2e, 0x14, 0x4e, 0xc3, 0x77, 0x92],
     );
     let base = vars
         .windows(16)
@@ -823,11 +838,11 @@ fn acrescentar_variavel(vars: &mut [u8], nome: &str, valor: &[u8]) -> Result<(),
     v[1] = 0x55; // StartId
     v[2] = 0x3F; // VAR_ADDED
     v[3] = 0;
-    v[4..8].copy_from_slice(&7u32.to_le_bytes()); // NV | BS | RT
+    v[4..8].copy_from_slice(&atributos.to_le_bytes());
     v[8..36].fill(0); // o contador monotônico, a hora e o índice da chave
     v[36..40].copy_from_slice(&(nome_u.len() as u32).to_le_bytes());
     v[40..44].copy_from_slice(&(valor.len() as u32).to_le_bytes());
-    v[44..60].copy_from_slice(&global);
+    v[44..60].copy_from_slice(fornecedor);
     v[60..60 + nome_u.len()].copy_from_slice(&nome_u);
     v[60 + nome_u.len()..].copy_from_slice(valor);
     Ok(())
@@ -918,6 +933,11 @@ pub(crate) struct Cenario {
     /// cenário: o que uma máquina de verdade faz, e o que o `Boot####` do
     /// primeiro boot muda no segundo.
     vars_persistentes: bool,
+    /// O `dbx` com a lista de [`DBX_DA_MEDICAO`] nas variáveis, pelo programa
+    /// EFI de bancada ([`super::bancada_efi`], a I6.4): o PCR 7 muda, e só
+    /// ele. Os registros dele são os do `dbx` dos testes da previsão do PCR
+    /// 7 (`atualizacao/tests/registros/*-dbx.*`).
+    dbx: bool,
     /// Núcleos.
     nucleos: u32,
 }
@@ -940,6 +960,7 @@ impl Cenario {
             outro_iniciador: false,
             driver: false,
             vars_persistentes: false,
+            dbx: false,
             nucleos: 4,
         }
     }
@@ -993,6 +1014,10 @@ fn cenarios(arch: Arquitetura) -> Vec<Cenario> {
             vars_persistentes: true,
             ..Cenario::base("vars-persistidas")
         },
+        Cenario {
+            dbx: true,
+            ..Cenario::base("dbx")
+        },
     ];
     if arch == Arquitetura::X86_64 {
         v.insert(
@@ -1004,6 +1029,17 @@ fn cenarios(arch: Arquitetura) -> Vec<Cenario> {
         );
     }
     v
+}
+
+/// As sementes do `dbx` do cenário `dbx`: a lista de resumos que
+/// [`super::bancada_efi::lista_de_resumos`] monta com elas são os bytes que
+/// os testes da previsão do PCR 7 declaram.
+pub(crate) const DBX_DA_MEDICAO: [&[u8]; 2] =
+    [b"duke: o dbx da medicao, 1", b"duke: o dbx da medicao, 2"];
+
+/// Os bytes do `dbx` do cenário `dbx`.
+pub(crate) fn dbx_da_medicao() -> Vec<u8> {
+    super::bancada_efi::lista_de_resumos(&DBX_DA_MEDICAO)
 }
 
 /// O que um boot de um cenário deu.
@@ -1239,6 +1275,17 @@ fn um_boot(ins: &Insumos, c: &Cenario, vez: u32) -> Result<(Boot, String), Strin
                 .map_err(|e| format!("{}: {e}", ins.disco_com_driver.display()))?;
             registrar_o_driver(&mut bytes, &disco, CAMINHO_NA_OPCAO)?;
             std::fs::write(&vars, bytes).map_err(|e| format!("{}: {e}", vars.display()))?;
+        }
+        if c.dbx {
+            let feito = super::bancada_efi::variaveis_com_o_dbx(
+                ins.arch,
+                &codigo,
+                &modelo,
+                &dbx_da_medicao(),
+                &vars,
+                &ins.dir.join("bancada-efi"),
+            )?;
+            println!("[medicao]   {feito}");
         }
     }
     let tpm = Swtpm::ligar(&ins.dir.join(format!("tpm-{}-{vez}", c.nome)))?;

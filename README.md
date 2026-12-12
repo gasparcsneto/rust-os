@@ -584,6 +584,9 @@ iniciador/src/       a aplicação UEFI que o firmware carrega da ESP
     ├── x86_64.rs    o que o Duke precisa saber sobre o x86_64
     └── aarch64.rs   o que o Duke precisa saber sobre o aarch64
 
+bancada-efi/src/     o programa EFI só de bancada (R13-I6, I6.4), nunca publicado
+└── main.rs          muda o `dbx` no modo de configuração pelo `SetVariable` e encadeia o iniciador: os cenários da C-3 (p) do PCR 7
+
 protocolo/src/       as ABIs: do iniciador com o kernel, e do kernel com os programas
 ├── lib.rs           o que é entregue ao kernel, com mágica e versão
 ├── json.rs          JSON sem alocação (streaming + varredura), do kernel e dos programas
@@ -916,6 +919,7 @@ xtask/src/
 ├── main.rs          a ferramenta de build, teste e diagnóstico do projeto
 ├── atualizar.rs     a bancada da atualização A/B: a máquina de produção pelo firmware, a versão nova instalada, tentada, confirmada ou desfeita, as recusas, a concorrência e as quedas em cada fronteira
 ├── botao.rs         a bancada do botão de energia: o `system_powerdown` do emulador nas imagens de desenvolvimento e de produção — o desligamento pelo gate, as gravações, dois apertos, o reinício a caminho, o corte, o aperto cedo, sem persistência, a política que nega
+├── bancada_efi.rs   o programa EFI de bancada (R13-I6, I6.4): compilá-lo, o disco dele, e as variáveis do firmware com um `dbx` novo — no ARM pelo `SetVariable` do programa, no modo de configuração; no x86, cujo OVMF não tem o Secure Boot, na loja de variáveis
 ├── bancada_sdk.rs   a bancada do SDK: duas máquinas, o modelo de fora do repositório instalado pelo gate no armazém das duas e falando entre elas, o eco-malha com clientes daqui e de lá e o teto da relação, os dois sentidos, a conversa pelo teclado, as medidas do aviso e da vazão, e a revogação no meio — nos quatro pares
 ├── canal_tcp.rs     o canal do agente por TCP do lado de fora: a porta encaminhada, e a ponte da suíte — `xtask/bancada/ponte.py`
 ├── codigo.rs        o código publicado: fora da imagem, selado pelos editores da bancada, servido pelo HTTP dela em `/codigo`

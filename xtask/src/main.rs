@@ -15,6 +15,7 @@
 //! `A` é `x86_64` (padrão) ou `aarch64`. Aceita também `--release`.
 
 mod atualizar;
+mod bancada_efi;
 mod bancada_sdk;
 mod botao;
 mod canal_tcp;
@@ -7000,6 +7001,68 @@ fn conferir_servidor_de_hora_so_na_suite(raiz: &Path) -> Result<Vec<String>, Str
     }
     if !achou {
         fora.push("a suíte não pede o servidor de hora de teste: a conferência está cega".into());
+    }
+    Ok(fora)
+}
+
+/// O programa EFI de bancada (`bancada-efi/`, a I6.4) só se alcança das
+/// bancadas: o módulo dele (`xtask/src/bancada_efi.rs`) só é usado pela
+/// bancada da atualização, pela da identidade e pela medição, e nenhuma
+/// outra fonte do `xtask`
+/// — o `publicar`, o `provisionar`, a montagem da imagem de produção — nem
+/// um workflow cita o diretório dele. Devolve as linhas que o citam fora
+/// delas.
+fn conferir_bancada_efi_so_na_bancada(raiz: &Path) -> Result<Vec<String>, String> {
+    const QUEM_USA: [&str; 5] = [
+        "xtask/src/bancada_efi.rs",
+        "xtask/src/atualizar.rs",
+        "xtask/src/medicao.rs",
+        "xtask/src/identidade.rs",
+        "xtask/src/main.rs",
+    ];
+    let mut fora = Vec::new();
+    let mut usado = 0;
+    percorrer_fontes(&raiz.join("xtask/src"), &mut |caminho| {
+        let relativo = caminho
+            .strip_prefix(raiz)
+            .unwrap_or(caminho)
+            .display()
+            .to_string();
+        let texto = std::fs::read_to_string(caminho)
+            .map_err(|e| format!("não foi possível ler {relativo}: {e}"))?;
+        for (n, linha) in texto.lines().enumerate() {
+            let codigo = linha.split("//").next().unwrap_or("");
+            if !codigo.contains("bancada_efi") && !codigo.contains("bancada-efi") {
+                continue;
+            }
+            if QUEM_USA.contains(&relativo.as_str()) {
+                if QUEM_USA[1..4].contains(&relativo.as_str()) {
+                    usado += 1;
+                }
+            } else {
+                fora.push(format!(
+                    "{relativo}:{}: o programa EFI de bancada fora das bancadas: {}",
+                    n + 1,
+                    linha.trim()
+                ));
+            }
+        }
+        Ok(())
+    })?;
+    let workflows = raiz.join(".github/workflows");
+    if let Ok(dir) = std::fs::read_dir(&workflows) {
+        for e in dir.flatten() {
+            let texto = std::fs::read_to_string(e.path()).unwrap_or_default();
+            if texto.contains("bancada-efi") || texto.contains("bancada_efi") {
+                fora.push(format!(
+                    ".github/workflows/{}: cita o programa EFI de bancada",
+                    e.file_name().to_string_lossy()
+                ));
+            }
+        }
+    }
+    if usado == 0 {
+        fora.push("as bancadas nao usam o programa EFI de bancada: a conferencia esta cega".into());
     }
     Ok(fora)
 }
@@ -22137,6 +22200,8 @@ fn conferir_ponto_unico_de_decisao() -> Result<ExitCode, String> {
     // E o servidor de hora da bancada de tempo é outra implementação: o que
     // ele responde não sai do código que o kernel usa para conferir.
     fora.extend(conferir_servidor_da_bancada_a_parte(&raiz)?);
+    // O programa EFI de bancada nunca entra na produção.
+    fora.extend(conferir_bancada_efi_so_na_bancada(&raiz)?);
     // A chamada legítima tem de existir: uma busca que não acha nem ela
     // está procurando a coisa errada, e passaria por qualquer atalho.
     for ((chamada, donos), quantas) in CHAMADAS_PROTEGIDAS.iter().zip(&achadas) {
@@ -22341,6 +22406,7 @@ fn conferir_arvore_do_readme() -> Result<ExitCode, String> {
     for sub in [
         "kernel/src",
         "iniciador/src",
+        "bancada-efi/src",
         "atualizacao/src",
         "protocolo/src",
         "tipografia/src",
@@ -22610,6 +22676,7 @@ fn conferir_blocos_unsafe() -> Result<ExitCode, String> {
     for sub in [
         "kernel/src",
         "iniciador/src",
+        "bancada-efi/src",
         "atualizacao/src",
         "protocolo/src",
         "tipografia/src",

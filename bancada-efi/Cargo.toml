@@ -1,0 +1,23 @@
+[package]
+# O programa EFI **só de bancada** (a I6.4 da R13-I6): muda as variáveis do
+# Secure Boot no modo de configuração e encadeia o iniciador, para os
+# cenários da C-3 (p) do PCR 7. Nunca se publica nem entra numa imagem de
+# produção: só o `xtask` o compila, para a bancada da atualização e para a
+# medição (`xtask/src/bancada_efi.rs`).
+name = "bancada-efi"
+version = "0.1.0"
+edition = "2024"
+description = "Programa EFI de bancada do Duke: muda o dbx no modo de configuracao e encadeia o iniciador"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Workspace próprio, pela razão do iniciador: o alvo é o da UEFI.
+[workspace]
+
+[dependencies]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
