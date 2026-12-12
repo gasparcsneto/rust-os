@@ -1413,34 +1413,16 @@ fn ler_o_kernel(
         return Err("o kernel tem tamanho implausivel");
     }
 
-    // Páginas, e não pool: o kernel vai ficar na memória depois que os
-    // serviços de boot saírem de cena, e o que o pool entrega o firmware
-    // considera dele. É a mesma distinção que fará diferença na etapa em que
-    // este buffer virar o kernel carregado.
-    let paginas = tamanho.div_ceil(efi::PAGINA);
-    let mut base = 0u64;
-    // SAFETY: os tipos são os documentados e `base` é uma local que recebe o
-    // endereço.
-    let status = unsafe {
-        (boot.alocar_paginas)(
-            efi::ALOCAR_QUALQUER,
-            efi::memoria::DADOS_DO_CARREGADOR,
-            paginas as usize,
-            &mut base,
-        )
-    };
-    if efi::deu_errado(status) || base == 0 {
-        relatar!(
-            "ERRO o firmware recusou {} paginas ({:#x})",
-            paginas,
-            status
-        );
-        return Err("nao ha memoria para o kernel");
-    }
-
-    // SAFETY: o firmware acabou de reservar estas páginas para nós, e
-    // `tamanho` cabe nelas por construção.
-    let destino = unsafe { core::slice::from_raw_parts_mut(base as *mut u8, tamanho as usize) };
+    // Páginas que só valem até o salto, como as do kernel de um slot: a
+    // carga copia o arquivo para a imagem, e o kernel recebe estas no
+    // alocador de frames — ver `slots::paginas_ate_o_salto`.
+    let tudo =
+        slots::paginas_ate_o_salto(boot, tamanho).map_err(|_| "nao ha memoria para o kernel")?;
+    // `tamanho` cabe nas páginas por construção; a divisão consome a
+    // referência, e a parte do arquivo continua `'static`.
+    let paginas = tudo.len() / efi::PAGINA as usize;
+    let base = tudo.as_ptr() as u64;
+    let (destino, _) = <[u8]>::split_at_mut(tudo, tamanho as usize);
 
     // A leitura pode voltar curta, como qualquer leitura. O laço é o que
     // separa "leu o kernel" de "leu o começo do kernel e acreditou".

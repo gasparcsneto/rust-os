@@ -9645,6 +9645,25 @@ duração ou de consumidores comerciais sensíveis; e as demais do dossiê.
   alternativas — a máquina da suíte com 192 MiB, o caso com dois programas,
   um teto menor no passo do `compressao`, a compressão antes dos casos dos
   dispositivos — ficaram sem uso.
+
+  **Fechado em 12 de dezembro de 2026**, quando a margem acabou de novo: a
+  série local de `a5ab9e0` (a I6.4) reprovou o caso com o mesmo pânico —
+  1327 de 1328 —, com 16 370 frames livres no boot, 90 a menos que em
+  `ec85f68`. Uma sonda temporária, sem commit, mediu numa rodada só do caso
+  12 107 frames livres antes dele e 68 no pior momento; a do `193d3b4`
+  tinha medido 12 936 antes, e o que o boot consome até a suíte é o mesmo
+  nas duas (4 263 frames): a perda inteira é a do kernel de teste maior,
+  que conta duas vezes. A escolha [B] pendente: o iniciador lê o arquivo do
+  kernel — o do slot e o da ESP — em páginas de dados dos serviços de boot
+  (`slots::paginas_ate_o_salto`), e não do carregador. A carga copia o
+  arquivo para a imagem antes do salto, e nada o lê depois: a entrega leva
+  os campos copiados (a entrada, a base, o arranque), e o registro do TCG
+  continua nas páginas do carregador. Depois do `ExitBootServices`, o
+  `salto::classificar` já declara utilizáveis os dados dos serviços de
+  boot, e o kernel recebe essas páginas no alocador de frames. Sem
+  liberar nada antes do salto, nenhuma referência ao arquivo fica
+  pendurada. Na rodada do caso: 32 MiB retidos em vez de 57, 22 745 frames
+  livres no boot (+6 375, as páginas do arquivo do slot), e o caso passa.
 - **A morte de um processo por uma falha, na auditoria** (do #451, no lote
   B do #448): o processo que lê o contador de ciclos — como o que executa
   uma instrução privilegiada ou lê a memória do kernel — morre pela falha

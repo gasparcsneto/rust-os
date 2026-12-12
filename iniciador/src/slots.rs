@@ -115,17 +115,33 @@ pub(crate) fn paginas(
     boot: &efi::ServicosDeBoot,
     bytes: u64,
 ) -> Result<&'static mut [u8], &'static str> {
+    paginas_do_tipo(boot, bytes, efi::memoria::DADOS_DO_CARREGADOR)
+}
+
+/// Páginas que só valem até o salto: as do arquivo do kernel, que a carga
+/// copia para a imagem e que ninguém lê depois. São dados dos serviços de
+/// boot, e não do carregador: depois do `ExitBootServices` a entrega as
+/// diz utilizáveis (`salto::classificar`), e o kernel as recebe no
+/// alocador de frames, em vez de as ver retidas até o fim — o arquivo do
+/// kernel de teste de debug passa de 25 MiB, numa máquina de 128. Até o
+/// salto, são nossas como as outras.
+pub(crate) fn paginas_ate_o_salto(
+    boot: &efi::ServicosDeBoot,
+    bytes: u64,
+) -> Result<&'static mut [u8], &'static str> {
+    paginas_do_tipo(boot, bytes, efi::memoria::DADOS_DE_BOOT)
+}
+
+fn paginas_do_tipo(
+    boot: &efi::ServicosDeBoot,
+    bytes: u64,
+    tipo: u32,
+) -> Result<&'static mut [u8], &'static str> {
     let quantas = bytes.div_ceil(efi::PAGINA).max(1);
     let mut base = 0u64;
     // SAFETY: os tipos são os documentados e `base` é uma local.
-    let status = unsafe {
-        (boot.alocar_paginas)(
-            efi::ALOCAR_QUALQUER,
-            efi::memoria::DADOS_DO_CARREGADOR,
-            quantas as usize,
-            &mut base,
-        )
-    };
+    let status =
+        unsafe { (boot.alocar_paginas)(efi::ALOCAR_QUALQUER, tipo, quantas as usize, &mut base) };
     if efi::deu_errado(status) || base == 0 {
         relatar!(
             "ERRO o firmware recusou {} paginas ({:#x})",
@@ -360,7 +376,7 @@ impl Slots<'_> {
         let inicio = faixa
             .bloco_de(KERNEL_EM, tam)
             .ok_or("o kernel nao cabe no slot")?;
-        let kernel = paginas(self.boot, (tamanho as u64).next_multiple_of(tam))?;
+        let kernel = paginas_ate_o_salto(self.boot, (tamanho as u64).next_multiple_of(tam))?;
         let mut r = Resumidor::novo();
         let mut crc = crate::crc32::Parcial::nova();
         let mut lidos = 0usize;
