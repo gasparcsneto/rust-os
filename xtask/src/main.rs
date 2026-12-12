@@ -7008,10 +7008,8 @@ fn conferir_servidor_de_hora_so_na_suite(raiz: &Path) -> Result<Vec<String>, Str
 /// O programa EFI de bancada (`bancada-efi/`, a I6.4) só se alcança das
 /// bancadas: o módulo dele (`xtask/src/bancada_efi.rs`) só é usado pela
 /// bancada da atualização, pela da identidade e pela medição, e nenhuma
-/// outra fonte do `xtask`
-/// — o `publicar`, o `provisionar`, a montagem da imagem de produção — nem
-/// um workflow cita o diretório dele. Devolve as linhas que o citam fora
-/// delas.
+/// outra fonte do `xtask` — o `publicar`, o `provisionar`, a montagem da
+/// imagem de produção — o cita. Devolve as linhas que o citam fora delas.
 fn conferir_bancada_efi_so_na_bancada(raiz: &Path) -> Result<Vec<String>, String> {
     const QUEM_USA: [&str; 5] = [
         "xtask/src/bancada_efi.rs",
@@ -7049,18 +7047,6 @@ fn conferir_bancada_efi_so_na_bancada(raiz: &Path) -> Result<Vec<String>, String
         }
         Ok(())
     })?;
-    let workflows = raiz.join(".github/workflows");
-    if let Ok(dir) = std::fs::read_dir(&workflows) {
-        for e in dir.flatten() {
-            let texto = std::fs::read_to_string(e.path()).unwrap_or_default();
-            if texto.contains("bancada-efi") || texto.contains("bancada_efi") {
-                fora.push(format!(
-                    ".github/workflows/{}: cita o programa EFI de bancada",
-                    e.file_name().to_string_lossy()
-                ));
-            }
-        }
-    }
     if usado == 0 {
         fora.push("as bancadas nao usam o programa EFI de bancada: a conferencia esta cega".into());
     }

@@ -204,3 +204,8 @@ para o operador está em
 [OPERACAO](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot);
 o estudo da (j), só para o firmware (PCR 0), é trabalho seguinte; o PCR 2
 não tem janela, e prever as autoridades de um Secure Boot ligado é a C-c.
+Um carregador intermediário — um programa EFI que encadeia o iniciador,
+como o `shim` — põe duas imagens no PCR 4: a produção não nasce (a (g),
+`pcr4=imagens; pcr4=nao declarado`), e a (p) não prevê nada sobre ele (o
+cenário "o iniciador encadeado por outro programa EFI" da bancada da
+identidade, nas duas arquiteturas, com o programa EFI de bancada).

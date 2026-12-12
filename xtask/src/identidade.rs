@@ -559,6 +559,10 @@ const CENARIOS: &[Cenario] = &[
         rodar: a_producao_pelo_aavmf_sem_secboot,
     },
     Cenario {
+        nome: "o iniciador encadeado por outro programa EFI: o PCR 4 com duas imagens, e a compilacao de producao recusa nascer pela (g), com o detalhe exato",
+        rodar: a_producao_encadeada,
+    },
+    Cenario {
         nome: "a chave em arquivo: a compilacao de producao a recusa antes do selo; a de bancada a usa",
         rodar: a_chave_em_arquivo,
     },
@@ -752,7 +756,19 @@ fn recusa_da_producao(
     firmware: Option<(&str, &str)>,
     esperados: impl FnOnce(&str) -> Vec<(String, String)>,
 ) -> Result<String, String> {
+    recusa_da_producao_com(b, firmware, |_| Ok(()), esperados)
+}
+
+/// [`recusa_da_producao`], com o disco de produção mudado por `preparar`
+/// antes do boot.
+fn recusa_da_producao_com(
+    b: &Bancada,
+    firmware: Option<(&str, &str)>,
+    preparar: impl FnOnce(&std::path::Path) -> Result<(), String>,
+    esperados: impl FnOnce(&str) -> Vec<(String, String)>,
+) -> Result<String, String> {
     b.disco_novo_de(&b.molde_de_producao)?;
+    preparar(&b.disco)?;
     let mut m = match firmware {
         Some((codigo, variaveis)) => b.ligar_com_o_firmware(codigo, variaveis)?,
         None => b.ligar()?,
@@ -881,6 +897,32 @@ fn a_producao_pelo_aavmf_sem_secboot(b: &Bancada) -> Result<String, String> {
     Ok(format!(
         "pelo {codigo} (o iniciador diz {palavra}): a producao recusou ({detalhe}); a de bancada nasceu {}",
         &sigilo::hex(&publica)[..8]
+    ))
+}
+
+/// O iniciador encadeado por outro programa EFI (o `encadear` do programa
+/// de bancada, a I6.4): o firmware mede as duas imagens no PCR 4, e a
+/// produção recusa nascer pela (g) — a localidade 0, as imagens demais no
+/// PCR 4 e o iniciador declarado que não se acha nele, porque não há a
+/// imagem única —, com o detalhe exato, sem nada na área nem no TPM. Um
+/// carregador intermediário não passa pela (g), e a (p) do PCR 4 não o
+/// prevê (`boot_medido::IMAGENS_NO_PCR4`).
+fn a_producao_encadeada(b: &Bancada) -> Result<String, String> {
+    let arch = b.arch;
+    let detalhe = recusa_da_producao_com(
+        b,
+        None,
+        |disco| super::bancada_efi::encadear_no_disco(arch, disco),
+        |_| {
+            vec![
+                criterio(Falha::Localidade(0)),
+                criterio(Falha::ImagensDemaisNoPcr4),
+                criterio(Falha::IniciadorNaoDeclarado),
+            ]
+        },
+    )?;
+    Ok(format!(
+        "o iniciador encadeado: a producao recusou ({detalhe})"
     ))
 }
 
