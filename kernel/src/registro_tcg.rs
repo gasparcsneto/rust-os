@@ -996,10 +996,12 @@ pub(crate) fn falhas_do_nascimento() -> Option<(Vec<String>, Vec<String>)> {
     })
 }
 
-/// O que a (p) do PCR 4 (a C-3, a I6.3) lê da cadeia de depois do fecho
-/// deste boot: pequeno, e extraído dentro da trava — a cadeia tem uns 3 KiB,
-/// e o `configure` roda no fio do gate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// O que a (p) (a C-3: o PCR 4, a I6.3, e o PCR 7, a I6.4) lê da cadeia de
+/// depois do fecho deste boot: pequeno, e extraído dentro da trava — a
+/// cadeia tem uns 3 KiB, e o `configure` roda no fio do gate. O resumo do
+/// PCR 7 (quase 1 KiB) vai numa caixa: na depuração cada cópia do resumo
+/// ocupa a pilha do fio, e a do quórum passa pela conferência inteira.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResumoDaPlataforma {
     /// Se houve registro conferido: a cadeia foi avaliada. Sem ele — o
     /// `-kernel`, o firmware sem TCG2, o registro recusado —, nada se prevê.
@@ -1010,6 +1012,9 @@ pub struct ResumoDaPlataforma {
     pub imagens: u32,
     /// O resumo do PCR 4, se ele reproduziu o lido e passou nas regras.
     pub resumo4: Option<cadeia_tcg::Resumo4>,
+    /// O resumo do PCR 7, se ele reproduziu o lido e passou nas regras —
+    /// nada opaco, cada variável na forma que o evento conferido diz.
+    pub resumo7: Option<Box<cadeia_tcg::Resumo7>>,
 }
 
 impl ResumoDaPlataforma {
@@ -1021,12 +1026,14 @@ impl ResumoDaPlataforma {
                 valida: c.valida(),
                 imagens: a.imagens_no_pcr4(),
                 resumo4: a.resumo4().copied(),
+                resumo7: a.resumo7().map(|r| Box::new(*r)),
             },
             Err(_) => ResumoDaPlataforma {
                 avaliada: false,
                 valida: false,
                 imagens: 0,
                 resumo4: None,
+                resumo7: None,
             },
         }
     }
@@ -1038,7 +1045,7 @@ impl ResumoDaPlataforma {
 /// nova: é a cadeia guardada (a (p) não lê o registro antes do fecho).
 pub(crate) fn plataforma_depois_do_fecho() -> Option<ResumoDaPlataforma> {
     #[cfg(feature = "modo-teste")]
-    if let Some(injetada) = crate::arch::sem_interrupcoes(|| *PLATAFORMA_INJETADA.lock()) {
+    if let Some(injetada) = crate::arch::sem_interrupcoes(|| PLATAFORMA_INJETADA.lock().clone()) {
         return injetada;
     }
     crate::arch::sem_interrupcoes(|| {

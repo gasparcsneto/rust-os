@@ -498,7 +498,7 @@ pub fn conferir_e_montar() {
 
 /// As configurações aprovadas que o journal guarda no estado da
 /// atualização (R13-I4, §8.1): o `C_a` da ativa e o `C_c` da candidata, se
-/// há uma, e a plataforma prevista de cada uma (a C-3 (p), a I6.3). **Só
+/// há uma, e a plataforma prevista de cada uma (a C-3 (p), a I6.3 e a I6.4). **Só
 /// servem às funções de selar** — a previsão do conjunto vivo, a
 /// reconstrução da área, o passo R. Nenhum caminho aceita ou recusa uma
 /// configuração comparando a raiz com elas.
@@ -512,37 +512,46 @@ pub struct Configuracoes {
     pub plataformas: Plataformas,
 }
 
-/// A plataforma prevista de uma configuração aprovada (a C-3 (p), a I6.3):
-/// os PCR do firmware que a previsão do selo põe no lugar dos lidos agora
-/// para os membros dela ([`crate::selo::prever`]). Um PCR ausente é o de
-/// agora — a linha de base, como antes da (p).
+/// A plataforma prevista de uma configuração aprovada (a C-3 (p), a I6.3 e
+/// a I6.4): os PCR do firmware que a previsão do selo põe no lugar dos lidos
+/// agora para os membros dela ([`crate::selo::prever`]). Um PCR ausente é o
+/// de agora — a linha de base, como antes da (p).
 ///
-/// Só o PCR 4 (o iniciador) nesta versão. O lugar do PCR 7 (as variáveis do
-/// Secure Boot, a I6.4) já existe no campo ([`TAM_DA_PLATAFORMA`]): esta
-/// versão nunca o grava, e recusa lê-lo — um journal que o tenha é de uma
-/// versão que o prevê.
+/// O PCR 4 (o iniciador, a I6.3) e o PCR 7 (as variáveis do Secure Boot, a
+/// I6.4). O PCR 0 e o 2 nunca se preveem.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Plataforma {
     /// O PCR 4 previsto; `None`, o de agora.
     pub pcr4: Option<[u8; TAM_RESUMO]>,
+    /// O PCR 7 previsto; `None`, o de agora.
+    pub pcr7: Option<[u8; TAM_RESUMO]>,
 }
 
 impl Plataforma {
     /// A plataforma de agora: nenhum PCR previsto.
-    pub const DE_AGORA: Plataforma = Plataforma { pcr4: None };
+    pub const DE_AGORA: Plataforma = Plataforma {
+        pcr4: None,
+        pcr7: None,
+    };
 
-    /// A forma no campo: a máscara, o PCR 4 e o lugar do PCR 7, sempre zero
-    /// nesta versão.
+    /// A forma no campo: a máscara, o PCR 4 e o PCR 7 — zero no lugar de um
+    /// ausente.
     fn em_bytes(&self, v: &mut Vec<u8>) {
-        let mascara = if self.pcr4.is_some() { COM_O_PCR4 } else { 0 };
+        let mut mascara = 0;
+        if self.pcr4.is_some() {
+            mascara |= COM_O_PCR4;
+        }
+        if self.pcr7.is_some() {
+            mascara |= COM_O_PCR7;
+        }
         v.push(mascara);
         v.extend_from_slice(&self.pcr4.unwrap_or([0; TAM_RESUMO]));
-        v.extend_from_slice(&[0; TAM_RESUMO]);
+        v.extend_from_slice(&self.pcr7.unwrap_or([0; TAM_RESUMO]));
     }
 
     /// A plataforma de [`TAM_DA_PLATAFORMA`] bytes. Uma forma só para cada
-    /// plataforma: um bit da máscara que esta versão não conhece, o PCR 7, e
-    /// os bytes de um PCR ausente que não são zero, recusam.
+    /// plataforma: um bit da máscara que esta versão não conhece, e os bytes
+    /// de um PCR ausente que não são zero, recusam.
     fn dos_bytes(b: &[u8]) -> Result<Plataforma, &'static str> {
         let [mascara, resto @ ..] = b else {
             return Err("a plataforma prevista no journal nao tem o tamanho");
@@ -550,24 +559,24 @@ impl Plataforma {
         if resto.len() != 2 * TAM_RESUMO {
             return Err("a plataforma prevista no journal nao tem o tamanho");
         }
-        if mascara & COM_O_PCR7 != 0 {
-            return Err("a plataforma prevista no journal tem o PCR 7, que esta versao nao preve");
-        }
-        if mascara & !COM_O_PCR4 != 0 {
+        if mascara & !(COM_O_PCR4 | COM_O_PCR7) != 0 {
             return Err("a plataforma prevista no journal tem uma marca desconhecida");
         }
         let (pcr4, pcr7) = resto.split_at(TAM_RESUMO);
-        if pcr7.iter().any(|&x| x != 0)
-            || (mascara & COM_O_PCR4 == 0 && pcr4.iter().any(|&x| x != 0))
-        {
-            return Err("a plataforma prevista no journal tem bytes num PCR ausente");
-        }
+        let ler = |bit: u8, bytes: &[u8]| -> Result<Option<[u8; TAM_RESUMO]>, &'static str> {
+            if mascara & bit == 0 {
+                if bytes.iter().any(|&x| x != 0) {
+                    return Err("a plataforma prevista no journal tem bytes num PCR ausente");
+                }
+                return Ok(None);
+            }
+            let mut r = [0u8; TAM_RESUMO];
+            r.copy_from_slice(bytes);
+            Ok(Some(r))
+        };
         Ok(Plataforma {
-            pcr4: (mascara & COM_O_PCR4 != 0).then(|| {
-                let mut r = [0u8; TAM_RESUMO];
-                r.copy_from_slice(pcr4);
-                r
-            }),
+            pcr4: ler(COM_O_PCR4, pcr4)?,
+            pcr7: ler(COM_O_PCR7, pcr7)?,
         })
     }
 }
@@ -590,11 +599,11 @@ impl Plataformas {
 }
 
 /// O tamanho de uma plataforma no campo: a máscara (um byte), o PCR 4 e o
-/// lugar do PCR 7.
+/// PCR 7.
 pub const TAM_DA_PLATAFORMA: usize = 1 + 2 * TAM_RESUMO;
 /// O bit da máscara do PCR 4 previsto.
 const COM_O_PCR4: u8 = 1;
-/// O bit do PCR 7 previsto: o lugar da I6.4.
+/// O bit da máscara do PCR 7 previsto (a I6.4).
 const COM_O_PCR7: u8 = 2;
 
 impl Configuracoes {
@@ -680,6 +689,20 @@ impl Configuracoes {
         // manteria. Nenhum caminho a grava ([`anotar_com_as_configuracoes`]).
         if b.len() > 2 * TAM_RESUMO && c.plataformas.ativa.pcr4.is_none() {
             return Err("a plataforma prevista no journal nao tem o PCR 4 da configuracao ativa");
+        }
+        // O PCR 7 pela mesma razão (a I6.4): a `C_c` com o PCR 7 previsto e a
+        // `C_a` sem ele deixaria o passo R, num boot sob a `C_c` — as
+        // variáveis novas —, selar a `C_a` para o PCR 7 de agora. Com a
+        // candidata, as duas o têm, ou nenhuma: o `configure` que troca as
+        // variáveis grava o de agora e o previsto, e o que não as troca copia
+        // o da `C_a` para a `C_c`.
+        if c.candidata.is_some()
+            && b.len() > 2 * TAM_RESUMO
+            && c.plataformas.ativa.pcr7.is_some() != c.plataformas.candidata.pcr7.is_some()
+        {
+            return Err(
+                "a plataforma prevista no journal tem o PCR 7 numa configuracao e nao na outra",
+            );
         }
         Ok(Some(c))
     }

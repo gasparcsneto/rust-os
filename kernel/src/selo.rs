@@ -745,18 +745,22 @@ pub fn cresce(antes: &[Membro], depois: &[Membro]) -> bool {
 
 /// O PCR do iniciador, que a plataforma prevista pode trocar (a C-3 (p)).
 const PCR_DO_INICIADOR: u32 = 4;
+/// O PCR das variáveis do Secure Boot, que a plataforma prevista troca (a
+/// I6.4).
+const PCR_DAS_VARIAVEIS: u32 = 7;
 
 /// A previsão da medição de `m` (§3.1): os PCR do firmware lidos `agora`,
-/// menos o PCR 4 que a plataforma prevista de `m.configuracao` nas
-/// `configuracoes` aprovadas diz (a C-3 (p), a I6.3: o iniciador aprovado
-/// pela configuração) — sem ela, o de agora, a linha de base —, e o PCR 8
-/// pela fórmula do nascimento, `E(E(0, H(ev(M))), H(ev(C)))`, com a
-/// arquitetura deste kernel ([`crate::boot_medido::pcr8_esperado`]).
+/// menos o PCR 4 e o PCR 7 que a plataforma prevista de `m.configuracao`
+/// nas `configuracoes` aprovadas diz (a C-3 (p): o iniciador aprovado pela
+/// configuração, a I6.3, e as variáveis do Secure Boot, a I6.4) — sem ela,
+/// os de agora, a linha de base —, e o PCR 8 pela fórmula do nascimento,
+/// `E(E(0, H(ev(M))), H(ev(C)))`, com a arquitetura deste kernel
+/// ([`crate::boot_medido::pcr8_esperado`]).
 ///
 /// Por isso o passo R num boot sob a `C_c` sela os membros da `C_a` com o
-/// PCR 4 **de antes**, e o inverso. Uma seleção sem o PCR 4 — a dos boots
-/// simulados da suíte, no PCR 23 — não tem o que trocar. O PCR 0, o 2 e o 7
-/// são sempre os de agora: nenhuma janela os prevê (a C-3).
+/// PCR 4 e o PCR 7 **de antes**, e o inverso. Uma seleção sem o PCR — a dos
+/// boots simulados da suíte, no PCR 23 — não tem o que trocar. O PCR 0 e o
+/// 2 são sempre os de agora: nenhuma janela os prevê (a C-3).
 pub fn prever(
     m: &Membro,
     agora: &Medicao,
@@ -773,6 +777,12 @@ pub fn prever(
         && !mu.definir(PCR_DO_INICIADOR, &pcr4)
     {
         return Err("a selecao dos selos nao aceitou o PCR 4 previsto");
+    }
+    if let Some(pcr7) = plataforma.pcr7
+        && mu.selecao().contem(PCR_DAS_VARIAVEIS)
+        && !mu.definir(PCR_DAS_VARIAVEIS, &pcr7)
+    {
+        return Err("a selecao dos selos nao aceitou o PCR 7 previsto");
     }
     if !mu.definir(8, &crate::boot_medido::pcr8_esperado(&ev_m, &ev_c)) {
         return Err("a selecao dos selos nao tem o PCR 8");

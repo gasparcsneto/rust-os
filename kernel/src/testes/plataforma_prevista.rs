@@ -75,13 +75,15 @@ type Estragar = dyn Fn(&mut Vec<u8>);
 /// O campo das configurações com a plataforma prevista: a ida e a volta em
 /// cada forma — sem a plataforma (32 e 64 bytes, como antes), com ela (97 e
 /// 194) —; as duas plataformas de agora gravam a forma de antes; a
-/// plataforma de cada `C` pela busca; e as recusas: o PCR 7 (o lugar da
-/// I6.4), uma marca desconhecida, bytes num PCR ausente e os tamanhos que
-/// não são de forma nenhuma.
+/// plataforma de cada `C` pela busca; e as recusas: o PCR 7 numa
+/// configuração e não na outra (a forma única da I6.4; o campo com o PCR 7,
+/// `variaveis_previstas`), uma marca desconhecida, bytes num PCR ausente e
+/// os tamanhos que não são de forma nenhuma.
 pub fn o_campo_da_plataforma_ida_e_volta() -> Resultado {
     let (ca, cc) = ([0xCA; 32], [0xCC; 32]);
     let p = |b: u8| Plataforma {
         pcr4: Some([b; 32]),
+        pcr7: None,
     };
     let casos = [
         (
@@ -150,7 +152,7 @@ pub fn o_campo_da_plataforma_ida_e_volta() -> Resultado {
     // A máscara da plataforma da `C_a` está no byte 32; o PCR 7 dela, de
     // 65 a 96.
     let recusas: [(&str, &Estragar); 5] = [
-        ("o PCR 7", &|b: &mut Vec<u8>| b[32] |= 2),
+        ("o PCR 7 da C_a sem o da C_c", &|b: &mut Vec<u8>| b[32] |= 2),
         ("uma marca desconhecida", &|b: &mut Vec<u8>| b[32] |= 0x80),
         ("bytes no PCR 7 ausente", &|b: &mut Vec<u8>| b[70] = 1),
         ("bytes no PCR 4 ausente", &|b: &mut Vec<u8>| b[32] = 0),
@@ -224,7 +226,10 @@ pub fn a_compactacao_leva_a_plataforma() -> Resultado {
         .unwrap_or([0x5A; 32]);
     let com = Configuracoes {
         plataformas: Plataformas {
-            ativa: Plataforma { pcr4: Some(pcr4) },
+            ativa: Plataforma {
+                pcr4: Some(pcr4),
+                pcr7: None,
+            },
             candidata: Plataforma::DE_AGORA,
         },
         candidata: None,
@@ -288,9 +293,11 @@ pub fn prever_com_e_sem_a_plataforma() -> Resultado {
         plataformas: Plataformas {
             ativa: Plataforma {
                 pcr4: Some([0x44; 32]),
+                pcr7: None,
             },
             candidata: Plataforma {
                 pcr4: Some([0x55; 32]),
+                pcr7: None,
             },
         },
     };
@@ -404,6 +411,7 @@ pub fn a_previsao_do_pcr4_e_as_recusas() -> Resultado {
         valida: false,
         imagens: 0,
         resumo4: None,
+        resumo7: None,
     };
     recusa(None, Declarado::Lido(i), false, bm::SEM_REGISTRO_CONFERIDO)?;
     recusa(
@@ -538,9 +546,9 @@ pub fn a_confirmacao_da_plataforma_e_as_recusas() -> Resultado {
 
 /// O interpretador de `plataforma/` na conferência: `plataforma/iniciador`
 /// só com 64 dígitos hexadecimais minúsculos e a quebra de linha; um
-/// arquivo estranho em `plataforma/` — as variáveis são da I6.4 — recusado,
-/// também no pedido conjunto; e o iniciador declarado da `C_a` não se
-/// remove.
+/// arquivo estranho em `plataforma/` recusado, também no pedido conjunto (as
+/// variáveis da I6.4: `variaveis_previstas`); e o iniciador declarado da
+/// `C_a` não se remove.
 pub fn o_interpretador_de_plataforma() -> Resultado {
     if !cn::de_um_slot() {
         return Ok(());
@@ -569,7 +577,7 @@ pub fn o_interpretador_de_plataforma() -> Resultado {
         cn::encenar("plataforma/iniciador", None)?;
         cn::recusa("plataforma/iniciador nao se remove", false, None)?;
         crate::configuracao_nova::descartar();
-        for estranho in ["plataforma/variaveis/db", "plataforma/outro"] {
+        for estranho in ["plataforma/variaveis", "plataforma/outro"] {
             cn::encenar(estranho, Some(b"x\n"))?;
             cn::recusa("um arquivo estranho em plataforma/", false, None)?;
             cn::recusa("um arquivo estranho em plataforma/", true, None)?;
@@ -733,9 +741,13 @@ pub fn a_troca_armada_e_a_confirmacao_que_recusa() -> Resultado {
                 ativa: c_a,
                 candidata: Some(c_c),
                 plataformas: Plataformas {
-                    ativa: Plataforma { pcr4: Some(agora) },
+                    ativa: Plataforma {
+                        pcr4: Some(agora),
+                        pcr7: None,
+                    },
                     candidata: Plataforma {
                         pcr4: Some(previsto),
+                        pcr7: None,
                     },
                 },
             };
@@ -792,7 +804,10 @@ pub fn a_troca_armada_e_a_confirmacao_que_recusa() -> Resultado {
                         ativa: c_a,
                         candidata: None,
                         plataformas: Plataformas {
-                            ativa: Plataforma { pcr4: Some(agora) },
+                            ativa: Plataforma {
+                                pcr4: Some(agora),
+                                pcr7: None,
+                            },
                             candidata: Plataforma::DE_AGORA,
                         },
                     })
@@ -869,6 +884,7 @@ fn o_conserto_pelo_quorum() -> Resultado {
     let i = *r4.imagem();
     let agora = Plataforma {
         pcr4: Some(cadeia_tcg::prever_pcr4(&r4, &i, ancora::medida::estendido)),
+        pcr7: None,
     };
     let original = crate::slots::configuracoes_do_journal();
     let c_a = crate::slots::configuracao_ativa().ok_or("sem a configuracao ativa")?;

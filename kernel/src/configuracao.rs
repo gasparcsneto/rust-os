@@ -85,6 +85,13 @@ const CAMINHO_DA_CHAVE: &str = "/etc/duke/privado/chave";
 /// dígitos hexadecimais minúsculos e uma quebra de linha (R13-I6) — ver
 /// [`crate::boot_medido`].
 const CAMINHO_DO_INICIADOR: &str = "/etc/duke/plataforma/iniciador";
+/// As variáveis do Secure Boot declaradas (a C-3 (p) do PCR 7, a I6.4): os
+/// bytes exatos de cada uma, como o firmware as guarda e mede — ver
+/// [`crate::configuracao_nova`]. Uma omitida fica como a de agora.
+const CAMINHO_DO_PK: &str = "/etc/duke/plataforma/variaveis/PK";
+const CAMINHO_DO_KEK: &str = "/etc/duke/plataforma/variaveis/KEK";
+const CAMINHO_DO_DB: &str = "/etc/duke/plataforma/variaveis/db";
+const CAMINHO_DO_DBX: &str = "/etc/duke/plataforma/variaveis/dbx";
 
 /// Se dois textos são iguais, numa constante.
 const fn iguais(a: &str, b: &str) -> bool {
@@ -130,11 +137,19 @@ pub enum Arquivo {
     Chave,
     /// `/etc/duke/plataforma/iniciador`: o iniciador declarado.
     Iniciador,
+    /// `/etc/duke/plataforma/variaveis/PK`: a variável declarada.
+    VariavelPk,
+    /// `/etc/duke/plataforma/variaveis/KEK`: a variável declarada.
+    VariavelKek,
+    /// `/etc/duke/plataforma/variaveis/db`: a variável declarada.
+    VariavelDb,
+    /// `/etc/duke/plataforma/variaveis/dbx`: a variável declarada.
+    VariavelDbx,
 }
 
 impl Arquivo {
     /// Todos.
-    pub const TODOS: [Arquivo; 10] = [
+    pub const TODOS: [Arquivo; 14] = [
         Arquivo::Atualizacao,
         Arquivo::Administradores,
         Arquivo::Agentes,
@@ -145,6 +160,10 @@ impl Arquivo {
         Arquivo::Pessoas,
         Arquivo::Chave,
         Arquivo::Iniciador,
+        Arquivo::VariavelPk,
+        Arquivo::VariavelKek,
+        Arquivo::VariavelDb,
+        Arquivo::VariavelDbx,
     ];
 
     /// O caminho, para o log.
@@ -160,6 +179,22 @@ impl Arquivo {
             Arquivo::Pessoas => CAMINHO_DAS_PESSOAS,
             Arquivo::Chave => CAMINHO_DA_CHAVE,
             Arquivo::Iniciador => CAMINHO_DO_INICIADOR,
+            Arquivo::VariavelPk => CAMINHO_DO_PK,
+            Arquivo::VariavelKek => CAMINHO_DO_KEK,
+            Arquivo::VariavelDb => CAMINHO_DO_DB,
+            Arquivo::VariavelDbx => CAMINHO_DO_DBX,
+        }
+    }
+
+    /// A variável do Secure Boot que o arquivo declara, se é uma (a I6.4).
+    pub const fn variavel(self) -> Option<atualizacao::cadeia_tcg::Variavel> {
+        use atualizacao::cadeia_tcg::Variavel;
+        match self {
+            Arquivo::VariavelPk => Some(Variavel::Pk),
+            Arquivo::VariavelKek => Some(Variavel::Kek),
+            Arquivo::VariavelDb => Some(Variavel::Db),
+            Arquivo::VariavelDbx => Some(Variavel::Dbx),
+            _ => None,
         }
     }
 

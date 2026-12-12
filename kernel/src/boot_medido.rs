@@ -70,6 +70,16 @@
 //! boot válida; nas de bancada, não, como no nascimento. As funções puras
 //! recebem a compilação, e a suíte as confere nos dois sentidos.
 //!
+//! # A (p) do PCR 7: as variáveis do Secure Boot previstas (a C-3, a I6.4)
+//!
+//! O `configure` que declara `plataforma/variaveis/<PK|KEK|db|dbx>` prevê o
+//! PCR 7 da `C_c` pela mesma cadeia de depois do fecho, com o evento de cada
+//! variável declarada trocado pelo dos bytes novos, na forma que o evento
+//! de agora usa ([`prever_o_pcr7`]); a confirmação confere o PCR 7 do boot
+//! sob a `C_c` ([`conferir_o_pcr7_novo`]). Mudar o `SecureBoot` recusa: as
+//! autoridades não se preveem (a C-c). O kernel não escreve variável
+//! nenhuma (a C-e).
+//!
 //! # A suíte
 //!
 //! A suíte simula boots no PCR 23 (`testes/boots_simulados.rs`), sem o PCR 8
@@ -405,30 +415,113 @@ pub fn conferir_a_plataforma_nova(
     Ok(())
 }
 
-/// A (p) do PCR 4 no `configure` que troca o iniciador para `novo`: pelo
-/// registro deste boot conferido depois do fecho
-/// ([`crate::registro_tcg::plataforma_depois_do_fecho`] — nenhuma leitura
-/// nova), com o iniciador declarado da configuração medida — a `C_a`, sob
-/// a qual este boot roda —, e a (g) exigida na compilação de produção.
-pub fn conferir_para_trocar_a_plataforma(novo: &[u8; 32]) -> Result<Pcr4Previsto, &'static str> {
-    prever_o_pcr4(
-        crate::registro_tcg::plataforma_depois_do_fecho().as_ref(),
-        iniciador_declarado(),
-        novo,
-        !DE_BANCADA,
-    )
+// ---------------------------------------------------------------------------
+// A (p) do PCR 7: as variáveis do Secure Boot previstas (a C-3, a I6.4)
+// ---------------------------------------------------------------------------
+
+/// O registro que não reproduz o PCR 7, ou um PCR 7 fora das regras da
+/// avaliação: um evento opaco — o de uma variável sem a forma do resumo que
+/// se detecta —, uma variável fora da lista, **ausente** (sem o evento no
+/// registro deste boot) ou repetida, um evento que não é permitido ali. A
+/// regra pura exige o evento de cada uma de `PK`, `KEK`, `db` e `dbx`: um
+/// resumo do PCR 7 só existe com todas, e a variável sem evento recusa aqui.
+pub const PCR7_NAO_REPRODUZ: &str = "o registro deste boot nao reproduz o PCR 7, ou o PCR 7 nao passa nas regras (um evento sem a forma conferida, uma variavel sem evento ou repetida): as variaveis novas nao se preveem";
+/// Na confirmação, o PCR 7 lido que não é o previsto.
+pub const NAO_E_O_PREVISTO7: &str = "o PCR 7 deste boot nao e o previsto para a configuracao nova";
+
+/// O PCR 7 deste boot e o previsto com as variáveis novas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pcr7Previsto {
+    /// O de agora, reproduzido pelo registro conferido: o lido.
+    pub agora: [u8; 32],
+    /// O previsto: os mesmos eventos, com o resumo de cada variável
+    /// declarada trocado.
+    pub previsto: [u8; 32],
 }
 
-/// A conferência da plataforma nova no `confirm-configuration`, num boot
-/// sob a `C_c`: o registro deste boot, o iniciador declarado da
-/// configuração medida — a `C_c` — e o PCR 4 `previsto` no `configure`.
-pub fn conferir_para_confirmar_a_plataforma(previsto: &[u8; 32]) -> Result<(), &'static str> {
-    conferir_a_plataforma_nova(
-        crate::registro_tcg::plataforma_depois_do_fecho().as_ref(),
-        iniciador_declarado(),
-        previsto,
-        !DE_BANCADA,
-    )
+/// Por que a (p) do PCR 7 recusa: o registro deste boot, ou a previsão pura
+/// (`atualizacao::cadeia_tcg::ErroDaPrevisao`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecusaDoPcr7 {
+    /// Sem o registro conferido, sem a (g) na produção, ou o PCR 7 que não
+    /// se reproduz: [`SEM_REGISTRO_CONFERIDO`], [`SEM_A_G`],
+    /// [`PCR7_NAO_REPRODUZ`].
+    Registro(&'static str),
+    /// A previsão recusou: mudar o `SecureBoot`, a variável sem evento no
+    /// PCR 7 deste boot, a repetida.
+    Previsao(atualizacao::cadeia_tcg::ErroDaPrevisao),
+}
+
+impl core::fmt::Display for RecusaDoPcr7 {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        use atualizacao::cadeia_tcg::ErroDaPrevisao;
+        match self {
+            RecusaDoPcr7::Registro(m) => f.write_str(m),
+            RecusaDoPcr7::Previsao(
+                e @ (ErroDaPrevisao::SemEvento(v) | ErroDaPrevisao::Repetida(v)),
+            ) => write!(f, "{}: {}", v.nome(), e.motivo()),
+            RecusaDoPcr7::Previsao(e) => f.write_str(e.motivo()),
+        }
+    }
+}
+
+/// O resumo do PCR 7 de um registro conferido, com as recusas comuns à
+/// previsão e à confirmação: sem registro; na `producao`, sem a (g); sem
+/// reproduzir.
+fn resumo7_conferido(
+    p: Option<&crate::registro_tcg::ResumoDaPlataforma>,
+    producao: bool,
+) -> Result<&atualizacao::cadeia_tcg::Resumo7, &'static str> {
+    let p = p.filter(|p| p.avaliada).ok_or(SEM_REGISTRO_CONFERIDO)?;
+    if producao && !p.valida {
+        return Err(SEM_A_G);
+    }
+    p.resumo7.as_deref().ok_or(PCR7_NAO_REPRODUZ)
+}
+
+/// O PCR 7 que os eventos de `r` reproduzem, com `novas` no lugar das
+/// variáveis delas (`atualizacao::cadeia_tcg::prever_pcr7`).
+fn pcr7_com(
+    r: &atualizacao::cadeia_tcg::Resumo7,
+    novas: &[(atualizacao::cadeia_tcg::Variavel, &[u8])],
+) -> Result<[u8; 32], atualizacao::cadeia_tcg::ErroDaPrevisao> {
+    atualizacao::cadeia_tcg::prever_pcr7(r, novas, medida::resumo_das_partes, medida::estendido)
+}
+
+/// A (p) do PCR 7, pura (o desenho da I6, §3.2): do resumo `p` do registro
+/// deste boot conferido depois do fecho, o PCR 7 de agora e o que as
+/// variáveis `novas` dariam — os eventos do PCR 7 com o `DRIVER_CONFIG` de
+/// cada uma trocado pelo resumo da `UEFI_VARIABLE_DATA` com os bytes novos,
+/// na forma que o evento de agora usa; as `AUTHORITY` e as variáveis que
+/// não se declaram ficam como estão (`atualizacao::cadeia_tcg::prever_pcr7`).
+/// Recusa sem o registro conferido, na `producao` sem a (g) válida, com o
+/// PCR 7 que não se reproduz ou tem um evento sem a forma conferida, ao
+/// mudar o `SecureBoot`, e com uma variável sem evento no PCR 7 deste boot.
+pub fn prever_o_pcr7(
+    p: Option<&crate::registro_tcg::ResumoDaPlataforma>,
+    novas: &[(atualizacao::cadeia_tcg::Variavel, &[u8])],
+    producao: bool,
+) -> Result<Pcr7Previsto, RecusaDoPcr7> {
+    let r = resumo7_conferido(p, producao).map_err(RecusaDoPcr7::Registro)?;
+    let previsto = pcr7_com(r, novas).map_err(RecusaDoPcr7::Previsao)?;
+    let agora = pcr7_com(r, &[]).map_err(RecusaDoPcr7::Previsao)?;
+    Ok(Pcr7Previsto { agora, previsto })
+}
+
+/// A conferência do PCR 7 na confirmação, pura: do resumo `p` do registro
+/// deste boot — que roda sob a `C_c` —, o PCR 7 que o registro reproduz — o
+/// lido — tem de ser o `previsto` no `configure`. É defesa: o S2 da `C_c` só
+/// abriu com ele. Com as recusas de [`prever_o_pcr7`] para o registro.
+pub fn conferir_o_pcr7_novo(
+    p: Option<&crate::registro_tcg::ResumoDaPlataforma>,
+    previsto: &[u8; 32],
+    producao: bool,
+) -> Result<(), &'static str> {
+    let r = resumo7_conferido(p, producao)?;
+    if pcr7_com(r, &[]).ok() != Some(*previsto) {
+        return Err(NAO_E_O_PREVISTO7);
+    }
+    Ok(())
 }
 
 /// Os vereditos injetados pela suíte: o do gancho e o da fórmula.

@@ -43577,7 +43577,7 @@ static CASOS: &[Caso] = &[
         f: configuracao_nova::a_confirmacao_refaz_a_conferencia,
     },
     Caso {
-        nome: "plataforma prevista: o campo das configuracoes com a plataforma faz a ida e a volta, e recusa o PCR 7 e o que nao tem forma",
+        nome: "plataforma prevista: o campo das configuracoes com a plataforma faz a ida e a volta, e recusa o que nao tem forma",
         f: plataforma_prevista::o_campo_da_plataforma_ida_e_volta,
     },
     Caso {

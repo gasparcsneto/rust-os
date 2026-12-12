@@ -56,6 +56,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use atualizacao::cadeia_tcg::{ErroDaPrevisao, Variavel};
 use atualizacao::estado::Estado;
 use politica::{Codigo, Permissao};
 use sigilo::zeroize::Zeroize;
@@ -255,6 +256,10 @@ pub(crate) struct Conferida {
     /// pedido o troca: a previsão do PCR 4 usa o que se conferiu, e não uma
     /// encenação de depois.
     pub(crate) iniciador: Option<Vec<u8>>,
+    /// As variáveis do Secure Boot que o pedido declara de novo — presentes
+    /// e trocadas —, com os bytes da mesma cópia do encenado: a previsão do
+    /// PCR 7 (a I6.4).
+    pub(crate) variaveis: Vec<(Variavel, Vec<u8>)>,
 }
 
 /// Os bytes que vão vigorar para `arquivo`: os encenados, se o pedido o
@@ -386,6 +391,14 @@ fn interpretar_os_trocados(encenados: &[Encenado]) -> Result<(), Falha> {
                     ));
                 }
             }
+            // As variáveis do Secure Boot declaradas: os bytes exatos, como o
+            // firmware as guarda e mede — qualquer forma. O que se confere é a
+            // previsão do PCR 7 delas (a C-3 (p), [`plataformas_previstas`]):
+            // uma que o firmware não aceite só deixa a `C_c` sem abrir.
+            Arquivo::VariavelPk
+            | Arquivo::VariavelKek
+            | Arquivo::VariavelDb
+            | Arquivo::VariavelDbx => {}
         }
     }
     Ok(())
@@ -782,7 +795,7 @@ fn conferir_com(
         ));
     }
     if let Modo::Configurar { .. } = modo {
-        plataforma_so_o_iniciador(&vista.trocadas)?;
+        plataforma_conhecida(&vista.trocadas)?;
     }
     // Um caminho que esta versão não lê entra só no pedido conjunto: quem o
     // interpreta, na confirmação, é a versão nova.
@@ -827,118 +840,254 @@ fn conferir_com(
     governanca(encenados, j, modo)?;
     o_registro_confere(encenados, assinantes)?;
     let iniciador = os_que_vigoram(encenados, Arquivo::Iniciador).flatten();
+    let variaveis = Arquivo::TODOS
+        .into_iter()
+        .filter_map(|a| {
+            let v = a.variavel()?;
+            let trocada = vista
+                .trocadas
+                .iter()
+                .any(|(c, arquivo)| c == a.relativo() && arquivo.is_some());
+            if !trocada {
+                return None;
+            }
+            os_que_vigoram(encenados, a).flatten().map(|b| (v, b))
+        })
+        .collect();
     Ok(Conferida {
         c: vista.c,
         trocadas: vista.trocadas,
         iniciador,
+        variaveis,
     })
 }
 
 /// Onde mora a plataforma aprovada na configuração medida (a C-3 (p)).
 const DIRETORIO_DA_PLATAFORMA: &str = "plataforma";
 
-/// Em `plataforma/`, só `plataforma/iniciador` se troca nesta versão (a
-/// C-3 (p) do PCR 4, a I6.3), e nunca para ausente: a plataforma aprovada
-/// declara sempre o iniciador, e sem a linha de base declarada nenhuma troca
-/// se prevê. Qualquer outro arquivo ali — as variáveis do Secure Boot são da
-/// I6.4 — é estranho, também no pedido conjunto.
-fn plataforma_so_o_iniciador(trocadas: &[crate::configuracao::Trocada]) -> Result<(), Falha> {
+/// Onde moram as variáveis declaradas, em `plataforma/` (a I6.4).
+const DIRETORIO_DAS_VARIAVEIS: &str = "plataforma/variaveis";
+
+/// Se `caminho` é `dir` ou está abaixo dele.
+fn em(caminho: &str, dir: &str) -> bool {
+    caminho == dir
+        || caminho
+            .strip_prefix(dir)
+            .is_some_and(|r| r.starts_with('/'))
+}
+
+/// Em `plataforma/`, só se troca o que a (p) prevê: `plataforma/iniciador`
+/// (o PCR 4, a I6.3), e nunca para ausente — a plataforma aprovada declara
+/// sempre o iniciador, e sem a linha de base declarada nenhuma troca se
+/// prevê —; e `plataforma/variaveis/<PK|KEK|db|dbx>` (o PCR 7, a I6.4), cuja
+/// remoção só tira a declaração: a variável omitida fica como a de agora
+/// (o desenho, §3.1). O `SecureBoot` declarado é a recusa da C-c (mudá-lo
+/// muda as autoridades, que não se preveem); outra variável é desconhecida;
+/// qualquer outro arquivo ali é estranho — também no pedido conjunto.
+fn plataforma_conhecida(trocadas: &[crate::configuracao::Trocada]) -> Result<(), Falha> {
+    let estranho = |caminho: &str, o_que: &str| {
+        falha(
+            Codigo::DenyPolicy,
+            format!(
+                "{caminho}: {o_que}: nesta versao so plataforma/iniciador e plataforma/variaveis/<PK|KEK|db|dbx> se aprovam"
+            ),
+        )
+    };
     for (caminho, arquivo) in trocadas {
-        let em_plataforma = caminho == DIRETORIO_DA_PLATAFORMA
-            || caminho
-                .strip_prefix(DIRETORIO_DA_PLATAFORMA)
-                .is_some_and(|r| r.starts_with('/'));
-        if !em_plataforma {
+        if !em(caminho, DIRETORIO_DA_PLATAFORMA) {
             continue;
         }
-        if caminho != Arquivo::Iniciador.relativo() {
+        if caminho == Arquivo::Iniciador.relativo() {
+            if arquivo.is_none() {
+                return Err(falha(
+                    Codigo::DenyPolicy,
+                    "plataforma/iniciador nao se remove: a plataforma aprovada declara sempre o iniciador",
+                ));
+            }
+            continue;
+        }
+        if Arquivo::do_relativo(caminho).is_some_and(|a| a.variavel().is_some()) {
+            continue;
+        }
+        let Some(nome) = caminho
+            .strip_prefix(DIRETORIO_DAS_VARIAVEIS)
+            .and_then(|r| r.strip_prefix('/'))
+        else {
+            return Err(estranho(caminho, "um arquivo estranho em plataforma/"));
+        };
+        if nome == Variavel::SecureBoot.nome() {
             return Err(falha(
                 Codigo::DenyPolicy,
                 format!(
-                    "{caminho}: um arquivo estranho em plataforma/: nesta versao so plataforma/iniciador se aprova"
+                    "{caminho}: {}: ligar ou desligar o Secure Boot muda as autoridades, e prever as autoridades e a C-c",
+                    ErroDaPrevisao::SecureBoot.motivo()
                 ),
             ));
         }
-        if arquivo.is_none() {
-            return Err(falha(
-                Codigo::DenyPolicy,
-                "plataforma/iniciador nao se remove: a plataforma aprovada declara sempre o iniciador",
-            ));
-        }
+        return Err(estranho(
+            caminho,
+            "uma variavel desconhecida em plataforma/variaveis/",
+        ));
     }
     Ok(())
 }
 
 /// As plataformas previstas da `C_a` e da `C_c` de um `configure` (a C-3
-/// (p), a I6.3; o desenho, §3.3): a configuração que **não** troca o
-/// iniciador copia a da `C_a` do journal — a de agora, num journal sem ela
-/// —, sem precisar do registro. A que troca prevê, pelo registro deste boot
-/// conferido depois do fecho ([`crate::boot_medido::conferir_para_trocar_a_plataforma`]):
-/// a da `C_a` é o PCR 4 lido agora, num boot que abriu sob ela, e a da
-/// `C_c`, o PCR 4 com a imagem trocada pelo Authenticode novo. O que não se
-/// prevê, a recusa.
+/// (p), a I6.3 e a I6.4; o desenho, §3.3): a configuração que **não** muda a
+/// plataforma — nem o iniciador, nem uma variável declarada — copia a da
+/// `C_a` do journal — a de agora, num journal sem ela —, sem precisar do
+/// registro. A que muda prevê, pelo registro deste boot conferido depois do
+/// fecho ([`crate::registro_tcg::plataforma_depois_do_fecho`], uma cópia
+/// só):
+///
+/// - o PCR 4, sempre: o de agora para a `C_a`, num boot que abriu sob ela,
+///   e para a `C_c` o com a imagem trocada pelo Authenticode novo — ou o de
+///   agora, se o iniciador fica ([`crate::boot_medido::prever_o_pcr4`] com o
+///   declarado, que confere a linha de base);
+/// - o PCR 7, se uma variável se declara de novo: o de agora para a `C_a` e
+///   para a `C_c` o com as variáveis trocadas
+///   ([`crate::boot_medido::prever_o_pcr7`]); se nenhuma, o da `C_a` do
+///   journal, nas duas — a forma única do campo
+///   ([`crate::slots::Configuracoes`]).
+///
+/// O que não se prevê, a recusa.
 fn plataformas_previstas(conferida: &Conferida) -> Result<Plataformas, Falha> {
     let da_ativa = crate::slots::configuracoes_do_journal()
         .map_or(Plataforma::DE_AGORA, |c| c.plataformas.ativa);
-    let troca = conferida
+    let troca4 = conferida
         .trocadas
         .iter()
         .any(|(c, _)| c == Arquivo::Iniciador.relativo());
-    if !troca {
+    if !troca4 && conferida.variaveis.is_empty() {
         return Ok(Plataformas {
             ativa: da_ativa,
             candidata: da_ativa,
         });
     }
-    let recusa = |m: &str| {
+    let recusa4 = |m: &str| {
         falha(
             Codigo::DenyPolicy,
             format!("a troca do iniciador nao se preve: {m}"),
         )
     };
+    let recusa7 = |m: &dyn core::fmt::Display| {
+        falha(
+            Codigo::DenyPolicy,
+            format!("a troca das variaveis do Secure Boot nao se preve: {m}"),
+        )
+    };
     // O iniciador declarado que se lê é o da configuração medida: o da
     // `C_a`, porque sem candidata a identidade deste boot só abre sob ela (o
-    // único `C` do conjunto vivo), e sem a identidade nada se arma.
-    let novo = match conferida
-        .iniciador
-        .as_deref()
-        .map(crate::boot_medido::ler_o_declarado)
-    {
-        Some(Declarado::Lido(d)) => d,
-        _ => return Err(recusa(crate::registro_tcg::INICIADOR_DECLARADO_ILEGIVEL)),
+    // único `C` do conjunto vivo), e sem a identidade nada se arma. Sem a
+    // troca do iniciador, o novo é ele mesmo: a previsão confere a linha de
+    // base e dá o PCR 4 de agora.
+    let declarado = crate::boot_medido::iniciador_declarado();
+    let novo = if troca4 {
+        conferida
+            .iniciador
+            .as_deref()
+            .map(crate::boot_medido::ler_o_declarado)
+    } else {
+        Some(declarado)
     };
-    let p = crate::boot_medido::conferir_para_trocar_a_plataforma(&novo).map_err(recusa)?;
+    let novo = match novo {
+        Some(Declarado::Lido(d)) => d,
+        _ => return Err(recusa4(crate::registro_tcg::INICIADOR_DECLARADO_ILEGIVEL)),
+    };
+    let producao = !crate::boot_medido::DE_BANCADA;
+    let registro = crate::registro_tcg::plataforma_depois_do_fecho();
+    let p4 = crate::boot_medido::prever_o_pcr4(registro.as_ref(), declarado, &novo, producao)
+        .map_err(recusa4)?;
+    let medido = |pcr: u32| crate::selo::ativo().and_then(|a| a.medicao.valor(pcr).copied());
     // O PCR 4 de agora que a `C_a` passa a guardar é o da medição com que a
     // identidade deste boot abriu, quando a seleção dela o tem: o mesmo para
     // que a área já sela a `C_a` (o adversário da I6.3). Um PCR 4 estendido
     // depois da abertura não entra na plataforma aprovada.
-    if let Some(medido) = crate::selo::ativo().and_then(|a| a.medicao.valor(4).copied())
-        && medido != p.agora
-    {
-        return Err(recusa(
+    if medido(4).is_some_and(|m| m != p4.agora) {
+        return Err(recusa4(
             "o PCR 4 que o registro reproduz nao e o da medicao com que a identidade abriu",
         ));
     }
-    crate::log_info!(
-        "configuracao",
-        "a troca do iniciador prevista: o PCR 4 de agora {}, o previsto {}",
-        crate::slots::hex(&p.agora),
-        crate::slots::hex(&p.previsto)
-    );
+    let (pcr7_da_ativa, pcr7_da_candidata) = if conferida.variaveis.is_empty() {
+        (da_ativa.pcr7, da_ativa.pcr7)
+    } else {
+        let novas: Vec<(Variavel, &[u8])> = conferida
+            .variaveis
+            .iter()
+            .map(|(v, b)| (*v, b.as_slice()))
+            .collect();
+        let p7 = crate::boot_medido::prever_o_pcr7(registro.as_ref(), &novas, producao)
+            .map_err(|e| recusa7(&e))?;
+        // O mesmo cruzamento, para o PCR 7.
+        if medido(7).is_some_and(|m| m != p7.agora) {
+            return Err(recusa7(
+                &"o PCR 7 que o registro reproduz nao e o da medicao com que a identidade abriu",
+            ));
+        }
+        crate::log_info!(
+            "configuracao",
+            "as variaveis do Secure Boot previstas: o PCR 7 de agora {}, o previsto {}",
+            crate::slots::hex(&p7.agora),
+            crate::slots::hex(&p7.previsto)
+        );
+        (Some(p7.agora), Some(p7.previsto))
+    };
+    if troca4 {
+        crate::log_info!(
+            "configuracao",
+            "a troca do iniciador prevista: o PCR 4 de agora {}, o previsto {}",
+            crate::slots::hex(&p4.agora),
+            crate::slots::hex(&p4.previsto)
+        );
+    }
     Ok(Plataformas {
         ativa: Plataforma {
-            pcr4: Some(p.agora),
+            pcr4: Some(p4.agora),
+            pcr7: pcr7_da_ativa,
         },
         candidata: Plataforma {
-            pcr4: Some(p.previsto),
+            pcr4: Some(p4.previsto),
+            pcr7: pcr7_da_candidata,
         },
     })
 }
 
-/// Se as plataformas aprovadas trocam o PCR 4: a `C_c` com um previsto que
-/// não é o da `C_a`. A confirmação dessa troca confere o registro deste boot.
-fn troca_o_pcr4(p: &Plataformas) -> Option<[u8; 32]> {
-    p.candidata.pcr4.filter(|_| p.candidata != p.ativa)
+/// Na confirmação, a plataforma da `C_c` se confere se ela muda a da
+/// `C_a`: o registro deste boot — que roda sob a `C_c` — reproduz o PCR 4 e
+/// o PCR 7 previstos dela, e a imagem do PCR 4 é o iniciador declarado dela
+/// (a C-3 (p); o desenho, §3.3). A configuração que não muda a plataforma
+/// confirma sem o registro.
+fn conferir_a_plataforma_da_candidata(p: &Plataformas) -> Result<(), Falha> {
+    if p.candidata == p.ativa {
+        return Ok(());
+    }
+    let producao = !crate::boot_medido::DE_BANCADA;
+    let registro = crate::registro_tcg::plataforma_depois_do_fecho();
+    if let Some(previsto) = p.candidata.pcr4 {
+        crate::boot_medido::conferir_a_plataforma_nova(
+            registro.as_ref(),
+            crate::boot_medido::iniciador_declarado(),
+            &previsto,
+            producao,
+        )
+        .map_err(|m| {
+            falha(
+                Codigo::DenyPolicy,
+                format!("a troca do iniciador nao se confirma: {m}"),
+            )
+        })?;
+    }
+    if let Some(previsto) = p.candidata.pcr7 {
+        crate::boot_medido::conferir_o_pcr7_novo(registro.as_ref(), &previsto, producao).map_err(
+            |m| {
+                falha(
+                    Codigo::DenyPolicy,
+                    format!("a troca das variaveis do Secure Boot nao se confirma: {m}"),
+                )
+            },
+        )?;
+    }
+    Ok(())
 }
 
 /// Na confirmação, a instantânea deste boot — a `C_c` — inteira pelos
@@ -1174,16 +1323,10 @@ pub(crate) fn confirmar(c: &str) -> Result<String, Falha> {
             "a instantanea deste boot nao da o C medido",
         ));
     }
-    // A troca do iniciador (a C-3 (p)): na produção a (g) deste boot, a
-    // imagem do PCR 4 que é o iniciador da `C_c`, e o PCR 4 o previsto.
-    if let Some(previsto) = troca_o_pcr4(&conf.plataformas) {
-        crate::boot_medido::conferir_para_confirmar_a_plataforma(&previsto).map_err(|m| {
-            falha(
-                Codigo::DenyPolicy,
-                format!("a troca do iniciador nao se confirma: {m}"),
-            )
-        })?;
-    }
+    // A troca da plataforma (a C-3 (p)): na produção a (g) deste boot, a
+    // imagem do PCR 4 que é o iniciador da `C_c`, e o PCR 4 e o PCR 7 os
+    // previstos.
+    conferir_a_plataforma_da_candidata(&conf.plataformas)?;
     crate::slots::anotar_com_as_configuracoes(
         &e,
         Configuracoes {
