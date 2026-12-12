@@ -214,6 +214,8 @@ jobs:
               || { echo "falhou: rustfmt da raiz"; falhou=1; }
             (cd iniciador && cargo fmt --all -- --check) \
               || { echo "falhou: rustfmt do iniciador"; falhou=1; }
+            (cd bancada-efi && cargo fmt --all -- --check) \
+              || { echo "falhou: rustfmt do programa EFI de bancada"; falhou=1; }
             (cd programas && cargo fmt --all -- --check) \
               || { echo "falhou: rustfmt dos programas"; falhou=1; }
             rustfmt --edition 2024 --check sdk/modelo/src/main.rs \
@@ -276,6 +278,8 @@ jobs:
             for alvo in x86_64-unknown-uefi aarch64-unknown-uefi; do
               (cd iniciador && cargo clippy --target "$alvo" -- -D warnings) \
                 || { echo "falhou: clippy do iniciador $alvo"; falhou=1; }
+              (cd bancada-efi && cargo clippy --target "$alvo" -- -D warnings) \
+                || { echo "falhou: clippy do programa EFI de bancada $alvo"; falhou=1; }
             done
             exit "$falhou"
           } 2>&1 | tee "$REGISTROS/clippy_iniciador.log"
@@ -327,6 +331,8 @@ jobs:
             for alvo in x86_64-unknown-uefi aarch64-unknown-uefi; do
               (cd iniciador && cargo doc --no-deps --target "$alvo") \
                 || { echo "falhou: documentação do iniciador $alvo"; falhou=1; }
+              (cd bancada-efi && cargo doc --no-deps --target "$alvo") \
+                || { echo "falhou: documentação do programa EFI de bancada $alvo"; falhou=1; }
             done
             for alvo in x86_64-unknown-none aarch64-unknown-none-softfloat; do
               (cd programas && cargo doc --no-deps --release --target "$alvo") \
