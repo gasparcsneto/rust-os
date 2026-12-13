@@ -534,7 +534,36 @@ uma ferramenta do fabricante, fora do sistema, como a raiz.
    variáveis de antes não abrem mais.
 6. **Voltar**, antes de confirmar: a raiz de antes e as variáveis de antes
    abrem a `C_a`. O `cancel` revoga a `C_c` — também num boot sob ela: o
-   avanço sela a `C_a` com o PCR 7 que o journal guarda para ela.
+   avanço sela a `C_a` com o PCR 7 que o journal guarda para ela. **Só se
+   as variáveis de antes voltam** (abaixo).
+
+**As variáveis de antes nem sempre voltam.** A volta, o `cancel` num boot
+sob a `C_c` e a recusa de uma `C_c` que não abre supõem que as variáveis de
+antes se gravam de novo — e o Duke não as grava. Muitas vezes ninguém as
+grava: o `dbx` de um fabricante só cresce, por acréscimo assinado pela KEK
+dele, e voltar ao de antes pede a chave privada da KEK ou do PK, que o dono
+da máquina em geral não tem; o modo de configuração do firmware apaga o PK,
+o que também muda o PCR 7. O `.efi` do iniciador volta (`cargo xtask
+plataforma escrever` guarda o de antes); uma variável sem volta, não. Com
+as variáveis novas gravadas e sem volta, a `C_a` não abre mais, e:
+
+- um `cancel` — num boot sob a `C_c`, o único que abre — deixa no conjunto
+  vivo só a `C_a`, selada para o PCR 7 de antes: a identidade não abre
+  nunca mais, e o quórum, que precisa dela, não a conserta;
+- uma declaração que não é, byte a byte, a variável que o firmware guarda
+  depois da gravação — num acréscimo, a lista inteira que ele monta, e não
+  só a que se acrescenta — não abre a `C_c`; sem a `C_a`, nada abre;
+- uma confirmação que não passa — o registro ausente nesse boot, na
+  produção a (g) inválida, ou o que a janela entre o `configure` e a
+  confirmação tranca ([ATUALIZACAO](ATUALIZACAO.md#a-configuração-nova-pelo-quórum))
+  — deixa a `C_c` armada para sempre, sem versão nova e sem outro
+  `configure`; a única saída é o `cancel`, que tranca.
+
+Por isso: troque uma variável só numa máquina em que a de antes volte — o
+PK e a KEK do dono, com os bytes de antes guardados —, ou confira antes,
+numa máquina igual, os bytes exatos que o firmware guarda depois da
+gravação; não cancele num boot sob a `C_c` sem as de antes na mão; e
+confirme no primeiro boot sob ela.
 
 A meio caminho — a raiz nova com as variáveis de antes, ou as novas com a
 raiz de antes — nada abre. Os cenários "o dbx previsto", "o dbx trocado sem
