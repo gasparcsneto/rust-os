@@ -86,7 +86,22 @@ pub struct Destino {
     /// O registro de eventos do TCG copiado, e o que se mediu — ver
     /// `crate::medida`.
     pub registro_tcg: protocolo::RegistroTcg,
+    /// O arquivo do kernel lido do slot ou da ESP: o endereço físico e o
+    /// tamanho.
+    ///
+    /// São páginas de dados dos serviços de boot
+    /// ([`crate::slots::paginas_ate_o_salto`]): a carga já as copiou para a
+    /// imagem, e depois da saída elas são do alocador de frames do kernel.
+    /// O salto as **envenena** logo depois da saída: um ponteiro guardado
+    /// para dentro do arquivo — no iniciador, na entrega ou no kernel — lê
+    /// [`ENVENENADO`] desde o primeiro boot, e não um kernel que parece
+    /// certo até o alocador entregar as páginas a outro.
+    pub arquivo: (u64, u64),
 }
+
+/// O byte com que o arquivo do kernel fica depois da saída — o mesmo
+/// `0xA5` da carga: não é zero nem `0xFF`, e se reconhece num despejo.
+pub const ENVENENADO: u8 = 0xA5;
 
 /// Tudo que precisa estar pronto antes de o mapa de memória ser pedido.
 struct Reservado {
@@ -165,6 +180,20 @@ pub unsafe fn saltar(
     }
 
     // A partir daqui o firmware não existe mais. Só a serial, que é nossa.
+    //
+    // O arquivo do kernel, envenenado: ver `Destino::arquivo`.
+    let (em, bytes) = destino.arquivo;
+    if em != 0 {
+        // SAFETY: as páginas são as que o iniciador pediu para o arquivo, e
+        // a carga já o copiou; depois da saída, ninguém as tem até o kernel
+        // as dar ao alocador — e nada depois daqui as lê.
+        unsafe { core::ptr::write_bytes(em as *mut u8, ENVENENADO, bytes as usize) };
+    }
+    relatar!(
+        "o arquivo do kernel envenenado depois da saida: {} bytes em {:#x}",
+        bytes,
+        em
+    );
     relatar!("a maquina e do Duke; saltando para {:#x}", destino.entrada);
 
     partir(

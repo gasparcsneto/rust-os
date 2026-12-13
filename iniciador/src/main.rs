@@ -665,6 +665,9 @@ fn carregar_o_kernel(
         na_memoria / 1024
     );
 
+    // O arquivo do kernel, que o salto envenena depois da saída — ver
+    // `salto::Destino::arquivo`.
+    let arquivo = (bytes.as_ptr() as u64, bytes.len() as u64);
     carregar_e_saltar(
         handle,
         boot,
@@ -675,6 +678,7 @@ fn carregar_o_kernel(
         video,
         arranque,
         medida,
+        arquivo,
     )
 }
 
@@ -856,6 +860,7 @@ fn carregar_e_saltar(
     video: Option<efi::Tela>,
     arranque: protocolo::Arranque,
     medida: medida::Pedido,
+    arquivo: (u64, u64),
 ) -> Result<core::convert::Infallible, &'static str> {
     // O bit que torna o 63 das entradas significativo, antes de qualquer
     // tabela ser escrita com ele.
@@ -898,6 +903,7 @@ fn carregar_e_saltar(
         acpi,
         arranque,
         registro_tcg,
+        arquivo,
     };
 
     let raiz = carga.tabelas.raiz();
@@ -964,6 +970,7 @@ fn carregar_e_saltar(
     video: Option<efi::Tela>,
     arranque: protocolo::Arranque,
     medida: medida::Pedido,
+    arquivo: (u64, u64),
 ) -> Result<core::convert::Infallible, &'static str> {
     // A tabela de relocações é lida e conferida mesmo sem nada a aplicar: é
     // o último pedaço do arquivo que ainda não tinha sido olhado, e ele é o
@@ -1017,6 +1024,7 @@ fn carregar_e_saltar(
         acpi,
         arranque,
         registro_tcg,
+        arquivo,
     };
 
     // SAFETY: a imagem foi copiada para o endereço em que ela é ligada e

@@ -1855,6 +1855,7 @@ const ESPERADO_DO_INICIADOR: &[&str] = &[
     "fim do relatorio",
     "a tela em",
     "saindo dos servicos de boot",
+    "o arquivo do kernel envenenado depois da saida",
     "a maquina e do Duke",
 ];
 
@@ -1886,6 +1887,7 @@ const ESPERADO_DO_INICIADOR_ARM: &[&str] = &[
     "fim do relatorio",
     "a tela em",
     "saindo dos servicos de boot",
+    "o arquivo do kernel envenenado depois da saida",
     "a maquina e do Duke",
 ];
 
