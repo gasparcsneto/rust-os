@@ -9664,6 +9664,11 @@ duração ou de consumidores comerciais sensíveis; e as demais do dossiê.
   liberar nada antes do salto, nenhuma referência ao arquivo fica
   pendurada. Na rodada do caso: 32 MiB retidos em vez de 57, 22 745 frames
   livres no boot (+6 375, as páginas do arquivo do slot), e o caso passa.
+  O adversário da I6.6 conferiu que nada lê o arquivo depois da saída, e,
+  para que um ponteiro futuro não funcione em silêncio até o alocador
+  reusar as páginas, o salto as enche de `0xA5` logo depois do
+  `ExitBootServices` (`salto::Destino::arquivo`), e o `cargo xtask
+  iniciador` exige a linha do envenenamento nas duas arquiteturas.
 - **A morte de um processo por uma falha, na auditoria** (do #451, no lote
   B do #448): o processo que lê o contador de ciclos — como o que executa
   uma instrução privilegiada ou lê a memória do kernel — morre pela falha
@@ -21598,7 +21603,14 @@ C-3 e a C-4 da R13 em andamento (a R13-I6: a (g) e a (f1) da C-4 no kernel,
 o Authenticode do iniciador e a plataforma aprovada, da I6.0 à I6.2; a (p)
 do PCR 4, a troca do iniciador prevista, na I6.3; a (p) do PCR 7, as
 variáveis do Secure Boot previstas, com o programa EFI de bancada, na
-I6.4; a seguir a validação do lote, a I6.6); e depois o aceite do handoff
+I6.4; a validação do lote, a I6.6, feita em 13/12/2026: as doze mutações
+das etapas, refeitas sobre o código final, todas mortas, e o adversário
+final, que não quebrou a autorização — nenhum selo abre num PCR 4 ou 7 que
+o quórum não aprovou — e achou a tranca das variáveis sem volta, com a
+regra de operação no [OPERACAO](docs/OPERACAO.md) e a recusa do `cancel`
+sob a `C_c` que muda o PCR 7 como uma [C] para o dono; a seguir a
+ferramenta [B] que calcula a lista que o firmware guarda depois de um
+acréscimo); e depois o aceite do handoff
 pelo console seguro (a
 DH-4 (b), depois da SAS-VAL) com a HO-A3, a HO-B3, a I-4a, a HO-D1, a
 HO-RELOGIO e a HO-I1, a POL-RAIZ, a COTA-ORFAO, a AUD-CAMPO-RESUMO, a
