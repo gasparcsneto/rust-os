@@ -704,6 +704,19 @@ impl Configuracoes {
                 "a plataforma prevista no journal tem o PCR 7 numa configuracao e nao na outra",
             );
         }
+        // O PCR 4 da `C_c` (o adversário da I6.6): com a candidata, a
+        // plataforma dela também o tem. O `configure` que muda a plataforma
+        // grava o previsto, e o que não a muda copia a da `C_a`, que o tem.
+        // Sem ele, a `C_c` só com as de agora seria outra grafia da da
+        // `C_a`; e a com o PCR 7 previsto e sem o PCR 4 não se confirmaria —
+        // a `C_a` de depois teria a forma de 97 bytes sem o PCR 4, que o
+        // leitor recusa, e a confirmação recusaria para sempre.
+        if c.candidata.is_some()
+            && b.len() > 2 * TAM_RESUMO
+            && c.plataformas.candidata.pcr4.is_none()
+        {
+            return Err("a plataforma prevista no journal nao tem o PCR 4 da configuracao nova");
+        }
         Ok(Some(c))
     }
 }

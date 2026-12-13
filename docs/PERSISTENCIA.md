@@ -2248,10 +2248,13 @@ ordem nova:
 Cada plataforma `P` tem 65 bytes: uma máscara (o bit 0, o PCR 4 previsto; o
 bit 1, o PCR 7 previsto), o PCR 4 e o PCR 7, com zeros no que é ausente. A
 forma é uma só: uma marca desconhecida e bytes num PCR ausente recusam; nas
-formas com a plataforma, o PCR 4 da `C_a` está sempre presente; e, com a
-candidata, as duas plataformas têm o PCR 7, ou nenhuma — a `C_c` com o PCR
-7 previsto e a `C_a` sem ele deixaria o passo R, num boot sob as variáveis
-novas, selar a `C_a` para elas. As duas plataformas de agora gravam a forma
+formas com a plataforma, o PCR 4 da `C_a` está sempre presente, e, com a
+candidata, o da `C_c` também — sem ele, a `C_c` de agora seria outra
+grafia da plataforma da `C_a`, e a com o PCR 7 e sem o PCR 4 não se
+confirmaria (o adversário da I6.6); e, com a candidata, as duas plataformas
+têm o PCR 7, ou nenhuma — a `C_c` com o PCR 7 previsto e a `C_a` sem ele
+deixaria o passo R, num boot sob as variáveis novas, selar a `C_a` para
+elas. As duas plataformas de agora gravam a forma
 de antes (32 ou 64 bytes) (`slots::Configuracoes::em_bytes`, `dos_bytes`),
 e o que não se lê de volta igual não se grava
 (`slots::anotar_com_as_configuracoes`). Uma versão anterior à I6.4 recusa o

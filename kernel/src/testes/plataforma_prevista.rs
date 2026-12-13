@@ -205,6 +205,41 @@ pub fn o_campo_da_plataforma_ida_e_volta() -> Resultado {
             return Err("a forma com a plataforma sem o PCR 4 da C_a foi aceita");
         }
     }
+    // E sem o PCR 4 da `C_c` (o adversário da I6.6): a `C_c` com as de
+    // agora é outra grafia da plataforma da `C_a`, e a com o PCR 7 previsto
+    // sem o PCR 4 trancaria a confirmação na ida e volta da `C_a` de depois.
+    // Nenhum caminho as grava, e nenhuma se lê.
+    let com_o_pcr7 = |pcr4: Option<[u8; 32]>| Plataforma {
+        pcr4,
+        pcr7: Some([0x71; 32]),
+    };
+    for (qual, plataformas) in [
+        (
+            "194 bytes com o PCR 4 da C_a e a C_c de agora",
+            Plataformas {
+                ativa: p(0x41),
+                candidata: Plataforma::DE_AGORA,
+            },
+        ),
+        (
+            "194 bytes com o PCR 7 nas duas e sem o PCR 4 da C_c",
+            Plataformas {
+                ativa: com_o_pcr7(Some([0x41; 32])),
+                candidata: com_o_pcr7(None),
+            },
+        ),
+    ] {
+        let b = Configuracoes {
+            ativa: ca,
+            candidata: Some(cc),
+            plataformas,
+        }
+        .em_bytes();
+        if b.len() != 194 || Configuracoes::dos_bytes(&b).is_ok() {
+            crate::log_error!("teste", "{}: {} bytes", qual, b.len());
+            return Err("a forma com a plataforma sem o PCR 4 da C_c foi aceita");
+        }
+    }
     Ok(())
 }
 
