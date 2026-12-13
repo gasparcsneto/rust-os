@@ -562,8 +562,31 @@ as variáveis novas gravadas e sem volta, a `C_a` não abre mais, e:
 Por isso: troque uma variável só numa máquina em que a de antes volte — o
 PK e a KEK do dono, com os bytes de antes guardados —, ou confira antes,
 numa máquina igual, os bytes exatos que o firmware guarda depois da
-gravação; não cancele num boot sob a `C_c` sem as de antes na mão; e
+gravação (num acréscimo, o `plataforma calcular --variavel` os prevê,
+abaixo); não cancele num boot sob a `C_c` sem as de antes na mão; e
 confirme no primeiro boot sob ela.
+
+**A declaração de um acréscimo** (I6.7). `cargo xtask plataforma calcular
+--variavel <KEK|db|dbx> --antes <a variável de agora> --acrescimo <o
+pacote do fabricante> --saida <o /etc/duke novo>` grava o
+`plataforma/variaveis/<nome>` com a variável que o firmware guarda depois do
+acréscimo: a de agora inteira, e de cada lista do pacote só as assinaturas
+que ela ainda não tem — do mesmo tipo e tamanho, o dono junto: o mesmo
+resumo com outro dono entra; a lista que fica vazia some. `--antes` tem os
+bytes da variável (do `efivarfs`, sem os 4 bytes dos atributos: `tail -c
++5`; um arquivo vazio se ela não existe, e então o pacote fica como veio), e
+`--acrescimo`, o pacote autenticado inteiro, como o `SetVariable` o recebe.
+O comando recusa a lista que a especificação deixa ambígua, e o tipo de
+assinatura que ele não conhece, e diz o tamanho,
+as assinaturas novas e o SHA-256 do resultado. Um pacote sem nada novo não
+muda a variável nem o PCR 7 — o firmware pode até recusá-lo. A regra é a do
+EDK II, e `cargo xtask medicao acrescimo --arch aarch64` a confere contra o
+AAVMF da bancada do ARM, no `dbx`, com listas de SHA-256 e no modo de
+configuração (a repetida, o outro dono, a lista que some, a repetida dentro
+do pacote); o X.509, os outros tipos, o `KEK`, o `db` e a variável que não
+existe seguem o EDK II só pelos testes do hospedeiro; um firmware de outra linhagem pode guardar de outro
+jeito, e numa máquina física o cálculo é uma previsão: quem decide é o
+kernel, pelo PCR 7 medido.
 
 A meio caminho — a raiz nova com as variáveis de antes, ou as novas com a
 raiz de antes — nada abre. Os cenários "o dbx previsto", "o dbx trocado sem

@@ -11,7 +11,7 @@
 //! relatório, confere e mede. Nada aqui estende um PCR, sela, abre ou muda
 //! uma política: a medição é só leitura.
 //!
-//! # Os dois usos
+//! # Os usos
 //!
 //! - `cargo xtask medicao ler <log> [--eventos] [--pcr-max N]`: lê um log
 //!   serial que tenha o relatório do iniciador — o de uma máquina de verdade
@@ -25,6 +25,12 @@
 //!   mede. A máquina é enxuta de propósito: o firmware vê o mesmo que na
 //!   bancada (os mesmos dispositivos que ele enumera), sem o kernel, que
 //!   aqui não é preciso — o iniciador relata antes de procurá-lo.
+//! - `cargo xtask medicao acrescimo --arch aarch64` (I6.7): a regra do
+//!   acréscimo de `super::assinaturas` contra o AAVMF — o programa EFI de
+//!   bancada grava um `dbx`, acrescenta um pacote duas vezes e compara a
+//!   variável lida de volta com a prevista
+//!   ([`super::bancada_efi::conferir_o_acrescimo`]). Só no ARM: o OVMF da
+//!   bancada do x86 não tem o Secure Boot.
 //!
 //! # Os casos
 //!
@@ -1563,7 +1569,11 @@ pub(crate) fn medicao(
             rodar(arch, release, valor("--cenarios"), vezes)
         }
         Some("medida") => super::medida::rodar(arch, release, valor("--casos")),
-        _ => Err("uso: cargo xtask medicao ler <log> [--eventos] [--pcr-max N] | rodar [--arch A] [--release] [--cenarios a,b] [--vezes N] | medida [--arch A] [--release] [--casos a,b]".into()),
+        Some("acrescimo") => {
+            super::bancada_efi::conferir_o_acrescimo(arch)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        _ => Err("uso: cargo xtask medicao ler <log> [--eventos] [--pcr-max N] | rodar [--arch A] [--release] [--cenarios a,b] [--vezes N] | medida [--arch A] [--release] [--casos a,b] | acrescimo --arch aarch64".into()),
     }
 }
 

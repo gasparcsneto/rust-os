@@ -27,6 +27,15 @@
 //!   variáveis que este boot deixou, e o iniciador sozinho no PCR 4.
 //! - `variavel <db|dbx> encadear`: o mesmo, e depois encadeia o iniciador,
 //!   em vez de desligar.
+//! - `acrescentar <db|dbx>`: grava a variável com o `valor`, como o
+//!   `variavel`, e depois acrescenta a ela, duas vezes, as listas de
+//!   `\EFI\bancada\acrescimo`, pelo `SetVariable` com
+//!   `EFI_VARIABLE_APPEND_WRITE`; a cada vez, lê a variável de volta e a
+//!   compara com `\EFI\bancada\esperado` — o que o `cargo xtask plataforma
+//!   calcular --variavel` prevê. A segunda vez não traz nada novo: o
+//!   firmware pode recusá-la, e a variável tem de ficar como estava. A
+//!   conferência da regra do acréscimo (`cargo xtask medicao acrescimo
+//!   --arch aarch64`).
 //! - `encadear`: carrega `\EFI\bancada\iniciador.efi` pelo `LoadImage` e o
 //!   inicia pelo `StartImage`: o firmware mede as duas imagens — este
 //!   programa e o iniciador — no PCR 4.
@@ -320,6 +329,7 @@ const NAO_VOLATIL: u32 = 0x01;
 const DE_BOOT: u32 = 0x02;
 const DE_EXECUCAO: u32 = 0x04;
 const AUTENTICADA_POR_TEMPO: u32 = 0x20;
+const ACRESCIMO: u32 = 0x40;
 
 // ---------------------------------------------------------------------------
 // A memória: buffers estáticos, sem alocação
@@ -352,6 +362,7 @@ const CABECALHO_DA_AUTENTICACAO: usize = 16 + 8 + 16;
 
 static VALOR: Buffer<{ CABECALHO_DA_AUTENTICACAO + MAIOR_VALOR }> = Buffer::novo();
 static DE_VOLTA: Buffer<MAIOR_VALOR> = Buffer::novo();
+static ESPERADO: Buffer<MAIOR_VALOR> = Buffer::novo();
 static PEDIDO: Buffer<256> = Buffer::novo();
 static CAMINHO: Buffer<1024> = Buffer::novo();
 
@@ -495,6 +506,83 @@ impl Firmware {
     }
 }
 
+/// Escreve em `dado` o `EFI_VARIABLE_AUTHENTICATION_2`: a hora (1/1/2026
+/// 0:00, sem fuso), e o `WIN_CERTIFICATE_UEFI_GUID` sem o dado do
+/// certificado — o modo de configuração não o confere.
+fn cabecalho_da_autenticacao(dado: *mut u8) {
+    let mut cabecalho = [0u8; CABECALHO_DA_AUTENTICACAO];
+    cabecalho[0..2].copy_from_slice(&2026u16.to_le_bytes());
+    cabecalho[2] = 1;
+    cabecalho[3] = 1;
+    cabecalho[16..20].copy_from_slice(&24u32.to_le_bytes());
+    cabecalho[20..22].copy_from_slice(&0x0200u16.to_le_bytes());
+    cabecalho[22..24].copy_from_slice(&0x0EF1u16.to_le_bytes());
+    cabecalho[24..40].copy_from_slice(&GUID_PKCS7.bytes());
+    // SAFETY: quem chama passa o `VALOR`, que tem pelo menos o cabeçalho.
+    unsafe { core::ptr::copy_nonoverlapping(cabecalho.as_ptr(), dado, CABECALHO_DA_AUTENTICACAO) };
+}
+
+/// `acrescentar <db|dbx>`: grava o `valor` e acrescenta o `acrescimo` duas
+/// vezes, comparando a variável, a cada vez, com o `esperado`.
+fn acrescentar(fw: &Firmware, nome: &str) -> Result<(), &'static str> {
+    variavel(fw, nome)?;
+    let esperado = ESPERADO.ptr();
+    let m = fw.ler_arquivo("\\EFI\\bancada\\esperado", esperado, MAIOR_VALOR)?;
+    let dado = VALOR.ptr();
+    // SAFETY: o buffer tem o cabeçalho e `MAIOR_VALOR` bytes depois dele.
+    let n = fw.ler_arquivo(
+        "\\EFI\\bancada\\acrescimo",
+        unsafe { dado.add(CABECALHO_DA_AUTENTICACAO) },
+        MAIOR_VALOR,
+    )?;
+    cabecalho_da_autenticacao(dado);
+    let nome16: [u16; 8] = utf16(nome);
+    let atributos = NAO_VOLATIL | DE_BOOT | DE_EXECUCAO | AUTENTICADA_POR_TEMPO | ACRESCIMO;
+    for vez in 1..=2 {
+        // SAFETY: o nome termina em zero; o dado tem o cabeçalho e os `n` bytes.
+        let s = unsafe {
+            (fw.execucao.definir_variavel)(
+                nome16.as_ptr(),
+                &GUID_BASE_DE_SEGURANCA,
+                atributos,
+                CABECALHO_DA_AUTENTICACAO + n,
+                dado,
+            )
+        };
+        let volta = DE_VOLTA.ptr();
+        let (s2, guardados, lido) =
+            fw.ler_variavel(nome, &GUID_BASE_DE_SEGURANCA, volta, MAIOR_VALOR);
+        // SAFETY: os dois buffers têm `MAIOR_VALOR` bytes, e `lido` e `m` não
+        // passam disso.
+        let igual = !deu_errado(s2)
+            && lido == m
+            && unsafe {
+                core::slice::from_raw_parts(volta, lido) == core::slice::from_raw_parts(esperado, m)
+            };
+        relatar!(
+            "acrescimo {} ao {}: status {:#x}; lido de volta com status {:#x}, atributos {:#x}, {} bytes, {}",
+            vez,
+            nome,
+            s,
+            s2,
+            guardados,
+            lido,
+            if igual {
+                "igual ao previsto"
+            } else {
+                "DIFERENTE do previsto"
+            }
+        );
+        // Na segunda vez, o pacote não traz nada novo: o firmware pode
+        // recusá-lo (o AAVMF diz `EFI_INVALID_PARAMETER`) — o que se confere
+        // é a variável, que fica como estava.
+        if (vez == 1 && deu_errado(s)) || !igual {
+            return Err("o acrescimo nao deu o previsto");
+        }
+    }
+    Ok(())
+}
+
 /// `variavel <db|dbx>`: grava a variável com os bytes de
 /// `\EFI\bancada\valor`.
 fn variavel(fw: &Firmware, nome: &str) -> Result<(), &'static str> {
@@ -513,19 +601,7 @@ fn variavel(fw: &Firmware, nome: &str) -> Result<(), &'static str> {
         unsafe { dado.add(CABECALHO_DA_AUTENTICACAO) },
         MAIOR_VALOR,
     )?;
-    // O `EFI_VARIABLE_AUTHENTICATION_2`: a hora (1/1/2026 0:00, sem fuso), e o
-    // `WIN_CERTIFICATE_UEFI_GUID` sem o dado do certificado — o modo de
-    // configuração não o confere.
-    let mut cabecalho = [0u8; CABECALHO_DA_AUTENTICACAO];
-    cabecalho[0..2].copy_from_slice(&2026u16.to_le_bytes());
-    cabecalho[2] = 1;
-    cabecalho[3] = 1;
-    cabecalho[16..20].copy_from_slice(&24u32.to_le_bytes());
-    cabecalho[20..22].copy_from_slice(&0x0200u16.to_le_bytes());
-    cabecalho[22..24].copy_from_slice(&0x0EF1u16.to_le_bytes());
-    cabecalho[24..40].copy_from_slice(&GUID_PKCS7.bytes());
-    // SAFETY: o buffer tem pelo menos o cabeçalho.
-    unsafe { core::ptr::copy_nonoverlapping(cabecalho.as_ptr(), dado, CABECALHO_DA_AUTENTICACAO) };
+    cabecalho_da_autenticacao(dado);
     let nome16: [u16; 8] = utf16(nome);
     let autenticada = NAO_VOLATIL | DE_BOOT | DE_EXECUCAO | AUTENTICADA_POR_TEMPO;
     // SAFETY: o nome termina em zero; o dado tem o cabeçalho e os `n` bytes.
@@ -691,8 +767,12 @@ fn rodar(fw: &Firmware) -> Result<(), &'static str> {
             variavel(fw, nome)?;
             encadear(fw)
         }
+        (Some("acrescentar"), Some(nome), None, None) => {
+            acrescentar(fw, nome)?;
+            fw.desligar()
+        }
         (Some("encadear"), None, None, None) => encadear(fw),
-        _ => Err("o pedido nao e variavel <db|dbx> [encadear] nem encadear"),
+        _ => Err("o pedido nao e variavel <db|dbx> [encadear], acrescentar <db|dbx> nem encadear"),
     }
 }
 

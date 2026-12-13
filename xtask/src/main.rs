@@ -14,6 +14,7 @@
 //!
 //! `A` é `x86_64` (padrão) ou `aarch64`. Aceita também `--release`.
 
+mod assinaturas;
 mod atualizar;
 mod bancada_efi;
 mod bancada_sdk;

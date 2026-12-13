@@ -138,6 +138,7 @@ cargo xtask compilador               # o compilador oficial e o desta execução
 cargo xtask medicao ler <log>        # o relatório TCG2 do iniciador num log serial: o registro de eventos listado, reproduzido nos PCR e conferido com os do TPM
 cargo xtask medicao rodar            # o que o firmware (OVMF, AAVMF) e o swtpm medem, por cenário e boot: o registro que não reproduz os PCR e o PCR que muda reprovam
 cargo xtask medicao medida           # o iniciador mede o kernel no PCR 8 (R13-BOOT, I2): um evento só, do que bootou, em cada caminho — o slot, a tentativa, a volta, sem controle, a ESP, sem TPM —, conferido no registro e no PCR que o TPM devolve
+cargo xtask medicao acrescimo --arch aarch64  # a regra do acréscimo do `plataforma calcular --variavel` contra o AAVMF da bancada do ARM: o programa EFI de bancada grava um dbx, acrescenta um pacote duas vezes e compara com o previsto
 cargo xtask persistencia             # vários boots sobre o mesmo disco e o mesmo TPM
 cargo xtask historia                 # as medidas da P-HISTORIA: quanto a base do journal cresce por operação, a capacidade e o desempenho (só mede)
 cargo xtask atualizacao              # a atualização A/B pelo firmware: instalar, tentar, confirmar, voltar, cair
@@ -168,6 +169,7 @@ cargo xtask operar <host:porta> configuration.stage --configuracao <diretório> 
 cargo xtask configuracao c <diretório>              # o C da configuração de um diretório com o /etc/duke novo, pela forma do kernel
 cargo xtask configuracao escrever <diretório> <raiz> --c <C>  # escreve o /etc/duke novo na raiz montada, conferindo o C antes e depois
 cargo xtask plataforma calcular --iniciador <.efi> [--saida <diretório>]  # o Authenticode SHA-256 do iniciador (o que o firmware mede no PCR 4), e com --saida o plataforma/iniciador do /etc/duke novo
+cargo xtask plataforma calcular --variavel <KEK|db|dbx> --antes <a variável de agora> --acrescimo <pacote autenticado> [--saida <diretório>]  # a variável que o firmware guarda depois do acréscimo (sem as assinaturas que ela já tem), e com --saida o plataforma/variaveis/<nome> do /etc/duke novo
 cargo xtask plataforma escrever <imagem ou ESP montada> --iniciador <.efi> --authenticode <hex>  # grava o .efi na ESP só se é o aprovado, guardando o de antes
 cargo xtask plataforma avaliar --registro <binary_bios_measurements> --pcrs <arquivo> [--iniciador <.efi> | --authenticode <hex>]  # diz antes de instalar se a máquina nasce na produção, pela avaliação da cadeia que o kernel aplica
 ```
@@ -920,7 +922,8 @@ xtask/src/
 ├── main.rs          a ferramenta de build, teste e diagnóstico do projeto
 ├── atualizar.rs     a bancada da atualização A/B: a máquina de produção pelo firmware, a versão nova instalada, tentada, confirmada ou desfeita, as recusas, a concorrência e as quedas em cada fronteira
 ├── botao.rs         a bancada do botão de energia: o `system_powerdown` do emulador nas imagens de desenvolvimento e de produção — o desligamento pelo gate, as gravações, dois apertos, o reinício a caminho, o corte, o aperto cedo, sem persistência, a política que nega
-├── bancada_efi.rs   o programa EFI de bancada (R13-I6, I6.4): compilá-lo, o disco dele, e as variáveis do firmware com um `dbx` novo — no ARM pelo `SetVariable` do programa, no modo de configuração; no x86, cujo OVMF não tem o Secure Boot, na loja de variáveis
+├── assinaturas.rs   as listas de assinaturas do Secure Boot (R13-I6, I6.7): a leitura que recusa a lista ambígua, o pacote de acréscimo autenticado, e a variável que o firmware guarda depois de um acréscimo — a de antes inteira, e de cada lista nova só as assinaturas que ela não tem, o dono junto (a regra do EDK II, conferida contra o AAVMF no `dbx`, com assinaturas de SHA-256)
+├── bancada_efi.rs   o programa EFI de bancada (R13-I6, I6.4): compilá-lo, o disco dele, e as variáveis do firmware com um `dbx` novo — no ARM pelo `SetVariable` do programa, no modo de configuração; no x86, cujo OVMF não tem o Secure Boot, na loja de variáveis; e a conferência do acréscimo contra o AAVMF (I6.7)
 ├── bancada_sdk.rs   a bancada do SDK: duas máquinas, o modelo de fora do repositório instalado pelo gate no armazém das duas e falando entre elas, o eco-malha com clientes daqui e de lá e o teto da relação, os dois sentidos, a conversa pelo teclado, as medidas do aviso e da vazão, e a revogação no meio — nos quatro pares
 ├── canal_tcp.rs     o canal do agente por TCP do lado de fora: a porta encaminhada, e a ponte da suíte — `xtask/bancada/ponte.py`
 ├── codigo.rs        o código publicado: fora da imagem, selado pelos editores da bancada, servido pelo HTTP dela em `/codigo`
@@ -21608,9 +21611,10 @@ das etapas, refeitas sobre o código final, todas mortas, e o adversário
 final, que não quebrou a autorização — nenhum selo abre num PCR 4 ou 7 que
 o quórum não aprovou — e achou a tranca das variáveis sem volta, com a
 regra de operação no [OPERACAO](docs/OPERACAO.md) e a recusa do `cancel`
-sob a `C_c` que muda o PCR 7 como uma [C] para o dono; a seguir a
+sob a `C_c` que muda o PCR 7 como uma [C] para o dono; e a I6.7, a
 ferramenta [B] que calcula a lista que o firmware guarda depois de um
-acréscimo); e depois o aceite do handoff
+acréscimo, `cargo xtask plataforma calcular --variavel`, conferida contra o
+AAVMF da bancada do ARM, no `dbx`); e depois o aceite do handoff
 pelo console seguro (a
 DH-4 (b), depois da SAS-VAL) com a HO-A3, a HO-B3, a I-4a, a HO-D1, a
 HO-RELOGIO e a HO-I1, a POL-RAIZ, a COTA-ORFAO, a AUD-CAMPO-RESUMO, a

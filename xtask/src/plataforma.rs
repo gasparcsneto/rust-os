@@ -40,6 +40,20 @@
 //!   Authenticode do `.efi`. Com `--saida`, grava `plataforma/iniciador` no
 //!   diretório — o `/etc/duke` novo que o `configuracao c` e o
 //!   `configuration.stage` leem.
+//! - `plataforma calcular --variavel <KEK|db|dbx> --antes <arquivo>
+//!   --acrescimo <pacote> [--saida <diretório>]` (I6.7): a variável que o
+//!   firmware guarda depois de acrescentar a ela o pacote autenticado do
+//!   fabricante (`EFI_VARIABLE_APPEND_WRITE`) — **não** a concatenação: as
+//!   assinaturas que ela já tem não entram de novo (a regra em
+//!   [`super::assinaturas`]). `--antes` tem os bytes da variável de agora
+//!   (um arquivo vazio se ela não existe; do `efivarfs`, sem os 4 bytes dos
+//!   atributos). Diz o tamanho, as listas, as assinaturas novas e o
+//!   SHA-256; com `--saida`, grava `plataforma/variaveis/<nome>` no
+//!   diretório, o que o `configure` declara.
+//!
+//!   A regra se confere contra o firmware da bancada do ARM por `cargo
+//!   xtask medicao acrescimo --arch aarch64` — uma bancada, fora deste
+//!   comando de operador, que não chama o programa EFI de bancada.
 //! - `plataforma escrever <alvo> --iniciador <.efi> --authenticode <hex>`: grava
 //!   o `.efi` na ESP de `alvo` — uma imagem de disco (a ESP na partição de
 //!   1 MiB) ou o diretório de uma ESP montada —, **recusando** o que não tem o
@@ -621,12 +635,19 @@ pub(crate) fn escrever_o_iniciador(
 // ---------------------------------------------------------------------
 
 const USO: &str = "uso: cargo xtask plataforma calcular --iniciador <.efi> [--saida <diretório>] \
+     | plataforma calcular --variavel <KEK|db|dbx> --antes <a variável de agora> --acrescimo <pacote autenticado> [--saida <diretório>] \
      | plataforma escrever <imagem ou ESP montada> --iniciador <.efi> --authenticode <hex> \
      | plataforma avaliar --registro <binary_bios_measurements> --pcrs <tpm2_pcrread sha256:0-7> [--iniciador <.efi> | --authenticode <hex>]";
 
 fn calcular(args: &[String]) -> Result<ExitCode, String> {
-    let efi =
-        super::extrair_valor(args, "--iniciador").ok_or("calcular pede --iniciador <.efi>")?;
+    if let Some(nome) = super::extrair_valor(args, "--variavel") {
+        if super::extrair_valor(args, "--iniciador").is_some() {
+            return Err("calcular: --iniciador ou --variavel, um de cada vez".into());
+        }
+        return calcular_a_variavel(nome, args);
+    }
+    let efi = super::extrair_valor(args, "--iniciador")
+        .ok_or("calcular pede --iniciador <.efi> ou --variavel <KEK|db|dbx>")?;
     let (arquivo, a) = arquivo_do_iniciador(Path::new(efi))?;
     println!(
         "[xtask] Authenticode SHA-256 de {efi}: {}",
@@ -642,6 +663,69 @@ fn calcular(args: &[String]) -> Result<ExitCode, String> {
         std::fs::write(&destino, &arquivo).map_err(|e| format!("{}: {e}", destino.display()))?;
         println!(
             "[xtask] {} gravado: o `/etc/duke` novo leva a plataforma; o `configuracao c` e o `configuration.stage` o leem daí",
+            destino.display()
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// As variáveis do Secure Boot que crescem por acréscimo e que o
+/// `configure` declara (`plataforma/variaveis/<nome>`).
+const VARIAVEIS_DE_ACRESCIMO: [&str; 3] = ["KEK", "db", "dbx"];
+
+/// Lê um arquivo de até [`super::assinaturas::MAIOR_VALOR`] bytes.
+fn ler_o_valor(caminho: &str, o_que: &str) -> Result<Vec<u8>, String> {
+    let m = std::fs::metadata(caminho).map_err(|e| format!("{o_que} {caminho}: {e}"))?;
+    if !m.is_file() || m.len() > super::assinaturas::MAIOR_VALOR as u64 {
+        return Err(format!(
+            "{o_que} {caminho}: não é um arquivo de até {} bytes",
+            super::assinaturas::MAIOR_VALOR
+        ));
+    }
+    std::fs::read(caminho).map_err(|e| format!("{o_que} {caminho}: {e}"))
+}
+
+/// `plataforma calcular --variavel`: a variável que o firmware guarda
+/// depois do acréscimo (`super::assinaturas`), e, com `--saida`, o
+/// `plataforma/variaveis/<nome>` do `/etc/duke` novo.
+fn calcular_a_variavel(nome: &str, args: &[String]) -> Result<ExitCode, String> {
+    if !VARIAVEIS_DE_ACRESCIMO.contains(&nome) {
+        return Err(format!(
+            "calcular --variavel {nome}: só {VARIAVEIS_DE_ACRESCIMO:?}, as que crescem por acréscimo; o PK se declara inteiro"
+        ));
+    }
+    let antes = super::extrair_valor(args, "--antes").ok_or(
+        "calcular --variavel pede --antes <a variável de agora, os bytes dela; um arquivo vazio se ela não existe>",
+    )?;
+    let acrescimo = super::extrair_valor(args, "--acrescimo")
+        .ok_or("calcular --variavel pede --acrescimo <o pacote autenticado do fabricante>")?;
+    let antes_bytes = ler_o_valor(antes, "--antes")?;
+    let pacote = ler_o_valor(acrescimo, "--acrescimo")?;
+    let listas = super::assinaturas::listas_do_pacote(&pacote)?;
+    let depois = super::assinaturas::acrescentar(&antes_bytes, listas)
+        .map_err(|e| format!("{e}{}", super::assinaturas::dica_do_efivarfs(&antes_bytes)))?;
+    let (n_listas, n_assinaturas) = super::assinaturas::conferir(&depois, "a variável de depois")?;
+    let acrescidas = n_assinaturas - super::assinaturas::conferir(&antes_bytes, "--antes")?.1;
+    println!(
+        "[xtask] {nome} depois do acréscimo: {} bytes, {n_listas} listas, {n_assinaturas} assinaturas ({acrescidas} novas), SHA-256 {}",
+        depois.len(),
+        super::assinaturas::resumo(&depois)
+    );
+    if depois == antes_bytes {
+        println!(
+            "[xtask] o acréscimo não muda o {nome}: a variável já tem todas as assinaturas do pacote, e o PCR 7 não muda; ele pode até recusar o pacote (o AAVMF diz EFI_INVALID_PARAMETER)"
+        );
+    }
+    if let Some(saida) = super::extrair_valor(args, "--saida") {
+        let destino = Path::new(saida).join("plataforma/variaveis").join(nome);
+        let pai = destino.parent().ok_or("sem diretório")?;
+        std::fs::create_dir_all(pai).map_err(|e| format!("{}: {e}", pai.display()))?;
+        if std::fs::symlink_metadata(&destino).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!("{}: um link", destino.display()));
+        }
+        std::fs::write(&destino, &depois).map_err(|e| format!("{}: {e}", destino.display()))?;
+        println!(
+            "[xtask] {} gravado: o `/etc/duke` novo declara o {nome} que o firmware guarda depois do acréscimo",
             destino.display()
         );
     }
@@ -1431,6 +1515,70 @@ mod testes {
         std::fs::remove_file(saida.join("plataforma/iniciador")).unwrap();
         std::os::unix::fs::symlink("/tmp/outro-alvo", saida.join("plataforma/iniciador")).unwrap();
         assert!(calcular(&args).is_err(), "o link no lugar do arquivo");
+    }
+
+    #[test]
+    fn o_calcular_da_variavel_grava_o_que_o_firmware_guarda() {
+        let t = Temporario::novo("plataforma-calcular-variavel");
+        // Uma lista de resumos SHA-256 de um dono só, montada à mão.
+        let lista = |sementes: &[&[u8]]| {
+            let mut v = crate::assinaturas::SHA256.to_vec();
+            v.extend_from_slice(&((28 + 48 * sementes.len()) as u32).to_le_bytes());
+            v.extend_from_slice(&0u32.to_le_bytes());
+            v.extend_from_slice(&48u32.to_le_bytes());
+            for s in sementes {
+                v.extend_from_slice(b"dono-do-teste-16");
+                v.extend_from_slice(&Sha256::digest(s));
+            }
+            v
+        };
+        let antes = lista(&[b"1", b"2"]);
+        let novo = lista(&[b"2", b"3"]);
+        let mut pacote = vec![0u8; 16];
+        pacote.extend_from_slice(&24u32.to_le_bytes());
+        pacote.extend_from_slice(&0x0200u16.to_le_bytes());
+        pacote.extend_from_slice(&0x0EF1u16.to_le_bytes());
+        pacote.extend_from_slice(&crate::assinaturas::PKCS7);
+        pacote.extend_from_slice(&novo);
+        let a = t.join("dbx-agora");
+        let p = t.join("dbxupdate.bin");
+        std::fs::write(&a, &antes).unwrap();
+        std::fs::write(&p, &pacote).unwrap();
+        let saida = t.join("etc-duke");
+        let args = |nome: &str, antes: &Path| -> Vec<String> {
+            [
+                "--variavel",
+                nome,
+                "--antes",
+                antes.to_str().unwrap(),
+                "--acrescimo",
+                p.to_str().unwrap(),
+                "--saida",
+                saida.to_str().unwrap(),
+            ]
+            .map(String::from)
+            .into()
+        };
+        assert_eq!(calcular(&args("dbx", &a)).unwrap(), ExitCode::SUCCESS);
+        let gravado = std::fs::read(saida.join("plataforma/variaveis/dbx")).unwrap();
+        assert_eq!(
+            gravado,
+            crate::assinaturas::acrescentar(&antes, &novo).unwrap()
+        );
+        assert_eq!(gravado, [antes.clone(), lista(&[b"3"])].concat());
+        // O PK não cresce por acréscimo; o iniciador e a variável juntos não.
+        assert!(calcular(&args("PK", &a)).is_err());
+        let mut os_dois = args("dbx", &a);
+        os_dois.extend(["--iniciador".into(), "x.efi".into()]);
+        assert!(calcular(&os_dois).is_err());
+        // O arquivo do efivarfs, com os atributos na frente, recusa com a dica.
+        let e = t.join("dbx-efivarfs");
+        std::fs::write(&e, [vec![0x27, 0, 0, 0], antes.clone()].concat()).unwrap();
+        let erro = calcular(&args("dbx", &e)).unwrap_err();
+        assert!(erro.contains("tail -c +5"), "{erro}");
+        // A lista sem a autenticação no lugar do pacote.
+        std::fs::write(&p, &novo).unwrap();
+        assert!(calcular(&args("dbx", &a)).is_err());
     }
 
     fn esp_de_diretorio(t: &Temporario, nome: &str) -> PathBuf {

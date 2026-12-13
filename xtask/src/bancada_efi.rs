@@ -42,11 +42,6 @@ pub(crate) const GUID_DA_BASE_DE_SEGURANCA: [u8; 16] = [
     0xcb, 0xb2, 0x19, 0xd7, 0x3a, 0x3d, 0x96, 0x45, 0xa3, 0xbc, 0xda, 0xd0, 0x0e, 0x67, 0x65, 0x6f,
 ];
 
-/// `EFI_CERT_SHA256_GUID`: uma lista de resumos SHA-256.
-const GUID_DO_SHA256: [u8; 16] = [
-    0x26, 0x16, 0xc4, 0xc1, 0x4c, 0x50, 0x92, 0x40, 0xac, 0xa9, 0x41, 0xf9, 0x36, 0x93, 0x43, 0x28,
-];
-
 /// O dono das assinaturas que esta bancada escreve: um GUID nosso, fixo.
 const DONO: [u8; 16] = *b"duke-bancada-dbx";
 
@@ -64,7 +59,7 @@ pub(crate) fn lista_de_resumos(sementes: &[&[u8]]) -> Vec<u8> {
     use sha2::{Digest, Sha256};
     let tamanho_da_assinatura = 16 + 32;
     let mut v = Vec::new();
-    v.extend_from_slice(&GUID_DO_SHA256);
+    v.extend_from_slice(&super::assinaturas::SHA256);
     v.extend_from_slice(&((28 + tamanho_da_assinatura * sementes.len()) as u32).to_le_bytes());
     v.extend_from_slice(&0u32.to_le_bytes());
     v.extend_from_slice(&(tamanho_da_assinatura as u32).to_le_bytes());
@@ -132,12 +127,12 @@ fn nome_na_esp(arch: Arquitetura) -> &'static str {
 }
 
 /// Um disco só com uma FAT (sem tabela de partições, que o firmware lê
-/// inteiro): o programa no caminho de boot, o `pedido` e o `valor`.
+/// inteiro): o programa no caminho de boot, e os `arquivos` — o `pedido`,
+/// o `valor` e o que o pedido ler — em `\EFI\bancada\`.
 fn disco_do_programa(
     arch: Arquitetura,
     destino: &Path,
-    pedido: &str,
-    valor: &[u8],
+    arquivos: &[(&str, &[u8])],
 ) -> Result<(), String> {
     let _ = std::fs::remove_file(destino);
     let f = std::fs::File::create(destino).map_err(|e| format!("{}: {e}", destino.display()))?;
@@ -155,7 +150,7 @@ fn disco_do_programa(
         &["-i", &i, &efi.display().to_string(), nome_na_esp(arch)],
     )?;
     let dir = destino.parent().unwrap_or(Path::new("."));
-    for (nome, bytes) in [("pedido", pedido.as_bytes()), ("valor", valor)] {
+    for (nome, bytes) in arquivos {
         let local = dir.join(format!("bancada-efi.{nome}"));
         std::fs::write(&local, bytes).map_err(|e| format!("{}: {e}", local.display()))?;
         super::ferramenta(
@@ -254,7 +249,11 @@ pub(crate) fn variaveis_com_o_dbx(
             std::fs::create_dir_all(trabalho)
                 .map_err(|e| format!("{}: {e}", trabalho.display()))?;
             let disco = trabalho.join("bancada-efi.img");
-            disco_do_programa(arch, &disco, "variavel dbx\n", dbx)?;
+            disco_do_programa(
+                arch,
+                &disco,
+                &[("pedido", b"variavel dbx\n"), ("valor", dbx)],
+            )?;
             let saida = rodar(arch, &disco, codigo, destino);
             let _ = std::fs::remove_file(&disco);
             let saida = saida?;
@@ -274,6 +273,136 @@ pub(crate) fn variaveis_com_o_dbx(
             ))
         }
     }
+}
+
+/// As listas da conferência do acréscimo: a de antes, o acréscimo, e o
+/// que [`super::assinaturas::acrescentar`] diz que o firmware guarda.
+/// O acréscimo tem as quatro coisas da regra: a repetida da de antes, que
+/// sai; a nova, que fica, duas vezes; a lista toda repetida, que some; e o
+/// mesmo resumo com outro dono, que fica.
+fn listas_do_acrescimo() -> Result<ListasDoAcrescimo, String> {
+    const OUTRO_DONO: [u8; 16] = *b"duke-bancada-out";
+    let lista = |dono: [u8; 16], sementes: &[&[u8]]| {
+        let mut v = lista_de_resumos(sementes);
+        for i in 0..sementes.len() {
+            let de = 28 + i * 48;
+            v[de..de + 16].copy_from_slice(&dono);
+        }
+        v
+    };
+    let antes = lista(DONO, &[b"duke: acrescimo, 1", b"duke: acrescimo, 2"]);
+    let acrescimo = [
+        lista(
+            DONO,
+            &[
+                b"duke: acrescimo, 2",
+                b"duke: acrescimo, 3",
+                b"duke: acrescimo, 3",
+            ],
+        ),
+        lista(DONO, &[b"duke: acrescimo, 1"]),
+        lista(OUTRO_DONO, &[b"duke: acrescimo, 1"]),
+    ]
+    .concat();
+    let esperado = super::assinaturas::acrescentar(&antes, &acrescimo)?;
+    let ingenuo = [antes.clone(), acrescimo.clone()].concat();
+    if esperado == ingenuo || esperado.len() != antes.len() + 28 + 2 * 48 + 28 + 48 {
+        return Err(format!(
+            "a conferencia do acrescimo nao exercita a regra: {} bytes esperados",
+            esperado.len()
+        ));
+    }
+    Ok(ListasDoAcrescimo {
+        antes,
+        acrescimo,
+        esperado,
+    })
+}
+
+/// O que [`listas_do_acrescimo`] devolve.
+struct ListasDoAcrescimo {
+    antes: Vec<u8>,
+    acrescimo: Vec<u8>,
+    esperado: Vec<u8>,
+}
+
+/// `cargo xtask medicao acrescimo --arch aarch64`: confere a regra de
+/// [`super::assinaturas::acrescentar`] contra o firmware da bancada. Só no
+/// ARM: o AAVMF `secboot` grava o `dbx` no modo de configuração, e o OVMF
+/// da bancada do x86 não tem o Secure Boot (ver o começo do módulo). O
+/// programa grava a lista de antes, acrescenta o pacote com
+/// `EFI_VARIABLE_APPEND_WRITE` duas vezes, e compara a variável lida de
+/// volta, a cada vez, com a prevista: na segunda, nada muda — e o firmware
+/// pode recusar o pacote que não traz nada novo.
+pub(crate) fn conferir_o_acrescimo(arch: Arquitetura) -> Result<(), String> {
+    if arch != Arquitetura::Aarch64 {
+        return Err(
+            "a conferencia do acrescimo so roda no ARM: o OVMF da bancada do x86 nao tem o Secure Boot"
+                .into(),
+        );
+    }
+    let ListasDoAcrescimo {
+        antes,
+        acrescimo,
+        esperado,
+    } = listas_do_acrescimo()?;
+    let (codigo, modelo) = super::achar_o_firmware(arch)?;
+    let trabalho = super::raiz_do_projeto()
+        .join("target")
+        .join("bancada-efi-acrescimo");
+    std::fs::create_dir_all(&trabalho).map_err(|e| format!("{}: {e}", trabalho.display()))?;
+    let vars = trabalho.join("vars.fd");
+    std::fs::copy(&modelo, &vars).map_err(|e| format!("{}: {e}", vars.display()))?;
+    let disco = trabalho.join("bancada-efi.img");
+    disco_do_programa(
+        arch,
+        &disco,
+        &[
+            ("pedido", b"acrescentar dbx\n"),
+            ("valor", &antes),
+            ("acrescimo", &acrescimo),
+            ("esperado", &esperado),
+        ],
+    )?;
+    let saida = rodar(arch, &disco, &codigo, &vars);
+    let _ = std::fs::remove_file(&disco);
+    let _ = std::fs::remove_file(&vars);
+    let saida = saida?;
+    println!("{saida}");
+    let esperadas = [
+        "bancada-efi: SetupMode=Some(1) SecureBoot=Some(0)".to_string(),
+        format!(
+            "variavel dbx gravada (autenticada): lida de volta com status 0x0, atributos 0x27, {} bytes, igual",
+            antes.len()
+        ),
+        format!(
+            "acrescimo 1 ao dbx: status 0x0; lido de volta com status 0x0, atributos 0x27, {} bytes, igual ao previsto",
+            esperado.len()
+        ),
+    ];
+    if let Some(falta) = esperadas.iter().find(|e| !saida.contains(e.as_str())) {
+        return Err(format!(
+            "o firmware da bancada nao guardou o acrescimo previsto (falta `{falta}`)"
+        ));
+    }
+    // A segunda vez não traz nada novo: o firmware pode recusá-la (o AAVMF
+    // diz `EFI_INVALID_PARAMETER`); a variável tem de ficar como estava.
+    let fim_da_segunda = format!(
+        "; lido de volta com status 0x0, atributos 0x27, {} bytes, igual ao previsto",
+        esperado.len()
+    );
+    let segunda = saida
+        .lines()
+        .find_map(|l| l.strip_prefix("bancada-efi: acrescimo 2 ao dbx: status "))
+        .and_then(|l| l.strip_suffix(fim_da_segunda.as_str()))
+        .ok_or("o mesmo acrescimo, de novo, mudou o dbx ou nao foi lido de volta")?;
+    println!(
+        "[xtask] o acrescimo confere: o AAVMF guardou os {} bytes previstos ({} de antes, {} no pacote); o mesmo acrescimo de novo saiu com o status {segunda} e nao mudou nada",
+        esperado.len(),
+        antes.len(),
+        acrescimo.len()
+    );
+    Ok(())
 }
 
 /// Põe o programa no caminho de boot da ESP de `disco` — a imagem com a
@@ -323,4 +452,30 @@ pub(crate) fn encadear_no_disco(arch: Arquitetura, disco: &Path) -> Result<(), S
     let _ = std::fs::remove_file(&iniciador);
     let _ = std::fs::remove_file(&pedido);
     r
+}
+
+#[cfg(test)]
+mod testes {
+    #[test]
+    fn a_conferencia_do_acrescimo_exercita_a_regra() {
+        let super::ListasDoAcrescimo {
+            antes,
+            acrescimo,
+            esperado,
+        } = super::listas_do_acrescimo().unwrap();
+        assert_eq!(crate::assinaturas::conferir(&antes, "x").unwrap(), (1, 2));
+        assert_eq!(
+            crate::assinaturas::conferir(&acrescimo, "x").unwrap(),
+            (3, 5)
+        );
+        assert_eq!(
+            crate::assinaturas::conferir(&esperado, "x").unwrap(),
+            (3, 5)
+        );
+        assert!(esperado.starts_with(&antes));
+        assert_eq!(
+            crate::assinaturas::acrescentar(&esperado, &acrescimo).unwrap(),
+            esperado
+        );
+    }
 }
