@@ -275,12 +275,25 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
    `C_c` abre a identidade; uma raiz meio escrita não abre nada — o
    operador termina a escrita, ou volta aos bytes de `C_a`, e os dois
    continuam selados até a confirmação.
+   **A janela** (a C-JANELA, decidida pelo dono em 14/12/2026): com a
+   `C_c` armada, o `policy.write` e o `policy.assign` recusam (`CONFLICT`,
+   "ha uma configuracao nova armada"), conferidos na execução, com a ordem
+   das gravações na mão — a do `configure` —: a operação decidida antes do
+   `configure` e executada depois recusa também. A confirmação, as
+   revogações e a contenção não mudam; o `cancel` segue a C-CANCEL7 (passo
+   5). A janela não cobre tudo o que muda a autoridade: um agente revogado e
+   registrado de novo, com a mesma chave e outro papel, passa — e cita o
+   agente no journal, o que tranca a confirmação como qualquer citação
+   (abaixo). O aperto urgente da política na janela vem pelas revogações e
+   pela contenção, que passam; ou, sob a `C_a`, pelo `cancel` e então o
+   `policy.write`; sob a `C_c` que muda o PCR 7, só depois de confirmar.
 4. **Confirmar** (`{"action":"confirm-configuration","configuration":"<C_c>"}`),
    outra execução do quórum, só num boot que roda sob a `C_c` — a
    condição da operação, como a confirmação da versão só roda na tentativa
    dela. A conferência se refaz sobre o efetivo de agora: o que o journal
    gravou depois do `configure` e tocou o que a `C_c` traz recusa, e o
-   operador cancela ou configura de novo. Conta o journal como o replay
+   operador cancela (sob a `C_c` que muda o PCR 7, só num boot sob a `C_a`)
+   ou configura de novo. Conta o journal como o replay
    **deste** boot o leu — a fotografia da sobreposição no fim do replay
    (`persistencia::sobreposicao_do_replay`) —, e não o que este boot
    gravou: ele roda sob a `C_c`, e o que cita — a troca da própria senha
@@ -294,13 +307,19 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
    só o journal a manteria. Se o journal foi compactado
    depois do `configure`, a confirmação recusa sempre — na base, a ordem do
    que ele citou depois se perdeu —: o operador cancela e configura de
-   novo. Então `C_a := C_c`, e a geração
+   novo (a ordem nova da base, a C-COMPACTA-ORDEM, está decidida e não
+   feita; até ela, esta recusa fica). Então `C_a := C_c`, e a geração
    avança: a raiz de antes não abre mais nada, nem com uma cópia da área.
    Não há confirmação automática: a configuração nova não fica
    irreversível antes de se provar governável.
 5. **Cancelar** (`{"action":"cancel","configuration":"<C_c>"}`): o `C_c`
-   sai, e a geração avança. Num boot que roda sob a `C_c`, o cancelamento
-   força o reinício, e o boot seguinte — com a raiz ainda nela — não abre
+   sai, e a geração avança. Num boot que roda sob a `C_c` que muda o PCR 7,
+   o cancelamento **recusa**, antes de qualquer escrita (a C-CANCEL7,
+   decidida pelo dono em 14/12/2026): o avanço deixaria viva só a `C_a`,
+   selada para as variáveis do Secure Boot de antes, que o kernel não grava
+   — o operador confirma, ou volta as variáveis, a raiz e o iniciador de
+   antes e cancela sob a `C_a`. Num boot sob a `C_c` que não muda o PCR 7,
+   o cancelamento força o reinício, e o boot seguinte — com a raiz ainda nela — não abre
    nada até o operador escrever a `C_a`; antes do reinício, o log diz o que
    volta — a raiz e, se o PCR 4 ou o PCR 7 deste boot não são os que o
    journal guarda para a `C_a`, o iniciador ou as variáveis do Secure Boot

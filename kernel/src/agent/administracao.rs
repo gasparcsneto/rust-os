@@ -1699,7 +1699,28 @@ fn revogar_agente(pedinte: &Pedinte, params: Json, w: &mut JsonWriter) -> Result
 /// O nome que a atribuição usa para a serial.
 const ALVO_SERIAL: &str = "serial";
 
+/// O motivo da recusa da janela da configuração (a C-JANELA).
+pub(crate) const NA_JANELA_DA_CONFIGURACAO: &str = "ha uma configuracao nova armada: confirme-a, ou cancele-a (sob a C_c que muda o PCR 7, so num boot sob a C_a), antes de mudar a politica ou um papel (a janela da configuracao)";
+
+/// A janela entre o `configure` e a confirmação (a C-JANELA, aprovada pelo
+/// dono em 14/12/2026, a alternativa (a)): com uma configuração candidata
+/// armada, o `policy.write` e o `policy.assign` recusam. Uma política ou um
+/// papel gravados depois do `configure` trancariam a confirmação (o M-1) ou,
+/// com a política do journal sobre o grupo novo da `C_c`, todo quórum no
+/// boot sob ela (o M-2). A conferência roda na execução, com a ordem das
+/// gravações na mão — a mesma do `configure` —: a operação decidida antes
+/// de a janela abrir e executada depois dela recusa também. A confirmação,
+/// o `cancel` (com a C-CANCEL7), as revogações e a contenção não passam
+/// por aqui.
+fn fora_da_janela_da_configuracao() -> Result<(), Falha> {
+    if crate::slots::configuracoes_do_journal().is_some_and(|c| c.candidata.is_some()) {
+        return Err(falha(Codigo::Conflict, NA_JANELA_DA_CONFIGURACAO));
+    }
+    Ok(())
+}
+
 fn atribuir_papel(pedinte: &Pedinte, params: Json, w: &mut JsonWriter) -> Result<String, Falha> {
+    fora_da_janela_da_configuracao()?;
     let alvo = texto(params, "agent")?;
     let papel = texto(params, "role")?;
     atribuivel(pedinte, papel)?;
@@ -1735,6 +1756,7 @@ fn atribuir_papel(pedinte: &Pedinte, params: Json, w: &mut JsonWriter) -> Result
 }
 
 fn escrever_politica(pedinte: &Pedinte, params: Json, w: &mut JsonWriter) -> Result<String, Falha> {
+    fora_da_janela_da_configuracao()?;
     let linha = texto(params, "line")?;
     // Protegidos: o papel de cada administrador — e o de quem pede é um
     // deles —, o da sessão de onde o pedido vem, e os da serial e da

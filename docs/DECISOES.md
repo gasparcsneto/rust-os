@@ -34,10 +34,12 @@ R13-CONSENT com a ALC-TEMP. Estão nas [decididas em
 7/12/2026](#as-decididas-em-7122026). Seguem abertas, sem decisão pedida
 agora, as do roteiro sem consumidor — o dono pediu que não começassem.
 
-**As pendentes em 14/12/2026.** Cinco [C] esperam o dono, consolidadas num
-documento só, [DECISOES-PENDENTES](DECISOES-PENDENTES.md): a C-CANCEL7, a
-janela da configuração (o `policy.write` e o `policy.assign` com a `C_c`
-armada), a C-ORIGEM, a C-PEDIR e a ordem do `configure` na base compactada.
+**O estado em 14/12/2026.** O dono decidiu as cinco [C] consolidadas em
+[DECISOES-PENDENTES](DECISOES-PENDENTES.md): a C-CANCEL7 (2), a C-JANELA
+(a), a C-ORIGEM (o1)+(o4), a C-PEDIR (a)+(b) e a direção (ii) da
+C-COMPACTA-ORDEM, cada uma com as condições dele. Estão nas [decididas em
+14/12/2026](#as-decididas-em-14122026), com a decisão, a implementação e a
+garantia demonstrada separadas.
 
 **O que está aberto não está decidido.** Recomendar não é aprovar (1.6):
 cada entrada diz o que este dossiê recomenda, e nenhuma muda de estado sem a
@@ -137,6 +139,7 @@ continuidade.
 | P-HISTORIA e C-COMPACTA (7/12) | (3), com condições; C-COMPACTA (a) e o estudo da (c) | [A persistência](#a-persistência-a-p-historia-e-a-c-compacta-fechadas) | [A proposta nova](#a-proposta-nova-1122026) |
 | R12-CERT: Root YE e REVOGA (7/12) | (Y1) só para a Root YE; REVOGA (a) provisória | [R12-CERT: a Root YE](#r12-cert-a-root-ye-e-a-revoga) | [R12-CERT](#r12-cert) |
 | R13-CONSENT e ALC-TEMP (7/12) | a direção (b)+(c) e a (b) | [R13-CONSENT e ALC-TEMP](#r13-consent-e-alc-temp-direção-decidida) | [R13-CONSENT](#r13-consent), [ALC-TEMP](#alc-temp) |
+| C-CANCEL7, C-JANELA, C-ORIGEM, C-PEDIR, C-COMPACTA-ORDEM (14/12) | (2); (a); (o1)+(o4); (a)+(b); a direção (ii) | [As decididas em 14/12/2026](#as-decididas-em-14122026) | [DECISOES-PENDENTES](DECISOES-PENDENTES.md) |
 
 ## A ordem recomendada
 
@@ -7764,3 +7767,133 @@ Decidida em 7/12/2026: a **direção** [R13-CONSENT](#r13-consent) (b)+(c) e
   da DH-4.
 - O consentimento específico por operação é uma evolução a especificar à
   parte.
+
+### As decididas em 14/12/2026
+
+O dono decidiu, em 14/12/2026, as cinco [C] do documento
+[DECISOES-PENDENTES](DECISOES-PENDENTES.md), "exclusivamente nas condições
+estabelecidas". A C-CANCEL7, a C-JANELA e a C-COMPACTA-ORDEM são
+**interdependentes** e se desenvolvem e validam juntas. Cada entrada separa
+três coisas: o que se **decidiu**, o que se **implementou** e o que se
+**demonstrou**. Nenhuma garantia de hardware físico se afirma só pelo QEMU
+ou pelo `swtpm`, e as limitações da I6.7 continuam escritas até a validação
+das variáveis e das arquiteturas que faltam
+([PLATAFORMAS](PLATAFORMAS.md#a-previsão-de-um-acréscimo-o-que-falta-antes-da-produção)).
+
+**Na produção, nenhuma troca irreversível do PCR 7** — uma variável do
+Secure Boot que não volta — enquanto os impasses administrativos conhecidos
+(a confirmação que não passa, a compactação na janela, a C-CANCEL7) não
+tiverem solução operacional segura (a condição do dono na
+C-COMPACTA-ORDEM).
+
+#### C-CANCEL7 (fechada)
+- **Decidido.** (2): o kernel recusa o `cancel` executado num boot sob a
+  `C_c` que muda o PCR 7, antes de qualquer alteração no journal, nos selos
+  ou no contador do TPM, com o motivo e as opções seguras de recuperação.
+  Não aprovada a exceção assinada (3). Preservar a revogação e a contenção.
+- **Implementado** (o lote JANELA). `configuracao_nova::cancelar` recusa
+  (`CONFLICT`, `CANCELAR_SOB_O_PCR7`, com as saídas: confirmar, ou voltar
+  as variáveis, a raiz e, se mudou, o iniciador, e cancelar sob a `C_a`)
+  pela condição pura `cancelar_recusa_pelo_pcr7` — num boot sob a `C_c`, o
+  PCR 7 previsto dela diferente do guardado para a `C_a` —, antes de
+  `anotar_com_as_configuracoes`, a primeira escrita. A revogação e a
+  contenção não passam por ali.
+- **Demonstrado** (QEMU e `swtpm`; o mecanismo, não o hardware físico). Na
+  suíte, a recusa sob a `C_c`, sem mudar o estado da atualização, as
+  configurações nem a geração, e o `cancel` da mesma `C_c` sob a `C_a`; a
+  condição pura (só o PCR 7, só sob a candidata). Na bancada da
+  atualização, nas duas arquiteturas, "o dbx cancelado num boot sob ele":
+  a recusa sem escrever nada, a máquina de pé, a `C_c` abrindo de novo, e o
+  `cancel` sob a `C_a` com as variáveis de antes. As mutações da condição
+  (tirá-la; sem o `neste_boot`; pelo PCR 4; todo `cancel` sob a `C_c`)
+  morrem.
+
+#### C-JANELA (fechada)
+- **Decidido.** (a): com uma `C_c` armada, o `policy.write` e o
+  `policy.assign` recusam. A confirmação, as revogações e as contenções
+  ficam; o `cancel` segue a C-CANCEL7. Validar a concorrência entre o
+  `configure` e as mudanças da Policy, também a operação começada antes de
+  a janela abrir. Investigar o residual M-1 das trocas legítimas de
+  credencial, sem bloquear de forma indiscriminada as trocas de senha, as
+  revogações e as operações de emergência.
+- **Implementado** (o lote JANELA). `fora_da_janela_da_configuracao`, no
+  começo dos executores do `policy.write` e do `policy.assign` — os dois
+  únicos caminhos que mudam a política e os papéis em execução —, recusa
+  (`CONFLICT`) com uma candidata no journal. Os executores rodam com a
+  ordem das gravações na mão, a mesma em que o `configure` grava e
+  atualiza o estado: a conferência é atômica com ele.
+- **Demonstrado** (QEMU e `swtpm`). Na suíte, nas duas arquiteturas: os
+  dois recusam na janela, também o pedido cujo desafio foi tirado antes do
+  `configure`; a política não muda; um agente se registra e se revoga na
+  janela; depois do `cancel`, as recusas de sempre. As mutações que tiram
+  a recusa de cada um morrem.
+- **O M-1, investigado.** A troca da própria senha de uma pessoa que a
+  `C_c` muda, num boot da `C_a` depois do `configure`, tranca a
+  confirmação, e precisa trancar: desfaz uma troca de credencial aprovada.
+  Recusar na janela só a troca dessas pessoas — e não a de todas — fecharia
+  o gatilho sem um bloqueio indiscriminado; é uma recusa nova, a (c)
+  estreitada, que o dono não aprovou: fica como proposta, junto da
+  C-COMPACTA-ORDEM.
+- **O que o adversário do lote achou** (14/12/2026; nada crítico nem alto):
+  - **O impasse conjunto** (médio): sob a `C_c` que muda o PCR 7, a
+    confirmação que não passa deixa a máquina sem `cancel`, `configure`,
+    instalação, `policy.write` e `policy.assign`. Os gatilhos G1 (a
+    compactação), G2 (a citação depois do `configure`), G3 (o
+    `admin.revoke` na janela: o piso se confere no grupo de agora), G4 (o
+    registro de eventos ausente) e G5 (o registro de 64 KiB ou mais, que o
+    iniciador não entrega e o `configure` não confere) estão no
+    [OPERACAO](OPERACAO.md), com a ordem segura. O que os fecha de fato é a
+    C-COMPACTA-ORDEM (G1) e propostas novas; até lá, a condição do dono
+    vale: **na produção, nenhuma troca irreversível do PCR 7**.
+  - **A premissa da (a)** (médio): o `cancel` não é livre sob a `C_c` que
+    muda o PCR 7; o aperto urgente da política ali só vem depois de
+    confirmar. O procedimento de emergência está no ATUALIZACAO (as
+    revogações e a contenção passam sempre).
+  - **Baixos, corrigidos em [B]**: um agente revogado e registrado de novo
+    muda de papel na janela (o texto diz agora o que o kernel recusa e o
+    que não); o controle "só o PCR 4" do caso não testava nada (a condição
+    virou pura, testada à parte); os textos e as mensagens que mandavam
+    cancelar sob a `C_c` do PCR 7; o `cancel` sob a `C_a` cortado sem
+    resposta (a ordem segura confere o estado antes de gravar as
+    variáveis).
+
+#### C-ORIGEM (fechada)
+- **Decidido.** (o1)+(o4): a prova de origem pelos dados e pelo bilhete de
+  criação do TPM, com `TPM2_CertifyCreation`, condicionada à demonstração
+  das garantias: o comportamento com `TPM_RH_NULL`; o vínculo entre o
+  objeto, o bilhete e os dados de criação; a origem e a geração do segredo
+  protegido; a segurança do selo em dois estágios; a impossibilidade de
+  trocar objetos ou evidências de criação; a resistência a journals antigos
+  ou adulterados; as atualizações, as revogações, o `TPM2_Clear` e as quedas
+  de energia. A prova de criação do objeto **não** prova que o segredo
+  nunca existiu fora. Preservar o ICP-5, a identidade própria de cada
+  dispositivo, a custódia e as invariantes fechadas; nenhuma raiz de
+  confiança externa; as garantias do `swtpm` separadas das do TPM físico.
+- **Implementado.** Ainda nada.
+- **Demonstrado.** Ainda nada.
+
+#### C-PEDIR (fechada)
+- **Decidido.** (a)+(b): os limites antes das recusas pertinentes do pedido
+  nativo, e limites para os processos sem papel. Preservar os controles
+  hierárquicos da AUD-INUNDA (processo, titular, global); impedir que
+  vários processos ou sessões contornem os limites; preservar a
+  identificação dos eventos agregados e a disponibilidade do coletor.
+  Investigar os caminhos `Sessao` e `Remoto`. Não aprovadas a limitação de
+  todos os pedidos nativos nem o encerramento automático dos processos.
+- **Implementado.** Ainda nada.
+- **Demonstrado.** Ainda nada.
+
+#### C-COMPACTA-ORDEM (direção decidida)
+- **Decidido.** A direção (ii), a ordem nova do estado da atualização na
+  base, no lugar de manter a (i) indefinidamente, coordenada com a
+  P-HISTORIA e a C-COMPACTA, sem mudanças incompatíveis nem retrabalho na
+  persistência. Validar junto o cenário da recusa de hoje com a C-CANCEL7
+  depois de uma troca irreversível do PCR 7 (a máquina sem confirmar,
+  cancelar nem atualizar). Preservar a atomicidade da AUD-JUNTO, as lápides
+  e as revogações, a ordem lógica das operações, a compatibilidade A/B e o
+  piso da atualização, a recuperação das quedas e a equivalência da
+  reconstrução antes e depois da compactação. Investigar o residual B-1.
+  **Até a validação, a recusa de hoje fica como proteção.**
+- **Implementado.** Ainda nada; a recusa de hoje vale.
+- **Demonstrado.** Ainda nada.
+

@@ -902,6 +902,24 @@ pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
     {
         return Err("o que volta nao sai do PCR 4 e do PCR 7 da medicao deste boot");
     }
+    // A condição da C-CANCEL7, pura: só num boot sob a candidata, e só
+    // quando ela muda o PCR 7 — não o 4, não a raiz.
+    let plataformas = |p4c: u8, p7c: u8| crate::slots::Plataformas {
+        ativa: guardada,
+        candidata: crate::slots::Plataforma {
+            pcr4: Some([p4c; 32]),
+            pcr7: Some([p7c; 32]),
+        },
+    };
+    let recusa = crate::configuracao_nova::cancelar_recusa_pelo_pcr7;
+    if !recusa(true, &plataformas(0x44, 0x78))
+        || recusa(false, &plataformas(0x44, 0x78))
+        || recusa(true, &plataformas(0x45, 0x77))
+        || recusa(true, &plataformas(0x44, 0x77))
+        || recusa(true, &crate::slots::Plataformas::DE_AGORA)
+    {
+        return Err("a condicao da C-CANCEL7 nao e o PCR 7 da candidata num boot sob ela");
+    }
     // O gatilho pelas entradas do registro: o estado que ele grava contra o
     // conjunto de antes, e não o tipo da entrada.
     let entrada = |e: &Estado| {

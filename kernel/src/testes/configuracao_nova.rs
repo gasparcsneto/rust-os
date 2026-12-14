@@ -1334,6 +1334,167 @@ pub fn o_cancel_da_c_c_sob_ela_com_uma_versao_armada_recusa() -> Resultado {
     devolver_as_configuracoes(original).and(r)
 }
 
+/// O `cancel` da `C_c` num boot que roda sob ela, quando ela muda o PCR 7,
+/// recusa (a C-CANCEL7, aprovada pelo dono em 14/12/2026): o avanço deixaria
+/// viva só a `C_a`, selada para as variáveis do Secure Boot de antes, que o
+/// kernel não grava. A recusa diz o motivo e as saídas, e não escreve nada
+/// — o estado da atualização, as configurações e a geração ficam. A mesma
+/// `C_c`, cancelada num boot da `C_a`, passa. A condição pura — a que muda
+/// só o PCR 4 não recusa por aqui — está em `o_conjunto_vivo_e_o_gatilho_puros`:
+/// aqui, sob ela, o `cancel` passaria e forçaria o reinício.
+pub fn o_cancel_da_c_c_que_muda_o_pcr7_so_sob_a_c_a() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let original = crate::slots::configuracoes_do_journal();
+    let r = super::com_o_registro_devolvido(|| {
+        let (agentes, c_c) = configurar_com_o_agente(0xFC, "caso-lote-cancel7")?;
+        let armadas = crate::slots::configuracoes_do_journal().ok_or("sem as configuracoes")?;
+        let com = |p7a: u8, p7c: u8, p4c: u8| crate::slots::Configuracoes {
+            ativa: armadas.ativa,
+            candidata: Some(c_c),
+            plataformas: crate::slots::Plataformas {
+                ativa: crate::slots::Plataforma {
+                    pcr4: Some([0x40; 32]),
+                    pcr7: Some([p7a; 32]),
+                },
+                candidata: crate::slots::Plataforma {
+                    pcr4: Some([p4c; 32]),
+                    pcr7: Some([p7c; 32]),
+                },
+            },
+        };
+        let muda_o_7 = com(0x70, 0x71, 0x40);
+        no_boot_sob_a_c_c(&agentes, c_c, || {
+            let e = crate::slots::estado_do_journal().ok_or("sem estado")?;
+            let antes = crate::slots::trocar_o_estado_de_teste(Some(e), Some(muda_o_7));
+            let k = crate::persistencia::geracao_da_selagem_de_teste()?;
+            let r = acao("cancel", &c_c);
+            let depois = (
+                crate::slots::estado_do_journal(),
+                crate::slots::configuracoes_do_journal(),
+                crate::persistencia::geracao_da_selagem_de_teste()?,
+            );
+            crate::slots::trocar_o_estado_de_teste(antes.0, antes.1);
+            let r = r?;
+            if !r.contains(r#""executed":false"#)
+                || !r.contains("muda o PCR 7")
+                || !r.contains("reinicie sob a C_a e cancele")
+            {
+                crate::log_error!("teste", "{}", r);
+                return Err(
+                    "o cancel da C_c que muda o PCR 7 sob ela nao recusou com o motivo e as saidas",
+                );
+            }
+            if depois != (Some(e), Some(muda_o_7), k) {
+                return Err("o cancel recusado sob o PCR 7 escreveu alguma coisa");
+            }
+            Ok(())
+        })?;
+        // Num boot da `C_a`, a mesma `C_c` que muda o PCR 7: o `cancel` passa.
+        com_o_grupo(["administrador", "administrador", "administrador"], || {
+            let e = crate::slots::estado_do_journal().ok_or("sem estado")?;
+            crate::slots::trocar_o_estado_de_teste(Some(e), Some(muda_o_7));
+            let r = acao("cancel", &c_c)?;
+            if !r.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{}", r);
+                return Err("o cancel da C_c que muda o PCR 7 num boot da C_a nao passou");
+            }
+            Ok(())
+        })
+    });
+    devolver_as_configuracoes(original).and(r)
+}
+
+/// A janela entre o `configure` e a confirmação (a C-JANELA, aprovada pelo
+/// dono em 14/12/2026): com a `C_c` armada, o `policy.write` e o
+/// `policy.assign` recusam com `CONFLICT` e o motivo, antes de mudar
+/// qualquer coisa — também o pedido cujo desafio foi tirado antes do
+/// `configure` (a operação começada antes de a janela abrir: a conferência
+/// é a da execução, com a ordem das gravações na mão). A revogação de um
+/// agente passa na janela. Depois do `cancel`, os dois voltam às regras de
+/// sempre (a recusa é a do papel protegido, e a do agente desconhecido).
+pub fn a_janela_recusa_a_politica_e_o_papel() -> Resultado {
+    if !de_um_slot() {
+        return Ok(());
+    }
+    let original = crate::slots::configuracoes_do_journal();
+    let chave = super::GRUPO_DA_CONFIGURACAO[0].0;
+    let protegida = r#"{"line":"mensagens sistema 1 1"}"#;
+    let papel = r#"{"agent":"caso-janela-ninguem","role":"observador"}"#;
+    let (k, nome) = (0xFD, "caso-lote-janela-politica");
+    if crate::persistencia::sobreposicao().cita_o_agente(&sigilo::publica_de(&[k; 32]), nome, None)
+    {
+        return Err("o agente do caso ja e citado pelo journal da suite");
+    }
+    let mais = format!(
+        "{}{}",
+        core::str::from_utf8(&medidos(Arquivo::Agentes)).unwrap_or(""),
+        agente(k, nome)
+    );
+    let r = super::com_o_registro_devolvido(|| {
+        com_o_grupo(["administrador", "administrador", "administrador"], || {
+            // O desafio de antes da janela: a operação começa antes do
+            // `configure`, e executa depois dele — noutra sessão, porque o
+            // desafio do quórum do `configure` toma o lugar do da sessão 0.
+            let cedo = super::com_sessao_de_teste(1, super::desafio)?;
+            let mut c_c = [0u8; 32];
+            com_o_encenado(None, || {
+                encenar("agentes", Some(mais.as_bytes()))?;
+                c_c = configuracao_nova::c_do_encenado_de_teste()?;
+                let r = acao("configure", &c_c)?;
+                if !r.contains(r#""executed":true"#) {
+                    crate::log_error!("teste", "{}", r);
+                    return Err("o configure pelo quorum nao executou");
+                }
+                Ok(())
+            })?;
+            let politica = crate::autorizacao::com_politica(|p| p.texto());
+            let r =
+                super::executar_admin_de(1, cedo, &chave, "policy.write", protegida, protegida)?;
+            if !r.contains(r#""executed":false"#)
+                || !r.contains(r#""code":"CONFLICT""#)
+                || !r.contains("janela da configuracao")
+            {
+                crate::log_error!("teste", "{}", r);
+                return Err("o policy.write de um desafio de antes da janela nao recusou nela");
+            }
+            super::admin_espera(0, &chave, "policy.write", protegida, Some("CONFLICT"))?;
+            super::admin_espera(0, &chave, "policy.assign", papel, Some("CONFLICT"))?;
+            if crate::autorizacao::com_politica(|p| p.texto()) != politica {
+                return Err("a politica mudou na janela da configuracao");
+            }
+            // A revogação passa na janela: um agente registrado e revogado.
+            let publica = sigilo::hex(&sigilo::publica_de(&[0xFE; 32]));
+            super::admin_espera(
+                0,
+                &chave,
+                "agent.register",
+                &format!(
+                    r#"{{"key":"{publica}","name":"caso-janela-revogado","role":"observador"}}"#
+                ),
+                None,
+            )?;
+            super::admin_espera(
+                0,
+                &chave,
+                "agent.revoke",
+                &format!(r#"{{"key":"{publica}"}}"#),
+                None,
+            )?;
+            let r = acao("cancel", &c_c)?;
+            if !r.contains(r#""executed":true"#) {
+                crate::log_error!("teste", "{}", r);
+                return Err("o cancel da C_c num boot da C_a nao passou na janela");
+            }
+            // Fora da janela: as recusas de sempre, e não a dela.
+            super::admin_espera(0, &chave, "policy.write", protegida, Some("DENY_POLICY"))?;
+            super::admin_espera(0, &chave, "policy.assign", papel, Some("INVALID_ARGUMENT"))
+        })
+    });
+    devolver_as_configuracoes(original).and(r)
+}
+
 /// O pedido do quórum recusa os parâmetros assinados que a ação não usa (a
 /// revisão adversarial do lote da troca, I-2), antes de qualquer efeito e
 /// com o motivo: `pairs` sem `configuration` numa instalação, e fora dela;

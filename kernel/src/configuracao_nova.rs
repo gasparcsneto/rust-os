@@ -1395,6 +1395,18 @@ pub(crate) fn confirmar(c: &str) -> Result<String, Falha> {
     Ok(String::from("confirmar a configuracao"))
 }
 
+/// O motivo da recusa do `cancel` num boot sob a `C_c` que muda o PCR 7 (a
+/// C-CANCEL7), com as saídas seguras.
+pub const CANCELAR_SOB_O_PCR7: &str = "a configuracao armada muda o PCR 7 (as variaveis do Secure Boot) e este boot roda sob ela: cancelar aqui deixaria viva so a C_a, selada para as variaveis de antes, que o kernel nao grava. Confirme a configuracao neste boot; ou volte as variaveis do Secure Boot de antes, a raiz (cargo xtask configuracao escrever) e, se ele mudou, o iniciador, reinicie sob a C_a e cancele la";
+
+/// A condição da C-CANCEL7, pura: o `cancel` dado num boot que roda sob a
+/// candidata (`neste_boot`) recusa quando ela muda o PCR 7 — o previsto da
+/// candidata não é o guardado para a ativa. A que muda só o PCR 4, ou só a
+/// raiz, não recusa por aqui; nenhuma recusa num boot da ativa.
+pub fn cancelar_recusa_pelo_pcr7(neste_boot: bool, p: &crate::slots::Plataformas) -> bool {
+    neste_boot && p.candidata.pcr7 != p.ativa.pcr7
+}
+
 /// O `cancel` da configuração: a candidata, que tem de ser `c`, sai — e o
 /// conjunto vivo encolhe pelo avanço da geração.
 ///
@@ -1405,6 +1417,10 @@ pub(crate) fn confirmar(c: &str) -> Result<String, Falha> {
 /// — sem identidade, a tentativa acabaria, e a volta desfaria a versão que
 /// o quórum não cancelou. O operador cancela a versão antes, ou escreve a
 /// `C_a` e cancela num boot sob ela.
+///
+/// Num boot que roda sob a candidata que muda o PCR 7, também a recusa
+/// ([`CANCELAR_SOB_O_PCR7`], a C-CANCEL7): o cancelamento só sob a `C_a`,
+/// com as variáveis de antes de volta.
 pub(crate) fn cancelar(c: &str) -> Result<String, Falha> {
     let assinado = c_do_parametro(c)?;
     let e = crate::slots::exigir_para_mudar()?;
@@ -1420,8 +1436,18 @@ pub(crate) fn cancelar(c: &str) -> Result<String, Falha> {
     if neste_boot && e.candidato.is_some() {
         return Err(falha(
             Codigo::Conflict,
-            "ha uma versao nova armada e este boot roda sob a configuracao que sai: cancele a versao antes, ou escreva a C_a e cancele num boot sob ela",
+            "ha uma versao nova armada e este boot roda sob a configuracao que sai: cancele a versao antes, ou escreva a C_a (e, se a configuracao muda o PCR 7, volte as variaveis de antes) e cancele num boot sob ela",
         ));
+    }
+    // A C-CANCEL7 (aprovada pelo dono em 14/12/2026, a alternativa (2)):
+    // num boot sob a `C_c` que muda o PCR 7, o avanço deixaria viva só a
+    // `C_a`, selada para o PCR 7 das variáveis do Secure Boot de antes — que
+    // o kernel não grava, e que muitas vezes não voltam (o `dbx` de um
+    // fabricante só cresce). A recusa vem antes de qualquer escrita: o
+    // journal, a área e o índice ficam como estavam. A revogação e a
+    // contenção não passam por aqui.
+    if cancelar_recusa_pelo_pcr7(neste_boot, &conf.plataformas) {
+        return Err(falha(Codigo::Conflict, CANCELAR_SOB_O_PCR7));
     }
     // Num boot sob a `C_c`, o avanço força o reinício, e o boot seguinte só
     // abre com a `C_a` inteira — a raiz e, se a `C_c` mudou a plataforma, o

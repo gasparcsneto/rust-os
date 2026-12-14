@@ -533,9 +533,12 @@ uma ferramenta do fabricante, fora do sistema, como a raiz.
    reproduz tem de ser o previsto (e o PCR 4 o dele). Depois dela, as
    variáveis de antes não abrem mais.
 6. **Voltar**, antes de confirmar: a raiz de antes e as variáveis de antes
-   abrem a `C_a`. O `cancel` revoga a `C_c` — também num boot sob ela: o
-   avanço sela a `C_a` com o PCR 7 que o journal guarda para ela. **Só se
-   as variáveis de antes voltam** (abaixo).
+   abrem a `C_a`, e o `cancel` **num boot sob ela** revoga a `C_c`. Num
+   boot sob a `C_c` que muda o PCR 7, o kernel **recusa** o `cancel` (a
+   C-CANCEL7, decidida pelo dono em 14/12/2026), antes de escrever qualquer
+   coisa, e diz as saídas: confirmar, ou voltar as variáveis, a raiz e o
+   iniciador de antes e cancelar sob a `C_a`. **Só se as variáveis de antes
+   voltam** (abaixo).
 
 **As variáveis de antes nem sempre voltam.** A volta, o `cancel` num boot
 sob a `C_c` e a recusa de uma `C_c` que não abre supõem que as variáveis de
@@ -547,24 +550,60 @@ o que também muda o PCR 7. O `.efi` do iniciador volta (`cargo xtask
 plataforma escrever` guarda o de antes); uma variável sem volta, não. Com
 as variáveis novas gravadas e sem volta, a `C_a` não abre mais, e:
 
-- um `cancel` — num boot sob a `C_c`, o único que abre — deixa no conjunto
-  vivo só a `C_a`, selada para o PCR 7 de antes: a identidade não abre
-  nunca mais, e o quórum, que precisa dela, não a conserta;
+- o `cancel` num boot sob a `C_c`, o único que abre, **recusa** (a
+  C-CANCEL7): sem a recusa, ele deixaria no conjunto vivo só a `C_a`, selada
+  para o PCR 7 de antes, e a identidade não abriria nunca mais. Com ela, a
+  `C_c` fica viva até a confirmação ou a volta das variáveis de antes;
 - uma declaração que não é, byte a byte, a variável que o firmware guarda
   depois da gravação — num acréscimo, a lista inteira que ele monta, e não
   só a que se acrescenta — não abre a `C_c`; sem a `C_a`, nada abre;
 - uma confirmação que não passa — o registro ausente nesse boot, na
   produção a (g) inválida, ou o que a janela entre o `configure` e a
-  confirmação tranca ([ATUALIZACAO](ATUALIZACAO.md#a-configuração-nova-pelo-quórum))
-  — deixa a `C_c` armada para sempre, sem versão nova e sem outro
-  `configure`; a única saída é o `cancel`, que tranca.
+  confirmação tranca ([ATUALIZACAO](ATUALIZACAO.md#a-configuração-nova-pelo-quórum)),
+  ou uma compactação do journal na janela — deixa a `C_c` armada, sem versão
+  nova e sem outro `configure`, e o `cancel` sob ela recusa: a máquina
+  segue na `C_c`, com a identidade, **sem atualizar**, até as variáveis de
+  antes voltarem. É o impasse que o dono mandou resolver antes da produção:
+  **na produção, nenhuma troca irreversível do PCR 7** até ele ter solução
+  operacional segura.
 
 Por isso: troque uma variável só numa máquina em que a de antes volte — o
 PK e a KEK do dono, com os bytes de antes guardados —, ou confira antes,
 numa máquina igual, os bytes exatos que o firmware guarda depois da
 gravação (num acréscimo, o `plataforma calcular --variavel` os prevê,
-abaixo); não cancele num boot sob a `C_c` sem as de antes na mão; e
-confirme no primeiro boot sob ela.
+abaixo); e confirme no primeiro boot sob a `C_c`.
+
+**O impasse, e a ordem segura.** Sob uma `C_c` que muda o PCR 7, com as
+variáveis novas gravadas e sem volta, a confirmação que não passa deixa a
+máquina sem `cancel`, sem `configure`, sem instalação — nenhuma correção de
+segurança entra — e sem `policy.write` nem `policy.assign` (a C-JANELA):
+a política e os papéis congelam. Os gatilhos conhecidos (o adversário do
+lote JANELA, 14/12/2026):
+
+- **G1, a compactação.** O journal compacta sozinho num ponto seguro — a
+  entrada de qualquer operação com a região passada de três quartos, ou o
+  boot —, também no desligamento; compactado depois do `configure`, a
+  confirmação recusa sempre (até a ordem nova da base, a C-COMPACTA-ORDEM).
+- **G2, a citação depois do `configure`**, num boot da `C_a` ou num boot
+  anterior sob a `C_c` (uma queda antes de confirmar): a troca da própria
+  senha de uma pessoa que a `C_c` muda, um agente registrado de novo.
+- **G3, o `admin.revoke` na janela.** O piso do quórum se confere no grupo
+  de agora, e não no da `C_c`: sob ela, o quórum pode não se formar.
+- **G4, o registro de eventos ausente** nesse boot, ou na produção a (g)
+  inválida — passageiro, mas permanente depois de G1 ou G2.
+- **G5, o registro de eventos grande demais.** O iniciador não entrega um
+  registro de 64 KiB ou mais, e a previsão do `configure` não confere esse
+  tamanho: um `dbx` que cresce pode armar uma `C_c` que nunca se confirma
+  (do código; numa máquina real, a medir).
+
+A ordem segura, antes de gravar a variável sem volta: confira no
+`system.info` as compactações desde o `configure` (nenhuma) e que nada foi
+citado na janela; não revogue administrador, não troque senha de quem a
+`C_c` muda, não registre agente; e confirme no **primeiro** boot sob a
+`C_c`. Um `cancel` sob a `C_a` cortado sem resposta pode ter avançado (o
+boot seguinte completa): confira o estado antes de gravar as variáveis.
+**Na produção, nenhuma troca irreversível do PCR 7** até o impasse ter
+solução operacional segura (a condição do dono, 14/12/2026).
 
 **A declaração de um acréscimo** (I6.7). `cargo xtask plataforma calcular
 --variavel <KEK|db|dbx> --antes <a variável de agora> --acrescimo <o

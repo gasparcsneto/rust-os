@@ -7,6 +7,13 @@ escritas pelo desenvolvimento — os relatórios dos adversários e as propostas
 de 7/12, 10/12 e 13/12 —, sem auditoria nova. As linhas citadas são as da
 ponta `f29aa6f`.
 
+> **Decididas em 14/12/2026.** O dono aprovou as cinco, com condições: a
+> C-CANCEL7 (2), a C-JANELA (a), a C-ORIGEM (o1)+(o4), a C-PEDIR (a)+(b) e a
+> direção (ii) da C-COMPACTA-ORDEM. O registro, com as condições, a
+> implementação e o que se demonstrou de cada uma, está nas [decididas em
+> 14/12/2026](DECISOES.md#as-decididas-em-14122026). O texto abaixo é o da
+> proposta, mantido como registro.
+
 **Recomendar não é aprovar.** Nada daqui está implementado, e nada se
 implementa antes da aprovação explícita. Até lá vale o que está escrito
 como limitação em [ATUALIZACAO](ATUALIZACAO.md), [OPERACAO](OPERACAO.md) e

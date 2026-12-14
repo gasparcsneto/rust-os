@@ -335,7 +335,7 @@ const CENARIOS: &[Cenario] = &[
         rodar: o_dbx_sem_o_configure_e_as_recusas,
     },
     Cenario {
-        nome: "o dbx cancelado num boot sob ele (A4 (c)): depois, a raiz de antes com as variaveis novas nao abre, nem a raiz e as variaveis novas; as de antes abrem",
+        nome: "o dbx cancelado num boot sob ele (A4 (c), C-CANCEL7): recusa sem escrever nada; sob a C_a, com as variaveis de antes, passa; depois, a raiz e as variaveis novas nao abrem, e as de antes abrem",
         rodar: o_dbx_cancelado_sob_ele,
     },
     Cenario {
@@ -3430,12 +3430,13 @@ fn o_dbx_sem_o_configure_e_as_recusas(b: &Bancada) -> Result<String, String> {
 }
 
 /// O `dbx` cancelado num boot sob ele (o A4 (c) do adversário da I6.3, no
-/// PCR 7): a raiz e as variáveis novas cancelam a própria troca. O avanço
-/// sela a `C_a` com o PCR 7 que o journal guarda para ela — o das variáveis
-/// de antes —, e não com o deste boot: depois, a raiz de antes com as
-/// variáveis novas não abre, nem a raiz e as variáveis novas, e as de antes
-/// abrem. A máquina reinicia ao fim do avanço, e a resposta do `cancel` pode
-/// não chegar: o que decide são os boots seguintes.
+/// PCR 7; a C-CANCEL7, aprovada pelo dono em 14/12/2026): a raiz e as
+/// variáveis novas **não** cancelam a própria troca — o avanço deixaria viva
+/// só a `C_a`, selada para as variáveis de antes, que o kernel não grava. O
+/// `cancel` recusa, com o motivo e as saídas, sem escrever nada: a máquina
+/// continua de pé, e a `C_c` abre de novo. Com as variáveis e a raiz de
+/// antes de volta, o `cancel` sob a `C_a` passa; depois dele, a raiz e as
+/// variáveis novas não abrem, e as de antes abrem.
 fn o_dbx_cancelado_sob_ele(b: &Bancada) -> Result<String, String> {
     let arch = b.arch;
     let t = Troca::montar_com(
@@ -3453,28 +3454,60 @@ fn o_dbx_cancelado_sob_ele(b: &Bancada) -> Result<String, String> {
         let mut m = t.subir_com(arch, true)?;
         let r = (|| -> Result<(), String> {
             t.pr.conferir(&mut m, "sob o dbx armado", "a", 1, &publica)?;
-            match t.quorum(arch, &publica, "cancel") {
-                Ok(r) if !p::executou(&r) => Err(format!(
-                    "o cancel do dbx num boot sob ele nao executou\n  {r}"
-                )),
-                _ => Ok(()),
+            let r = t.quorum(arch, &publica, "cancel")?;
+            if p::executou(&r) || !r.contains("muda o PCR 7") {
+                return Err(format!(
+                    "o cancel do dbx num boot sob ele nao recusou com o motivo da C-CANCEL7\n  {r}"
+                ));
             }
+            // Nada mudou: a máquina continua de pé, com a identidade.
+            t.pr.conferir(
+                &mut m,
+                "depois do cancel recusado sob o dbx",
+                "a",
+                1,
+                &publica,
+            )
+        })();
+        m.cortar_a_energia()?;
+        r?;
+        // A recusa não escreveu nada: a raiz e as variáveis novas abrem de
+        // novo, e as de antes também — a `C_c` continua armada.
+        t.abre_com(
+            arch,
+            true,
+            &t.a,
+            true,
+            "a raiz e as variaveis novas, depois do cancel recusado",
+            &publica,
+        )?;
+        // As de antes de volta, e o `cancel` sob a `C_a`.
+        t.escrever(false, &t.a)?;
+        let mut m = t.subir_com(arch, false)?;
+        let r = (|| -> Result<(), String> {
+            t.pr.conferir(
+                &mut m,
+                "sob a C_a, com as variaveis de antes",
+                "a",
+                1,
+                &publica,
+            )?;
+            let r = t.quorum(arch, &publica, "cancel")?;
+            if !p::executou(&r) {
+                return Err(format!(
+                    "o cancel do dbx num boot sob a C_a nao executou\n  {r}"
+                ));
+            }
+            Ok(())
         })();
         m.cortar_a_energia()?;
         r?;
         t.nao_abre_com(
             arch,
-            false,
-            &t.a,
-            true,
-            "a raiz de antes com as variaveis novas, depois do cancel",
-        )?;
-        t.nao_abre_com(
-            arch,
             true,
             &t.a,
             true,
-            "a raiz e as variaveis novas, depois do cancel sob elas",
+            "a raiz e as variaveis novas, depois do cancel sob a C_a",
         )?;
         t.abre_com(
             arch,
@@ -3485,7 +3518,7 @@ fn o_dbx_cancelado_sob_ele(b: &Bancada) -> Result<String, String> {
             &publica,
         )?;
         Ok(format!(
-            "o dbx novo cancelou a propria troca; a C_a {} so abre com as variaveis de antes",
+            "o cancel sob o dbx novo recusou sem escrever nada; sob a C_a {} passou, e so as variaveis de antes abrem",
             &sigilo::hex(&t.c_a)[..8]
         ))
     })();

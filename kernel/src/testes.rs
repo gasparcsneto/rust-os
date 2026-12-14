@@ -43674,6 +43674,14 @@ static CASOS: &[Caso] = &[
         f: configuracao_nova::o_cancel_da_c_c_sob_ela_com_uma_versao_armada_recusa,
     },
     Caso {
+        nome: "configuracao nova: o cancel da C_c que muda o PCR 7 recusa sob ela, sem escrever nada, e passa sob a C_a (C-CANCEL7)",
+        f: configuracao_nova::o_cancel_da_c_c_que_muda_o_pcr7_so_sob_a_c_a,
+    },
+    Caso {
+        nome: "configuracao nova: na janela da C_c armada o policy.write e o policy.assign recusam, tambem o desafio de antes; a revogacao passa (C-JANELA)",
+        f: configuracao_nova::a_janela_recusa_a_politica_e_o_papel,
+    },
+    Caso {
         nome: "configuracao nova: o pedido do quorum recusa os parametros assinados que a acao nao usa",
         f: configuracao_nova::os_parametros_que_a_acao_nao_usa_recusam,
     },
