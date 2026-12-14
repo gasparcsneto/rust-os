@@ -301,11 +301,17 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
 5. **Cancelar** (`{"action":"cancel","configuration":"<C_c>"}`): o `C_c`
    sai, e a geração avança. Num boot que roda sob a `C_c`, o cancelamento
    força o reinício, e o boot seguinte — com a raiz ainda nela — não abre
-   nada até o operador escrever a `C_a`. Com o cancelamento cortado antes
+   nada até o operador escrever a `C_a`; antes do reinício, o log diz o que
+   volta — a raiz e, se o PCR 4 ou o PCR 7 deste boot não são os que o
+   journal guarda para a `C_a`, o iniciador ou as variáveis do Secure Boot
+   de antes (o kernel não grava nenhum deles). Com o cancelamento cortado antes
    do avanço, o boot seguinte sob a `C_c` completa o avanço sem abrir as
    sementes e **para**, dizendo o `C` a escrever no log, na auditoria (o
    recurso do `system.update.refuse`) e no `system.info`
-   (`identity.write_configuration`). Num boot sob a `C_c` com uma versão
+   (`identity.write_configuration`); o log diz também, pela mesma
+   comparação dos PCR 4 e 7, se o iniciador ou as variáveis de antes
+   voltam (`selo::o_que_volta`, só diagnóstico: nada abre nem recusa por
+   ele). Num boot sob a `C_c` com uma versão
    nova armada — a tentativa no controle —, o cancelamento recusa: o
    reinício bootaria a tentativa com a raiz na configuração que saiu, sem
    identidade, e a volta desfaria a versão; cancele a versão antes, ou

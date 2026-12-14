@@ -1423,6 +1423,21 @@ pub(crate) fn cancelar(c: &str) -> Result<String, Falha> {
             "ha uma versao nova armada e este boot roda sob a configuracao que sai: cancele a versao antes, ou escreva a C_a e cancele num boot sob ela",
         ));
     }
+    // Num boot sob a `C_c`, o avanço força o reinício, e o boot seguinte só
+    // abre com a `C_a` inteira — a raiz e, se a `C_c` mudou a plataforma, o
+    // iniciador e as variáveis do Secure Boot de antes (a C-3 (p)). O kernel
+    // não grava nenhum deles: diz aqui, antes do reinício, o que volta.
+    if neste_boot {
+        let v = crate::selo::o_que_volta(
+            Some(&conf),
+            crate::selo::ativo().as_ref().map(|a| &a.medicao),
+        );
+        crate::log_warn!(
+            "configuracao",
+            "o cancelamento num boot sob a configuracao que sai: depois dele, so a C_a abre — escreva-a na raiz (cargo xtask configuracao escrever){}",
+            crate::selo::texto_a_voltar(v)
+        );
+    }
     crate::slots::anotar_com_as_configuracoes(
         &e,
         Configuracoes {

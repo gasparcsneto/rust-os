@@ -833,6 +833,75 @@ pub fn o_conjunto_vivo_e_o_gatilho_puros() -> Resultado {
     {
         return Err("a dimensao da configuracao nao e a da raiz que saiu");
     }
+    // O que volta além da raiz, no boot seguinte a um `cancel` sob a `C_c`:
+    // o PCR 4 ou o PCR 7 deste boot que não é o que o journal guarda para a
+    // configuração que ficou. Sem o guardado, ou sem o medido, nada.
+    let guardada = crate::slots::Plataforma {
+        pcr4: Some([0x44; 32]),
+        pcr7: Some([0x77; 32]),
+    };
+    let volta = |p: &crate::slots::Plataforma, m4: Option<u8>, m7: Option<u8>| {
+        selo::a_voltar(p, m4.map(|b| [b; 32]), m7.map(|b| [b; 32]))
+    };
+    let nada = selo::AVoltar::default();
+    let so_4 = selo::AVoltar {
+        iniciador: true,
+        variaveis: false,
+    };
+    let so_7 = selo::AVoltar {
+        iniciador: false,
+        variaveis: true,
+    };
+    if volta(&guardada, Some(0x44), Some(0x77)) != nada
+        || volta(&guardada, Some(0x45), Some(0x77)) != so_4
+        || volta(&guardada, Some(0x44), Some(0x78)) != so_7
+        || volta(&guardada, Some(0x45), Some(0x78))
+            != (selo::AVoltar {
+                iniciador: true,
+                variaveis: true,
+            })
+        || volta(&guardada, None, None) != nada
+        || volta(&crate::slots::Plataforma::DE_AGORA, Some(0x45), Some(0x78)) != nada
+    {
+        return Err("o que volta alem da raiz nao e o PCR 4 e o PCR 7 que diferem do guardado");
+    }
+    if !selo::texto_a_voltar(nada).is_empty()
+        || !selo::texto_a_voltar(so_4).contains("iniciador")
+        || selo::texto_a_voltar(so_4).contains("Secure Boot")
+        || !selo::texto_a_voltar(so_7).contains("Secure Boot")
+        || selo::texto_a_voltar(so_7).contains("iniciador")
+    {
+        return Err("o texto do que volta nao diz o que volta");
+    }
+    // Pela medição: o PCR 4 e o PCR 7 dela, e não outros; sem as
+    // configurações do journal, ou sem a medição, nada.
+    let medicao = |v4: u8, v7: u8| {
+        ancora::medida::Medicao::nova(
+            ancora::medida::Selecao::nova(&[4, 7, 8]).expect("o 4, o 7 e o 8"),
+            &[[v4; 32], [v7; 32], [0x88; 32]],
+        )
+        .expect("tres valores")
+    };
+    let conf = crate::slots::Configuracoes {
+        ativa: CONF,
+        candidata: None,
+        plataformas: crate::slots::Plataformas {
+            ativa: guardada,
+            candidata: crate::slots::Plataforma::DE_AGORA,
+        },
+    };
+    if selo::o_que_volta(Some(&conf), Some(&medicao(0x44, 0x78))) != so_7
+        || selo::o_que_volta(Some(&conf), Some(&medicao(0x45, 0x77))) != so_4
+        || selo::o_que_volta(Some(&conf), Some(&medicao(0x44, 0x77))) != nada
+        || selo::o_que_volta(None, Some(&medicao(0x45, 0x78))) != nada
+        || selo::o_que_volta(Some(&conf), None) != nada
+        || selo::o_que_volta(
+            Some(&conf),
+            Some(&super::boots_simulados::prevista(&[b"x"])),
+        ) != nada
+    {
+        return Err("o que volta nao sai do PCR 4 e do PCR 7 da medicao deste boot");
+    }
     // O gatilho pelas entradas do registro: o estado que ele grava contra o
     // conjunto de antes, e não o tipo da entrada.
     let entrada = |e: &Estado| {

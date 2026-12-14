@@ -910,12 +910,104 @@ pub fn configuracao_a_escrever() -> Option<[u8; 32]> {
     crate::arch::sem_interrupcoes(|| *A_ESCREVER.lock())
 }
 
-/// O motivo da parada na dimensão da configuração, com o `C` a escrever.
+/// O motivo da parada na dimensão da configuração, com o `C` a escrever —
+/// e, se este boot mediu a plataforma de outra configuração, o que mais
+/// volta com ele ([`a_voltar_neste_boot`]).
 pub fn motivo_da_configuracao(c: &[u8; 32]) -> String {
     alloc::format!(
-        "a configuracao da raiz nao e a aprovada: escreva C = {} (cargo xtask configuracao escrever) e reinicie",
-        sigilo::hex(c)
+        "a configuracao da raiz nao e a aprovada: escreva C = {} (cargo xtask configuracao escrever){} e reinicie",
+        sigilo::hex(c),
+        texto_a_voltar(a_voltar_neste_boot())
     )
+}
+
+/// A plataforma de antes que também volta, num boot que roda fora do
+/// conjunto vivo na dimensão da configuração — o boot seguinte a um
+/// `cancel` da `C_c` dado num boot sob ela (A4 (c)): o iniciador, se o PCR
+/// 4 deste boot não é o que o journal guarda para a configuração que
+/// ficou, e as variáveis do Secure Boot, se o PCR 7 não é. Só diagnóstico:
+/// nada abre, nem recusa, por ele.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AVoltar {
+    /// O iniciador de antes (o PCR 4).
+    pub iniciador: bool,
+    /// As variáveis do Secure Boot de antes (o PCR 7).
+    pub variaveis: bool,
+}
+
+/// O que volta, pela plataforma que o journal guarda para a configuração
+/// que ficou e pelos PCR 4 e 7 deste boot. Um PCR que o journal não guarda
+/// (`None`, o de agora) ou que este boot não mediu não pede nada: o
+/// diagnóstico só afirma o que sabe.
+pub fn a_voltar(
+    ativa: &crate::slots::Plataforma,
+    pcr4: Option<[u8; 32]>,
+    pcr7: Option<[u8; 32]>,
+) -> AVoltar {
+    let difere = |guardado: Option<[u8; 32]>, medido: Option<[u8; 32]>| matches!((guardado, medido), (Some(g), Some(m)) if g != m);
+    AVoltar {
+        iniciador: difere(ativa.pcr4, pcr4),
+        variaveis: difere(ativa.pcr7, pcr7),
+    }
+}
+
+/// O que volta, pelas configurações do journal e pela medição com que a
+/// identidade deste boot abriu: o que [`ficar_fora`] anota. Sem uma das
+/// duas, nada.
+pub fn o_que_volta(
+    conf: Option<&crate::slots::Configuracoes>,
+    medicao: Option<&Medicao>,
+) -> AVoltar {
+    let medido = |pcr: u32| medicao.and_then(|m| m.valor(pcr).copied());
+    conf.map_or(AVoltar::default(), |c| {
+        a_voltar(&c.plataformas.ativa, medido(4), medido(7))
+    })
+}
+
+/// O complemento do motivo da parada: vazio se nada da plataforma volta.
+/// Sem acento, como todo texto do log.
+pub fn texto_a_voltar(v: AVoltar) -> &'static str {
+    match (v.iniciador, v.variaveis) {
+        (false, false) => "",
+        (true, false) => {
+            ", volte o iniciador de antes (cargo xtask plataforma escrever, com o .efi guardado na ESP)"
+        }
+        (false, true) => {
+            ", volte as variaveis do Secure Boot de antes pelo firmware (o kernel nao as grava: sem elas a identidade nao abre mais)"
+        }
+        (true, true) => {
+            ", volte o iniciador de antes (cargo xtask plataforma escrever, com o .efi guardado na ESP) e as variaveis do Secure Boot de antes pelo firmware (o kernel nao as grava: sem elas a identidade nao abre mais)"
+        }
+    }
+}
+
+/// O que volta neste boot (bit 0, o iniciador; bit 1, as variáveis), que
+/// [`ficar_fora`] anota na dimensão da configuração.
+static A_VOLTAR: AtomicU8 = AtomicU8::new(0);
+
+/// Anota o que volta além da raiz, para o motivo da parada: a plataforma
+/// guardada no journal para a configuração que ficou contra os PCR 4 e 7
+/// da medição com que a identidade deste boot abriu. Não lê a medida da
+/// configuração (a raiz): as aprovadas só servem para selar (o desenho da
+/// R13-I4, §8.1), e aqui nada se decide — é o texto da parada.
+fn anotar_o_que_volta() {
+    let v = o_que_volta(
+        crate::slots::configuracoes_do_journal().as_ref(),
+        ativo().as_ref().map(|a| &a.medicao),
+    );
+    A_VOLTAR.store(
+        u8::from(v.iniciador) | (u8::from(v.variaveis) << 1),
+        Ordering::Release,
+    );
+}
+
+/// O que [`ficar_fora`] anotou que volta, além da raiz.
+pub fn a_voltar_neste_boot() -> AVoltar {
+    let b = A_VOLTAR.load(Ordering::Acquire);
+    AVoltar {
+        iniciador: b & 1 != 0,
+        variaveis: b & 2 != 0,
+    }
 }
 
 /// Este boot está fora do conjunto vivo `l` — o `L₁` do journal —: o
@@ -932,6 +1024,7 @@ pub(crate) fn ficar_fora(l: &[Membro]) -> Dimensao {
             .find(|m| Some(m.versao) == versao)
             .map(|m| m.configuracao);
         crate::arch::sem_interrupcoes(|| *A_ESCREVER.lock() = c);
+        anotar_o_que_volta();
     }
     FORA.store(
         match d {
