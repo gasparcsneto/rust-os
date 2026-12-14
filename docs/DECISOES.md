@@ -34,6 +34,11 @@ R13-CONSENT com a ALC-TEMP. Estão nas [decididas em
 7/12/2026](#as-decididas-em-7122026). Seguem abertas, sem decisão pedida
 agora, as do roteiro sem consumidor — o dono pediu que não começassem.
 
+**As pendentes em 14/12/2026.** Cinco [C] esperam o dono, consolidadas num
+documento só, [DECISOES-PENDENTES](DECISOES-PENDENTES.md): a C-CANCEL7, a
+janela da configuração (o `policy.write` e o `policy.assign` com a `C_c`
+armada), a C-ORIGEM, a C-PEDIR e a ordem do `configure` na base compactada.
+
 **O que está aberto não está decidido.** Recomendar não é aprovar (1.6):
 cada entrada diz o que este dossiê recomenda, e nenhuma muda de estado sem a
 palavra do dono. Nenhuma se implementa antes da aprovação (5.3). E nenhuma
@@ -7347,6 +7352,18 @@ em [As demonstrações e as [C] novas](#as-demonstrações-e-as-c-novas).
   todo nascimento até a (f1) e a (g), trabalho seguinte, como a C-3 (p). A
   C-ORIGEM (a prova de origem do selado) e a ordem do `configure` na base
   compactada estão com o dono.
+- **O estado (13/12/2026).** A C-3 (p) dos PCR 4 e 7 está feita e
+  publicada (a R13-I6, da I6.3 à I6.7). A I6.6, a validação do lote, e a
+  I6.7, a previsão de um acréscimo, estão **encerradas**: no `b8ece83` e no
+  `f29aa6f`, cada um com a série local inteira e a CI verde — a CI 633 e a
+  CI 634, os 50 jobs cada. A previsão da I6.7 só se confrontou com o
+  firmware no `dbx` do ARM; o `KEK`, o `db` e o x86_64 seguem sem
+  demonstração, com os requisitos de validação antes da produção em
+  [PLATAFORMAS](PLATAFORMAS.md#a-previsão-de-um-acréscimo-o-que-falta-antes-da-produção).
+  Do adversário final da I6.6 nasceu a C-CANCEL7 (a recusa do `cancel` sob
+  a `C_c` que muda o PCR 7), com o dono, junto da [C] da janela entre o
+  `configure` e a confirmação (o `policy.write` e o `policy.assign` com a
+  `C_c` armada).
 
 #### R15-HANDOFF: a DH-4 e o que se decide com ela (fechadas)
 **De onde vem o aceite, e as restrições dele.** Decididas em 7/12/2026; as

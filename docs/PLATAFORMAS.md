@@ -209,3 +209,56 @@ como o `shim` — põe duas imagens no PCR 4: a produção não nasce (a (g),
 `pcr4=imagens; pcr4=nao declarado`), e a (p) não prevê nada sobre ele (o
 cenário "o iniciador encadeado por outro programa EFI" da bancada da
 identidade, nas duas arquiteturas, com o programa EFI de bancada).
+
+## A previsão de um acréscimo: o que falta antes da produção
+
+O `cargo xtask plataforma calcular --variavel` (R13-I6, I6.7, encerrada no
+`f29aa6f` com a CI 634 verde) monta a variável que o firmware guarda depois
+de um acréscimo ao `KEK`, ao `db` ou ao `dbx`, pela regra do EDK II
+([OPERACAO](OPERACAO.md#trocar-o-firmware-o-iniciador-ou-o-secure-boot)). É
+uma ferramenta do operador, fora do Duke: não é autoridade, e quem decide
+continua sendo o kernel, pelo PCR 7 medido. Uma previsão errada falha
+fechado — a `C_c` não abre —, mas, com a variável nova gravada e sem volta,
+falha fechado **para sempre** (a tranca das variáveis sem volta, no
+OPERACAO, e a C-CANCEL7, com o dono).
+
+**O que se demonstrou.** Contra um firmware, só isto: o `dbx`, com listas
+de SHA-256, no AAVMF `secboot` da bancada do ARM, no modo de configuração
+(`cargo xtask medicao acrescimo --arch aarch64`) — o resumo repetido, o
+mesmo resumo com outro dono, a lista que some e a repetida dentro do
+pacote, e o pacote todo repetido, que o AAVMF recusa sem mudar nada.
+
+**O que não se demonstrou** contra firmware nenhum: o `KEK`; o `db`; o
+x86_64 (o OVMF da bancada não tem o Secure Boot, e recusa o `SetVariable`
+do `dbx`); o modo de usuário, com o PK posto, em que o firmware confere a
+assinatura do pacote antes de filtrar; as listas de X.509 e os outros tipos
+de resumo; a variável que ainda não existe; outra linhagem de firmware; e
+qualquer máquina física. Ali a regra vale só pelos testes do hospedeiro.
+
+**Os requisitos de validação.** Antes de a produção depender da previsão
+— antes de um operador trocar, numa máquina de produção, uma variável sem
+volta por uma declaração calculada pela ferramenta —, cada item abaixo
+passa, com a evidência registrada, para o par variável e firmware em uso:
+
+1. **O `KEK` e o `db`** na bancada do ARM, pelo mesmo caminho do `dbx`: o
+   acréscimo pelo `SetVariable`, a leitura de volta e a comparação byte a
+   byte com o previsto, com os mesmos casos (o repetido, o outro dono, a
+   lista que some, o pacote todo repetido).
+2. **O x86_64**, com um OVMF que tenha o Secure Boot (a variante com o SMM),
+   no `KEK`, no `db` e no `dbx`, pelo programa EFI de bancada, e não pela
+   loja de variáveis.
+3. **O modo de usuário**, com o PK e a KEK da bancada postos e o pacote
+   assinado por eles: o firmware aceita, guarda o previsto, e recusa o
+   pacote de assinatura errada sem mudar a variável.
+4. **As listas de X.509** e a variável que não existe, contra o firmware.
+5. **A máquina física de cada classe** em que a produção vai rodar (a
+   [tabela das classes](#as-classes)): numa máquina igual, fora da
+   produção, o acréscimo real do fabricante, a variável lida de volta pelo
+   `efivarfs` e comparada com o previsto; e a medida do PCR 7 conferida
+   pelo kernel (o `configure` e a confirmação, nessa máquina igual). O
+   QEMU e o `swtpm` não bastam aqui, como em toda garantia de hardware
+   (C-4).
+
+Até lá, vale a regra de operação do OPERACAO: troque uma variável só numa
+máquina em que a de antes volte, ou confira antes, numa máquina igual, os
+bytes que o firmware guarda; e confirme no primeiro boot sob a `C_c`.

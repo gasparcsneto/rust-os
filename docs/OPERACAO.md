@@ -586,7 +586,10 @@ configuração (a repetida, o outro dono, a lista que some, a repetida dentro
 do pacote); o X.509, os outros tipos, o `KEK`, o `db` e a variável que não
 existe seguem o EDK II só pelos testes do hospedeiro; um firmware de outra linhagem pode guardar de outro
 jeito, e numa máquina física o cálculo é uma previsão: quem decide é o
-kernel, pelo PCR 7 medido.
+kernel, pelo PCR 7 medido. **Não dependa dela na produção** antes dos
+requisitos de validação do [PLATAFORMAS](PLATAFORMAS.md#a-previsão-de-um-acréscimo-o-que-falta-antes-da-produção)
+— o `KEK`, o `db`, o x86_64, o modo de usuário, o X.509 e a máquina física
+da classe.
 
 A meio caminho — a raiz nova com as variáveis de antes, ou as novas com a
 raiz de antes — nada abre. Os cenários "o dbx previsto", "o dbx trocado sem

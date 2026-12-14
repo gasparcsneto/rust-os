@@ -21614,7 +21614,17 @@ regra de operação no [OPERACAO](docs/OPERACAO.md) e a recusa do `cancel`
 sob a `C_c` que muda o PCR 7 como uma [C] para o dono; e a I6.7, a
 ferramenta [B] que calcula a lista que o firmware guarda depois de um
 acréscimo, `cargo xtask plataforma calcular --variavel`, conferida contra o
-AAVMF da bancada do ARM, no `dbx`); e depois o aceite do handoff
+AAVMF da bancada do ARM, no `dbx`. **A I6.6 e a I6.7 estão encerradas**: a
+I6.6 no `b8ece83`, com a série local inteira (as duas suítes, 1328 de 1328
+no x86 e 1314 de 1314 no ARM, a identidade e a atualização nas duas
+arquiteturas) e a CI 633 verde, os 50 jobs, em 13/12/2026; a I6.7 no
+`f29aa6f`, com a mesma série e a CI 634 verde, os 50 jobs, em 13/12/2026.
+**O limite da I6.7 fica escrito**: a previsão se confrontou com um firmware
+só no `dbx`, com listas de SHA-256, no AAVMF do ARM em modo de
+configuração; o `KEK`, o `db` e o x86_64 não se demonstraram contra
+firmware nenhum, e a cobertura que falta antes de a produção depender dela
+está em [PLATAFORMAS](docs/PLATAFORMAS.md#a-previsão-de-um-acréscimo-o-que-falta-antes-da-produção));
+e depois o aceite do handoff
 pelo console seguro (a
 DH-4 (b), depois da SAS-VAL) com a HO-A3, a HO-B3, a I-4a, a HO-D1, a
 HO-RELOGIO e a HO-I1, a POL-RAIZ, a COTA-ORFAO, a AUD-CAMPO-RESUMO, a
