@@ -1038,31 +1038,34 @@ fn no_boot_sob_a_c_c(agentes: &str, c_c: [u8; 32], f: impl FnOnce() -> Resultado
     r
 }
 
-/// A compactação entre o `configure` e a confirmação (a revisão adversarial
-/// da I5.2, M-1). A base leva as entradas de autoridade na ordem da
-/// história e o estado da atualização no fim: na leitura dela, a `POLITICA`
-/// que o journal gravou **depois** do `configure` fica na posição dele ou
-/// antes, e "depois" não se sabe mais. A confirmação no boot sob a `C_c`,
-/// com o journal compactado e lido de novo, **recusa** — o journal foi
-/// compactado depois do `configure`: o operador configura de novo —, e o
-/// `C_c` continua candidato; duas vezes, a segunda compactando a base da
-/// primeira. A compactação e a base não mudam (a ordem na base é proposta
-/// ao dono, P-HISTORIA e C-COMPACTA).
-pub fn a_compactacao_entre_o_configure_e_a_confirmacao_recusa() -> Resultado {
+/// A compactação entre o `configure` e a confirmação (a C-COMPACTA-ORDEM,
+/// a direção (ii) decidida pelo dono em 14/12/2026). A base leva o estado da
+/// atualização no lugar do registro do `configure`, numa parte só dele e
+/// marcada, e as entradas de autoridade na ordem da história: a `POLITICA`
+/// gravada **depois** do `configure` continua depois dele na leitura da
+/// base, e a confirmação no boot sob a `C_c` recusa por ela — e não pela
+/// compactação —, com o `C_c` ainda candidato; duas vezes, a segunda
+/// compactando a base da primeira. Sem citação nenhuma depois do
+/// `configure`, a confirmação depois de duas compactações **passa**. E a
+/// base na ordem de antes — a de uma versão anterior, com o estado no fim e
+/// sem a marca — continua recusando pela compactação.
+pub fn a_compactacao_entre_o_configure_e_a_confirmacao_guarda_a_ordem() -> Resultado {
     if !de_um_slot() {
         return Ok(());
     }
     let original = crate::slots::configuracoes_do_journal();
+    // A citação depois do `configure`: a ordem fica, e ela recusa.
     let r = super::com_o_registro_devolvido(|| {
         let (agentes, c_c) = configurar_com_o_agente(0xF5, "caso-adv-compactacao")?;
-        // Uma política gravada depois do `configure`, como o `policy.write`
-        // a grava: ao vivo, a sobreposição a vê depois dele.
         let politica = crate::autorizacao::com_politica(|p| p.texto());
         let mut entradas = alloc::vec![crate::persistencia::entrada_de_teste(
             diario::estado::tipo::POLITICA,
             &[politica.as_bytes()]
         )];
         crate::persistencia::gravar_a_operacao_de_teste("policy.write", &mut entradas)?;
+        // Ao vivo, antes da compactação, a sobreposição a vê depois dele: a
+        // leitura da base tem de dar a mesma ordem (a equivalência da
+        // reconstrução).
         let j = crate::persistencia::sobreposicao();
         if !matches!((j.politica, j.configure), (Some(q), Some(p)) if q > p) || j.configure_na_base
         {
@@ -1072,24 +1075,26 @@ pub fn a_compactacao_entre_o_configure_e_a_confirmacao_recusa() -> Resultado {
             crate::persistencia::compactar_de_teste()?;
             ler_o_journal_de_novo();
             let j = crate::persistencia::sobreposicao();
-            if !j.configure_na_base {
+            if j.configure_na_base
+                || !matches!((j.politica, j.configure), (Some(q), Some(p)) if q > p)
+            {
                 crate::log_error!(
                     "teste",
-                    "{} compactacao: politica {:?}, configure {:?}",
+                    "{} compactacao: politica {:?}, configure {:?}, sem a ordem {}",
                     vez,
                     j.politica,
-                    j.configure
+                    j.configure,
+                    j.configure_na_base
                 );
-                return Err("o journal compactado nao diz que o configure veio de uma base");
+                return Err("a base nao guardou a politica depois do configure");
             }
             no_boot_sob_a_c_c(&agentes, c_c, || {
                 let r = acao("confirm-configuration", &c_c)?;
-                if !r.contains(r#""executed":false"#)
-                    || !r.contains("compactado depois do configure")
+                if !r.contains(r#""executed":false"#) || !r.contains("politica depois do configure")
                 {
                     crate::log_error!("teste", "{} compactacao: {}", vez, r);
                     return Err(
-                        "a confirmacao depois da compactacao nao recusou: o journal citou uma politica depois do configure",
+                        "a confirmacao depois da compactacao nao recusou pela politica gravada depois do configure",
                     );
                 }
                 if crate::slots::configuracoes_do_journal().and_then(|c| c.candidata) != Some(c_c) {
@@ -1100,7 +1105,87 @@ pub fn a_compactacao_entre_o_configure_e_a_confirmacao_recusa() -> Resultado {
         }
         Ok(())
     });
-    devolver_as_configuracoes(original).and(r)
+    devolver_as_configuracoes(original).and(r)?;
+    // Sem citação: duas compactações, e a confirmação passa.
+    let r = super::com_o_registro_devolvido(|| {
+        let (agentes, c_c) = configurar_com_o_agente(0xF4, "caso-ordem-sem-citacao")?;
+        crate::persistencia::compactar_de_teste()?;
+        crate::persistencia::compactar_de_teste()?;
+        ler_o_journal_de_novo();
+        let j = crate::persistencia::sobreposicao();
+        if j.configure.is_none() || j.configure_na_base {
+            return Err("a base nao pos o estado no lugar do configure");
+        }
+        no_boot_sob_a_c_c(&agentes, c_c, || {
+            let r = acao("confirm-configuration", &c_c)?;
+            if !r.contains(r#""executed":true"#)
+                || crate::slots::configuracoes_do_journal()
+                    .and_then(|c| c.candidata)
+                    .is_some()
+            {
+                crate::log_error!("teste", "{}", r);
+                return Err("depois de duas compactacoes sem citacao, a confirmacao nao passou");
+            }
+            Ok(())
+        })
+    });
+    devolver_as_configuracoes(original).and(r)?;
+    // A base na ordem de antes: a recusa pela compactação fica.
+    let r = super::com_o_registro_devolvido(|| {
+        let (agentes, c_c) = configurar_com_o_agente(0xF3, "caso-ordem-de-antes")?;
+        crate::persistencia::compactar_na_ordem_de_antes_de_teste()?;
+        ler_o_journal_de_novo();
+        if !crate::persistencia::sobreposicao().configure_na_base {
+            return Err("a base na ordem de antes nao ficou marcada como sem a ordem");
+        }
+        no_boot_sob_a_c_c(&agentes, c_c, || {
+            let r = acao("confirm-configuration", &c_c)?;
+            if !r.contains(r#""executed":false"#) || !r.contains("compactado depois do configure") {
+                crate::log_error!("teste", "{}", r);
+                return Err("a base na ordem de antes nao recusou a confirmacao");
+            }
+            Ok(())
+        })
+    });
+    devolver_as_configuracoes(original).and(r)?;
+    // A base sem a marca, compactada de novo na ordem nova — e a ida e volta
+    // A/B, a base marcada recompactada na ordem de antes —: a ordem perdida
+    // não ganha a marca, e a recusa pela compactação fica.
+    for (semente, ida_e_volta) in [(0xF2u8, false), (0xF1u8, true)] {
+        let r = super::com_o_registro_devolvido(|| {
+            let (agentes, c_c) = configurar_com_o_agente(semente, "caso-ordem-lavada")?;
+            let politica = crate::autorizacao::com_politica(|p| p.texto());
+            let mut entradas = alloc::vec![crate::persistencia::entrada_de_teste(
+                diario::estado::tipo::POLITICA,
+                &[politica.as_bytes()]
+            )];
+            crate::persistencia::gravar_a_operacao_de_teste("policy.write", &mut entradas)?;
+            if ida_e_volta {
+                crate::persistencia::compactar_de_teste()?;
+            }
+            crate::persistencia::compactar_na_ordem_de_antes_de_teste()?;
+            crate::persistencia::compactar_de_teste()?;
+            crate::persistencia::compactar_de_teste()?;
+            ler_o_journal_de_novo();
+            if !crate::persistencia::sobreposicao().configure_na_base {
+                return Err("a base sem a marca ganhou a marca numa compactacao seguinte");
+            }
+            no_boot_sob_a_c_c(&agentes, c_c, || {
+                let r = acao("confirm-configuration", &c_c)?;
+                if !r.contains(r#""executed":false"#)
+                    || !r.contains("compactado depois do configure")
+                {
+                    crate::log_error!("teste", "{}", r);
+                    return Err(
+                        "a base sem a marca, compactada de novo, nao recusou a confirmacao",
+                    );
+                }
+                Ok(())
+            })
+        });
+        devolver_as_configuracoes(original).and(r)?;
+    }
+    Ok(())
 }
 
 /// Sem compactação, o journal lido de novo guarda a ordem (a revisão
@@ -1712,4 +1797,53 @@ pub fn a_governanca_conta_so_os_administradores_ativos() -> Resultado {
         encenar("agentes", Some(mais.as_bytes()))?;
         recusa("administradores ativos", false, None)
     })
+}
+
+/// A compactação confere as duas leituras do journal (a revisão adversarial
+/// da C-COMPACTA-ORDEM, A2): a segunda com um registro a menos que a
+/// primeira, ou as duas com um a menos que o gravado — um disco que devolve
+/// outra coisa numa leitura — e a
+/// compactação falha, sem fechar nem ancorar a base: a região, as
+/// compactações e os registros ficam, e a persistência fica indisponível,
+/// como em qualquer falha do disco. Devolvida a disponibilidade, a
+/// compactação seguinte passa.
+pub fn a_compactacao_recusa_as_duas_leituras_diferentes() -> Resultado {
+    // As duas leituras diferentes; e as duas iguais, com um registro a menos
+    // que o gravado.
+    leituras_diferentes(false)?;
+    leituras_diferentes(true)
+}
+
+fn leituras_diferentes(as_duas: bool) -> Resultado {
+    use crate::persistencia::{self, Estado};
+    let antes = persistencia::relatorio();
+    let r = persistencia::compactar_com_as_leituras_diferentes_de_teste(as_duas);
+    let depois = persistencia::relatorio();
+    let rebaixada = !matches!(depois.estado, Estado::Disponivel);
+    persistencia::forcar_estado_de_teste(Estado::Disponivel);
+    if r.is_ok() {
+        return Err("a compactacao com as duas leituras diferentes passou");
+    }
+    if (depois.regiao, depois.compactacoes, depois.registros)
+        != (antes.regiao, antes.compactacoes, antes.registros)
+        || !rebaixada
+    {
+        crate::log_error!(
+            "teste",
+            "regiao {} -> {}, compactacoes {} -> {}, registros {} -> {}, rebaixada {}",
+            antes.regiao,
+            depois.regiao,
+            antes.compactacoes,
+            depois.compactacoes,
+            antes.registros,
+            depois.registros,
+            rebaixada
+        );
+        return Err("a compactacao recusada mudou a regiao ou nao rebaixou a persistencia");
+    }
+    persistencia::compactar_de_teste()?;
+    if persistencia::relatorio().compactacoes != antes.compactacoes + 1 {
+        return Err("a compactacao seguinte nao passou");
+    }
+    Ok(())
 }

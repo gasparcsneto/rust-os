@@ -43658,8 +43658,12 @@ static CASOS: &[Caso] = &[
         f: configuracao_nova::a_primeira_citacao_pela_gravacao_e_pelo_replay,
     },
     Caso {
-        nome: "configuracao nova: depois da compactacao entre o configure e a confirmacao, a confirmacao recusa: a ordem se perdeu na base",
-        f: configuracao_nova::a_compactacao_entre_o_configure_e_a_confirmacao_recusa,
+        nome: "configuracao nova: a compactacao entre o configure e a confirmacao guarda a ordem: a citacao depois recusa, sem citacao passa, e a base na ordem de antes recusa, e continua sem a marca nas compactacoes seguintes (C-COMPACTA-ORDEM)",
+        f: configuracao_nova::a_compactacao_entre_o_configure_e_a_confirmacao_guarda_a_ordem,
+    },
+    Caso {
+        nome: "persistencia: a compactacao com as duas leituras do journal diferentes falha sem fechar a base, e a seguinte passa",
+        f: configuracao_nova::a_compactacao_recusa_as_duas_leituras_diferentes,
     },
     Caso {
         nome: "configuracao nova: sem compactacao, a confirmacao com o journal lido de novo passa",

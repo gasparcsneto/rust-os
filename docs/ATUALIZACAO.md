@@ -304,11 +304,16 @@ bytes exatos que o quórum aprovou abrem o selo da identidade.
    pessoa que a `C_c` **tira** e que o journal trouxe de volta depois do
    `configure` — a troca da própria senha num boot da `C_a` grava a linha
    inteira, e o replay a repõe ativa por cima do arquivo — também recusa:
-   só o journal a manteria. Se o journal foi compactado
-   depois do `configure`, a confirmação recusa sempre — na base, a ordem do
-   que ele citou depois se perdeu —: o operador cancela e configura de
-   novo (a ordem nova da base, a C-COMPACTA-ORDEM, está decidida e não
-   feita; até ela, esta recusa fica). Então `C_a := C_c`, e a geração
+   só o journal a manteria. Uma compactação entre o `configure` e a
+   confirmação guarda a ordem (a C-COMPACTA-ORDEM): a base leva o estado da
+   atualização no lugar do registro do `configure`, numa parte só dele e
+   marcada, e o que o journal citou antes e depois dele fica antes e
+   depois — a confirmação confere como sem a compactação. A base de uma
+   versão de antes, ou a que não achou o registro do `configure`, leva o
+   estado no fim, sem a marca: ali a ordem se perdeu, a confirmação recusa,
+   e as compactações seguintes não a marcam de novo — o operador cancela e
+   configura de novo. Na subida conjunta (a versão e a configuração),
+   reinicie antes que o coletor da versão de antes compacte. Então `C_a := C_c`, e a geração
    avança: a raiz de antes não abre mais nada, nem com uma cópia da área.
    Não há confirmação automática: a configuração nova não fica
    irreversível antes de se provar governável.
@@ -516,10 +521,10 @@ estado), armar, cancelar (pelo quórum), confirmar e desfazer (pelo kernel,
 no boot). A instalação e a desistência entram no registro da operação de
 quórum; a linha de base, a confirmação e o desfazimento, num registro
 próprio (`ATUALIZACAO`), que avança o contador e não a geração
-administrativa. A base da compactação leva o estado, com as configurações;
-não leva a ordem entre o `configure` e o que o journal gravou depois dele, e
-por isso a confirmação da configuração recusa depois de uma compactação
-(acima).
+administrativa. A base da compactação leva o estado, com as configurações:
+com uma candidata armada, no lugar do registro do `configure` e marcado, e
+a ordem entre ele e o que o journal gravou depois fica; sem a marca (uma
+base de antes), a confirmação recusa (acima).
 
 A cada boot, com a persistência aberta e antes de qualquer serviço, o
 kernel confere o que o iniciador contou — o slot, o modo, o resumo do

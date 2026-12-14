@@ -912,6 +912,18 @@ fn limite() -> Option<u64> {
 
 /// As duas regiões da partição de estado, como meios do journal — ver
 /// `diario::regioes`.
+/// As duas regiões no tamanho inteiro da partição, sem o limite: para ler
+/// a de agora inteira na compactação.
+fn regioes_inteiras() -> Result<[Particao; 2], &'static str> {
+    let p = janela()?;
+    Ok(
+        diario::regioes(p.setores, None).map(|(inicio, setores)| Particao {
+            primeiro: p.primeiro + inicio,
+            setores,
+        }),
+    )
+}
+
 fn regioes() -> Result<[Particao; 2], &'static str> {
     let p = janela()?;
     Ok(
@@ -3208,7 +3220,12 @@ fn compactar_sozinho() -> Result<(usize, u64, u64, u64), FalhaDaCompactacao> {
     let (chave, _) = segredos().ok_or(Falhou("sem a chave do Duke"))?;
     duravel()?;
     let [a, b] = regioes()?;
-    let (mut origem, mut destino) = if regiao == 0 { (a, b) } else { (b, a) };
+    let (_, mut destino) = if regiao == 0 { (a, b) } else { (b, a) };
+    // A região de agora se lê inteira, sem o limite que a suíte ou a bancada
+    // põem no tamanho: encolhido depois de o journal crescer, ele a cortaria
+    // no meio, e a base sairia sem o fim — a contagem abaixo o recusa.
+    let [a0, b0] = regioes_inteiras()?;
+    let mut origem = if regiao == 0 { a0 } else { b0 };
     let base = com(|p| {
         p.aberta
             .as_ref()
@@ -3224,19 +3241,65 @@ fn compactar_sozinho() -> Result<(usize, u64, u64, u64), FalhaDaCompactacao> {
         diario::Interrompido::Meio(m) => Falhou(m),
         diario::Interrompido::Recusado { motivo, .. } => motivo,
     };
-    // A primeira passada: de qual registro é a política que vigora.
+    // A primeira passada: de qual registro é a política que vigora — e de
+    // qual é o `configure` da configuração candidata de agora, se há uma: o
+    // registro em que o estado da atualização passou a dizê-la, como a
+    // sobreposição o conta ([`Sobreposicao::citar`]).
+    let candidata = crate::slots::configuracoes_do_journal().and_then(|c| c.candidata);
+    let mut vista: Option<[u8; 32]> = None;
+    let mut configure = None;
+    // Se o registro em que a candidata de agora apareceu guarda a posição do
+    // `configure`: um registro que não é de base, ou a parte de base com a
+    // marca. A parte de base sem ela — de uma versão de antes, ou da
+    // compactação que não achou o registro — leva o estado no fim: a ordem
+    // já se perdeu ali, e marcá-la agora poria antes do `configure` o que o
+    // journal citou depois dele.
+    let mut na_ordem = false;
     let mut ultima_politica = None;
-    diario::percorrer(&mut origem, &chave, |r| {
-        let tem = entradas(&r)
-            .map_err(Falhou)?
+    let primeira = diario::percorrer(&mut origem, &chave, |r| {
+        let es = entradas(&r).map_err(Falhou)?;
+        if es
             .iter()
-            .any(|e| tipo_da_entrada(e) == Some(tipo::POLITICA));
-        if tem {
+            .any(|e| tipo_da_entrada(e) == Some(tipo::POLITICA))
+        {
             ultima_politica = Some(r.sequencia);
+        }
+        for e in &es {
+            if let Some(c) = candidata_do_estado(e)
+                && c != vista
+            {
+                vista = c;
+                configure = Some(r.sequencia);
+                na_ordem = r.tipo != tipo::BASE || marcado_na_ordem(e);
+            }
         }
         Ok(())
     })
     .map_err(interrompido)?;
+    // A ordem do `configure` (a C-COMPACTA-ORDEM, a direção (ii) decidida
+    // pelo dono em 14/12/2026): a confirmação compara cada citação do
+    // journal com a posição do registro que armou a candidata. A base leva o
+    // estado da atualização no lugar desse registro na história, numa parte
+    // só dele e marcada ([`MOTIVO_NA_ORDEM`]) — e não no fim: no fim, uma
+    // citação gravada depois do `configure` ficaria antes dele, e a
+    // confirmação refeita não a veria. Sem candidata, ou sem achar o
+    // registro dela, no fim, como sempre, e sem a marca: a confirmação
+    // recusa, como antes.
+    // O `vista == candidata` é defensivo: no ponto seguro, a memória e o
+    // journal só mudam juntos, com a ordem na mão, e a última candidata do
+    // journal é a de agora — a mutação que o tira sobrevive por isso
+    // (equivalente, conferido na revisão adversarial, A3).
+    let configure = configure.filter(|_| candidata.is_some() && vista == candidata && na_ordem);
+    #[cfg(feature = "modo-teste")]
+    let configure = configure.filter(|_| !NA_ORDEM_DE_ANTES.load(Ordering::Acquire));
+    let entrada_do_estado = |motivo: &str| -> Result<Option<Vec<u8>>, &'static str> {
+        crate::slots::estado_do_journal()
+            .map(|e| {
+                let (ativo, candidato) = crate::slots::campos(&e);
+                entrada_da_atualizacao(&ativo, &candidato, motivo)
+            })
+            .transpose()
+    };
 
     let mut escrita = EscritaDaBase {
         base,
@@ -3247,16 +3310,51 @@ fn compactar_sozinho() -> Result<(usize, u64, u64, u64), FalhaDaCompactacao> {
         parte: Vec::new(),
         partes: 0,
     };
-    // A segunda: o histórico de autoridade, com as decisões.
-    diario::percorrer(&mut origem, &chave, |r| {
+    // A segunda: o histórico de autoridade, com as decisões — e o estado da
+    // atualização logo depois do registro do `configure`, numa parte só
+    // dele, selada à parte: nenhum grupo de autoridade se parte, e cada
+    // mudança continua na parte das decisões dela (a AUD-JUNTO).
+    let mut estado_na_historia = false;
+    let segunda = diario::percorrer(&mut origem, &chave, |r| {
         let grupo = grupo_da_base(&r, ultima_politica).map_err(Falhou)?;
-        if grupo.is_empty() {
-            Ok(())
-        } else {
-            escrita.grupo(&grupo)
+        if !grupo.is_empty() {
+            escrita.grupo(&grupo)?;
         }
+        if configure == Some(r.sequencia)
+            && let Some(e) = entrada_do_estado(MOTIVO_NA_ORDEM).map_err(Falhou)?
+        {
+            escrita.selar()?;
+            escrita.grupo(&[e])?;
+            escrita.selar()?;
+            estado_na_historia = true;
+        }
+        Ok(())
     })
     .map_err(interrompido)?;
+    // As duas passadas leram o mesmo journal (a revisão adversarial da
+    // C-COMPACTA-ORDEM, A2): cada uma lê o disco de novo, e uma parada
+    // antes — um setor que não abre numa leitura só — é um `Ok` para
+    // `percorrer`. A segunda parando antes tiraria da base o fim da
+    // história — lápides e revogações —; a primeira, a última política, na
+    // deduplicação. E as duas leram tudo o que a persistência gravou: a
+    // contagem de agora. Senão, nada se fecha nem se ancora: as partes já
+    // escritas na outra região não valem sem o fecho e o contador, e a
+    // região de agora fica.
+    #[cfg(feature = "modo-teste")]
+    let (primeira, segunda) = {
+        // 1: só a segunda com um a menos; 2: as duas.
+        let modo = DIVERGIR.swap(0, Ordering::AcqRel);
+        let menos = |p: diario::Percorrido, sim: bool| diario::Percorrido {
+            quantos: p.quantos - u64::from(sim),
+            ..p
+        };
+        (menos(primeira, modo == 2), menos(segunda, modo != 0))
+    };
+    if segunda != primeira || primeira.quantos != com(|p| p.registros) {
+        return Err(Falhou(
+            "a compactacao leu o journal duas vezes e nao deu o mesmo, ou nao leu tudo o que foi gravado",
+        ));
+    }
 
     // As mensagens, da memória: as lápides, as vivas na ordem dos ids, e o
     // próximo id.
@@ -3301,12 +3399,9 @@ fn compactar_sozinho() -> Result<(usize, u64, u64, u64), FalhaDaCompactacao> {
         grupos.push(alloc::vec![entrada_do_armazem(&c)?]);
     }
     // A atualização A/B: o estado de agora — a ativa, e com ela o piso, e
-    // a candidata armada, se há.
-    if let Some(e) = crate::slots::estado_do_journal() {
-        let (ativo, candidato) = crate::slots::campos(&e);
-        grupos.push(alloc::vec![entrada_da_atualizacao(
-            &ativo, &candidato, "base"
-        )?]);
+    // a candidata armada, se há —, se ele não foi no lugar do `configure`.
+    if !estado_na_historia && let Some(e) = entrada_do_estado("base")? {
+        grupos.push(alloc::vec![e]);
     }
     // A selagem: a geração em que as chaves vivas estão, e a limpeza, se
     // ainda falta.
@@ -6212,14 +6307,15 @@ pub struct Sobreposicao {
     /// o `configure` —, se há uma: a confirmação confere o que o journal
     /// citou **depois** dele.
     pub configure: Option<u64>,
-    /// Se a candidata de agora veio de uma parte de base — o journal foi
-    /// compactado depois do `configure` (a revisão adversarial da I5.2,
-    /// M-1). A base leva as entradas de autoridade na ordem da história e o
-    /// estado da atualização no fim, e cada parte dela é uma posição: o que
-    /// o journal citou entre o `configure` e a compactação fica, na leitura
-    /// dela, na posição do `configure` ou antes, e a ordem se perde. A
-    /// confirmação recusa, e o operador configura de novo. A compactação e a
-    /// base não mudam: só esta leitura.
+    /// Se a candidata de agora veio de uma parte de base **sem a marca**
+    /// [`MOTIVO_NA_ORDEM`] — o journal foi compactado depois do `configure`
+    /// por uma versão de antes da C-COMPACTA-ORDEM, ou sem achar o registro
+    /// dele (a revisão adversarial da I5.2, M-1). Essa base leva o estado da
+    /// atualização no fim, e o que o journal citou entre o `configure` e a
+    /// compactação fica, na leitura dela, na posição do `configure` ou
+    /// antes: a ordem se perdeu, a confirmação recusa, e o operador
+    /// configura de novo. A base de agora leva o estado no lugar do
+    /// `configure`, marcado, e a ordem fica.
     pub configure_na_base: bool,
     /// A candidata de agora, para saber quando ela muda.
     candidata: Option<[u8; 32]>,
@@ -6352,20 +6448,56 @@ impl Sobreposicao {
                     self.lapides.push(k);
                 }
             }
-            (tipo::ATUALIZACAO_ESTADO, [ativo, candidato, _motivo, c]) => {
-                let candidata = crate::slots::ler_dos_campos(ativo, candidato, Some(c))
-                    .ok()
-                    .and_then(|(_, c)| c)
-                    .and_then(|c| c.candidata);
+            (tipo::ATUALIZACAO_ESTADO, [_, _, motivo, _]) => {
+                let candidata = candidata_do_estado(e).flatten();
                 if candidata != self.candidata {
                     self.configure = candidata.map(|_| p);
-                    self.configure_na_base = da_base && candidata.is_some();
+                    // Da base, a posição só vale se a compactação o pôs no
+                    // lugar do `configure` (a marca): a base de antes da
+                    // C-COMPACTA-ORDEM, ou a que não achou o registro dele,
+                    // o leva no fim, e a ordem se perdeu.
+                    self.configure_na_base =
+                        da_base && candidata.is_some() && *motivo != MOTIVO_NA_ORDEM.as_bytes();
                     self.candidata = candidata;
                 }
             }
             _ => {}
         }
     }
+}
+
+/// O motivo do estado da atualização que a compactação põe no lugar do
+/// `configure` da candidata, na história da base (a C-COMPACTA-ORDEM): a
+/// marca de que a posição dele é a do `configure`. Uma versão de antes
+/// ignora o motivo e recusa a confirmação, como antes — falha fechada.
+pub const MOTIVO_NA_ORDEM: &str = "base no configure";
+
+/// A configuração candidata que uma entrada do estado da atualização com o
+/// campo das configurações diz — `Some(None)`, sem candidata —, ou `None`
+/// se a entrada não é dessas. A mesma leitura na sobreposição
+/// ([`Sobreposicao::citar`]) e na compactação, que leva o estado no lugar do
+/// `configure`.
+fn candidata_do_estado(e: &[u8]) -> Option<Option<[u8; 32]>> {
+    let campos = estado::ler_campos(e).ok()?;
+    let (t, resto) = campos.split_first()?;
+    if u16::from_le_bytes(<[u8; 2]>::try_from(*t).ok()?) != tipo::ATUALIZACAO_ESTADO {
+        return None;
+    }
+    let [ativo, candidato, _motivo, c] = resto else {
+        return None;
+    };
+    Some(
+        crate::slots::ler_dos_campos(ativo, candidato, Some(c))
+            .ok()
+            .and_then(|(_, c)| c)
+            .and_then(|c| c.candidata),
+    )
+}
+
+/// Se a entrada do estado da atualização leva a marca [`MOTIVO_NA_ORDEM`]:
+/// o motivo é o quarto campo, depois do tipo, da ativa e da candidata.
+fn marcado_na_ordem(e: &[u8]) -> bool {
+    estado::ler_campos(e).ok().and_then(|c| c.get(3).copied()) == Some(MOTIVO_NA_ORDEM.as_bytes())
 }
 
 static SOBREPOSICAO: Mutex<Option<Sobreposicao>> = Mutex::new(None);
@@ -7158,6 +7290,40 @@ pub fn percorrida_de_teste(i: usize) -> Result<diario::Percorrido, &'static str>
 #[cfg(feature = "modo-teste")]
 pub fn compactar_de_teste() -> Result<(), &'static str> {
     em_ordem(compactar)
+}
+
+/// Só para a suíte: a compactação escreve a base na ordem de antes da
+/// C-COMPACTA-ORDEM — o estado da atualização no fim, sem a marca —, como
+/// a base que uma versão de antes deixou.
+#[cfg(feature = "modo-teste")]
+static NA_ORDEM_DE_ANTES: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Só para a suíte: compacta como uma versão de antes da C-COMPACTA-ORDEM
+/// ([`NA_ORDEM_DE_ANTES`]).
+#[cfg(feature = "modo-teste")]
+pub fn compactar_na_ordem_de_antes_de_teste() -> Result<(), &'static str> {
+    NA_ORDEM_DE_ANTES.store(true, Ordering::Release);
+    let r = compactar_de_teste();
+    NA_ORDEM_DE_ANTES.store(false, Ordering::Release);
+    r
+}
+
+/// Só para a suíte: a próxima compactação vê a segunda leitura do journal
+/// com um registro a menos que a primeira (1), ou as duas com um a menos que
+/// o gravado (2), como um disco que devolve outra coisa numa leitura (a
+/// revisão adversarial da C-COMPACTA-ORDEM, A2).
+#[cfg(feature = "modo-teste")]
+static DIVERGIR: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Só para a suíte: compacta com as duas leituras diferentes ([`DIVERGIR`])
+/// — ou, `as_duas`, com as duas iguais e um registro a menos que o gravado.
+#[cfg(feature = "modo-teste")]
+pub fn compactar_com_as_leituras_diferentes_de_teste(as_duas: bool) -> Result<(), &'static str> {
+    DIVERGIR.store(if as_duas { 2 } else { 1 }, Ordering::Release);
+    let r = compactar_de_teste();
+    DIVERGIR.store(0, Ordering::Release);
+    r
 }
 
 /// Só para a suíte: pausa ou solta a compactação do coletor.

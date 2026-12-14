@@ -523,13 +523,16 @@ fn contra_o_journal(
 /// sob a `C_c` também está nela: a conta é conservadora, e a recusa pede
 /// confirmar logo no primeiro boot sob a `C_c`.
 ///
-/// E o journal compactado depois do `configure` recusa sempre (a revisão
-/// adversarial da I5.2, M-1): na leitura da base, o que ele citou entre o
-/// `configure` e a compactação fica na posição do `configure` ou antes, e
-/// "depois" não se sabe mais ([`crate::persistencia::Sobreposicao`]). O
-/// operador cancela e configura de novo: o `configure` novo confere todo o
-/// journal, a base inteira. A marca vale na fotografia e na de agora
-/// (`na_base_agora`).
+/// A compactação depois do `configure` guarda a ordem (a C-COMPACTA-ORDEM):
+/// a base leva o estado no lugar do registro dele, marcado
+/// ([`crate::persistencia::MOTIVO_NA_ORDEM`]), e a conta é a mesma. Mas a
+/// base sem a marca — de uma versão de antes, ou que não achou o registro —
+/// recusa sempre (a revisão adversarial da I5.2, M-1): na leitura dela, o
+/// que o journal citou entre o `configure` e a compactação fica na posição
+/// do `configure` ou antes, e "depois" não se sabe mais
+/// ([`crate::persistencia::Sobreposicao`]). O operador cancela e configura
+/// de novo: o `configure` novo confere todo o journal, a base inteira. A
+/// marca vale na fotografia e na de agora (`na_base_agora`).
 fn contra_o_journal_depois(
     j: &crate::persistencia::Sobreposicao,
     depois_de: Option<u64>,

@@ -760,6 +760,19 @@ mesma geração. A base contém:
   elo do último registro da cadeia antes dos que a base copia, e os
   registros gravados que ainda estão no anel. A cadeia reposta da base
   continua dali, com os mesmos elos, e se verifica.
+- **o estado da atualização A/B** — a ativa, o piso e a candidata armada.
+  Com uma candidata, a base o leva **no lugar do registro do `configure`**
+  na história, numa parte só dele, selada à parte e marcada (o motivo
+  `base no configure`; a C-COMPACTA-ORDEM): a confirmação compara cada
+  citação do journal com a posição do `configure`, e a ordem fica — nenhum
+  grupo de autoridade se parte, nenhuma lápide sai. Sem candidata, ou sem
+  achar o registro dela, vai no fim, sem a marca, e a confirmação recusa.
+  E a base sem a marca **continua sem ela**: a compactação seguinte só
+  conta como o `configure` um registro de operação ou a parte de base
+  marcada — a ordem perdida não volta a parecer íntegra (a revisão
+  adversarial, A1). Uma versão de antes, que lê a base nova, ignora a marca
+  e recusa também, e a base que ela recompacta fica sem a marca: a volta
+  A/B falha fechada, também na ida e volta.
 - **o fecho**, com a instalação, os boots e as compactações.
 
 ### A ordem
@@ -771,9 +784,15 @@ mesma geração. A base contém:
 2. A região passou de três quartos — e, se já houve uma compactação desde
    a abertura, o journal cresceu depois da base dela pelo menos metade da
    folga que ela deixou (ver [A região cheia](#a-região-cheia)).
-3. As partes e o fecho são escritos na outra região, **uma descarga**, e
+3. O journal é lido **duas vezes** — a política que vigora e o `configure`,
+   depois a história —, e as duas leituras têm de dar o mesmo, e tudo o
+   que a persistência gravou: senão, a compactação falha sem fechar a base,
+   e a persistência fica indisponível, como numa falha do disco (a revisão
+   adversarial da C-COMPACTA-ORDEM, A2: uma leitura que para antes tiraria
+   da base o fim da história, lápides e revogações incluídas).
+4. As partes e o fecho são escritos na outra região, **uma descarga**, e
    **um avanço do contador** do TPM — que agora aponta para a base.
-4. Só então a escrita passa para a região nova.
+5. Só então a escrita passa para a região nova.
 
 Uma queda em qualquer fronteira deixa valendo uma região inteira: antes do
 fecho no disco, a antiga, ainda confirmada pelo contador; com o fecho no

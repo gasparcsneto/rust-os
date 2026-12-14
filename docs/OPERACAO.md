@@ -582,8 +582,11 @@ lote JANELA, 14/12/2026):
 
 - **G1, a compactação.** O journal compacta sozinho num ponto seguro — a
   entrada de qualquer operação com a região passada de três quartos, ou o
-  boot —, também no desligamento; compactado depois do `configure`, a
-  confirmação recusa sempre (até a ordem nova da base, a C-COMPACTA-ORDEM).
+  boot —, também no desligamento. A base guarda a ordem do `configure`
+  (a C-COMPACTA-ORDEM), e a compactação sozinha não tranca mais a
+  confirmação; só a base **sem a marca** — escrita por uma versão de antes
+  — recusa sempre, e continua recusando: na subida conjunta, reinicie antes
+  que o coletor da versão de antes compacte.
 - **G2, a citação depois do `configure`**, num boot da `C_a` ou num boot
   anterior sob a `C_c` (uma queda antes de confirmar): a troca da própria
   senha de uma pessoa que a `C_c` muda, um agente registrado de novo.
@@ -597,7 +600,8 @@ lote JANELA, 14/12/2026):
   (do código; numa máquina real, a medir).
 
 A ordem segura, antes de gravar a variável sem volta: confira no
-`system.info` as compactações desde o `configure` (nenhuma) e que nada foi
+`system.info` as compactações desde o `configure` (nenhuma de uma versão de
+antes; as desta guardam a ordem) e que nada foi
 citado na janela; não revogue administrador, não troque senha de quem a
 `C_c` muda, não registre agente; e confirme no **primeiro** boot sob a
 `C_c`. Um `cancel` sob a `C_a` cortado sem resposta pode ter avançado (o

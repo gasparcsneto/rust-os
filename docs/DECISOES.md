@@ -7894,6 +7894,59 @@ C-COMPACTA-ORDEM).
   piso da atualização, a recuperação das quedas e a equivalência da
   reconstrução antes e depois da compactação. Investigar o residual B-1.
   **Até a validação, a recusa de hoje fica como proteção.**
-- **Implementado.** Ainda nada; a recusa de hoje vale.
-- **Demonstrado.** Ainda nada.
+- **Implementado** (14/12/2026). A compactação acha o registro do
+  `configure` da candidata de agora e escreve o estado da atualização
+  **no lugar dele** na história da base, numa parte só dele, selada à
+  parte e marcada (o motivo `base no configure`); sem candidata, ou sem
+  achar o registro, no fim e sem a marca, como antes. A leitura só confia
+  na posição com a marca: a base sem ela — de uma versão de antes, ou da
+  que não achou o registro — continua recusando a confirmação, e **a
+  recusa de hoje fica como proteção** para ela. Nenhum grupo de autoridade
+  se parte (cada mudança na parte das decisões dela, a AUD-JUNTO), nenhuma
+  lápide ou revogação sai, e o `ATUALIZACAO_ESTADO` nunca é copiado de uma
+  base para outra: só a compactação escreve a marca. Uma versão de antes
+  ignora a marca e recusa: a volta A/B falha fechada.
+  - **A revisão adversarial** (Opus, esforço máximo, só leitura) achou um
+    **alto** e um **médio**, os dois [B] e corrigidos no lote:
+    - **A1 (alto):** a base sem a marca ganhava a marca na compactação
+      seguinte — a primeira passada aceitava como o `configure` a parte de
+      base com o estado no fim —, e a ordem perdida voltava a parecer
+      íntegra: a confirmação passava onde devia recusar, também na ida e
+      volta A/B. Agora só conta como o `configure` um registro de operação
+      ou a parte de base marcada.
+    - **A2 (médio, de antes do lote):** as duas passadas da compactação
+      leem o disco e não se comparavam — uma leitura que parasse antes
+      tiraria da base o fim da história, lápides e revogações incluídas,
+      ou a última política. Agora as duas têm de dar o mesmo, e tudo o que
+      a persistência gravou; senão, a compactação falha sem fechar a base.
+      A conferência achou na suíte o caso dela: o limite que a suíte põe no
+      tamanho das regiões, encolhido depois de o journal crescer, cortava a
+      leitura da região de agora, e a base saía sem o fim (ali, só
+      auditoria). A região de agora se lê agora inteira; o limite vale só
+      para a de destino.
+    - **A3 (baixo):** o `selar()` depois do estado é necessário; o de antes
+      e o `vista == candidata` são equivalentes em produção (a memória e o
+      journal só mudam juntos, com a ordem na mão), documentados.
+  - **O resíduo B-1** não se alarga: a base marcada dá o mesmo veredito da
+    confirmação que o journal sem compactação, e o A1, que o alargava, está
+    fechado. A C-JANELA não o fecha (o `agent.register` e o
+    `person.register` ficam livres na janela); fechá-lo seria uma recusa
+    nova na confirmação — registrado, sem proposta.
+- **Demonstrado** (a suíte, nas duas arquiteturas). Uma política gravada
+  depois do `configure`, compactada duas vezes, continua depois dele, e a
+  confirmação recusa **por ela**, não pela compactação; sem citação, a
+  confirmação **passa depois de duas compactações** — o gatilho G1 do
+  impasse conjunto com a C-CANCEL7 deixou de existir para a base nova —;
+  a base na ordem de antes recusa, e continua recusando depois de
+  recompactada na ordem nova e na ida e volta; e a compactação com as duas
+  leituras diferentes, ou com as duas iguais e um registro a menos que o
+  gravado, falha sem fechar a base, e a seguinte passa. As
+  mutações: o teste da marca tirado ou sempre verdadeiro, o estado de
+  volta no fim, o `selar()` de depois tirado, o primeiro `configure` em vez
+  do último, a parte de base sem a marca contada como o `configure` (A1),
+  a comparação das duas leituras e a contagem tiradas (A2) — mortas; o `vista == candidata` tirado sobrevive, equivalente
+  (acima). **Não demonstrado**: a falha real de um disco que devolve outra
+  coisa na segunda leitura (o caso a simula na contagem), e a subida da
+  versão de antes com uma compactação dela na janela, que fica no G1 — o
+  custo aceito: reinicie antes que o coletor de antes compacte.
 
