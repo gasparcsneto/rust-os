@@ -122,6 +122,7 @@ cargo xtask run   --arch aarch64
 cargo xtask test
 cargo xtask test --arch aarch64
 DUKE_PARTE=2/3 cargo xtask test      # só a parte 2 de 3: a fatia dela e a cauda — ver "Testes"
+DUKE_CASOS=lista.txt cargo xtask test   # só os casos da lista e a cauda: o filtro, que não vale como a suíte inteira
 
 # A máquina que só tem virtio-gpu, sem tela linear nenhuma
 cargo xtask run  --video virtio
@@ -943,7 +944,7 @@ xtask/src/
 ├── icp.rs           a bancada do IC: a PocketIC fixada e conferida pelo SHA-256, o canister da bancada, e o proxy TLS que mente de um jeito por nome — `xtask/bancada/icp.py` —, a cada conexão; e os módulos que o `implantacao` e o `gestor` instalam, os do gestor nas bordas do tamanho
 ├── fluxo.rs         a bancada dos fluxos da malha: duas máquinas de pé e uma ponte do meio no hospedeiro — 4 MiB em cada sentido, local e entre os Dukes, com a auditoria dos dois lados e nada do conteúdo nela; a contrapressão do leitor lento, com o pico dos buffers; a adulteração e o homem no meio na ponte; a política, a suspensão, o esquecimento, o corte e a revogação no meio do fluxo; e as vagas da porta do enlace com outro dispositivo que a bancada faz, nos quatro pares
 ├── pareamento.rs    a bancada do pareamento: duas máquinas de pé e a Pessoa no teclado das duas, sem administrador — ela lê o código de cada tela pela árvore semântica e o digita no outro, com a senha dela —, e uma ponte do meio no hospedeiro que passa os bytes, faz o homem no meio com uma chave dela, ou segura o que o destino manda depois do aperto: o código errado, o homem no meio, a mesma relação nos dois e a entrega por ela, o corte, o `device.forget` de um lado, a meia relação e a lápide
-├── partes.rs        as partes de uma rodada no hospedeiro: o `DUKE_PARTE` das bancadas que se dividem entre máquinas — a de persistência, a de tempo e a da atualização — e da suíte do kernel, que o recebe na compilação (`DUKE_PARTE_DA_SUITE`), e a conferência do anúncio da parte e do placar na saída da suíte — e, desde o lote ICACHE-7, de que nenhum caso disse `FALHOU` com o placar cheio
+├── partes.rs        as partes de uma rodada no hospedeiro: o `DUKE_PARTE` das bancadas que se dividem entre máquinas — a de persistência, a de tempo e a da atualização — e da suíte do kernel, que o recebe na compilação (`DUKE_PARTE_DA_SUITE`), e a conferência do anúncio da parte e do placar na saída da suíte — e, desde o lote ICACHE-7, de que nenhum caso disse `FALHOU` com o placar cheio; e, desde o ML-1, a lista de casos do filtro da suíte (`DUKE_CASOS`, que vai ao kernel em `DUKE_CASOS_DA_SUITE`), conferida no anúncio da suíte filtrada e fora de todo workflow
 ├── medicao.rs       a medição do firmware (R13-BOOT, I0): o relatório TCG2 do iniciador lido da serial, o registro reproduzido nos PCR e conferido com os do TPM, e a máquina pelo firmware (OVMF, AAVMF) em cada cenário — TIS e CRB, a ROM da placa, o disco, a memória, um driver antes —, em dois boots ou mais; só lê, nada é estendido
 ├── medida.rs        a bancada da medição do iniciador (R13-BOOT, I2): um disco por caminho — o slot bom, a tentativa, a tentativa recusada que volta no mesmo boot, sem controle, a ESP, sem TPM —, o PCR 8 com um evento só, do que bootou, conferido no registro e na extensão que o TPM devolve
 ├── plataforma.rs    a plataforma aprovada (R13-I6, I6.2a): o resumo PE/COFF Authenticode SHA-256 do iniciador — o que o firmware mede no PCR 4, com o `CheckSum`, a entrada 4 do diretório de dados e a tabela de certificados de fora —, o arquivo `/etc/duke/plataforma/iniciador` (`cargo xtask plataforma calcular`), e a escrita do `.efi` aprovado na ESP, guardando o de antes e trocando por um temporário (`plataforma escrever`), e a conferência de uma máquina física antes de instalar (`plataforma avaliar`, I6.2b): o registro de eventos e os PCR 0–7 pela `atualizacao::cadeia_tcg`, a mesma avaliação do kernel
@@ -19270,6 +19271,25 @@ recebesse um reprova antes do primeiro caso. A proveniência do kernel
 registra a parte, que muda o ELF. O mesmo vale para `--video virtio` e para
 o `cargo xtask iniciador` do ARM, que roda a suíte pelo firmware; no x86 o
 iniciador sobe o kernel de produção, e a parte não divide nada.
+
+**A suíte filtrada.** `DUKE_CASOS=<arquivo> cargo xtask test` roda, da
+tabela do meio, só os casos cujo nome está no arquivo, na ordem da tabela,
+e depois a cauda inteira. O arquivo tem um nome por linha; as linhas vazias
+e as que começam com `#` ficam de fora. É a rodada direcionada de quem
+desenvolve, para os casos dos subsistemas que uma mudança toca, as mutações
+e a bissecção (o V2 do `CLAUDE.md`, e `docs/DEPURACAO.md`). Antes, o filtro
+editava `kernel/src/testes.rs`, e um esquecido podia ir num commit; agora a
+árvore não muda. A lista chega ao kernel pelo mesmo caminho da parte, em
+`DUKE_CASOS_DA_SUITE`, posta só no build da suíte. O `xtask` recusa a lista
+vazia, o nome repetido e o que não é ASCII, e o kernel recusa, antes do
+primeiro caso, o nome que nenhum caso tem: um erro de digitação não vira um
+verde de menos casos. A suíte se anuncia `filtrada <K> nomes <impressão>`, e
+o `xtask` confere a quantidade e a impressão contra a lista que pediu. O
+verde diz que a rodada **não vale como a suíte inteira**, e a proveniência
+do kernel registra a lista: a quantidade de nomes e o SHA-256 dela. A lista
+não se combina com `DUKE_PARTE`, e o `cargo xtask iniciador` a recusa, porque
+roda a suíte sem filtro. A CI não a usa: `cargo xtask invariantes` reprova o
+workflow que cite `DUKE_CASOS`.
 
 A cauda são os casos que conferem a rodada inteira: a cópia do armazém
 inteiro, a reconstrução do journal inteiro, e os contadores desde o boot —

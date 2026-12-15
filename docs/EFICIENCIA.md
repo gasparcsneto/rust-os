@@ -99,3 +99,36 @@ Cada lote registra, no relatório (1.12):
 
 **A comparação** é com a linha de base acima: 434 minutos de série por
 lote, 31% das CIs vermelhas e um push por lote.
+
+## As medidas
+
+### ML-0 — o handoff (I-4a, HO-I1) e as correções da CI 637
+
+O primeiro V3 no formato da seção 7, no `e08edca`, de 15:42 a 20:27 UTC:
+
+| Passo | Minutos |
+|---|---|
+| o job de lints | 4 |
+| a suíte do x86_64 (1346 casos) | 104 |
+| a suíte do aarch64 (1332 casos) | 85 |
+| a `enlace` | 15 |
+| a `pareamento` | 17 |
+| a `fluxo` | 34 |
+| a `sdk` | 26 |
+| **total** | **285 (4h45)** |
+
+São 149 minutos menos que a linha de base (434), e as bancadas são as da
+área do lote, a malha, e não mais as do TPM e da atualização, que o lote não
+toca. A estimativa da seção 7 era de 5h30; a medida saiu menor.
+
+### ML-1 — as ferramentas
+
+- **O filtro sem editar a árvore** (`DUKE_CASOS`, 7.4): a rodada filtrada
+  compila um kernel próprio, anunciado e conferido pelo `xtask`, e a árvore
+  fica livre durante ela. Ele substitui o filtro que editava
+  `kernel/src/testes.rs` (acima).
+- **O reequilíbrio da `Atualização (aarch64)`**, pelos tempos dos cenários
+  na CI 637 (os jobs de 112,6, 112,0 e 99,7 minutos, em 3 partes): 4 partes,
+  com os cenários reordenados para somarem 80, 77, 81 e 79 minutos, e o x86
+  82 e 79 nas 2 dele. A soma é uma previsão, a partir dos tempos de cada
+  cenário; a duração medida sai da CI do lote.

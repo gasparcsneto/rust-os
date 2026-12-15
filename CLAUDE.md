@@ -261,8 +261,8 @@ pacotes que mudaram: a formatação (o workspace, `iniciador`, `programas`,
 `-D rustdoc::broken_intra_doc_links`. A suíte roda no QEMU por
 `cargo xtask test --arch x86_64|aarch64`.
 
-Nunca entram num commit: uma linha temporária de filtro da suíte, uma
-mutação aplicada.
+Nunca entram num commit: uma mutação aplicada, nem uma lista de casos do
+filtro da suíte (`DUKE_CASOS`, 7.4) — ela mora fora da árvore.
 
 ### 3.3 Os recursos do contêiner
 
@@ -719,12 +719,16 @@ Na dúvida sobre a área, roda-se a bancada.
 
 - **A compilação incremental** do cargo, num diretório de build só por
   árvore. Entre o V2 e o V3, o que mudou é o que recompila.
-- **Um filtro da suíte que não muda a árvore.** O filtro do V2 e das
-  mutações sai do código e vai para o `xtask`, pelo mesmo caminho da parte
-  (`DUKE_PARTE`): ele é anunciado pela suíte e conferido pelo `xtask`, e a
-  CI não o usa. Até ele existir, o filtro temporário segue a regra de 3.2.
+- **Um filtro da suíte que não muda a árvore:**
+  `DUKE_CASOS=<arquivo> cargo xtask test`, um nome de caso por linha. É o
+  filtro do V2 e das mutações, e vai ao kernel pelo mesmo caminho da parte
+  (`DUKE_PARTE`). A suíte o anuncia, com a impressão da lista, e o `xtask` o
+  confere. Um nome que nenhum caso tem reprova antes do primeiro, e a lista
+  não se combina com uma parte. A CI não o usa: `cargo xtask invariantes`
+  confere que nenhum workflow o cita.
 - **A bissecção de uma regressão:** `git bisect run` com o V2 do caso que
-  reprovou. Cada passo é uma compilação incremental e um caso só.
+  reprovou (a receita está em `docs/DEPURACAO.md`). Cada passo é uma
+  compilação incremental e um caso só.
 - **As rodadas pesadas, uma de cada vez** (3.3): o contêiner tem 4 núcleos,
   e a suíte e as bancadas medem tempo. O paralelismo é o dos jobs da CI,
   não o das rodadas locais.
