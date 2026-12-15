@@ -545,6 +545,25 @@ Manter o projeto andando, preservar a linha oficial, integrar os
 especialistas e impedir que uma decisão interna de implementação vire,
 sem razão, uma dependência de aprovação humana.
 
+### 5.9 A antecipação das decisões [C]
+
+A diretriz do dono de 15 de dezembro de 2026: menos interrupções para
+decidir.
+
+- O coordenador levanta, antes de cada marco, as [C] que ele vai pedir, e
+  as investiga antes de chegar a elas: as dependências, as consequências,
+  as alternativas, os riscos, as evidências, a recomendação e o critério
+  de validação de cada uma (5.3).
+- As relacionadas vão juntas, num pacote só, em
+  [`docs/DECISOES-PENDENTES.md`](docs/DECISOES-PENDENTES.md), cada uma
+  marcada como **urgente** (bloqueia o marco em curso), **estratégica**
+  (decide o marco seguinte) ou **adiável**.
+- Uma [C] crítica que pede intervenção imediata vai à parte, sem esperar o
+  pacote.
+- O trabalho que não depende das abertas continua (5.4). Nenhuma [C] se
+  presume aprovada por uma diretriz geral: só pela aprovação explícita
+  dela.
+
 ## 6. A eficiência computacional
 
 A política adotada pelo dono do projeto em 30 de novembro de 2026,
@@ -625,3 +644,126 @@ A autonomia da seção 5 continua: nenhuma aprovação para [A] e [B], e o
 trabalho que não depende de uma [C] segue. O orçamento entra na
 prioridade — o que mais destrava por unidade de consumo vem antes —, e
 nenhum ciclo de revisão roda sem benefício demonstrável.
+
+## 7. Os lotes e a validação progressiva
+
+A política adotada pelo dono do projeto em 15 de dezembro de 2026,
+permanente como o resto deste arquivo: **o progresso validado por unidade
+de tempo e de máquina**. Os números que a motivaram, e os indicadores que a
+acompanham, estão em [`docs/EFICIENCIA.md`](docs/EFICIENCIA.md). Ela não
+muda a qualidade (5.5) nem o que conta como concluído (1.11): muda **quando**
+cada validação roda, e não **se** ela roda.
+
+### 7.1 O lote
+
+- O trabalho anda em **lotes**: um conjunto de tarefas tecnicamente
+  coerentes, validado junto no fim, em vez de uma validação global depois de
+  cada mudança pequena.
+- Um lote junta só o que é compatível e independente, ou o que depende de
+  outra parte do mesmo lote. Nunca entram juntas duas decisões
+  arquiteturais distintas, nem uma [C] com outra coisa.
+- O tamanho vem do risco:
+  - **As áreas críticas** — o Gate, a Policy, o TPM, a identidade, a
+    criptografia, a custódia, a persistência, a autoridade e a revogação —
+    andam em lotes pequenos, de uma decisão ou de um achado cada.
+  - **O resto** — a suíte, as ferramentas, a interface, os programas, o
+    texto — junta mais.
+- **Os commits continuam atômicos**, cada um com o tipo dele (1.8), e
+  **cada commit do lote passa no V1**: a bissecção (7.4) precisa de cada um
+  compilando.
+- **Um push por lote**, com o lote inteiro: o texto e a correção pequena
+  vão no push do lote seguinte, e não num push só deles (cada push custa
+  uma CI inteira).
+
+### 7.2 Os cinco níveis
+
+| Nível | O que roda | Quando |
+|---|---|---|
+| **V1** | a compilação e o Clippy dos pacotes mudados (o kernel nas configurações que a mudança toca); os testes do hospedeiro dos pacotes mudados | a cada mudança, e em cada commit do lote |
+| **V2** | os casos da suíte dos subsistemas afetados, filtrados, na arquitetura do código mudado (as duas, se ele é comum) | durante a implementação |
+| **V3** | no fim do lote: o job de lints inteiro, **as duas suítes inteiras** (x86_64 e aarch64), e **as bancadas das áreas que o lote toca** (a tabela de 7.3) | uma vez, no SHA do lote; **o push só depois dele** |
+| **V4** | as mutações (3.4), uma de cada vez, numa sessão só do lote, com uma rodada de base por arquitetura; o adversário (1.5, 6.2) e o revisor, na medida do risco | no fim da implementação, antes do V3 |
+| **V5** | a CI completa (`.github/workflows/ci.yml`), nas duas arquiteturas, no SHA exato do lote publicado | depois do push |
+
+**O que conta como concluído:**
+
+- **Um lote só está concluído com o V5 verde.** Uma CI vermelha é trabalho
+  já, pela regra de sempre: a causa entendida, a correção no lote seguinte
+  ou num lote de correção, e a CI verde de novo.
+- **O V2 não substitui o V3, nem o V3 substitui o V5.** Um resultado só
+  vale para o SHA e para o compilador em que rodou (4.1).
+- **Uma suíte filtrada nunca conta como a inteira.**
+- **Código implementado não é código validado.** O relatório diz o nível
+  a que cada parte chegou.
+
+### 7.3 As bancadas do V3, pela área
+
+A CI roda todas as bancadas em todo push. No V3, roda-se localmente a da
+área que o lote toca, e não as outras. As que não se rodam localmente ficam
+para o V5.
+
+| O lote toca | As bancadas locais do V3 |
+|---|---|
+| o TPM, os selos, a identidade, a atualização, o boot medido, a configuração, a plataforma | `identidade` e `atualizacao` (com os cenários da área), nas duas arquiteturas |
+| o journal, a âncora, o armazém, a compactação, a cópia de segurança | `persistencia` (os cenários da área) e `copia`, nas duas |
+| a malha, o enlace, o pareamento, os fluxos, o SDK, o handoff | as bancadas de dispositivos da área (`enlace`, `pareamento`, `fluxo`, `sdk`), na mesma arquitetura e na cruzada |
+| a hora, os relógios, o timer | `tempo` (a parte da área) |
+| a tela, o compositor, as janelas, o vídeo | a suíte com `--video virtio`, nas duas |
+| o iniciador, a medição | `iniciador`, nas duas |
+| a senha, o botão de energia | `senha` e `botao` |
+| só a suíte, as ferramentas, o texto | nenhuma além das suítes |
+
+Na dúvida sobre a área, roda-se a bancada.
+
+### 7.4 As ferramentas
+
+- **A compilação incremental** do cargo, num diretório de build só por
+  árvore. Entre o V2 e o V3, o que mudou é o que recompila.
+- **Um filtro da suíte que não muda a árvore.** O filtro do V2 e das
+  mutações sai do código e vai para o `xtask`, pelo mesmo caminho da parte
+  (`DUKE_PARTE`): ele é anunciado pela suíte e conferido pelo `xtask`, e a
+  CI não o usa. Até ele existir, o filtro temporário segue a regra de 3.2.
+- **A bissecção de uma regressão:** `git bisect run` com o V2 do caso que
+  reprovou. Cada passo é uma compilação incremental e um caso só.
+- **As rodadas pesadas, uma de cada vez** (3.3): o contêiner tem 4 núcleos,
+  e a suíte e as bancadas medem tempo. O paralelismo é o dos jobs da CI,
+  não o das rodadas locais.
+- **Nenhuma infraestrutura nova de gestão:** o `xtask`, a CI e os scripts
+  de uma rodada bastam.
+
+### 7.5 A medida
+
+O relatório de cada lote (1.12) traz:
+- o tempo da implementação à CI verde;
+- as rodadas completas locais e as CIs que ele custou;
+- as regressões que a CI achou e o tempo para achar a causa;
+- o consumo (6.5).
+
+[`docs/EFICIENCIA.md`](docs/EFICIENCIA.md) guarda a linha de base de
+15/12/2026, para a comparação.
+
+### 7.6 Os macro-lotes
+
+A ampliação do dono de 15 de dezembro de 2026, sobre a mesma
+metodologia:
+
+- **O macro-lote** junta vários lotes tecnicamente relacionados em torno de
+  um objetivo funcional do Duke — um marco do
+  [diagnóstico](docs/DIAGNOSTICO-ESTRATEGICO-DUKE.md) ou do roteiro —, e é
+  a unidade do V3 e do V5: as suítes inteiras, as bancadas da área e a CI
+  rodam uma vez, no SHA do macro-lote integrado.
+- **O tamanho** vem da coerência funcional, das dependências e do risco,
+  não das linhas: de 5 a 15 tarefas nas áreas não críticas, mais quando se
+  justifica. Nas áreas críticas (7.1), cada decisão é um sublote com o V2
+  e o V4 dele, e com o V3 intermediário das bancadas da área quando a
+  mudança altera o que elas exercitam — o TPM, os selos, a persistência,
+  a atualização.
+- **Cada decisão continua identificável** dentro do macro-lote: os
+  commits, os testes, as mutações e o critério de aceitação dela, e o
+  registro em `docs/DECISOES.md` do que se implementou e do que se
+  demonstrou.
+- **Os commits** continuam atômicos e compiláveis (V1), para a bissecção
+  (7.4).
+- **O push** é um por macro-lote, depois do V3. Uma CI vermelha volta ao
+  macro-lote até ele ficar verde.
+

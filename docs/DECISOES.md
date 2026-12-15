@@ -140,6 +140,7 @@ continuidade.
 | R12-CERT: Root YE e REVOGA (7/12) | (Y1) só para a Root YE; REVOGA (a) provisória | [R12-CERT: a Root YE](#r12-cert-a-root-ye-e-a-revoga) | [R12-CERT](#r12-cert) |
 | R13-CONSENT e ALC-TEMP (7/12) | a direção (b)+(c) e a (b) | [R13-CONSENT e ALC-TEMP](#r13-consent-e-alc-temp-direção-decidida) | [R13-CONSENT](#r13-consent), [ALC-TEMP](#alc-temp) |
 | C-CANCEL7, C-JANELA, C-ORIGEM, C-PEDIR, C-COMPACTA-ORDEM (14/12) | (2); (a); (o1)+(o4); (a)+(b); a direção (ii) | [As decididas em 14/12/2026](#as-decididas-em-14122026) | [DECISOES-PENDENTES](DECISOES-PENDENTES.md) |
+| C-PEDIR-REMOTO, C-PEDIR-PAPEL, C-M1, C-ACEITE-CONSOLE, C-ORIGEM-TRANSICAO (15/12) | (r1)+(r2); (p1); (m1); (B); C1 (t1), C2 recusar, P1 (i), (t3) só estudo | [As decididas em 15/12/2026](#as-decididas-em-15122026) | [DECISOES-PENDENTES](DECISOES-PENDENTES.md#as-novas-pendentes-achadas-na-implementação-de-14122026) |
 
 ## A ordem recomendada
 
@@ -7393,6 +7394,43 @@ propostas no documento consolidado de 7/12 (ver o [HANDOFF](HANDOFF.md)).
   uma operação pendente para outro dispositivo. Validar a revogação, o novo
   pareamento com o mesmo nome, as consultas pendentes, a perda de conexão e
   as respostas de outro dispositivo.
+
+  **Implementado (15/12/2026).** Os identificadores que já
+  existem — a chave do dispositivo, que o Noise IK do enlace prova, e o
+  identificador da relação do registro —, sem identidade nova nem mecanismo
+  de confiança novo:
+  - na escolha, a resposta de um pedido a outro dispositivo traz a chave e a
+    relação inteira (`key`, `relation`; `kernel/src/enlace.rs`,
+    `escrever_desfecho`), e a origem do handoff as guarda
+    (`programas/src/malha.rs`, `Fixo` e `Par::descobrir_fixando`;
+    `programas/src/continuacao.rs`, o campo `fixo`);
+  - toda abertura seguinte — a do handoff e a de cada `CONSULTA` — vai com
+    `expect_key` e `expect_relation`, dois parâmetros opcionais novos do
+    `stream.open` (crescimento do contrato v2, `sdk/contrato.txt`): com a
+    decisão do gate pelo nome reconfirmada, o kernel só abre se o nome ainda
+    resolve naquela chave e naquela relação, senão `CONFLICT`
+    (`kernel/src/fluxo.rs`, `abrir_no_par` e `Falha::OutroDispositivo`;
+    `kernel/src/agent/commands.rs`, `fixado_do_pedido`), antes de o pedido
+    sair. Só restringe, como o `expect_version`: o gate decide como sempre;
+  - a tabela do enlace (`politica/src/enlace.rs`, `Enlace::pedir`) só
+    devolve uma resposta ao pedido do mesmo dispositivo e da mesma relação:
+    se o nome passou a outro antes da leitura, `CONFLICT`
+    (`OUTRO_DISPOSITIVO`), e a pergunta seguinte vai ao de agora.
+
+  **Demonstrado** (15/12/2026: as mutações I1 a I10, todas mortas, e o
+  adversário, sem crítico nem alto; a suíte inteira, as bancadas e a CI
+  no V3 e no V5 do lote). Os casos HO45 a HO47
+  (`kernel/src/testes/handoff_origem.rs`) — a abertura fixada e as recusas
+  dela; a `CONSULTA` depois da perda da conexão (ao mesmo dispositivo), da
+  revogação (`DENY_RESOURCE`), do nome com outra chave e do nome com a mesma
+  chave por um pareamento novo (`CONFLICT`); a resposta de outro dispositivo
+  —, `enlace: a resposta e de quem o pedido foi (I-4a)`
+  (`kernel/src/testes/enlace.rs`) e o teste do hospedeiro
+  `a_resposta_do_dispositivo_de_antes_nao_e_a_de_agora`
+  (`politica::enlace`), com as mutações de cada um descritas no
+  [HANDOFF](HANDOFF.md#a-i-4a-o-dispositivo-fixado). Escritos sem compilar
+  nem rodar: a suíte nas duas arquiteturas, o hospedeiro, as mutações e a
+  revisão adversarial ficam para a validação.
 - **HO-D1 e HO-RELOGIO — (t1)+(r2).** Temporizadores do kernel para os
   programas, limitados por titular, e uma permissão específica de relógio;
   o `system.read` sai dos manifestos que não precisam das outras operações
@@ -7401,6 +7439,36 @@ propostas no documento consolidado de 7/12 (ver o [HANDOFF](HANDOFF.md)).
 - **HO-I1 — (a)**, no lugar da (b) recomendada: separar a permissão de usar
   o fluxo remoto aceito da de iniciar fluxos remotos novos, preservando a
   semântica dos fluxos, o Gate, a Policy e o menor privilégio.
+
+  **HO-I1 — implementada.** Uma permissão nova do vocabulário fechado,
+  `fabric.accepted` (a sexagésima segunda, no fim da lista — nenhuma muda
+  de bit), sobre `dispositivo:<nome>`, com o alcance enumerado e resolvido
+  no espaço da pessoa de quem pede, sensível e não administrativa: a
+  segunda decisão de cada `stream.write` e `stream.read` do fluxo que outro
+  Duke abriu e a ponta daqui aceitou. A `fabric.remote` fica com o que é de
+  iniciar — o `stream.open` com `device`, a escrita e a leitura do fluxo
+  que a ponta daqui abriu, e o enlace. Uma não traz a outra; nenhum comando
+  a exige; o lado sai da tabela de fluxos (`fluxo::dispositivo_do_pedido`),
+  e a decisão o guarda para a reconfirmação; `abrir_no_par` e
+  `pelo_enlace` só andam com uma decisão de `fabric.remote`; o
+  `cargo xtask invariantes` confere que só `kernel/src/fluxo.rs` nomeia a
+  permissão nova. Um Gate, uma Policy, nenhum `ALLOW(*)`, o `sistema` sem
+  ela (não é pessoa); o `operador` e o teto do `administrador` a têm, com o
+  alcance de `fabric.remote`. O acolhedor, o `recebedor`, o
+  `recebedor-lento` e o `eco-malha` trocam `fabric.remote` por
+  `fabric.accepted`; a `conversa`, o `copiador`, o `modelo` do SDK e os
+  programas da suíte que também abrem declaram as duas. **A política
+  gravada antes** continua valendo sem ela — nada a concede sozinho (a
+  [POL-RAIZ](#pol-raiz) (1)) —, e a ponta que aceita de outro Duke numa
+  máquina assim ouve `DENY_PERMISSION`, fechada. Ver
+  [FLUXOS](FLUXOS.md#usar-o-que-se-aceitou-não-é-abrir-a-ho-i1) e
+  [HANDOFF](HANDOFF.md#a-ho-i1-o-acolhedor-sem-fabricremote).
+  **Demonstrado** (15/12/2026): o caso FS29 (`fluxo: usar o fluxo aceito
+  do par nao e abrir para ele`), os HO do acolhedor e os testes do
+  hospedeiro (`o_fluxo_aceito`, `o_fluxo_aceito_na_padrao`); as mutações
+  H1 a H6 e H9 mortas, e a H7 e a H8 equivalentes. A suíte inteira nas
+  duas arquiteturas e as bancadas de duas máquinas (`cargo xtask fluxo`,
+  `cargo xtask sdk`) são o V3 do lote, e a CI o V5.
 
 #### As exposições achadas no desenvolvimento (fechadas)
 Decididas em 7/12/2026.
@@ -7872,7 +7940,13 @@ C-COMPACTA-ORDEM).
   nunca existiu fora. Preservar o ICP-5, a identidade própria de cada
   dispositivo, a custódia e as invariantes fechadas; nenhuma raiz de
   confiança externa; as garantias do `swtpm` separadas das do TPM físico.
-- **Implementado.** Ainda nada.
+- **Implementado.** Ainda nada. O desenho (15/12/2026) achou um limite que
+  pede a palavra do dono: a (o1) fecha a injeção de uma identidade com a
+  partição zerada, mas não a com um journal forjado, e o que a prova aceita
+  numa transição (uma atualização, um `configure`, um `cancel`) é a
+  [C-ORIGEM-TRANSICAO](DECISOES-PENDENTES.md#10-c-origem-transicao--o-que-a-prova-de-origem-aceita-numa-transição),
+  pendente. Sem ela seguem a sonda no `swtpm`, a primitiva do
+  `TPM2_CertifyCreation` e a área nova do selo; as transições esperam.
 - **Demonstrado.** Ainda nada.
 
 #### C-PEDIR (fechada)
@@ -8063,4 +8137,135 @@ C-COMPACTA-ORDEM).
   coisa na segunda leitura (o caso a simula na contagem), e a subida da
   versão de antes com uma compactação dela na janela, que fica no G1 — o
   custo aceito: reinicie antes que o coletor de antes compacte.
+
+### As decididas em 15/12/2026
+
+O dono decidiu, em 15/12/2026, as cinco [C] novas do
+[DECISOES-PENDENTES](DECISOES-PENDENTES.md#as-novas-pendentes-achadas-na-implementação-de-14122026),
+"exclusivamente nas alternativas e condições estabelecidas". Foram duas
+mensagens:
+- a primeira decidiu a C-PEDIR-REMOTO, a C-PEDIR-PAPEL e a C-M1;
+- a segunda, a C-ACEITE-CONSOLE e a C-ORIGEM-TRANSICAO, e a ordem dos
+  macro-lotes: ML-0 → ML-1 → ML-3 → ML-4 → ML-2 → ML-5.
+
+O objetivo é concluir o M1, o handoff seguro entre dois Dukes, sem
+atrasá-lo. Se uma dependência técnica, ou um risco de disponibilidade ou
+de segurança, pedir que parte do ML-2 venha antes do ML-4, o trabalho se
+reorganiza dentro do escopo autorizado, com a justificativa escrita.
+
+**Não é preciso implementá-las já.** O dono as organiza pelas dependências,
+pelos riscos e pelos objetivos:
+- a C-PEDIR-REMOTO e a C-PEDIR-PAPEL podem formar um lote integrado (a
+  proteção da auditoria e o controle de carga), com os testes, as
+  evidências e o critério de aceitação de cada uma identificáveis;
+- a C-M1 entra no lote da segurança da configuração e da atualização.
+
+Cada entrada separa, como nas de 14/12, o **decidido**, o
+**implementado** e o **demonstrado**.
+
+#### C-PEDIR-REMOTO (fechada)
+- **Decidido.** (r1)+(r2):
+  - o limite das recusas de quem pede de fora pela identidade
+    criptográfica comprovada do dispositivo;
+  - o fim da sessão quando a relação que o pedido informa não é do
+    dispositivo.
+- **As condições:**
+  - uma reconexão não zera os limites;
+  - a relação legítima de uma pessoa inativa não encerra a sessão
+    sozinha;
+  - os dispositivos legítimos, os serviços essenciais e as operações
+    locais continuam disponíveis;
+  - os eventos agregados, contados e descartados continuam observáveis;
+  - validar contra a abertura repetida de sessões, a relação forjada e o
+    esgotamento dos recursos globais;
+  - nenhuma autoridade nova, nem autorização paralela.
+- **Implementado:** nada ainda.
+- **Demonstrado:** nada ainda.
+
+#### C-PEDIR-PAPEL (fechada)
+- **Decidido.** (p1): os mecanismos de taxa que já existem estendidos às
+  quatro recusas de quem tem papel que se gravavam antes da taxa: o
+  conjunto fechado do domínio remoto, o `malha::so_de_processo` e o
+  `fluxo::so_de_processo` (a `Sessao` e o `Remoto`), e o journal recusado
+  (todo chamador com credencial e taxa).
+- **As condições:**
+  - o Gate e a Policy continuam os únicos mecanismos de autorização;
+  - nenhuma permissão a mais;
+  - a revogação e a contenção preservadas;
+  - as recusas agregadas, contadas e rastreáveis;
+  - validar os chamadores, os limites e a concorrência nas duas
+    arquiteturas;
+  - nenhuma limitação fora do escopo aprovado.
+- **Implementado:** nada ainda.
+- **Demonstrado:** nada ainda.
+
+#### C-M1 (fechada)
+- **Decidido.** (m1): com uma configuração pendente, a troca e a rotação
+  de credencial ficam suspensas **só para as pessoas que ela muda**.
+- **As condições:**
+  - ninguém mais é restrito;
+  - a revogação, a suspensão de credenciais e a contenção emergencial
+    continuam;
+  - atômico e seguro sob concorrência;
+  - o normal volta depois da confirmação ou do cancelamento, pelas regras
+    de autoridade vigentes;
+  - validar as interações com a C-CANCEL7, a C-JANELA e a
+    C-COMPACTA-ORDEM;
+  - continua vedada a troca irreversível do PCR 7 enquanto houver impasse
+    operacional relevante sem solução segura demonstrada.
+- **Implementado:** nada ainda.
+- **Demonstrado:** nada ainda.
+
+#### C-ACEITE-CONSOLE (fechada)
+- **Decidido.** A (B): o kernel marca a entrega de uma sessão de pessoa
+  com a proveniência que ele conhece — o console e se a linha foi
+  executada no físico com o console por cima. O acolhedor exige as duas.
+  A ativação do console seguro limpa a linha, e o kernel administra o
+  `nonce`.
+- **As condições:**
+  - a proveniência é só do kernel: nenhum programa, agente,
+    pseudo-terminal ou dispositivo remoto a fornece, muda ou forja;
+  - o `nonce` vinculado sem ambiguidade ao pedido, ao titular, ao destino
+    e ao contexto do handoff, de uso único e com prazo verificável;
+  - validar contra a repetição, a troca de contexto, a reutilização de um
+    aceite e as corridas;
+  - as garantias da DH-4, da I-1, da DT-1 e da SAS-VAL preservadas;
+  - o Gate e a Policy intactos, sem autoridade nova;
+  - as validações por comportamento, as mutações e o adversário, nas
+    duas arquiteturas.
+- **A (C), a pergunta do próprio kernel,** fica como evolução futura com a
+  R13-CONSENT, **sem** autorização para antecipá-la.
+- **Implementado:** nada ainda. É o macro-lote ML-4.
+- **Demonstrado:** nada ainda.
+
+#### C-ORIGEM-TRANSICAO (fechada)
+- **Decidido:**
+  - **C1, (t1),** como solução intermediária: o conjunto de criadores
+    aceitos do journal, com a detecção O2 e a re-selagem na medição de
+    agora;
+  - **C2:** recusar a abertura de uma identidade O2 sem journal válido;
+  - **P1, (i):** os criadores aceitos gravados em cada escrita da área do
+    selo;
+  - **(t3):** só investigação e estudo, sem custódia nova nem
+    implementação definitiva.
+- **As condições:**
+  - escrever que a (t1) **não** elimina a injeção acompanhada de um
+    journal forjado;
+  - não dar à detecção O2 garantia que não se demonstrou;
+  - a re-selagem não eleva sozinha uma identidade de origem duvidosa a
+    comprovadamente autêntica;
+  - preservar a origem, a geração, a custódia, a revogação, a A/B, o
+    ICP-5 e a persistência;
+  - demonstrar a resistência à troca de objetos e de evidências, à perda
+    do journal, aos cortes de energia e às transições inconsistentes;
+  - preservar as garantias aprovadas da C-ORIGEM;
+  - separar com rigor o que se demonstrou no `swtpm` do que se demonstrou
+    num TPM físico;
+  - se a (t1) não puder satisfazer uma condição, o conflito vai ao dono
+    antes de consolidar a implementação.
+- **A C3 não está aprovada.** Se a sonda P12 falhar, a decisão específica
+  vai ao dono, com as evidências, as alternativas e os impactos.
+- **Implementado:** nada ainda. A sonda e os incrementos 1 a 4 da
+  C-ORIGEM vão no macro-lote ML-5.
+- **Demonstrado:** nada ainda.
 

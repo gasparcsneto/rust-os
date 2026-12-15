@@ -1,0 +1,101 @@
+# A eficiência do desenvolvimento
+
+A linha de base de 15/12/2026 e os indicadores da seção 7 do
+[`CLAUDE.md`](../CLAUDE.md#7-os-lotes-e-a-validação-progressiva) (os lotes
+e a validação progressiva). Os números saem:
+- dos registros das rodadas locais, `resumo.txt` e os horários dos logs de
+  cada série;
+- da API da CI, as durações dos jobs e as conclusões dos runs;
+- do `git log`;
+- de `.claude/medir-consumo.py` (6.5).
+
+Nada aqui é estimado sem dizer que é.
+
+## A linha de base (15/12/2026)
+
+### A série local completa
+
+Antes da seção 7, toda publicação esperava a mesma série, no mesmo
+contêiner de 4 núcleos, uma rodada de cada vez. É a série do `fedf90b`
+(a C-PEDIR), de 04:51 a 12:05 UTC:
+
+| Passo | Minutos |
+|---|---|
+| o job de lints | 3 |
+| a suíte do x86_64 (1341 casos) | 107 |
+| a suíte do aarch64 (1327 casos) | 80 |
+| a `identidade` no x86_64 | 19 |
+| a `identidade` no aarch64 | 63 |
+| a `atualizacao` (três cenários de troca) no x86_64 | 43 |
+| a `atualizacao` (os mesmos) no aarch64 | 119 |
+| **total** | **434 (7h14)** |
+
+As bancadas (`identidade` e `atualizacao`) são 244 minutos, 56% da série.
+Elas rodavam em todo lote, também nos que não tocam o TPM, a identidade
+nem a atualização: o C-PEDIR (o Gate) e o handoff (a malha). E as bancadas
+da área desses lotes (`enlace`, `fluxo`, `sdk`) não estavam na série.
+
+### A CI
+
+- **Por push:** 50 jobs e 1719 minutos de máquina, uns 28,6 h (a CI 636).
+  A duração é de umas 2h30, presa à `Atualização (aarch64, 3/3)`, de 120
+  minutos.
+- **De 30/11 a 15/12:** 77 runs, 8335 minutos de duração somada. **24
+  vermelhos (31%)**.
+- **Os jobs que caíram nos 12 últimos runs vermelhos:**
+
+  | Job | Vezes |
+  |---|---|
+  | `Tela virtio-gpu` | 5 |
+  | a suíte de depuração | 4 |
+  | o `iniciador` do ARM | 2 |
+  | a `Identidade` do ARM (o firmware do runner) | 2 |
+  | a suíte de release | 1 |
+  | a `Persistência` | 1 |
+  | os lints | 1 |
+
+  A série local não roda a `Tela virtio-gpu`, o `iniciador`, a release nem
+  a `Persistência`. Das 16 falhas de job, 9 estavam em jobs que ela não roda. O
+  que ela achava e a CI também acharia saiu dela 7h14 antes, ao custo de
+  rodar tudo duas vezes no mesmo SHA.
+- **As causas registradas** (as notas de cada CI):
+  - as regressões de verdade: a ordem da CRB na I4.1; o injetor de falhas;
+    a corrida da tela das CIs 623 e 624;
+  - os casos que mediam tempo num hospedeiro carregado: a CI 637;
+  - o ambiente do runner: o AAVMF 2025.11 da CI 628.
+- **Só 5 dos 76 pushes** mudaram só texto (`.md`): agrupar o texto rende
+  pouco, mas nada custa.
+
+### O código e os commits
+
+- **Desde 30/11:** 304 commits, dos quais 42 `feat`, 70 `fix`, 75 `test`,
+  33 `hardening` e 79 `docs`.
+- **O filtro da suíte de hoje** edita `kernel/src/testes.rs` na árvore:
+  - a árvore fica suja durante a rodada filtrada, e nada mais se edita
+    nela;
+  - o filtro não pode ir para um commit (3.2).
+
+### O consumo (`medir-consumo.py`, a sessão inteira até 15/12)
+
+- **Por papel:** o especialista fez 13,9 mil chamadas, o adversário 9,0
+  mil, os outros agentes 8,7 mil, o revisor 2,6 mil e o coordenador 1,4
+  mil.
+- **Os subagentes** são 95% das chamadas.
+- **Depois da seção 6 (30/11)**, as chamadas por dia caíram de 3,5–6,5 mil
+  para 0,3–1,7 mil.
+
+## Os indicadores
+
+Cada lote registra, no relatório (1.12):
+
+| Indicador | Como se mede |
+|---|---|
+| o tempo por entrega validada | do primeiro commit do lote à CI verde do SHA dele |
+| as rodadas completas locais | as séries do V3 e as rodadas das bancadas, com os minutos de cada uma |
+| as CIs | os runs e os minutos de máquina (a API da CI), e quantos para chegar ao verde |
+| as regressões | as CIs vermelhas do lote, com a causa: regressão, caso instável ou ambiente |
+| o tempo para achar a causa | da CI vermelha ao commit da correção |
+| o consumo | o `medir-consumo.py`, por papel e por modelo, dividido pelas entregas validadas |
+
+**A comparação** é com a linha de base acima: 434 minutos de série por
+lote, 31% das CIs vermelhas e um push por lote.

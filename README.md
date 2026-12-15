@@ -328,7 +328,7 @@ $ cargo xtask agent --canal 2 agent.session
 | `fabric.ack` | Confirma uma entrega lida, com uma resposta opcional para quem mandou: ela sai da fila (`id`, `reply`, `expect_version`) |
 | `fabric.cancel` | Cancela uma entrega que você mandou, enquanto ninguém a leu (`id`, `expect_version`) |
 | `fabric.status` | O estado de uma entrega que você mandou, e a resposta de quem a confirmou (`id`) |
-| `stream.open` | Abre um fluxo — um canal ordenado de bytes, nos dois sentidos — contra um endpoint que oferece a intenção, de um programa do mesmo titular; espera o aceite do dono. Só um processo; a intenção é o recurso da decisão, e com `device` vai a outro Duke da sua pessoa (`endpoint`, `intent`, `device`, `notify`) |
+| `stream.open` | Abre um fluxo — um canal ordenado de bytes, nos dois sentidos — contra um endpoint que oferece a intenção, de um programa do mesmo titular; espera o aceite do dono. Só um processo; a intenção é o recurso da decisão, e com `device` vai a outro Duke da sua pessoa, decidido também com `fabric.remote` sobre ele; com `expect_key` e `expect_relation`, só se o nome ainda for do dispositivo e da relação fixados (`endpoint`, `intent`, `device`, `expect_key`, `expect_relation`, `notify`) |
 | `stream.accept` | Aceita o pedido de fluxo mais antigo num endpoint seu — a abertura efetiva, com as duas decisões reconfirmadas —, e diz quem o abriu, como o kernel o conferiu; com `wait`, espera um pedido (`endpoint`, `wait`, `notify`) |
 | `stream.write` | Escreve no seu sentido de um fluxo aberto, o que couber no buffer de 16 KiB; cada escrita é uma decisão do gate, no plano de dados (`stream`, `content`, `attachment`, `wait`) |
 | `stream.read` | Lê o seu sentido de um fluxo, na ordem, em base64, e `end` depois do último byte; cada leitura é uma decisão do gate, no plano de dados (`stream`, `max`, `wait`) |
@@ -21607,10 +21607,10 @@ operação, o documento das classes da C-4 (a) em `docs/PLATAFORMAS.md`, a
 a pilha da rodada e o custo de selar de novo); o lote vai à linha oficial
 depois da validação do lote inteiro.
 **Decididas em 7/12/2026, a fazer**
-([as decididas](docs/DECISOES.md#as-decididas-em-7122026)), à frente a
+([as decididas](docs/DECISOES.md#as-decididas-em-7122026)) — feitas já a
 validação e a integração do lote da troca (a R13-I4, I4.3 a I5.2 e a I4.5)
-e a validação comportamental da sequência de atenção segura (SAS-VAL); a
-C-3 e a C-4 da R13 em andamento (a R13-I6: a (g) e a (f1) da C-4 no kernel,
+e a validação comportamental da sequência de atenção segura (SAS-VAL, o
+lote DT1-R, 7/12/2026) —; a C-3 e a C-4 da R13 em andamento (a R13-I6: a (g) e a (f1) da C-4 no kernel,
 o Authenticode do iniciador e a plataforma aprovada, da I6.0 à I6.2; a (p)
 do PCR 4, a troca do iniciador prevista, na I6.3; a (p) do PCR 7, as
 variáveis do Secure Boot previstas, com o programa EFI de bancada, na
@@ -21632,10 +21632,23 @@ só no `dbx`, com listas de SHA-256, no AAVMF do ARM em modo de
 configuração; o `KEK`, o `db` e o x86_64 não se demonstraram contra
 firmware nenhum, e a cobertura que falta antes de a produção depender dela
 está em [PLATAFORMAS](docs/PLATAFORMAS.md#a-previsão-de-um-acréscimo-o-que-falta-antes-da-produção));
+**as cinco [C] decididas em 14/12/2026**: a C-CANCEL7 e a C-JANELA no
+`0c7a4e9` (CI 635 verde), a C-COMPACTA-ORDEM no `1c06588` (CI 636 verde) e
+a C-PEDIR no `fedf90b`, cada uma com a série local inteira; a C-ORIGEM
+espera a sonda no `swtpm` e a decisão 10 (C-ORIGEM-TRANSICAO). As cinco [C]
+novas, achadas nessas implementações e no handoff, foram decididas em
+15/12/2026, e estão a fazer ([as decididas](docs/DECISOES.md#as-decididas-em-15122026)):
+a C-PEDIR-REMOTO, a C-PEDIR-PAPEL, a C-M1, a C-ACEITE-CONSOLE e a
+C-ORIGEM-TRANSICAO. A ordem dos macro-lotes também foi decidida: o
+ML-0 (o HANDOFF-2 e a CI 637), as ferramentas (ML-1), o resto do handoff
+sem o aceite (ML-3), o M1 fechado com o aceite (ML-4), a carga (ML-2) e a
+identidade e a configuração (ML-5);
 e depois o aceite do handoff
 pelo console seguro (a
-DH-4 (b), depois da SAS-VAL) com a HO-A3, a HO-B3, a I-4a, a HO-D1, a
-HO-RELOGIO e a HO-I1, a POL-RAIZ, a COTA-ORFAO, a AUD-CAMPO-RESUMO, a
+DH-4 (b), depois da SAS-VAL, com a C-ACEITE-CONSOLE (B), decidida em 15/12/2026) com a HO-A3,
+a HO-B3, a HO-D1, a HO-RELOGIO, e a I-4a e a HO-I1 (estas implementadas, na
+validação da integração: o dispositivo fixado e `fabric.accepted`, ver
+[FLUXOS](docs/FLUXOS.md#usar-o-que-se-aceitou-não-é-abrir-a-ho-i1)), a POL-RAIZ, a COTA-ORFAO, a AUD-CAMPO-RESUMO, a
 reserva do `process.fault`, a P-HISTORIA (os checkpoints verificáveis) com o
 estudo da C-COMPACTA, e a direção da R13-CONSENT com a ALC-TEMP. A Root YE
 entra só quando a cadeia de hoje deixar de funcionar; a revogação de

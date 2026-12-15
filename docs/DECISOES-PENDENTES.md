@@ -14,9 +14,20 @@ ponta `f29aa6f`.
 > 14/12/2026](DECISOES.md#as-decididas-em-14122026). O texto abaixo é o da
 > proposta, mantido como registro.
 >
-> **Três novas, de 15/12/2026, esperam a palavra do dono:** a
-> C-PEDIR-REMOTO, a C-PEDIR-PAPEL e a C-M1, achadas na implementação das
-> cinco — ver [as novas pendentes](#as-novas-pendentes-achadas-na-implementação-de-14122026).
+> **Cinco novas, de 15/12/2026,** achadas na implementação das cinco e do
+> handoff — ver [as novas
+> pendentes](#as-novas-pendentes-achadas-na-implementação-de-14122026). O
+> dono decidiu as cinco em 15/12/2026:
+> - a C-PEDIR-REMOTO (r1)+(r2);
+> - a C-PEDIR-PAPEL (p1);
+> - a C-M1 (m1);
+> - a C-ACEITE-CONSOLE (B);
+> - a C-ORIGEM-TRANSICAO: C1 (t1), C2 recusar, P1 (i) e a (t3) só como
+>   estudo.
+>
+> As condições estão em [as decididas em
+> 15/12/2026](DECISOES.md#as-decididas-em-15122026). **Nenhuma [C] deste
+> documento espera mais o dono.**
 
 **Recomendar não é aprovar.** Nada daqui está implementado, e nada se
 implementa antes da aprovação explícita. Até lá vale o que está escrito
@@ -696,7 +707,8 @@ troca de senha.
 
 ## As novas pendentes, achadas na implementação de 14/12/2026
 
-Três decisões [C] apareceram enquanto as cinco de 14/12 se implementavam.
+Cinco decisões [C] apareceram enquanto as cinco de 14/12 e o handoff se
+implementavam.
 Nenhuma está implementada; até a palavra do dono, vale o comportamento de
 hoje, escrito como residual nas [decididas em 14/12/2026](DECISOES.md#as-decididas-em-14122026).
 
@@ -705,6 +717,8 @@ hoje, escrito como residual nas [decididas em 14/12/2026](DECISOES.md#as-decidid
 | 6 | [C-PEDIR-REMOTO](#6-c-pedir-remoto--o-dispositivo-pareado-sem-relação-válida) — o dispositivo pareado sem relação válida | um limite novo para quem pede de fora; o protocolo do enlace | (r1) + (r2) |
 | 7 | [C-PEDIR-PAPEL](#7-c-pedir-papel--as-recusas-de-quem-tem-papel-antes-da-taxa) — as recusas de quem tem papel antes da taxa | a ordem das decisões no Gate para a `Sessao` e o `Remoto` | (p1) |
 | 8 | [C-M1](#8-c-m1--a-troca-de-senha-de-quem-a-c_c-muda-na-janela) — a troca de senha de quem a `C_c` muda, na janela | uma recusa nova na janela da configuração | (m1) |
+| 9 | [C-ACEITE-CONSOLE](#9-c-aceite-console--de-qual-console-veio-a-entrega-do-aceite) — de qual console veio a entrega do aceite | a proveniência da entrega da Fabric; o aceite do handoff pela I-1 | (B) |
+| 10 | [C-ORIGEM-TRANSICAO](#10-c-origem-transicao--o-que-a-prova-de-origem-aceita-numa-transição) — o que a prova de origem aceita numa transição | a âncora dos criadores aceitos; a abertura sem journal; onde o journal os guarda | C1 (t1), C2 recusar, P1 (i) |
 
 ### 6. C-PEDIR-REMOTO — o dispositivo pareado sem relação válida
 
@@ -853,6 +867,173 @@ pessoa passa; a revogação e a suspensão da pessoa da `C_c` passam; depois do
 pessoas, nenhuma, sem a janela); as duas arquiteturas; um adversário contra a
 identificação de "as pessoas que a `C_c` muda".
 
+### 9. C-ACEITE-CONSOLE — de qual console veio a entrega do aceite
+
+**O problema.** A DH-4 (b), decidida em 7/12, manda o aceite do primeiro
+marco do handoff vir **pelo console seguro** que já existe, e a I-1 proíbe
+que ele venha da árvore de acessibilidade ou de agentes não autorizados. O
+procedimento sem kernel novo é o `fabric.send` da Pessoa, no console, à
+intenção `handoff.continuar` do acolhedor dela. Mas a entrega que o
+acolhedor lê não diz **de qual console** ela veio:
+
+- o filtro possível hoje — `from` vazio (não é um programa) e `device`
+  vazio (não é outro Duke) — também deixa passar a sessão da Pessoa numa
+  janela do Terminal (`Console::Terminal(n)`) e no console físico **sem** o
+  console por cima;
+- nesses dois, um agente compõe a linha pela árvore (`set_value`): a regra
+  só fecha a linha no físico com o console por cima
+  (`interpretador::do_console_por_cima`, `pode_editar_pela_arvore`); o Enter
+  da Pessoa executa a linha como a sessão dela, e a entrega chega com `from`
+  vazio — o aceite montado pela árvore, contra a I-1.
+
+O kernel sabe os dois fatos — o console da sessão e se o console está por
+cima —, mas a malha não os leva à entrega.
+
+**As evidências.** A conferência do especialista do lote DH-4 (15/12/2026),
+com as linhas: o ator `Pedinte::Pessoa` (`kernel/src/malha.rs`, o
+`Canal::Pessoa`), as sessões do Terminal (`kernel/src/pessoas.rs`), a regra
+da linha (`kernel/src/interpretador.rs`, `do_console_por_cima`). O agente e
+a serial, outro titular, não alcançam o endpoint da Pessoa; o
+`fabric.discover` dela só acha os endpoints dela.
+
+**As alternativas.**
+- **(A)** O filtro de hoje, com o resíduo escrito: o aceite vale de
+  qualquer console da Pessoa, e um agente pode compor a linha que ela
+  confirma (ele ainda precisa do código da tela de A e do Enter dela).
+  Só programa; contraria "pelo console seguro" e a I-1.
+- **(B)** O kernel marca a entrega de uma sessão de pessoa com a
+  proveniência que já conhece — o console (`físico` ou `terminal:n`) e se
+  foi executada no físico com o console por cima —, como já marca o `from`
+  e o `device`; o acolhedor exige as duas. É proveniência atestada pelo
+  kernel, não autoridade: o Gate e a Policy não mudam. Pequena
+  (`politica::malha::Origem`, o ator do comando e a escrita do
+  `fabric.recv`). Pode também limpar a linha na sequência segura, contra o
+  que um agente deixou nela antes do Ctrl+Alt+Del.
+- **(C)** Antecipar a direção da DH-4 (c): uma pergunta do próprio kernel
+  no console, compartilhada com a R13-CONSENT. A forma certa a prazo, e
+  maior.
+
+**Os riscos.** (A): o aceite deixa de ser o do console seguro, e a I-1 fica
+violável por um agente com a ajuda involuntária da Pessoa. (B): um campo
+novo na entrega da malha (a Fabric continua infraestrutura: o campo diz de
+onde veio, não concede nada); a limpeza da linha na sequência muda o que a
+Pessoa vê ao chamar o console. (C): o prazo.
+
+**O impacto arquitetural.** (B) acrescenta proveniência à entrega da
+malha, do mesmo tipo do `from` e do `device`; nenhuma autoridade nova,
+nenhum Gate novo, a Policy intacta. (C) cria a pergunta do kernel, que a
+R13-CONSENT também usaria.
+
+**A recomendação.** (B), com a limpeza da linha na sequência. Mantém a
+(b) decidida, com o mínimo no kernel. Uma questão à parte do mesmo [C]: o
+`nonce` da linha do console só cresce no canal da sessão, e a Pessoa teria
+de escolher um maior que o último — com o campo da (B), o kernel pode pôr
+o nonce, e a Pessoa digita só o código.
+
+**O plano de validação.** Casos: o físico com o console por cima, aceito;
+o físico por baixo das janelas, o Terminal, um programa (`from`), um agente
+(outro titular) e outro Duke (`device`), recusados; a linha deixada por um
+agente antes da sequência, limpa. Mutações: aceitar `from` preenchido;
+aceitar `device` preenchido; outra intenção; sem pergunta aberta; ignorar a
+marca do console por cima. As duas arquiteturas. Um adversário contra a
+marca (pode um programa ou um agente produzi-la?).
+
+**O que espera.** O código do aceite inteiro (a leitura das entregas no
+acolhedor, o fim do código de hoje, a janela, o manual) depende do filtro,
+e espera. Os outros itens do handoff (HO-A3, HO-B3, I-4a, HO-D1 e
+HO-RELOGIO, HO-I1) continuam.
+
+### 10. C-ORIGEM-TRANSICAO — o que a prova de origem aceita numa transição
+
+O desenho da C-ORIGEM aprovada — (o1)+(o4), o `TPM2_CertifyCreation` —
+achou um limite e três pontos que pedem a palavra do dono. Nada disto
+está implementado.
+
+**O problema.** A (o1) classifica quem criou o objeto selado da identidade
+pelo `pcrDigest` atestado no bilhete de criação:
+- **O1**, criado na medição de agora: aceito sem o journal — a garantia
+  forte;
+- **O2**, criado noutra medição (uma atualização, um `configure`, um
+  `cancel`): só vale se o criador estiver no conjunto aceito que o journal
+  desta identidade diz.
+
+Isso fecha a injeção de uma identidade com a partição zerada (sem journal,
+o conjunto aceito é vazio). **Não** fecha a injeção com um journal forjado:
+o journal é cifrado e autenticado por chaves derivadas da própria
+identidade, e a âncora contra retrocesso fica sob o dono do TPM. Quem
+injeta `I'` conhece `I'` e escreve um journal completo dela, declarando uma
+transição a partir da medição dele. Dentro do kernel nada separa esse caso
+de uma transição legítima: o iniciador não confere o kernel que carrega, e
+o resto está sob `I'` ou sob o dono. A proposta de 7/12 supunha um journal
+confiável. A barra do atacante sobe de "selar e zerar" para "forjar o
+journal de um Duke" — mas não fecha.
+
+**C1 — a âncora dos criadores aceitos numa transição.**
+- **(t1)** O conjunto do journal, com o resíduo escrito por classe, a
+  detecção O2 da (o4) e a re-selagem na medição de agora. Sem modelo novo;
+  o resíduo fica aberto.
+- **(t2)** Só a O1. Fecha, mas a atualização e o `configure` deixam de
+  abrir a identidade sem uma nova cerimônia.
+- **(t3)** Uma âncora nova no TPM, que o dono não apaga: um índice NV com
+  `POLICY_DELETE`, escrito só sob uma política de PCR das medições Duke,
+  com os criadores aprovados. Fecha sem raiz externa, mas é custódia e
+  semântica novas (o apagamento pela plataforma, o `TPM2_Clear` que apaga
+  tudo, a política para as versões futuras). Não toca o índice do ICP-5.
+- **(t4)** Só a detecção remota, pelos pares no aperto.
+
+**C2 — a abertura legítima sem journal depois de uma transição.** Com a
+(o1), uma identidade O2 sem journal recusa; hoje abre com aviso. O dono
+confirma a recusa — ou a O2 sem journal fica como aviso, e a injeção com a
+partição zerada volta a abrir.
+
+**C3 — só se a sonda P12 falhar.** Se o `CertifyCreation` com
+`TPM_RH_NULL` não puder ser autenticado por uma sessão salgada com a EK
+fixada, a resposta precisaria de uma chave de atestação nova (restrita, sob
+o cofre ou no endosso) ou de uma sessão de auditoria com senha. A sonda
+decide se a C3 existe.
+
+**P1 — onde o journal guarda os criadores aceitos.** A forma literal
+"criador nas medições aprovadas `L`" tranca a identidade legítima depois de
+um `cancel` feito na própria candidata ou de uma re-selagem num boot fora
+de `L₁`. As saídas mexem na persistência (5.3):
+- **(i)** `CRIADORES(k)` gravado no registro de cada escrita da área do
+  selo; exato, e não depende da história que a compactação perde;
+- **(ii)** o `L` anterior guardado, com a compactação esperando a
+  re-selagem.
+
+**Os riscos.** C1 (t1): a injeção com journal forjado continua possível;
+(t2): a atualização fica mais cara; (t3): custódia nova e o comportamento
+do índice sob o `TPM2_Clear` e o apagamento pela plataforma; (t4): só
+detecta, e só com pares. C2 recusar: uma máquina cujo journal se perdeu
+depois de uma atualização deixa de abrir a identidade (o caminho é uma nova
+cerimônia). P1 (i): um registro novo do journal; (ii): a compactação
+depende da re-selagem.
+
+**O impacto arquitetural.** Nenhuma raiz de confiança externa em
+nenhuma opção. (t3) cria um índice NV novo do Duke; as outras não. P1 muda
+o que o journal guarda.
+
+**A recomendação.** C1: **(t1)** agora, com o resíduo escrito e a detecção,
+e a **(t3)** estudada como evolução, com uma sonda do índice no `swtpm` e
+num TPM físico. C2: **recusar** (é o que dá à (o1) a garantia contra a
+partição zerada). P1: **(i)**.
+
+**O plano de validação.** A sonda no `swtpm` antes de tudo (doze casos,
+entre eles o bilhete da hierarquia nula, a hierarquia exigida, o reinício,
+o `TPM2_Clear` e a P12). Depois, por incremento: a primitiva e a área nova
+com os testes do hospedeiro e as mutações; no kernel, a O1, a O2 com e sem
+journal, a evidência trocada; nas bancadas da atualização e da identidade,
+as transições, a re-selagem e um ponto de queda novo entre a criação e a
+gravação; a bancada da medição, com a injeção sem journal recusada e a com
+journal forjado escrita como resíduo. As garantias do `swtpm` separadas das
+de um TPM físico.
+
+**O que continua sem a decisão.** A primitiva do `CertifyCreation` e a
+área nova do selo (os incrementos 1 e 2), depois da sonda. A abertura (o
+incremento 3) entra com a O1 e a detecção, e a O2 sem journal continua
+como hoje (com aviso) até a C2. As transições (o incremento 4) esperam a
+C1 e a P1.
+
 ### As perguntas ao dono
 
 6. **C-PEDIR-REMOTO**: aprova o teto do dispositivo pareado sem relação
@@ -862,3 +1043,43 @@ identificação de "as pessoas que a `C_c` muda".
    quatro recusas de quem tem papel (p1)?
 8. **C-M1**: aprova recusar, na janela, a troca de senha só das pessoas que
    a `C_c` muda (m1)?
+9. **C-ACEITE-CONSOLE**: aprova que o kernel marque a entrega de uma
+   sessão de pessoa com o console de onde ela veio e se foi executada no
+   físico com o console por cima, que o acolhedor exija as duas para o
+   aceite, e que a sequência segura limpe a linha e o kernel ponha o
+   `nonce` (B)?
+10. **C-ORIGEM-TRANSICAO**: aprova, numa transição, o conjunto de criadores
+    aceitos do journal, com o resíduo do journal forjado escrito, a
+    detecção e a re-selagem na medição de agora (C1 (t1)), deixando a
+    âncora nova no TPM (t3) para estudo; a recusa da abertura sem journal
+    de uma identidade criada noutra medição (C2); e os criadores aceitos
+    gravados em cada escrita da área do selo (P1 (i))?
+
+## As previsíveis (15/12/2026)
+
+As [C] que os próximos marcos vão pedir, levantadas antes de chegar a
+elas (`CLAUDE.md` 5.9). **Nenhuma está aprovada.** Cada uma vem ao dono,
+com a proposta completa, antes do macro-lote que a usa.
+
+Os marcos:
+- **o M1**, o handoff fechado;
+- **o segundo marco**, que depende da D-1 do
+  [diagnóstico](DIAGNOSTICO-ESTRATEGICO-DUKE.md#o-próximo-marco-depois-do-handoff-as-d-1-e-d-2):
+  - **(a)** o M2, o metal;
+  - **(b)** a consolidação da identidade e da configuração.
+
+| # | Decisão previsível | O marco | A classe | Por que será [C] | O que já se sabe |
+|---|---|---|---|---|---|
+| P-1 | **C-ACEITE-CONSOLE** (9) | M1 | — | — | **decidida em 15/12/2026**, a (B) |
+| P-2 | **C-ACEITE-FLUXO**: o `stream.accept` exigir o `fabric.accepted` | M1 | adiável | a semântica da autorização de um fluxo | o resíduo 6 do adversário do HANDOFF-2; a HO-I1 já separa *usar* de *abrir*, e não há exposição nova |
+| P-3 | **A resolução do relógio dos programas** (HO-RELOGIO) | M1 | possível; estratégica | se a validação dos canais laterais pedir um relógio mais grosso ou com ruído, é semântica de operação nova | a HO-RELOGIO (r2), decidida, pede validar os canais laterais; até lá, nada a decidir |
+| P-4 | **C-ORIGEM-TRANSICAO** (10) | (b) | — | — | **decidida em 15/12/2026**: C1 (t1), C2 recusar, P1 (i), (t3) só estudo |
+| P-5 | **C-ORIGEM C3** (a atestação) | (b) | urgente se a sonda P12 falhar | uma chave ou um segredo novo de custódia | só a sonda decide se existe |
+| P-6 | **O estudo da C-COMPACTA (c)**: os checkpoints verificáveis da P-HISTORIA mudando a compactação | (b) | estratégica | a semântica da persistência | a P-HISTORIA (3) e a C-COMPACTA (a) estão decididas; o estudo da (c) pode virar proposta |
+| P-7 | **A forma concreta da R13-CONSENT**: que operações pedem consentimento, quem consente, o prazo e a recusa, e a pergunta do kernel (a DH-4 (c)) | (b) e a fase 13 | estratégica | um modelo de operação novo | a direção (b)+(c) está decidida; os detalhes semânticos não |
+| P-8 | **R13-DESFAZER** | a fase 13 | adiável para os dois marcos | a persistência e a auditoria | já está no índice, aberta |
+| P-9 | **O Secure Boot ligado na máquina física**: quem assina o iniciador, com que chave, sob que custódia, e se é PK e KEK próprios ou o caminho do fabricante | (a) M2 | estratégica | uma criptografia e uma custódia novas | o primeiro boot físico **não** depende dela, porque o Secure Boot fica desligado, como no OPERACAO; a produção com o Secure Boot depende |
+| P-10 | **Outra classe de máquina** (o fTPM da AMD, sem endereço fixo, com o início pela ACPI) | (a) M2 | adiável | as garantias por classe da C-4 | o PTT da Intel é a referência; outra classe só se a máquina disponível pedir |
+| P-11 | **A sonda da (t3) num TPM físico** (o índice NV que o dono não apaga) | (a) M2 | estratégica | custódia nova | é estudo, não implementação; vira proposta se a (t1) não bastar |
+| P-12 | **B5-1 a B5-4** (a recuperação) | depois dos dois marcos (M4) | adiável | a custódia, a identidade e a persistência | estão no índice, abertas |
+| P-13 | **O armazenamento de usuário** | depois dos dois marcos (M3) | estratégica se o dono escolher o M3 | a semântica da persistência e a relação com o armazém de autoridade | sem desenho ainda |
