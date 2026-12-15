@@ -393,6 +393,13 @@ pub(crate) fn e_um_caso_que_falhou(linha: &str) -> bool {
     linha.contains(" FALHOU -- ")
 }
 
+/// O nome do caso que a linha diz ter passado — o laço da suíte escreve
+/// `  <nome, alinhado> ok` —, ou nada.
+fn caso_que_passou(linha: &str) -> Option<&str> {
+    let nome = linha.trim().strip_suffix(" ok")?.trim_end();
+    (!nome.is_empty()).then_some(nome)
+}
+
 /// Confere, nas linhas da saída de uma suíte que passou, que ela rodou a
 /// parte `pedida` — ou a suíte inteira, sem parte: o anúncio diz a parte
 /// pedida, e o placar conta exatamente os casos anunciados, todos passando
@@ -416,19 +423,28 @@ pub(crate) fn conferir_a_suite<'a>(
 
 /// [`conferir_a_suite`], com o recorte pedido — a parte, ou a lista de
 /// casos do filtro: o anúncio diz a mesma lista — a quantidade de nomes e
-/// a impressão dela —, e os casos que roda não são menos que os nomes.
+/// a impressão dela —, os casos que roda não são menos que os nomes, e
+/// cada nome da lista terminou `ok` na serial.
+///
+/// Esta última conta é do `xtask`, que tem a lista, e não do kernel: o
+/// filtro que casasse os nomes errado rodaria só a cauda, com o anúncio, o
+/// placar e o código de saída de acordo entre si, e o verde de uma lista
+/// que não rodou.
 pub(crate) fn conferir_o_recorte<'a>(
     pedido: Option<&Recorte>,
     linhas: impl IntoIterator<Item = &'a str>,
 ) -> Result<Anuncio, String> {
     let pedida = pedido.and_then(Recorte::parte);
-    let lista_pedida = pedido
-        .and_then(Recorte::lista)
-        .map(|l| (l.quantos(), l.impressao()));
+    let a_lista = pedido.and_then(Recorte::lista);
+    let lista_pedida = a_lista.map(|l| (l.quantos(), l.impressao()));
     let mut anuncios = Vec::new();
     let mut placares = Vec::new();
     let mut falharam = Vec::new();
+    let mut passaram_ok = Vec::new();
     for linha in linhas {
+        if let Some(nome) = caso_que_passou(linha) {
+            passaram_ok.push(nome);
+        }
         if let Some(a) = ler_o_anuncio(linha) {
             anuncios.push(a);
         } else if let Some(p) = ler_o_placar(linha) {
@@ -494,15 +510,29 @@ pub(crate) fn conferir_o_recorte<'a>(
     }
     match placares.as_slice() {
         [(passaram, rodados)] if *passaram == anuncio.rodados && *rodados == anuncio.rodados => {
-            if falharam.is_empty() {
-                Ok(*anuncio)
-            } else {
+            let nao_rodaram: Vec<&str> = a_lista
+                .map(|l| {
+                    protocolo::partes::nomes_da_lista(l.texto())
+                        .filter(|nome| !passaram_ok.contains(nome))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !falharam.is_empty() {
                 Err(format!(
                     "o placar diz que os {rodados} casos passaram, e {} caso(s) disseram \
                      `FALHOU` na serial — o laço disse a falha e não a contou:\n      {}",
                     falharam.len(),
                     falharam.join("\n      ")
                 ))
+            } else if !nao_rodaram.is_empty() {
+                Err(format!(
+                    "o placar diz que os {rodados} casos passaram, e {} nome(s) da lista não \
+                     terminaram `ok` na serial — o filtro não rodou o que a lista pediu:\n      {}",
+                    nao_rodaram.len(),
+                    nao_rodaram.join("\n      ")
+                ))
+            } else {
+                Ok(*anuncio)
             }
         }
         [(passaram, rodados)] => Err(format!(
@@ -1378,8 +1408,36 @@ mod testes {
             })
         );
         let pedido = Recorte::Casos(l.clone());
-        let filtrada = [anuncio.as_str(), "  5 de 5 passaram"];
+        let filtrada = [
+            anuncio.as_str(),
+            "  a: um                                     ok",
+            "  b: dois                                   ok\r",
+            "  copia: da cauda                           ok",
+            "  c: tres ok",
+            "  reconstrucao: da cauda                    ok",
+            "  5 de 5 passaram",
+        ];
         assert!(conferir_o_recorte(Some(&pedido), filtrada.iter().copied()).is_ok());
+        // O filtro que casasse os nomes errado: a cauda passa, o anúncio e
+        // o placar se batem, e um nome da lista não terminou `ok` — nem
+        // quando aparece numa linha de log, ou noutro nome.
+        let sem_o_b = [
+            anuncio.as_str(),
+            "  a: um                                     ok",
+            "[   84]  info teste b: dois",
+            "  b: dois e mais                            ok",
+            "  c: tres                                   ok",
+            "  copia: da cauda                           ok",
+            "  reconstrucao: da cauda                    ok",
+            "  5 de 5 passaram",
+        ];
+        let erro = conferir_o_recorte(Some(&pedido), sem_o_b.iter().copied()).unwrap_err();
+        assert!(
+            erro.contains("1 nome(s) da lista")
+                && erro.contains("b: dois")
+                && !erro.contains("a: um"),
+            "{erro}"
+        );
         // Outra lista, com a mesma quantidade de nomes.
         let outra = Recorte::Casos(lista_de_texto("a: um\nb: dois\nd: quatro").unwrap());
         let erro = conferir_o_recorte(Some(&outra), filtrada.iter().copied()).unwrap_err();
