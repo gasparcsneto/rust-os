@@ -290,6 +290,12 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    // A lista de casos do filtro só vale no `test`: ver [`partes::sem_a_lista`].
+    if let Err(erro) = partes::sem_a_lista(comando) {
+        eprintln!("\nerro: {erro}");
+        return ExitCode::FAILURE;
+    }
+
     let resultado = match comando {
         "build" => build(arch, release, false).map(|_| ExitCode::SUCCESS),
         "run" => run(arch, release, video),
@@ -1936,7 +1942,6 @@ fn iniciador(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
     // [`partes`] —, lida antes de compilar. No x86 a sonda sobe o kernel de
     // produção, sem suíte: a parte não divide nada ali, e se diz.
     let parte = partes::pedida()?;
-    partes::sem_a_lista("cargo xtask iniciador")?;
     if let (Some(p), Arquitetura::X86_64) = (parte, arch) {
         println!(
             "[xtask] iniciador: {}={p} não divide nada no x86 — a sonda sobe o kernel de produção, sem a suíte",

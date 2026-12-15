@@ -174,7 +174,7 @@ impl Recorte {
 /// O recorte da suíte que esta rodada pede: a parte de [`VARIAVEL`] ou a
 /// lista do arquivo de [`CASOS`] — as duas juntas são recusadas —, ou
 /// nenhum, sem as duas. Só o `cargo xtask test` o lê; os outros comandos
-/// que compilam a suíte leem só a parte, e recusam a lista
+/// que compilam a suíte leem só a parte, e todos recusam a lista
 /// ([`sem_a_lista`]).
 pub(crate) fn recorte_pedido() -> Result<Option<Recorte>, String> {
     let parte = pedida()?;
@@ -205,14 +205,20 @@ fn recorte_de(parte: Option<Parte>, lista: Option<Lista>) -> Result<Option<Recor
     }
 }
 
-/// Recusa [`CASOS`] num comando que não filtra a suíte: `comando` a
-/// compilaria inteira, e quem pediu a lista leria o verde dela como o da
-/// lista — ou o contrário.
+/// Recusa [`CASOS`] em todo comando menos o `test` (e a ajuda): os outros
+/// não filtram a suíte — o `iniciador` a roda pelo firmware, as bancadas
+/// compilam os kernels delas —, e quem pediu a lista leria o verde deles
+/// como o da lista. O `main` a chama antes de despachar o comando.
 pub(crate) fn sem_a_lista(comando: &str) -> Result<(), String> {
-    match std::env::var_os(CASOS) {
-        None => Ok(()),
-        Some(_) => Err(format!(
-            "{CASOS} só vale no `cargo xtask test`: o `{comando}` não filtra a suíte"
+    sem_a_lista_de(comando, std::env::var_os(CASOS).is_some())
+}
+
+/// [`sem_a_lista`], com a presença da variável já lida.
+fn sem_a_lista_de(comando: &str, com_a_lista: bool) -> Result<(), String> {
+    match (comando, com_a_lista) {
+        ("test" | "help" | "-h", _) | (_, false) => Ok(()),
+        (_, true) => Err(format!(
+            "{CASOS} só vale no `cargo xtask test`: o `cargo xtask {comando}` não filtra a suíte"
         )),
     }
 }
@@ -1352,6 +1358,34 @@ mod testes {
     /// A lista vai para a compilação da suíte pelo mesmo caminho da parte:
     /// com ela, só a variável dela, com o texto; com a parte, a da lista
     /// sai; sem nenhuma, as duas saem.
+    #[test]
+    fn so_o_test_aceita_a_lista() {
+        for comando in ["test", "help", "-h"] {
+            assert_eq!(sem_a_lista_de(comando, true), Ok(()), "{comando}");
+        }
+        for comando in [
+            "iniciador",
+            "build",
+            "identidade",
+            "atualizacao",
+            "elf",
+            "fluxo",
+        ] {
+            assert_eq!(sem_a_lista_de(comando, false), Ok(()), "{comando}");
+            let erro = sem_a_lista_de(comando, true).unwrap_err();
+            assert!(erro.contains(CASOS) && erro.contains(comando), "{erro}");
+        }
+        // E o `main` a confere uma vez, antes do despacho: fora dele, um
+        // comando novo ou o `iniciador` aceitariam a lista em silêncio.
+        let main =
+            std::fs::read_to_string(crate::raiz_do_projeto().join("xtask/src/main.rs")).unwrap();
+        let chamada = ["partes::sem_a_lista", "(comando)"].concat();
+        let despacho = ["let resultado = match comando {"].concat();
+        let (antes, _) = main.split_once(&despacho).expect("o despacho do main");
+        assert_eq!(main.matches(&chamada).count(), 1);
+        assert_eq!(antes.matches(&chamada).count(), 1);
+    }
+
     #[test]
     fn a_lista_so_vai_para_a_compilacao_da_suite() {
         use std::ffi::{OsStr, OsString};
