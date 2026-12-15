@@ -466,7 +466,7 @@ pub enum Teto {
 /// Não decide nada: a recusa é do gate, a mesma com ou sem a vez. O que
 /// muda é só se ela se grava sozinha ou no agregado da série.
 pub fn teto_sem_papel(fio: u64, titular: IdentidadeDaCota) -> Teto {
-    let no_teto = crate::oleoduto::no_teto();
+    let no_teto = crate::oleoduto::no_teto() || teto_seco(titular);
     let agora = crate::tempo::uptime_ms();
     let teto = crate::arch::sem_interrupcoes(|| {
         ESTADO.lock().recusa_sem_papel(fio, titular, agora, no_teto)
@@ -583,6 +583,38 @@ pub fn secar_de_teste(titular: Option<IdentidadeDaCota>) {
     crate::arch::sem_interrupcoes(|| *SECO.lock() = titular);
 }
 
+/// Só na suíte: o titular cujas recusas sem papel nunca têm a vez — ver
+/// [`secar_teto_de_teste`].
+#[cfg(feature = "modo-teste")]
+static TETO_SECO: Mutex<Option<IdentidadeDaCota>> = Mutex::new(None);
+
+/// Se as recusas sem papel de `titular` estão sem a vez — ver
+/// [`secar_teto_de_teste`].
+#[cfg(feature = "modo-teste")]
+fn teto_seco(titular: IdentidadeDaCota) -> bool {
+    crate::arch::sem_interrupcoes(|| *TETO_SECO.lock() == Some(titular))
+}
+
+/// Fora da suíte, nenhum titular tem o teto seco.
+#[cfg(not(feature = "modo-teste"))]
+#[inline(always)]
+fn teto_seco(_: IdentidadeDaCota) -> bool {
+    false
+}
+
+/// Só na suíte: as recusas sem papel de `titular` sem a vez até a suíte o
+/// soltar (`None`) — cada uma entra na série do processo, como na marca do
+/// anel ([`teto_sem_papel`]). É o balde do titular seco sem corrida com o
+/// relógio, só no teto: o [`secar_de_teste`] segura as chamadas de sistema
+/// dos processos do titular, e não as recusas — o caso do nascimento conta
+/// as que se gravam com ele posto. Sem o gancho, o caso das vagas secava o
+/// balde por pedidos, e o hospedeiro lento o enchia de novo no meio (a CI
+/// 637, no ARM: 13 perdidas, contra 16).
+#[cfg(feature = "modo-teste")]
+pub fn secar_teto_de_teste(titular: Option<IdentidadeDaCota>) {
+    crate::arch::sem_interrupcoes(|| *TETO_SECO.lock() = titular);
+}
+
 /// Só na suíte: as esperas pelo titular seco, desde o boot.
 #[cfg(feature = "modo-teste")]
 pub fn secas_de_teste() -> u64 {
@@ -670,6 +702,7 @@ pub fn contas() -> Contas {
 pub fn esquecer_de_teste() {
     crate::arch::sem_interrupcoes(|| *ESTADO.lock() = Estado::novo());
     secar_de_teste(None);
+    secar_teto_de_teste(None);
 }
 
 /// Só na suíte: as três camadas fora da trava e do relógio — um estado

@@ -923,11 +923,15 @@ fn o_pedido_invalido_por_dentro() -> Resultado {
 /// O achado 1 do adversário do lote: com as vagas das séries cheias, a série
 /// de outro processo saía da vaga sem virar registro e sem conta nenhuma.
 /// Agora as recusas dela vão às perdidas (`Contas::sem_papel_perdidas`, no
-/// `security.metrics`): o balde do titular seco por quatro processos da
-/// pessoa que saiu — um só não o seca: o balde do processo acaba antes —, um
-/// pedido de cada um de mais processos dela que as vagas — cada um, sem a vez
-/// do titular, abre uma série —, e as séries mais velhas saem das vagas,
-/// contadas como perdidas.
+/// `security.metrics`): o teto do titular — a pessoa que saiu — seco pelo
+/// gancho da suíte ([`contrapressao::secar_teto_de_teste`]) — antes, quatro
+/// processos o secavam por pedidos, e o hospedeiro lento o enchia de novo no
+/// meio (a CI 637, no ARM: 13 perdidas, contra 16) —; quatro processos dela
+/// com uma série cada, e um pedido de cada um de mais processos dela que as
+/// vagas — cada um, sem a vez, abre uma série —: as séries mais velhas saem
+/// das vagas, contadas como perdidas. Sem a vez, toda recusa se conta, e
+/// saem as séries dos quatro primeiros e as dos primeiros `A_MAIS` a mais: a
+/// conta não depende do relógio.
 pub(super) fn a_serie_que_sai_da_vaga_conta_como_perdida() -> Resultado {
     crate::pessoas::esquecer_registradas();
     let r = com_o_journal_drenando(a_serie_que_sai_da_vaga_por_dentro);
@@ -937,8 +941,10 @@ pub(super) fn a_serie_que_sai_da_vaga_conta_como_perdida() -> Resultado {
 }
 
 fn a_serie_que_sai_da_vaga_por_dentro() -> Resultado {
+    use crate::fios::IdentidadeDaCota;
     const PRIMEIRO: u64 = 7_100_081;
     const SECAM: u64 = 4;
+    const POR_PRIMEIRO: u64 = 8;
     const A_MAIS: u64 = 16;
     const ESPERADA: &str = "DENY_NOT_AUTHENTICATED";
     let vagas = crate::fios::VAGAS_DE_TRABALHO as u64;
@@ -953,35 +959,49 @@ fn a_serie_que_sai_da_vaga_por_dentro() -> Resultado {
         programa: programa(0x76),
     };
     let pedido = pedido_rpc("fs.read", LEITURA);
+    // Os fios do caso não são processos: o titular é o da autoridade — o
+    // mesmo para todos, a sessão que acabou —, como o gate o resolve.
+    let titular = IdentidadeDaCota::de(Autoridade::Pessoa { sessao });
     let antes = contrapressao::contas();
-    // O balde do titular seco: os processos são da mesma sessão que acabou,
-    // e contam pelo mesmo titular. Quatro processos, cada um com a rajada do
-    // dele duas vezes, pedem mais que a rajada do titular.
-    for _ in 0..u64::from(POR_PROCESSO.rajada) * 2 {
-        for fio in PRIMEIRO..PRIMEIRO + SECAM {
-            if pedir(chamador(fio), &pedido) != ESPERADA {
-                return Err("o processo da pessoa que saiu nao ouviu a mesma recusa");
+    contrapressao::secar_teto_de_teste(Some(titular));
+    let r = (|| -> Resultado {
+        // Os quatro primeiros, cada um com a série dele.
+        for _ in 0..POR_PRIMEIRO {
+            for fio in PRIMEIRO..PRIMEIRO + SECAM {
+                if pedir(chamador(fio), &pedido) != ESPERADA {
+                    return Err("o processo da pessoa que saiu nao ouviu a mesma recusa");
+                }
             }
         }
-    }
-    // Um pedido de cada um de mais processos que as vagas das séries.
-    for fio in PRIMEIRO + SECAM..PRIMEIRO + SECAM + vagas + A_MAIS {
-        if pedir(chamador(fio), &pedido) != ESPERADA {
-            return Err("um processo da pessoa que saiu nao ouviu a mesma recusa");
+        // Um pedido de cada um de mais processos que as vagas das séries.
+        for fio in PRIMEIRO + SECAM..PRIMEIRO + SECAM + vagas + A_MAIS {
+            if pedir(chamador(fio), &pedido) != ESPERADA {
+                return Err("um processo da pessoa que saiu nao ouviu a mesma recusa");
+            }
         }
-    }
+        Ok(())
+    })();
+    contrapressao::secar_teto_de_teste(None);
+    r?;
     let depois = contrapressao::contas();
     let contadas = depois.sem_papel_contadas - antes.sem_papel_contadas;
     let perdidas = depois.sem_papel_perdidas - antes.sem_papel_perdidas;
+    let pedidos = SECAM * POR_PRIMEIRO + vagas + A_MAIS;
     crate::log_info!(
         "teste",
-        "pedir: {} processos sem papel com {} vagas de serie: {} contadas, {} perdidas",
+        "pedir: {} processos sem papel com {} vagas de serie: {} pedidos, {} contadas, {} perdidas",
         SECAM + vagas + A_MAIS,
         vagas,
+        pedidos,
         contadas,
         perdidas
     );
-    if perdidas < A_MAIS {
+    if contadas != pedidos {
+        return Err("com o teto seco, uma recusa se gravou ou sumiu sem conta");
+    }
+    // Saem das vagas `SECAM + A_MAIS` séries, cada uma com uma recusa ao
+    // menos.
+    if perdidas < SECAM + A_MAIS {
         return Err(
             "as series que sairam das vagas nao foram contadas como perdidas: sumiram sem rastro",
         );

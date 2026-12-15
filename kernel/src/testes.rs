@@ -30326,8 +30326,17 @@ fn smp_o_tique_do_x86_vem_pela_grade_comum_do_tsc() -> Resultado {
         let Some((prazo, pulso_antes, antecipados_antes)) = antes else {
             continue;
         };
-        // Desmascarado: o disparo pendente entra aqui.
-        girar_por_ciclos(ciclos_em_us(200));
+        // Desmascarado: o disparo pendente entra aqui — esperado até chegar
+        // ao handler, ou até um milissegundo antes do prazo, e não por um
+        // instante fixo: num hospedeiro carregado, a interrupção do timer do
+        // emulador passou dos 200 µs de antes (a CI 637), com o prazo ainda
+        // a milissegundos. Sem o disparo até ali, o handler não o recebeu.
+        let ate = prazo.wrapping_sub(ciclos_em_us(1_000));
+        while apic::antecipados_de_teste() == antecipados_antes
+            && (ate.wrapping_sub(tsc()) as i64) > 0
+        {
+            core::hint::spin_loop();
+        }
         let (pulso_depois, antecipados_depois, prazo_depois, ainda_antes) =
             crate::arch::sem_interrupcoes(|| {
                 (
