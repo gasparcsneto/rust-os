@@ -82,11 +82,24 @@
 //! auditoria ao journal e faz o atraso baixar — e a gravação de quem tem a
 //! ordem nunca esperam por quem dorme aqui.
 //!
+//! # As recusas de quem não tem papel (a C-PEDIR)
+//!
+//! O pedido nativo de um processo (o PEDIR, que o executor atende) não pede
+//! a vez: o executor não espera por um processo. Mas o processo que ficou
+//! sem papel — a pessoa que saiu, o agente revogado, com o processo ainda
+//! vivo — não tem a taxa do papel, e cada pedido dele era recusado **e
+//! gravado**, sem limite. A decisão C-PEDIR (b), de 14/12/2026, põe essas
+//! recusas sob os mesmos três baldes ([`teto_sem_papel`]): com a vez, a
+//! recusa se grava; sem ela, é a mesma recusa, contada, e a próxima que se
+//! grava leva a soma da série. Nada espera, nada é recusado por volume, e
+//! nenhum processo é encerrado por isso.
+//!
 //! # Não é autoridade
 //!
 //! Este módulo não decide nada sobre ninguém: não lê a política, não
 //! recusa, não grava. Diz se a chamada tem a vez agora, e por quanto tempo
-//! esperar se não tem. As contas ([`contas`]) vão ao `security.metrics`
+//! esperar se não tem; e, de uma recusa que o gate já decidiu, se ela se
+//! grava sozinha ou entra na soma da série. As contas ([`contas`]) vão ao `security.metrics`
 //! (`budget.syscall_waits`), e a espera não vai à auditoria: ela não é uma
 //! decisão, e um registro por espera seria a enxurrada que ela segura.
 
@@ -300,6 +313,9 @@ struct Estado {
     processos: Tabela<u64, VAGAS_DOS_PROCESSOS>,
     titulares: Tabela<IdentidadeDaCota, VAGAS_DOS_TITULARES>,
     todo: Option<Balde>,
+    /// As séries de recusas contadas, sem registro, de cada processo sem a
+    /// taxa de um papel — ver [`teto_sem_papel`].
+    series: [Option<Serie>; VAGAS_DOS_PROCESSOS],
 }
 
 impl Estado {
@@ -308,13 +324,24 @@ impl Estado {
             processos: Tabela::nova(POR_PROCESSO),
             titulares: Tabela::nova(POR_TITULAR),
             todo: None,
+            series: [const { None }; VAGAS_DOS_PROCESSOS],
         }
     }
 }
 
+/// Uma série de recusas de um processo acima do teto de quem não tem papel:
+/// quantas se contaram, sem registro, desde a última que se gravou.
+#[derive(Clone, Copy)]
+struct Serie {
+    fio: u64,
+    contadas: u64,
+    uso_ms: u64,
+}
+
 /// O estado da contrapressão: uma trava só dela, tomada com as interrupções
-/// mascaradas e solta antes de quem perguntou dormir. Nenhum caminho do gate
-/// a toma, nem ela toma outra: nada aqui pede nem devolve memória.
+/// mascaradas e solta antes de quem perguntou dormir. O gate a toma só pelo
+/// [`teto_sem_papel`], sem outra trava na mão; ela não toma outra: nada aqui
+/// pede nem devolve memória.
 static ESTADO: Mutex<Estado> = Mutex::new(Estado::novo());
 
 impl Estado {
@@ -355,7 +382,108 @@ impl Estado {
         debug_assert!(gastas, "uma ficha consultada sumiu com a trava na mao");
         Vez::Agora
     }
+
+    /// A recusa de um processo sem papel diante do teto: a vez dos mesmos
+    /// três baldes de [`Estado::tentar`] — fora dela na marca do anel
+    /// (`no_teto`) —; com a vez, a recusa grava e leva a série contada até
+    /// aqui; sem ela, entra na série.
+    fn recusa_sem_papel(
+        &mut self,
+        fio: u64,
+        titular: IdentidadeDaCota,
+        agora_ms: u64,
+        no_teto: bool,
+    ) -> Teto {
+        let vez = !no_teto && self.tentar(fio, titular, agora_ms) == Vez::Agora;
+        let achada = self
+            .series
+            .iter()
+            .position(|s| s.is_some_and(|s| s.fio == fio));
+        if vez {
+            let contadas = achada
+                .and_then(|i| self.series[i].take())
+                .map_or(0, |s| s.contadas);
+            return Teto::Grava { contadas };
+        }
+        // A vaga da série: a dele, uma livre, ou a usada há mais tempo — a de
+        // um processo que parou de pedir, ou acabou: há uma vaga por processo
+        // que pode existir ao mesmo tempo.
+        let i = achada
+            .or_else(|| self.series.iter().position(Option::is_none))
+            .unwrap_or_else(|| {
+                (0..self.series.len())
+                    .min_by_key(|&i| self.series[i].map_or(0, |s| s.uso_ms))
+                    .unwrap_or(0)
+            });
+        let serie = match &mut self.series[i] {
+            Some(s) if s.fio == fio => s,
+            outra => {
+                // A série de outro processo que sai da vaga — ele parou de
+                // pedir, ou acabou — não vira registro: as recusas dela vão à
+                // conta das perdidas ([`Contas::sem_papel_perdidas`]), para
+                // que nenhuma suma sem rastro.
+                if let Some(velha) = outra.take() {
+                    SEM_PAPEL_PERDIDAS.fetch_add(velha.contadas, Ordering::Relaxed);
+                }
+                outra.insert(Serie {
+                    fio,
+                    contadas: 0,
+                    uso_ms: agora_ms,
+                })
+            }
+        };
+        serie.contadas += 1;
+        serie.uso_ms = agora_ms;
+        Teto::Conta
+    }
 }
+
+/// O que o teto de quem não tem papel diz de uma recusa — ver
+/// [`teto_sem_papel`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Teto {
+    /// Abaixo do teto: a recusa se grava, e diz as `contadas` — as recusas
+    /// do mesmo processo que se contaram sem registro desde a última que se
+    /// gravou; zero fora de uma série.
+    Grava { contadas: u64 },
+    /// Acima do teto: a mesma recusa, só contada, na série do processo.
+    Conta,
+}
+
+/// O teto das recusas do pedido nativo de um processo sem a taxa de um
+/// papel — a decisão C-PEDIR (b), de 14/12/2026.
+///
+/// O processo cuja pessoa saiu, o do agente revogado — com o processo ainda
+/// vivo —, não tem papel, e a taxa do papel não se aplica a ele: cada pedido
+/// dele é recusado, e cada recusa ia à auditoria, sem limite. Agora a recusa
+/// pede a vez dos **mesmos** baldes das chamadas de sistema: o do processo
+/// (`fio`), o do titular — a identidade do nascimento, a da COTA-SOMA:
+/// vários processos, ou várias sessões, do mesmo titular dividem o dele — e
+/// o de todos; e, na marca do anel, nenhuma vez. Quem pede não espera: com
+/// a vez, a recusa se grava; sem ela, é a mesma recusa, contada na série do
+/// processo, e a próxima que se grava diz quantas foram ([`Teto::Grava`]).
+///
+/// Não decide nada: a recusa é do gate, a mesma com ou sem a vez. O que
+/// muda é só se ela se grava sozinha ou no agregado da série.
+pub fn teto_sem_papel(fio: u64, titular: IdentidadeDaCota) -> Teto {
+    let no_teto = crate::oleoduto::no_teto();
+    let agora = crate::tempo::uptime_ms();
+    let teto = crate::arch::sem_interrupcoes(|| {
+        ESTADO.lock().recusa_sem_papel(fio, titular, agora, no_teto)
+    });
+    if teto == Teto::Conta {
+        SEM_PAPEL_CONTADAS.fetch_add(1, Ordering::Relaxed);
+    }
+    teto
+}
+
+/// As recusas de processos sem papel que se contaram sem registro, desde o
+/// boot — ver [`teto_sem_papel`].
+static SEM_PAPEL_CONTADAS: AtomicU64 = AtomicU64::new(0);
+
+/// Das [`SEM_PAPEL_CONTADAS`], as da série que saiu da vaga sem virar
+/// registro — ver [`Estado::recusa_sem_papel`].
+static SEM_PAPEL_PERDIDAS: AtomicU64 = AtomicU64::new(0);
 
 /// As contas, desde o boot: as vezes dadas, as dos isentos, e as esperas
 /// por camada — `[teto, processo, titular, todo]`.
@@ -513,6 +641,12 @@ pub struct Contas {
     pub do_titular: u64,
     /// Esperas pelo balde de todos.
     pub do_todo: u64,
+    /// Recusas de processos sem papel contadas sem registro, acima do teto
+    /// — ver [`teto_sem_papel`].
+    pub sem_papel_contadas: u64,
+    /// Das contadas, as de uma série que saiu da vaga — o processo parou de
+    /// pedir, ou acabou — sem chegar a um registro agregado.
+    pub sem_papel_perdidas: u64,
 }
 
 /// As contas de agora.
@@ -525,6 +659,8 @@ pub fn contas() -> Contas {
         do_processo: e(Camada::Processo),
         do_titular: e(Camada::Titular),
         do_todo: e(Camada::Todo),
+        sem_papel_contadas: SEM_PAPEL_CONTADAS.load(Ordering::Relaxed),
+        sem_papel_perdidas: SEM_PAPEL_PERDIDAS.load(Ordering::Relaxed),
     }
 }
 

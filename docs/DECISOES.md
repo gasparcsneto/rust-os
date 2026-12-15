@@ -7466,9 +7466,11 @@ Decididas em 7/12/2026.
   leitura). **Riscos residuais**: os serviços essenciais não
   esperam nem na marca; acima de 16 titulares simultâneos, os excedentes dividem um balde; a espera
   vai só às contas do `security.metrics` (`budget.syscall_waits`), não à auditoria; o prazo tem a
-  granularidade do tique; dentro de um titular a ficha é de quem chega primeiro, sem justiça entre os processos dele; sem journal não há marca; o pedido nativo (PEDIR) de um processo grava
+  granularidade do tique; dentro de um titular a ficha é de quem chega primeiro, sem justiça entre os processos dele; sem journal não há marca; o pedido nativo (PEDIR) de um processo gravava
   as recusas do manifesto, do comando só do canal e do processo sem papel antes da taxa do papel e
-  fora da vez; é anterior a este lote e está proposto ao dono à parte (C-PEDIR).
+  fora da vez — anterior a este lote, decidido à parte na [C-PEDIR](#c-pedir-fechada): a taxa do
+  papel antes das duas primeiras, e as do processo sem papel sob os mesmos baldes do processo, do
+  titular e de todos, sem espera, com a soma de cada série no registro seguinte.
 
   **A revisão adversarial.** Duas rodadas. A primeira achou A1 a A8: a A1 é a [C] C-PEDIR, anterior ao
   lote, à espera do dono; A2, A3, A4 e A7 se corrigiram em [B] e A5, A6 e A8 ficaram escritas. A segunda,
@@ -7832,8 +7834,9 @@ C-COMPACTA-ORDEM).
   confirmação, e precisa trancar: desfaz uma troca de credencial aprovada.
   Recusar na janela só a troca dessas pessoas — e não a de todas — fecharia
   o gatilho sem um bloqueio indiscriminado; é uma recusa nova, a (c)
-  estreitada, que o dono não aprovou: fica como proposta, junto da
-  C-COMPACTA-ORDEM.
+  estreitada, que o dono não aprovou: foi a ele como a
+  [C-M1](DECISOES-PENDENTES.md#8-c-m1--a-troca-de-senha-de-quem-a-c_c-muda-na-janela),
+  sem implementar.
 - **O que o adversário do lote achou** (14/12/2026; nada crítico nem alto):
   - **O impasse conjunto** (médio): sob a `C_c` que muda o PCR 7, a
     confirmação que não passa deixa a máquina sem `cancel`, `configure`,
@@ -7880,8 +7883,119 @@ C-COMPACTA-ORDEM).
   identificação dos eventos agregados e a disponibilidade do coletor.
   Investigar os caminhos `Sessao` e `Remoto`. Não aprovadas a limitação de
   todos os pedidos nativos nem o encerramento automático dos processos.
-- **Implementado.** Ainda nada.
-- **Demonstrado.** Ainda nada.
+- **Implementado** (14/12/2026). Uma Policy só e um Gate só: a decisão, o
+  código e o motivo de cada recusa continuam os da decisão; muda só a ordem
+  em que o gate consulta a taxa e o que se grava de uma recusa repetida.
+  - **(a)** — `kernel/src/autorizacao.rs:3313-3348`: no pedido de um
+    processo, as recusas de antes da decisão — a sessão de pessoa que
+    acabou, o comando que só o canal do agente pede e o que o manifesto não
+    declara — são escolhidas primeiro, e a recusa paga a ficha do papel de
+    quem lançou o processo (`passar_pela_taxa`) **antes** de se gravar, como
+    o processo contido (o precedente, mais abaixo no mesmo gate). O programa
+    que insiste esgota a ficha e passa a ouvir `RATE_LIMIT`, que a taxa já
+    agrega (a primeira de cada série e a soma). A recusa da taxa
+    (`taxa_esgotada`) foi para antes do `match` (`:3276`), sem mudar.
+  - **(b)** — o teto de quem não tem papel:
+    `kernel/src/autorizacao.rs:1851` (`sem_taxa`: sem papel, com um papel
+    que a política não tem, ou sem o principal da taxa — onde a taxa não se
+    aplica) e `:1878` (`auditar_recusa`), usada nas recusas do processo
+    sem taxa: as de antes da decisão (`:3345`), a do journal recusado
+    (`:3473`), a da contenção (`:3504`), a da decisão (`:3710`, só quando
+    recusa: a licença se grava sempre) e a do pedido inválido
+    (`auditar_invalido`, `:3857`). Ela pede a vez aos **mesmos** baldes da
+    AUD-INUNDA — `kernel/src/contrapressao.rs:468` (`teto_sem_papel`) e
+    `:390` (`recusa_sem_papel`): o do processo (32/s, rajada 64), o do
+    titular do nascimento (a identidade da COTA-SOMA, pelo
+    `fios::identidade_do_processo`, `kernel/src/fios/mod.rs:4511`; vários
+    processos e várias sessões do mesmo titular dividem o dele) e o de
+    todos; na marca do anel, nenhuma vez. Os baldes são os das chamadas de
+    sistema: as recusas e as chamadas de um processo somam no mesmo teto.
+    Ninguém espera, nada é recusado por volume, nenhum processo é
+    encerrado. Com a vez, a recusa se grava; sem ela, a **mesma recusa**
+    volta ao processo sem registro, contada na série dele
+    (`contrapressao::Serie`, uma vaga por processo que pode existir); a
+    próxima que se grava leva a soma antes do motivo —
+    `<n> contadas acima do teto; <motivo>` (`AGREGADO_SEM_PAPEL`, `:1862`) —
+    no registro de sempre: quem (o processo, o programa e o titular), o quê
+    (o método, o código e o motivo da última) e quantas. Um registro por
+    ficha: a soma não gasta ficha a mais. As contadas vão também às contas
+    da contrapressão (`Contas::sem_papel_contadas`). O formato do registro,
+    a cadeia, o journal e a AUD-JUNTO não mudam.
+  - **A investigação de `Sessao` e `Remoto`.** O `Sessao` sem aperto e com
+    a chave revogada (`autorizacao.rs`, o braço `Chamador::Sessao`) grava
+    antes de toda taxa, mas não é alcançável em volume por quem não tem
+    privilégio: o canal só decifra e entrega pedidos depois de um aperto
+    com uma chave do registro e da confirmação (`agent/seguro.rs`,
+    `receber` e `apertar`), e a revogação (`seguro::revogar`) esquece a
+    sessão, marca o aviso e fecha o transporte — sobram as linhas já
+    decifradas de um quadro, um número limitado. O `Remoto` inativo (o
+    braço `Chamador::Remoto`) é alcançável: um dispositivo **pareado**, com
+    o enlace de pé, nomeia uma relação que não é do par — ou a de uma
+    pessoa inativa — e cada pedido grava `DENY_NOT_AUTHENTICATED` antes de
+    toda taxa, sem processo nem titular de nascimento a que o teto de (b)
+    se aplique; a relação é escolhida por ele, e um teto por relação se
+    contornaria trocando o número. É uma proposta [C] à parte (o titular
+    seria a chave provada do dispositivo, uma semântica nova de limite para
+    quem pede de fora): a [C-PEDIR-REMOTO](DECISOES-PENDENTES.md#6-c-pedir-remoto--o-dispositivo-pareado-sem-relação-válida),
+    que também cobre o dispositivo com uma relação ativa cujo papel a
+    política não tem. Também ficam antes da taxa, para quem **tem** a taxa
+    de um papel: o conjunto fechado do domínio remoto, o `so_de_processo`
+    da malha e o do fluxo (do agente com chave e do dispositivo com relação
+    ativa), e o journal recusado (também do processo com papel). São do
+    mesmo mecanismo da (a), mas a (a) aprovada é a do pedido nativo de um
+    processo: a extensão foi ao dono como a
+    [C-PEDIR-PAPEL](DECISOES-PENDENTES.md#7-c-pedir-papel--as-recusas-de-quem-tem-papel-antes-da-taxa).
+    Nenhuma das duas está implementada.
+  - **As contas.** As contadas e, delas, as **perdidas** vão ao
+    `security.metrics` (`budget.syscall_waits.unprivileged_counted` e
+    `unprivileged_lost`): com todas as vagas de série ocupadas, a nova
+    toma a usada há mais tempo, e as recusas da que sai vão às perdidas
+    (`Contas::sem_papel_perdidas`) — nenhuma some sem rastro (o achado 1 do
+    adversário do lote). Um fio do kernel que pede pelo gate como processo
+    — a hora, o enlace, o NSF — não passa pelo teto, nem quando a política
+    não tem a linha do serviço dele: a contrapressão nunca é do kernel (o
+    achado 2).
+  - **Os residuais.** A série de um processo que para de pedir — ou acaba —
+    sem que outra recusa dele volte a se gravar não vira registro: a soma
+    vai no registro seguinte do mesmo processo, como a da taxa do papel, e
+    só sai da vaga como perdida. Gravar o agregado pendente na morte do
+    processo seria um registro novo no caminho da morte, fora da (b); fica
+    como residual. Acima da taxa, a recusa do manifesto vira `RATE_LIMIT`:
+    a regra do NSF do comando fora do manifesto continua a casar nas
+    gravadas (as regras de motivo procuram por trecho), mas não lê a soma
+    do agregado, e conta menos. A ficha que o programa gasta é a do
+    principal de quem o lançou — o canal, a sessão —, dividida com os
+    outros programas dele: o que já valia para o programa que exerce uma
+    permissão declarada e para o contido.
+- **Demonstrado** (15/12/2026, QEMU e `swtpm`, nas duas arquiteturas).
+  Os dez casos `pedir:` (`kernel/src/testes/pedir.rs`):
+  - o programa que insiste num comando não declarado: as recusas do
+    manifesto gravadas ficam na taxa do papel, o resto ouve `RATE_LIMIT`, e
+    a auditoria agrega;
+  - o processo da pessoa que saiu e os processos de um agente revogado em
+    duas sessões: no teto do processo e no do titular, a mesma recusa, e a
+    soma das séries fecha com os pedidos;
+  - os processos **vivos** de quatro sessões encerradas da mesma pessoa:
+    o titular é o do nascimento (`identidade_do_processo`), e todos dividem
+    o teto dele;
+  - a marca do anel: a recusa só se conta, e o registro seguinte diz as
+    contadas;
+  - o papel que a política não tem e o pedido inválido: no mesmo teto;
+  - a série que sai da vaga: contada como perdida;
+  - o fio do kernel sem papel: cada recusa se grava, nenhuma se conta;
+  - o controle: o processo contido paga a taxa antes da recusa, como antes.
+
+  As mutações, uma de cada vez e restauradas, morrem todas: a taxa de volta
+  para depois da recusa; o teto tirado; o teto contado sem o processo; o
+  titular pela autoridade (pelo `de`, e pela `Autoridade` crua); a
+  identidade do nascimento sempre `None`; a soma da série perdida; a série
+  que não zera; a decisão sem teto; a marca do anel ignorada; o `sem_taxa`
+  só com o papel ausente; o pedido inválido sem teto; as perdidas sem
+  conta; e o fio do kernel de volta ao teto. O journal recusado não tem
+  gancho de teste (`persistencia.rs`, `revogacoes_desconhecidas`): o teto
+  ali é o mesmo `auditar_recusa`, sem caso próprio. O adversário do lote
+  (15/12/2026, só leitura) não achou nada crítico nem alto; os dois achados
+  [B] e os quatro casos que faltavam entraram no lote.
 
 #### C-COMPACTA-ORDEM (direção decidida)
 - **Decidido.** A direção (ii), a ordem nova do estado da atualização na

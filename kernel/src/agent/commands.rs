@@ -9913,6 +9913,11 @@ fn orcamento(w: &mut JsonWriter) -> fmt::Result {
     w.field_u64("by_process", c.do_processo)?;
     w.field_u64("by_holder", c.do_titular)?;
     w.field_u64("by_all", c.do_todo)?;
+    // As recusas de processos sem papel acima do teto (a C-PEDIR (b)): as
+    // contadas sem registro, e delas as perdidas — a série que saiu da vaga
+    // sem chegar a um registro agregado.
+    w.field_u64("unprivileged_counted", c.sem_papel_contadas)?;
+    w.field_u64("unprivileged_lost", c.sem_papel_perdidas)?;
     w.end_object()?;
     // O atraso da auditoria: da cabeça ao que o journal já gravou — `null`
     // sem journal —, e os limiares. O do NSF é o `backlog` da saúde dele.

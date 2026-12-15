@@ -1176,7 +1176,7 @@ pub(super) fn dois_titulares() -> Resultado {
 /// do registro `desde`: a primeira recusa de cada série vale uma, e o
 /// registro da soma — gravado quando um pedido passa de novo — vale a série
 /// inteira, a primeira com ela. A série de uma recusa só tem a primeira.
-fn recusas_na_auditoria(fios: &[u64], desde: u64) -> u64 {
+pub(super) fn recusas_na_auditoria(fios: &[u64], desde: u64) -> u64 {
     let prefixos: Vec<String> = fios
         .iter()
         .map(|fio| alloc::format!("pelo processo {fio} ("))

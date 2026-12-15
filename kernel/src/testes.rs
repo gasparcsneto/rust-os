@@ -49,6 +49,7 @@ mod morte;
 mod nascimento;
 mod orcamento;
 mod pareamento;
+mod pedir;
 mod plataforma_prevista;
 mod rastro;
 mod recolhimento;
@@ -47540,6 +47541,49 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "inunda: a restauracao de uma copia sob enxurrada fica gravada: um anel de registros no meio da base e outro depois da execucao",
         f: inunda::a_restauracao_sob_enxurrada_fica_gravada,
+    },
+    // A C-PEDIR (14/12/2026): os limites antes das recusas do pedido
+    // nativo de um processo — a taxa do papel antes das recusas do manifesto
+    // e do canal, e o teto de quem não tem papel —, e o controle.
+    Caso {
+        nome: "pedir: o programa que insiste num comando nao declarado paga a taxa do papel antes da recusa, e a auditoria agrega",
+        f: pedir::o_programa_que_insiste_paga_a_taxa,
+    },
+    Caso {
+        nome: "pedir: o processo da pessoa que saiu fica no teto do processo, com a mesma recusa e a soma de cada serie",
+        f: pedir::a_pessoa_que_sai_com_o_processo_pedindo,
+    },
+    Caso {
+        nome: "pedir: os processos de um agente revogado, em duas sessoes, ficam no teto do titular e no de cada processo",
+        f: pedir::os_processos_do_agente_revogado_ficam_no_teto_do_titular,
+    },
+    Caso {
+        nome: "pedir: os processos de quatro sessoes encerradas da mesma pessoa dividem o teto do titular do nascimento",
+        f: pedir::o_titular_pelo_nascimento_com_processos_de_verdade,
+    },
+    Caso {
+        nome: "pedir: na marca do anel o processo sem papel so conta a recusa, e solta a marca o registro diz as contadas",
+        f: pedir::a_marca_do_anel_segura_o_processo_sem_papel,
+    },
+    Caso {
+        nome: "pedir: o papel que a politica nao tem fica no teto de quem nao tem papel, com a soma de cada serie",
+        f: pedir::o_papel_que_a_politica_nao_tem_fica_no_teto,
+    },
+    Caso {
+        nome: "pedir: o pedido invalido do processo sem papel passa pelo teto, com a soma de cada serie",
+        f: pedir::o_pedido_invalido_do_processo_sem_papel_fica_no_teto,
+    },
+    Caso {
+        nome: "pedir: a serie que sai da vaga, com as vagas cheias, conta como perdida e nao some sem rastro",
+        f: pedir::a_serie_que_sai_da_vaga_conta_como_perdida,
+    },
+    Caso {
+        nome: "pedir: o fio do kernel sem papel nao passa pelo teto: cada recusa se grava, nenhuma se conta",
+        f: pedir::o_fio_do_kernel_sem_papel_nao_passa_pelo_teto,
+    },
+    Caso {
+        nome: "pedir: o controle: o processo contido paga a taxa antes da recusa da contencao, como antes",
+        f: pedir::o_processo_contido_continua_igual,
     },
     Caso {
         nome: "contador: em cada nucleo, o acesso do usuario ao contador esta como o kernel o escreveu",

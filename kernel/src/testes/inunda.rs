@@ -113,7 +113,7 @@ impl Inundacao {
 
 /// O teto de uma camada de `taxa` em `ms` milissegundos, a partir de um
 /// balde cheio: a rajada e o ritmo, e dois tiques de folga.
-fn teto(taxa: politica::arquivo::Taxa, ms: u64) -> u64 {
+pub(super) fn teto(taxa: politica::arquivo::Taxa, ms: u64) -> u64 {
     u64::from(taxa.rajada) + (u64::from(taxa.por_segundo) * (ms + 20)).div_ceil(1000)
 }
 
@@ -191,7 +191,7 @@ fn com_pessoas(f: impl FnOnce() -> Resultado) -> Resultado {
 
 /// Roda `f` com o coletor gravando a auditoria sozinho, e põe a pausa da
 /// suíte de volta como estava.
-fn com_o_journal_drenando<R>(f: impl FnOnce() -> R) -> R {
+pub(super) fn com_o_journal_drenando<R>(f: impl FnOnce() -> R) -> R {
     let pausada = crate::persistencia::auditoria_pausada_de_teste();
     crate::persistencia::pausar_a_auditoria_de_teste(false);
     let r = f();

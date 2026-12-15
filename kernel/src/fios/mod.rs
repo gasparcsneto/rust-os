@@ -4504,6 +4504,22 @@ pub fn autoridade_do_processo(id: u64) -> Option<crate::autorizacao::Autoridade>
     })
 }
 
+/// A identidade da cota de um processo vivo — a do nascimento, a da
+/// COTA-SOMA (ver [`QuemChama::identidade`]): o titular do pedido nativo
+/// dele no teto de quem não tem papel (`contrapressao::teto_sem_papel`).
+/// `None` para um fio do kernel, ou um que acabou.
+pub fn identidade_do_processo(id: u64) -> Option<IdentidadeDaCota> {
+    com_escalonador(|e| {
+        e.fios
+            .iter()
+            .flatten()
+            .find(|f| {
+                f.id.numero() == id && f.nome == NOME_DO_PROCESSO && f.estado != Estado::Terminado
+            })
+            .map(|f| f.identidade)
+    })
+}
+
 /// A autoridade e o programa de um processo vivo — ver
 /// [`autoridade_do_processo`]. `None` para um fio do kernel, ou um que
 /// acabou.

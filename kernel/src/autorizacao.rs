@@ -1844,6 +1844,78 @@ fn passar_pela_taxa(quem: &Quem, metodo: &str, parametros: &[u8]) -> Result<(), 
     Err(Taxada { decisao, espera_ms })
 }
 
+/// `quem` não tem a taxa de um papel: sem papel, com um papel que a política
+/// não tem — e a decisão recusa um e outro —, ou sem o principal da taxa.
+/// [`passar_pela_taxa`] deixa passar quem não a tem; a recusa de um processo
+/// assim passa pelo teto de [`auditar_recusa`].
+fn sem_taxa(quem: &Quem) -> bool {
+    principal_da_taxa(quem).is_none()
+        || quem
+            .papel
+            .as_deref()
+            .is_none_or(|papel| com_politica(|p| p.papel(papel).is_none()))
+}
+
+/// O texto do registro que agrega uma série de recusas de um processo sem
+/// papel (a C-PEDIR (b), ver [`crate::contrapressao::teto_sem_papel`]):
+/// `<n> contadas acima do teto; <motivo>`, depois de quem pediu.
+pub const AGREGADO_SEM_PAPEL: &str = "contadas acima do teto";
+
+/// Grava a recusa de `quem`, como [`auditar`] — menos a de um **processo**
+/// sem a taxa de um papel ([`sem_taxa`]): a pessoa que o lançou saiu, o
+/// agente foi revogado, e o processo continua pedindo. Essa passa pelo teto
+/// de quem não tem papel, a decisão C-PEDIR (b), de 14/12/2026 — os baldes
+/// da AUD-INUNDA, do processo, do titular do nascimento dele e de todos
+/// ([`crate::contrapressao::teto_sem_papel`]) —: abaixo do teto, ela se
+/// grava; acima, é a **mesma recusa**, sem registro, contada na série do
+/// processo; e a próxima que se grava diz quantas foram, antes do motivo
+/// ([`AGREGADO_SEM_PAPEL`]) — quem (o processo e o titular), o quê (o
+/// método, o código e o motivo da última) e quantas. Um registro por ficha:
+/// a soma não gasta ficha a mais.
+///
+/// Não decide nada: a recusa, o código e o motivo são os da decisão. Devolve
+/// o número do registro, ou zero se a recusa só se contou.
+fn auditar_recusa(
+    chamador: Chamador,
+    quem: &Quem,
+    metodo: &str,
+    recurso: &str,
+    codigo: Codigo,
+    parametros: &[u8],
+    motivo: &str,
+) -> u64 {
+    let Chamador::Processo {
+        fio,
+        autoridade,
+        programa,
+    } = chamador
+    else {
+        return auditar(quem, metodo, recurso, codigo, parametros, motivo);
+    };
+    // Um fio do kernel nunca passa pela contrapressão (ver
+    // [`crate::contrapressao`]), nem quando a política não tem a linha do
+    // serviço dele: a (b) é dos processos sem papel.
+    if matches!(programa, Programa::Kernel) || !sem_taxa(quem) {
+        return auditar(quem, metodo, recurso, codigo, parametros, motivo);
+    }
+    // O titular do processo é a identidade do nascimento dele: a sessão de
+    // pessoa que acabou não faz dos processos dela outro titular, nem as
+    // várias sessões de um agente, vários. Um fio que não é processo — o
+    // chamador que a suíte monta — conta pela autoridade.
+    let titular = crate::fios::identidade_do_processo(fio)
+        .unwrap_or_else(|| crate::fios::IdentidadeDaCota::de(autoridade));
+    match crate::contrapressao::teto_sem_papel(fio, titular) {
+        crate::contrapressao::Teto::Conta => 0,
+        crate::contrapressao::Teto::Grava { contadas: 0 } => {
+            auditar(quem, metodo, recurso, codigo, parametros, motivo)
+        }
+        crate::contrapressao::Teto::Grava { contadas } => {
+            let agregado = alloc::format!("{contadas} {AGREGADO_SEM_PAPEL}; {motivo}");
+            auditar(quem, metodo, recurso, codigo, parametros, &agregado)
+        }
+    }
+}
+
 /// O recurso de um pedido, como texto: o valor do parâmetro que o comando
 /// declarou — **cru**, exatamente como o handler o lê (`as_str`), e não
 /// desescapado. A decisão tem de ser sobre o mesmo valor que a operação
@@ -3200,6 +3272,17 @@ fn decidir_o_pedido(
         decisao,
         espera_ms: None,
     };
+    // A recusa por taxa: a ficha do papel acabou.
+    let taxa_esgotada = |t: Taxada, quem: &Quem| Recusa {
+        espera_ms: Some(t.espera_ms),
+        ..recusa(
+            Codigo::RateLimit,
+            quem,
+            "",
+            "taxa do papel esgotada",
+            t.decisao,
+        )
+    };
     // Quem pede, e com que autoridade o comando roda se passar. A pessoa
     // decide pelo papel dela no registro, procurado agora pela sessão — a
     // mesma conta dos agentes, e a mesma auditoria.
@@ -3226,49 +3309,41 @@ fn decidir_o_pedido(
         } => {
             let mut q = quem_do_processo(autoridade);
             q.processo = Some(pelo_processo(fio, &programa));
-            // Uma pessoa que saiu, ou uma chave revogada, não deixa o
-            // processo dela pedir nada — como recusaria o pedido dela.
-            if let Autoridade::Pessoa { sessao } = autoridade
+            let manifesto;
+            let antes = if let Autoridade::Pessoa { sessao } = autoridade
                 && quem_da_pessoa(sessao).is_err()
             {
-                let motivo = "sessao de pessoa que acabou";
-                let d = auditar(
-                    &q,
-                    comando.nome,
-                    "",
-                    Codigo::DenyNotAuthenticated,
-                    parametros,
-                    motivo,
-                );
-                return Err(recusa(Codigo::DenyNotAuthenticated, &q, "", motivo, d));
-            }
-            if so_do_canal(comando) {
-                let motivo = "so um canal do agente pede este comando";
-                let d = auditar(
-                    &q,
-                    comando.nome,
-                    "",
+                // Uma pessoa que saiu, ou uma chave revogada, não deixa o
+                // processo dela pedir nada — como recusaria o pedido dela.
+                Some((Codigo::DenyNotAuthenticated, "sessao de pessoa que acabou"))
+            } else if so_do_canal(comando) {
+                Some((
                     Codigo::DenyPermission,
-                    parametros,
-                    motivo,
-                );
-                return Err(recusa(Codigo::DenyPermission, &q, "", motivo, d));
-            }
-            // O manifesto: o que o programa não declarou ele não exerce,
-            // qualquer que seja o papel de quem o lançou.
-            if let Acesso::Exige(p) = comando.acesso
+                    "so um canal do agente pede este comando",
+                ))
+            } else if let Acesso::Exige(p) = comando.acesso
                 && !programa.permite(p)
             {
-                let motivo = alloc::format!("o manifesto nao declara {}", p.nome());
-                let d = auditar(
-                    &q,
-                    comando.nome,
-                    "",
-                    Codigo::DenyPermission,
-                    parametros,
-                    &motivo,
-                );
-                return Err(recusa(Codigo::DenyPermission, &q, "", &motivo, d));
+                // O manifesto: o que o programa não declarou ele não exerce,
+                // qualquer que seja o papel de quem o lançou.
+                manifesto = alloc::format!("o manifesto nao declara {}", p.nome());
+                Some((Codigo::DenyPermission, manifesto.as_str()))
+            } else {
+                None
+            };
+            if let Some((codigo, motivo)) = antes {
+                // A C-PEDIR (a): o programa que insiste num comando que não
+                // declarou, ou que só o canal do agente pede, paga a ficha do
+                // papel de quem o lançou antes de a recusa se gravar — como
+                // o processo contido, mais abaixo —, e a insistência dele
+                // passa a ouvir a recusa da taxa, que a auditoria agrega. Sem
+                // papel não há ficha: a recusa passa pelo teto de quem não
+                // tem papel, a C-PEDIR (b) — ver [`auditar_recusa`].
+                if let Err(t) = passar_pela_taxa(&q, comando.nome, parametros) {
+                    return Err(taxa_esgotada(t, &q));
+                }
+                let d = auditar_recusa(chamador, &q, comando.nome, "", codigo, parametros, motivo);
+                return Err(recusa(codigo, &q, "", motivo, d));
             }
             (q, autoridade)
         }
@@ -3395,7 +3470,8 @@ fn decidir_o_pedido(
         && let Some(motivo) = crate::persistencia::revogacoes_desconhecidas()
     {
         let detalhe = "journal recusado: as revogacoes nao se sabem";
-        let d = auditar(
+        let d = auditar_recusa(
+            chamador,
             &quem,
             comando.nome,
             "",
@@ -3406,17 +3482,6 @@ fn decidir_o_pedido(
         crate::log_warn!("autorizacao", "credencial recusada: {}", motivo);
         return Err(recusa(Codigo::DenyNotAuthenticated, &quem, "", detalhe, d));
     }
-    // A recusa por taxa: a ficha do papel acabou.
-    let taxa_esgotada = |t: Taxada, quem: &Quem| Recusa {
-        espera_ms: Some(t.espera_ms),
-        ..recusa(
-            Codigo::RateLimit,
-            quem,
-            "",
-            "taxa do papel esgotada",
-            t.decisao,
-        )
-    };
     // O orçamento — ver [`orcamento_do_pedido`]. O exercício de autoridade
     // paga a ficha do papel aqui, antes de tudo, como sempre. O pedido sobre
     // um recurso já aberto de quem pede só tem o orçamento dele depois da
@@ -3436,7 +3501,15 @@ fn decidir_o_pedido(
     if exigida.is_some()
         && let Some((codigo, motivo)) = crate::contencao::recusa(chamador, autoridade)
     {
-        let d = auditar(&quem, comando.nome, "", codigo, parametros, motivo);
+        let d = auditar_recusa(
+            chamador,
+            &quem,
+            comando.nome,
+            "",
+            codigo,
+            parametros,
+            motivo,
+        );
         return Err(recusa(codigo, &quem, "", motivo, d));
     }
 
@@ -3632,14 +3705,28 @@ fn decidir_o_pedido(
         }
         recurso_gravado.push_str(r);
     }
-    let decisao = auditar(
-        &quem,
-        comando.nome,
-        &recurso_gravado,
-        codigo,
-        parametros,
-        detalhe,
-    );
+    // A recusa do processo sem papel passa pelo teto dele — a C-PEDIR (b),
+    // ver [`auditar_recusa`] —; a licença se grava sempre.
+    let decisao = if codigo.permite() {
+        auditar(
+            &quem,
+            comando.nome,
+            &recurso_gravado,
+            codigo,
+            parametros,
+            detalhe,
+        )
+    } else {
+        auditar_recusa(
+            chamador,
+            &quem,
+            comando.nome,
+            &recurso_gravado,
+            codigo,
+            parametros,
+            detalhe,
+        )
+    };
     // O registro de um pedido sobre um recurso aberto ocupa o caminho da
     // auditoria até um consumidor levá-lo: entra na conta do principal.
     if let Orcamento::Dados(p) | Orcamento::Fecho(p) = *orcamento {
@@ -3767,7 +3854,9 @@ pub fn auditar_invalido(chamador: Chamador, metodo: &str, parametros: &[u8], det
     if passar_pela_taxa(&quem, metodo, parametros).is_err() {
         return;
     }
-    auditar(
+    // O processo sem papel não tem a taxa: o teto dele — a C-PEDIR (b).
+    auditar_recusa(
+        chamador,
         &quem,
         metodo,
         "",

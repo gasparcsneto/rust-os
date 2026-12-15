@@ -13,6 +13,10 @@ ponta `f29aa6f`.
 > implementação e o que se demonstrou de cada uma, está nas [decididas em
 > 14/12/2026](DECISOES.md#as-decididas-em-14122026). O texto abaixo é o da
 > proposta, mantido como registro.
+>
+> **Três novas, de 15/12/2026, esperam a palavra do dono:** a
+> C-PEDIR-REMOTO, a C-PEDIR-PAPEL e a C-M1, achadas na implementação das
+> cinco — ver [as novas pendentes](#as-novas-pendentes-achadas-na-implementação-de-14122026).
 
 **Recomendar não é aprovar.** Nada daqui está implementado, e nada se
 implementa antes da aprovação explícita. Até lá vale o que está escrito
@@ -687,3 +691,174 @@ troca de senha.
    teto de quem não tem papel (b)?
 5. **C-COMPACTA-ORDEM**: aprova manter a recusa de hoje (i) e decidir a
    ordem da base com a P-HISTORIA — ou prefere a ordem nova (ii) já?
+
+---
+
+## As novas pendentes, achadas na implementação de 14/12/2026
+
+Três decisões [C] apareceram enquanto as cinco de 14/12 se implementavam.
+Nenhuma está implementada; até a palavra do dono, vale o comportamento de
+hoje, escrito como residual nas [decididas em 14/12/2026](DECISOES.md#as-decididas-em-14122026).
+
+| # | Decisão | O que toca | A recomendação |
+|---|---|---|---|
+| 6 | [C-PEDIR-REMOTO](#6-c-pedir-remoto--o-dispositivo-pareado-sem-relação-válida) — o dispositivo pareado sem relação válida | um limite novo para quem pede de fora; o protocolo do enlace | (r1) + (r2) |
+| 7 | [C-PEDIR-PAPEL](#7-c-pedir-papel--as-recusas-de-quem-tem-papel-antes-da-taxa) — as recusas de quem tem papel antes da taxa | a ordem das decisões no Gate para a `Sessao` e o `Remoto` | (p1) |
+| 8 | [C-M1](#8-c-m1--a-troca-de-senha-de-quem-a-c_c-muda-na-janela) — a troca de senha de quem a `C_c` muda, na janela | uma recusa nova na janela da configuração | (m1) |
+
+### 6. C-PEDIR-REMOTO — o dispositivo pareado sem relação válida
+
+**O problema.** Um dispositivo pareado, com o enlace de pé, diz no pedido a
+`relation` em nome da qual pede. Quando ela não é do par, ou é de uma
+pessoa inativa (`quem_do_dispositivo`), o Gate grava um
+`DENY_NOT_AUTHENTICATED` a cada pedido, antes de toda taxa: o principal não
+tem papel, e a (b) aprovada — o teto de quem não tem papel — não se aplica,
+porque não há processo nem titular de nascimento a cobrar. O mesmo vale para
+o pedido malformado, que `auditar_invalido` grava sem taxa. E o mesmo vale
+para o dispositivo com uma relação ativa cujo papel a política não tem:
+`passar_pela_taxa` o deixa passar, e a recusa da decisão grava sem taxa e sem
+teto. Um dispositivo pareado pode assim encher a auditoria com recusas.
+
+**As evidências.** A investigação do lote PEDIR (14/12): a entrada do enlace
+(`enlace.rs`, a entrega do pedido remoto), `quem_do_dispositivo`, e a
+ausência de `passar_pela_taxa` nesse caminho. A `Sessao` foi investigada
+junto e **não** é inundável sem privilégio: o canal só entrega texto depois
+do aperto com uma chave do registro, e a revogação fecha a sessão.
+
+**As alternativas.**
+- **(r1)** O teto da (b) também para o `Remoto` sem relação válida, com o
+  titular dado pela **chave provada do dispositivo** — não pela relação, que
+  ele escolhe —, mais o balde de todos.
+- **(r2)** A relação que não é do par vira erro de protocolo do enlace: a
+  sessão de enlace cai, com um registro por sessão.
+- **(r3)** Um balde por sessão de enlace.
+- **(r4)** Nada: o dispositivo pareado é semi-confiável, e o pareamento se
+  revoga.
+
+**Os riscos.** (r1): um limite novo para quem pede de fora; o balde de todos
+dividido com as chamadas de sistema locais — um par barulhento atrasa a
+auditoria local dentro da parte dele. (r2): muda o protocolo e a vida da
+sessão do enlace (D1–D10 continuam: é o que acontece depois de uma recusa,
+não o aperto); um par com uma relação que acabou de ser revogada perde a
+sessão inteira. (r3): contornável abrindo sessões novas. (r4): a auditoria
+fica à mercê de qualquer par.
+
+**O impacto arquitetural.** Nenhuma autoridade nova: o teto só decide se a
+recusa se grava sozinha ou contada no registro seguinte; o Gate recusa do
+mesmo jeito. A identidade do dispositivo (a chave provada no aperto) passa a
+ser também a chave da conta da contrapressão — uso novo de uma identidade
+existente, sem clonagem nem migração. A Fabric continua sem conceder nada.
+
+**A recomendação.** (r1) com a chave do dispositivo como titular, mais (r2)
+só para a relação que não é do par (não para a de uma pessoa inativa, que é
+um estado legítimo de transição).
+
+**O plano de validação.** Um caso com o enlace de teste nomeando relações
+aleatórias: o número de registros fica no teto, o agregado diz quantos
+contou, e o coletor continua disponível; um par legítimo, na mesma hora,
+passa; as mutações do teto e da chave do titular; o mesmo nas duas
+arquiteturas; um adversário contra a troca de chave e a abertura de sessões
+em série.
+
+### 7. C-PEDIR-PAPEL — as recusas de quem tem papel antes da taxa
+
+**O problema.** A (a) aprovada pôs a taxa antes das recusas 1 e 2 do
+**pedido nativo de um processo** (o manifesto e o canal do agente). Quatro
+recusas de quem **tem** papel ainda se gravam antes da taxa:
+- para um agente com chave (`Sessao`) e um dispositivo com relação ativa
+  (`Remoto`): o conjunto fechado do domínio remoto, o
+  `malha::so_de_processo` e o `fluxo::so_de_processo` (`decidir_o_pedido`,
+  antes do orçamento);
+- para o chamador com credencial **e taxa** — o agente, o dispositivo e o
+  processo com papel; a pessoa no console não tem taxa, e a (p1) não a
+  alcança —: o journal recusado (`persistencia::revogacoes_desconhecidas`),
+  que dura o boot inteiro quando acontece.
+
+As três primeiras excluem o `Chamador::Processo`; só o journal recusado
+alcança um processo. Quem tem papel pode, repetindo um desses pedidos,
+gravar acima da taxa do papel. No journal recusado, a (b) já cobre o
+processo **sem** papel (o teto); a pergunta aqui é só a de quem tem papel.
+
+**As evidências.** A investigação do lote PEDIR; o código citado. O agente
+precisa de uma chave registrada e o dispositivo de uma relação ativa: não é
+um caminho sem privilégio, mas o papel deles tem taxa, e ela não se aplica
+aqui.
+
+**As alternativas.**
+- **(p1)** O mesmo mecanismo da (a): `passar_pela_taxa` antes de gravar
+  cada uma dessas quatro recusas, para todo chamador com a taxa de um
+  papel.
+- **(p2)** Só para o `Remoto` e o journal recusado (o agente local já é de
+  confiança do dono).
+- **(p3)** Nada: o papel tem dono, e a revogação resolve.
+
+**Os riscos.** (p1): uma recusa legítima, acima da taxa, vira `RATE_LIMIT`
+em vez do motivo próprio (o registro agregado da taxa diz quantas). (p2):
+deixa o agente com o mesmo buraco. (p3): a taxa do papel é contornável por
+esses quatro pedidos.
+
+**O impacto arquitetural.** Só a ordem de duas perguntas do mesmo Gate,
+como na (a): nenhuma autorização nova, nenhuma recusa a menos — a recusa
+sai pela taxa em vez de pelo motivo.
+
+**A recomendação.** (p1), estendendo a (a) a todo chamador com a taxa de um
+papel.
+
+**O plano de validação.** Um caso por recusa e por chamador (`Sessao`,
+`Remoto`, e o processo com papel no journal recusado): acima da taxa, `RATE_LIMIT` e nenhum registro a mais; abaixo, o
+motivo de sempre; as mutações que tiram cada `passar_pela_taxa`; as duas
+arquiteturas.
+
+### 8. C-M1 — a troca de senha de quem a `C_c` muda, na janela
+
+**O problema.** A troca da própria senha de uma pessoa que a `C_c` muda,
+num boot da `C_a` depois do `configure`, tranca a confirmação — e precisa
+trancar, porque a `C_c` desfaria uma troca de credencial aprovada. Com a
+C-CANCEL7, sob uma `C_c` que muda o PCR 7 de forma irreversível, a máquina
+fica sem confirmar e sem cancelar: o impasse que o dono apontou.
+
+**As evidências.** A investigação do M-1 no lote JANELA (as [decididas em
+14/12/2026](DECISOES.md#as-decididas-em-14122026), C-JANELA); o M-1 do
+adversário do lote da troca (a seção 2 acima).
+
+**As alternativas.**
+- **(m1)** Com uma `C_c` armada, recusar o `credential.change_self` e o
+  `credential.rotate` **só das pessoas que a `C_c` muda** ("confirme ou
+  cancele a configuração nova antes"), e também o `credential.change_other`
+  que mira uma delas; as outras pessoas trocam à vontade, e a revogação
+  (`person.revoke`), a suspensão (`credential.suspend`) e a contenção não
+  mudam.
+- **(m2)** A (c) da seção 2, que o dono não aprovou: recusar as trocas de
+  todos.
+- **(m3)** Só a operação, como hoje: o texto manda não trocar a senha dessas
+  pessoas na janela, e a saída é o `cancel` sob a `C_a`.
+
+**Os riscos.** (m1): uma pessoa da `C_c` com a senha comprometida não a
+troca durante a janela — mas a revogação e a suspensão dela continuam livres
+(`person.revoke`, `credential.suspend`), e são a resposta de emergência.
+(m3): o impasse continua possível, e só a regra de produção (nenhuma troca
+irreversível do PCR 7) o evita.
+
+**O impacto arquitetural.** Uma recusa nova na janela, pelo mesmo mecanismo
+da C-JANELA (a conferência atômica com o `configure`, sob a ordem das
+gravações); nenhuma autoridade nova.
+
+**A recomendação.** (m1). Ela não bloqueia de forma indiscriminada (a
+condição do dono na C-JANELA) e fecha o gatilho de credencial do impasse.
+
+**O plano de validação.** Na suíte: a troca de uma pessoa da `C_c` recusa
+na janela, também com o desafio tirado antes do `configure`; a de outra
+pessoa passa; a revogação e a suspensão da pessoa da `C_c` passam; depois do
+`cancel` ou da confirmação, a troca passa; as mutações da condição (todas as
+pessoas, nenhuma, sem a janela); as duas arquiteturas; um adversário contra a
+identificação de "as pessoas que a `C_c` muda".
+
+### As perguntas ao dono
+
+6. **C-PEDIR-REMOTO**: aprova o teto do dispositivo pareado sem relação
+   válida, contado pela chave dele (r1), e a queda da sessão de enlace
+   quando a relação não é do par (r2)?
+7. **C-PEDIR-PAPEL**: aprova estender a (a) — a taxa antes da recusa — às
+   quatro recusas de quem tem papel (p1)?
+8. **C-M1**: aprova recusar, na janela, a troca de senha só das pessoas que
+   a `C_c` muda (m1)?
