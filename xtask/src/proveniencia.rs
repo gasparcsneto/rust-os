@@ -75,6 +75,9 @@ pub(crate) struct Compilado<'a> {
     pub(crate) features: &'a [&'a str],
     /// A parte da suíte que o kernel roda — só o da suíte dividida tem uma.
     pub(crate) parte_da_suite: Option<protocolo::partes::Parte>,
+    /// A lista de casos que o kernel roda — só o da suíte filtrada (o
+    /// `DUKE_CASOS` do `cargo xtask test`) tem uma.
+    pub(crate) lista_da_suite: Option<&'a crate::partes::Lista>,
     /// O `Cargo.lock` que resolveu as dependências.
     pub(crate) lock: &'a Path,
 }
@@ -201,6 +204,9 @@ fn nome_do_registro(c: &Compilado, resumo: &str) -> String {
     if let Some(p) = c.parte_da_suite {
         nome.push_str(&format!("-parte-{}-de-{}", p.k(), p.n()));
     }
+    if let Some(l) = c.lista_da_suite {
+        nome.push_str(&format!("-filtrada-{:016x}", l.impressao()));
+    }
     format!("{nome}-{}.json", &resumo[..16])
 }
 
@@ -260,6 +266,18 @@ fn registro(
         "parte_da_suite",
         c.parte_da_suite.map(|p| p.to_string()).as_deref(),
     )?;
+    // A lista do filtro: quantos nomes, e o SHA-256 do texto que foi ao
+    // kernel — o ELF de uma rodada filtrada não passa pelo da suíte inteira.
+    j.key("lista_da_suite")?;
+    match c.lista_da_suite {
+        None => j.null_value()?,
+        Some(l) => {
+            j.begin_object()?;
+            j.field_u64("nomes", l.quantos() as u64)?;
+            j.field_str("sha256", &sha256(l.texto().as_bytes()))?;
+            j.end_object()?;
+        }
+    }
     j.end_object()?;
 
     j.key("compilador")?;
@@ -408,6 +426,7 @@ mod testes {
             perfil: "release",
             features,
             parte_da_suite: None,
+            lista_da_suite: None,
             lock,
         }
     }

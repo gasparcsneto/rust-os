@@ -67411,6 +67411,40 @@ fn uma_janela_da_linha_compartilhada() -> Result<bool, &'static str> {
 /// regra é a de [`protocolo::partes`], a mesma conta do `xtask`.
 const PARTE_DA_SUITE: Option<&str> = option_env!("DUKE_PARTE_DA_SUITE");
 
+/// A lista de casos que esta compilação roda — o filtro da suíte —, ou
+/// nenhuma: os nomes separados por [`protocolo::partes::SEPARADOR_DA_LISTA`].
+///
+/// Vem da compilação, como a [`PARTE_DA_SUITE`]: o `cargo xtask test` a põe
+/// em `DUKE_CASOS_DA_SUITE` só no build da suíte, a partir do arquivo de
+/// `DUKE_CASOS`, já conferido, e a tira do ambiente de todo outro build.
+/// Com ela, roda da tabela os casos de nome na lista, na ordem da tabela, e
+/// a [`CAUDA`] inteira; um nome que nenhum caso tem, ou repetido, reprova
+/// antes do primeiro — um erro de digitação não vira um verde de menos
+/// casos —, e a lista com uma parte também. É a rodada direcionada de quem
+/// desenvolve: o anúncio a diz filtrada, e não vale como a suíte inteira.
+const CASOS_DA_SUITE: Option<&str> = option_env!("DUKE_CASOS_DA_SUITE");
+
+/// A lista de [`CASOS_DA_SUITE`], conferida: cada nome é o de um caso, da
+/// tabela ou da [`CAUDA`], e nenhum se repete. O erro diz o primeiro que
+/// não passa.
+fn conferir_a_lista(texto: &str) -> Result<usize, alloc::string::String> {
+    use alloc::format;
+    let mut quantos = 0usize;
+    for (i, nome) in protocolo::partes::nomes_da_lista(texto).enumerate() {
+        quantos += 1;
+        if !CASOS.iter().chain(CAUDA).any(|c| c.nome == nome) {
+            return Err(format!("o nome `{nome}` da lista nao e o de nenhum caso"));
+        }
+        if protocolo::partes::nomes_da_lista(texto)
+            .take(i)
+            .any(|antes| antes == nome)
+        {
+            return Err(format!("o nome `{nome}` aparece mais de uma vez na lista"));
+        }
+    }
+    Ok(quantos)
+}
+
 /// Roda os casos e encerra o emulador com o veredito: a suíte inteira, ou a
 /// parte dela que a compilação pediu — a fatia de [`CASOS`], os de índice
 /// `i` com `i % n == k - 1`, na ordem da tabela —, e depois a [`CAUDA`]
@@ -67446,19 +67480,64 @@ pub fn executar_todos() -> ! {
             crate::qemu::encerrar(crate::qemu::Resultado::Falha);
         }
     };
+    // A lista do filtro, conferida antes do primeiro caso — e nunca junto
+    // com uma parte: as duas escolhem os casos, e uma rodada com as duas
+    // não seria nenhuma das duas.
+    let lista = match CASOS_DA_SUITE {
+        None => None,
+        Some(_) if parte.is_some() => {
+            crate::serial_println!();
+            crate::serial_println!(
+                "  a suite tem uma parte e uma lista de casos: as duas nao se combinam"
+            );
+            crate::qemu::encerrar(crate::qemu::Resultado::Falha);
+        }
+        Some(texto) => match conferir_a_lista(texto) {
+            Ok(quantos) => Some((texto, quantos)),
+            Err(motivo) => {
+                crate::serial_println!();
+                crate::serial_println!("  a lista de casos da suite nao se confere: {}", motivo);
+                crate::qemu::encerrar(crate::qemu::Resultado::Falha);
+            }
+        },
+    };
+    let na_lista = |caso: &Caso| {
+        lista.is_none_or(|(texto, _)| {
+            protocolo::partes::nomes_da_lista(texto).any(|nome| nome == caso.nome)
+        })
+    };
     let total = CASOS.len() + CAUDA.len();
-    let da_fatia = parte.map_or(CASOS.len(), |p| p.quantos(CASOS.len()));
+    let da_fatia = match lista {
+        Some(_) => CASOS.iter().filter(|c| na_lista(c)).count(),
+        None => parte.map_or(CASOS.len(), |p| p.quantos(CASOS.len())),
+    };
     let rodados = da_fatia + CAUDA.len();
 
     crate::serial_println!();
     crate::serial_println!("=====================================================");
-    match parte {
-        None => crate::serial_println!(
+    match (parte, lista) {
+        (_, Some((texto, quantos))) => {
+            crate::serial_println!(
+                "  suite de testes :: {} :: filtrada {} nomes {:#018x}: {} de {} casos",
+                crate::arch::nome(),
+                quantos,
+                protocolo::partes::impressao_da_lista(texto),
+                rodados,
+                total
+            );
+            crate::serial_println!(
+                "  a lista: {} casos da tabela de {}; e os {} da cauda. Nao vale como a suite inteira",
+                da_fatia,
+                CASOS.len(),
+                CAUDA.len()
+            );
+        }
+        (None, None) => crate::serial_println!(
             "  suite de testes :: {} :: {} casos",
             crate::arch::nome(),
             total
         ),
-        Some(p) => {
+        (Some(p), None) => {
             crate::serial_println!(
                 "  suite de testes :: {} :: parte {} de {}: {} de {} casos",
                 crate::arch::nome(),
@@ -67501,7 +67580,10 @@ pub fn executar_todos() -> ! {
     let fatia = CASOS
         .iter()
         .enumerate()
-        .filter(|&(i, _)| protocolo::partes::na_parte(i, parte))
+        .filter(|&(i, caso)| match lista {
+            Some(_) => na_lista(caso),
+            None => protocolo::partes::na_parte(i, parte),
+        })
         .map(|(_, caso)| caso);
     // A impressão dos casos que o laço tem de rodar — a fatia e a cauda, na
     // ordem —, tirada antes dele e fora dele: `rodar_um_caso` tira a dos

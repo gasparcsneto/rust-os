@@ -128,9 +128,50 @@ pub fn na_parte(i: usize, parte: Option<Parte>) -> bool {
     parte.is_none_or(|p| p.tem(i))
 }
 
+/// O que separa os nomes de uma lista de casos — o filtro da suíte, em
+/// `DUKE_CASOS_DA_SUITE` — no texto que a compilação leva ao kernel: a
+/// quebra de linha, que nenhum nome de caso tem.
+///
+/// O filtro é a outra forma de escolher os casos da suíte, para a rodada
+/// direcionada de quem desenvolve (o V2 do `CLAUDE.md`) e para a bissecção
+/// de uma regressão: o `xtask` lê os nomes de um arquivo (`DUKE_CASOS`), os
+/// confere, e os junta com este separador; o kernel roda, da tabela, os
+/// casos de nome na lista, na ordem da tabela, e a cauda inteira. Não se
+/// combina com uma parte, e a CI não o usa.
+pub const SEPARADOR_DA_LISTA: char = '\n';
+
+/// Os nomes de uma lista de casos, na ordem em que vêm — os pedaços do
+/// texto entre os [`SEPARADOR_DA_LISTA`]. Um pedaço vazio é um nome vazio,
+/// que nenhum caso tem: quem confere a lista o recusa.
+pub fn nomes_da_lista(texto: &str) -> core::str::Split<'_, char> {
+    texto.split(SEPARADOR_DA_LISTA)
+}
+
+/// A impressão de uma lista de casos: o FNV-1a de 64 bits dos bytes do
+/// texto, como a compilação o leva. O kernel a anuncia, e o `xtask` a
+/// confere contra a da lista que pediu: o ELF de outra lista não passa.
+pub fn impressao_da_lista(texto: &str) -> u64 {
+    texto.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn a_lista_se_separa_pela_quebra_de_linha_e_tem_impressao() {
+        let nomes: Vec<&str> = nomes_da_lista("a: um; dois\nb: tres").collect();
+        assert_eq!(nomes, ["a: um; dois", "b: tres"]);
+        assert_eq!(nomes_da_lista("").collect::<Vec<_>>(), [""]);
+        assert_eq!(nomes_da_lista("a\n\nb").nth(1), Some(""));
+        // O FNV-1a de 64 bits, com os vetores de referência dele.
+        assert_eq!(impressao_da_lista(""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(impressao_da_lista("a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(impressao_da_lista("foobar"), 0x8594_4171_f739_67e8);
+        assert_ne!(impressao_da_lista("a\nb"), impressao_da_lista("b\na"));
+    }
 
     #[test]
     fn cada_indice_cai_em_exatamente_uma_parte() {

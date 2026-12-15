@@ -999,6 +999,7 @@ pub(crate) fn compilar_o_modelo(arch: Arquitetura) -> Result<Vec<u8>, String> {
         perfil: "release",
         features: &[],
         parte_da_suite: None,
+        lista_da_suite: None,
         lock: &copia.join("Cargo.lock"),
     })?;
     std::fs::read(&elf).map_err(|e| format!("não foi possível ler {}: {e}", elf.display()))

@@ -860,15 +860,15 @@ fn build(arch: Arquitetura, release: bool, modo_teste: bool) -> Result<Artefato,
     build_com(arch, release, features)
 }
 
-/// A compilação da suíte — a `modo-teste` — com a `parte` dela, se há: o
-/// kernel roda só a fatia da parte e a cauda (ver `kernel/src/testes.rs` e
-/// [`partes`]). Sem parte, a suíte inteira.
+/// A compilação da suíte — a `modo-teste` — com o `recorte` dela, se há: o
+/// kernel roda só a fatia da parte, ou os casos da lista, e a cauda (ver
+/// `kernel/src/testes.rs` e [`partes`]). Sem recorte, a suíte inteira.
 fn build_da_suite(
     arch: Arquitetura,
     release: bool,
-    parte: Option<protocolo::partes::Parte>,
+    recorte: Option<&partes::Recorte>,
 ) -> Result<Artefato, String> {
-    build_com_parte(arch, release, &["modo-teste"], parte)
+    build_com_parte(arch, release, &["modo-teste"], recorte)
 }
 
 /// [`build`] com estas features do kernel. Além de `modo-teste`, a
@@ -882,16 +882,16 @@ pub(crate) fn build_com(
     build_com_parte(arch, release, features, None)
 }
 
-/// [`build_com`], com a parte da suíte — só a compilação dela tem uma, ver
+/// [`build_com`], com o recorte da suíte — só a compilação dela tem um, ver
 /// [`build_da_suite`].
 fn build_com_parte(
     arch: Arquitetura,
     release: bool,
     features: &[&str],
-    parte: Option<protocolo::partes::Parte>,
+    recorte: Option<&partes::Recorte>,
 ) -> Result<Artefato, String> {
     reservar_a_bancada()?;
-    let elf = compilar_o_kernel_com(arch, release, features, None, parte)?;
+    let elf = compilar_o_kernel_com(arch, release, features, None, recorte)?;
     match arch {
         Arquitetura::Aarch64 => {
             let saida = raiz_do_projeto().join("target").join("imagens");
@@ -947,26 +947,37 @@ pub(crate) fn compilar_o_kernel(
     compilar_o_kernel_com(arch, release, features, saida, None)
 }
 
-/// [`compilar_o_kernel`], com a parte da suíte que a compilação leva — só a
-/// da suíte, com `modo-teste`, tem uma (ver [`build_da_suite`]).
+/// [`compilar_o_kernel`], com o recorte da suíte que a compilação leva — a
+/// parte ou a lista de casos; só a da suíte, com `modo-teste`, tem um (ver
+/// [`build_da_suite`]).
 fn compilar_o_kernel_com(
     arch: Arquitetura,
     release: bool,
     features: &[&str],
     saida: Option<&Path>,
-    parte: Option<protocolo::partes::Parte>,
+    recorte: Option<&partes::Recorte>,
 ) -> Result<PathBuf, String> {
-    if parte.is_some() && !features.contains(&"modo-teste") {
+    if recorte.is_some() && !features.contains(&"modo-teste") {
         return Err(
-            "uma parte da suíte só vai para a compilação da suíte, com `modo-teste`".into(),
+            "uma parte, ou uma lista de casos, da suíte só vai para a compilação da suíte, com \
+             `modo-teste`"
+                .into(),
         );
     }
+    let parte = recorte.and_then(partes::Recorte::parte);
+    let lista = recorte.and_then(partes::Recorte::lista);
     let dir_kernel = raiz_do_projeto().join("kernel");
 
     let perfil = if release { "release" } else { "debug" };
-    match parte {
-        None => println!("[xtask] compilando o kernel ({}, {perfil})...", arch.nome()),
-        Some(p) => println!(
+    match (parte, lista) {
+        (_, Some(l)) => println!(
+            "[xtask] compilando o kernel ({}, {perfil}, a suíte filtrada por {} nomes de {})...",
+            arch.nome(),
+            l.quantos(),
+            partes::CASOS
+        ),
+        (None, None) => println!("[xtask] compilando o kernel ({}, {perfil})...", arch.nome()),
+        (Some(p), None) => println!(
             "[xtask] compilando o kernel ({}, {perfil}, a parte {p} da suíte)...",
             arch.nome()
         ),
@@ -990,7 +1001,7 @@ fn compilar_o_kernel_com(
         cargo.args(["--features", &features.join(",")]);
     }
 
-    ambiente_do_kernel(&mut cargo, parte);
+    ambiente_do_kernel(&mut cargo, recorte);
 
     let status = cargo
         .status()
@@ -1020,6 +1031,7 @@ fn compilar_o_kernel_com(
         perfil,
         features,
         parte_da_suite: parte,
+        lista_da_suite: lista,
         lock: &dir_kernel.join("Cargo.lock"),
     })?;
     println!(
@@ -1077,16 +1089,25 @@ fn variaveis_tiradas_do_kernel(do_ambiente: &[String]) -> Vec<String> {
 /// em silêncio a suíte de quem não pediu parte nenhuma. O cargo recompila o
 /// kernel quando ela muda, aparece ou some: o rustc registra a variável
 /// lida entre as dependências da compilação.
-fn ambiente_do_kernel(cargo: &mut Command, parte: Option<protocolo::partes::Parte>) {
+fn ambiente_do_kernel(cargo: &mut Command, recorte: Option<&partes::Recorte>) {
     let do_ambiente: Vec<String> = std::env::vars_os()
         .map(|(nome, _)| nome.to_string_lossy().into_owned())
         .collect();
     for var in variaveis_tiradas_do_kernel(&do_ambiente) {
         cargo.env_remove(var);
     }
+    // A parte e a lista de casos, pelo mesmo caminho: tiradas de todo build,
+    // e postas só no da suíte que as pediu.
     cargo.env_remove(partes::DA_SUITE);
-    if let Some(p) = parte {
-        cargo.env(partes::DA_SUITE, p.to_string());
+    cargo.env_remove(partes::CASOS_DA_SUITE);
+    match recorte {
+        Some(partes::Recorte::Parte(p)) => {
+            cargo.env(partes::DA_SUITE, p.to_string());
+        }
+        Some(partes::Recorte::Casos(l)) => {
+            cargo.env(partes::CASOS_DA_SUITE, l.texto());
+        }
+        None => {}
     }
 }
 
@@ -1639,6 +1660,7 @@ fn build_do_iniciador(arch: Arquitetura, release: bool) -> Result<PathBuf, Strin
         perfil,
         features: &[],
         parte_da_suite: None,
+        lista_da_suite: None,
         lock: &dir.join("Cargo.lock"),
     })?;
     println!(
@@ -1914,6 +1936,7 @@ fn iniciador(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
     // [`partes`] —, lida antes de compilar. No x86 a sonda sobe o kernel de
     // produção, sem suíte: a parte não divide nada ali, e se diz.
     let parte = partes::pedida()?;
+    partes::sem_a_lista("cargo xtask iniciador")?;
     if let (Some(p), Arquitetura::X86_64) = (parte, arch) {
         println!(
             "[xtask] iniciador: {}={p} não divide nada no x86 — a sonda sobe o kernel de produção, sem a suíte",
@@ -1940,7 +1963,9 @@ fn iniciador(arch: Arquitetura, release: bool) -> Result<ExitCode, String> {
     // aparece. É o mesmo kernel, com a mesma imagem e o mesmo caminho de
     // boot; o que muda é ter para onde falar.
     match arch {
-        Arquitetura::Aarch64 => build_da_suite(arch, release, parte)?,
+        Arquitetura::Aarch64 => {
+            build_da_suite(arch, release, parte.map(partes::Recorte::Parte).as_ref())?
+        }
         Arquitetura::X86_64 => build(arch, release, false)?,
     };
     // Daqui em diante, `kernel` é o arquivo da ESP, e não o de `target/`: é
@@ -15224,10 +15249,11 @@ fn arquivos_do_build(raiz: &Path) -> Result<Vec<String>, String> {
 /// O ambiente que o `xtask` põe nos processos que ele roda — o arquivo, e o
 /// nome como está escrito no `.env(…)` —, a lista fechada
 /// ([`linha_de_comando_do_xtask_fora`]): o diretório temporário da bancada
-/// do IC, a parte da suíte para a compilação do kernel, e o diretório de
+/// do IC, a parte e a lista de casos da suíte para a compilação do kernel, e o diretório de
 /// saída do modelo do SDK. Um novo muda a lista, e a mudança é revisada.
-const AMBIENTE_DOS_FILHOS: [(&str, &str); 3] = [
+const AMBIENTE_DOS_FILHOS: [(&str, &str); 4] = [
     ("xtask/src/icp.rs", "\"TMPDIR\""),
+    ("xtask/src/main.rs", "partes::CASOS_DA_SUITE"),
     ("xtask/src/main.rs", "partes::DA_SUITE"),
     ("xtask/src/sdk.rs", "\"CARGO_TARGET_DIR\""),
 ];
@@ -24102,6 +24128,7 @@ fn programas_do_disco() -> Result<Vec<(String, Vec<u8>)>, String> {
                 perfil: "release",
                 features: &[],
                 parte_da_suite: None,
+                lista_da_suite: None,
                 lock: &dir.join("Cargo.lock"),
             })?;
             // Todos contra o teto, os publicados também: chegam pela rede, e
@@ -36062,11 +36089,12 @@ fn quadro_fechado(linha: &str) -> bool {
 }
 
 fn test(arch: Arquitetura, release: bool, video: Video) -> Result<ExitCode, String> {
-    // A parte da suíte, lida antes de compilar — `DUKE_PARTE`, ver
-    // [`partes`]: uma parte que não se lê para aqui, e não vira "nenhum
-    // caso" nem "todos". Sem ela, a suíte inteira.
-    let parte = partes::pedida()?;
-    let artefato = build_da_suite(arch, release, parte)?;
+    // A parte da suíte, ou a lista de casos do filtro, lida antes de
+    // compilar — `DUKE_PARTE` ou `DUKE_CASOS`, ver [`partes`]: uma que não
+    // se lê para aqui, e não vira "nenhum caso" nem "todos". Sem as duas, a
+    // suíte inteira.
+    let recorte = partes::recorte_pedido()?;
+    let artefato = build_da_suite(arch, release, recorte.as_ref())?;
     println!(
         "[xtask] executando a suíte de testes no QEMU ({}, video {}{})\n",
         arch.nome(),
@@ -36074,7 +36102,11 @@ fn test(arch: Arquitetura, release: bool, video: Video) -> Result<ExitCode, Stri
             Video::Linear => "linear",
             Video::Virtio => "virtio",
         },
-        parte.map_or_else(String::new, |p| format!(", a parte {p}"))
+        match &recorte {
+            None => String::new(),
+            Some(partes::Recorte::Parte(p)) => format!(", a parte {p}"),
+            Some(partes::Recorte::Casos(l)) => format!(", filtrada por {} nomes", l.quantos()),
+        }
     );
 
     zerar_o_estado(arch)?;
@@ -36100,13 +36132,18 @@ fn test(arch: Arquitetura, release: bool, video: Video) -> Result<ExitCode, Stri
             // nenhum caso disse `FALHOU`: o laço que dissesse a falha e não a
             // contasse daria o placar cheio e o código do sucesso.
             let linhas = notaveis.lock().map(|l| l.clone()).unwrap_or_default();
-            match partes::conferir_a_suite(parte, linhas.iter().map(String::as_str)) {
+            match partes::conferir_o_recorte(recorte.as_ref(), linhas.iter().map(String::as_str)) {
                 Ok(a) => println!(
                     "\n[xtask] todos os testes passaram — {}, {} de {} casos",
-                    a.parte.map_or_else(
-                        || String::from("a suíte inteira"),
-                        |p| format!("a parte {p}")
-                    ),
+                    match (a.parte, a.lista) {
+                        (_, Some((nomes, _))) => format!(
+                            "a suíte FILTRADA pelos {nomes} nomes de {}: não vale como a suíte \
+                             inteira",
+                            partes::CASOS
+                        ),
+                        (Some(p), None) => format!("a parte {p}"),
+                        (None, None) => String::from("a suíte inteira"),
+                    },
                     a.rodados,
                     a.total
                 ),

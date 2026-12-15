@@ -34,6 +34,25 @@
 //! ICACHE-8, o kernel confere também, antes do placar, a conta do laço — os
 //! casos e os que reprovaram — contra a da função por onde ele roda cada
 //! caso, e reprova esse laço ali: esta conferência é a segunda, de fora.
+//!
+//! # O filtro da suíte: a lista de casos
+//!
+//! A outra forma de escolher os casos é uma lista de nomes, para a rodada
+//! direcionada de quem desenvolve — o V2 do `CLAUDE.md`, as mutações — e
+//! para a bissecção de uma regressão (`git bisect run`, ver
+//! `docs/DEPURACAO.md`). [`CASOS`] é o caminho de um arquivo com um nome de
+//! caso por linha; o `cargo xtask test` o lê e confere ([`lista_de_texto`]),
+//! e põe os nomes em [`CASOS_DA_SUITE`], pelo mesmo caminho da parte: só no
+//! build da suíte, e tirada do ambiente de todo outro. O kernel confere cada
+//! nome contra a tabela, roda os da lista e a cauda, e se anuncia
+//! **filtrado**, com a impressão da lista; o `xtask` confere o anúncio
+//! contra a lista que pediu ([`conferir_o_recorte`]) e diz, no verde, que a
+//! rodada não vale como a suíte inteira.
+//!
+//! A árvore não muda: o filtro de antes editava `kernel/src/testes.rs`, e
+//! um esquecido ia num commit. Uma lista e uma parte não se combinam, e a
+//! CI não usa a lista — o `cargo xtask invariantes` confere que nenhum
+//! workflow a cita ([`os_workflows_nao_filtram_a_suite`]).
 
 use protocolo::partes::{ErroDaParte, Parte};
 
@@ -43,6 +62,160 @@ pub(crate) const VARIAVEL: &str = "DUKE_PARTE";
 /// A variável da compilação da suíte que leva a parte ao kernel — o
 /// `option_env!` de `kernel/src/testes.rs`.
 pub(crate) const DA_SUITE: &str = "DUKE_PARTE_DA_SUITE";
+
+/// A variável do filtro da suíte: o caminho de um arquivo com a lista de
+/// casos, um nome por linha (ver [`lista_de_texto`]).
+pub(crate) const CASOS: &str = "DUKE_CASOS";
+
+/// A variável da compilação da suíte que leva a lista ao kernel — o
+/// `option_env!` de `kernel/src/testes.rs` —, os nomes separados por
+/// [`protocolo::partes::SEPARADOR_DA_LISTA`].
+pub(crate) const CASOS_DA_SUITE: &str = "DUKE_CASOS_DA_SUITE";
+
+/// Uma lista de casos da suíte, já conferida: o texto que vai ao kernel e
+/// quantos nomes ele tem.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Lista {
+    texto: String,
+    quantos: usize,
+}
+
+impl Lista {
+    /// Os nomes, separados por [`protocolo::partes::SEPARADOR_DA_LISTA`] —
+    /// o valor de [`CASOS_DA_SUITE`].
+    pub(crate) fn texto(&self) -> &str {
+        &self.texto
+    }
+
+    /// Quantos nomes a lista tem.
+    pub(crate) fn quantos(&self) -> usize {
+        self.quantos
+    }
+
+    /// A impressão que o kernel anuncia dela
+    /// ([`protocolo::partes::impressao_da_lista`]).
+    pub(crate) fn impressao(&self) -> u64 {
+        protocolo::partes::impressao_da_lista(&self.texto)
+    }
+}
+
+/// A lista de casos do conteúdo de um arquivo: um nome por linha, sem os
+/// espaços e o `\r` das pontas; as linhas vazias e as que começam com `#`
+/// ficam de fora. Recusa a lista sem nome nenhum, o nome repetido e o que
+/// não é ASCII visível — os nomes da suíte são ASCII —: uma lista que não
+/// se lê não vira a suíte inteira nem nenhum caso. Se cada nome é o de um
+/// caso quem confere é o kernel, que tem a tabela: um que não é reprova a
+/// suíte antes do primeiro caso.
+pub(crate) fn lista_de_texto(conteudo: &str) -> Result<Lista, String> {
+    let mut nomes: Vec<&str> = Vec::new();
+    for (n, linha) in conteudo.lines().enumerate() {
+        let nome = linha.trim();
+        if nome.is_empty() || nome.starts_with('#') {
+            continue;
+        }
+        if let Some(c) = nome.chars().find(|c| !(' '..='~').contains(c)) {
+            return Err(format!(
+                "{CASOS}: a linha {} tem {c:?}, e os nomes da suíte são ASCII visível",
+                n + 1
+            ));
+        }
+        if nomes.contains(&nome) {
+            return Err(format!(
+                "{CASOS}: o nome `{nome}`, da linha {}, já está na lista",
+                n + 1
+            ));
+        }
+        nomes.push(nome);
+    }
+    if nomes.is_empty() {
+        return Err(format!(
+            "{CASOS}: a lista não tem nome nenhum — sem a variável, a suíte inteira"
+        ));
+    }
+    let mut texto = String::new();
+    for (i, nome) in nomes.iter().enumerate() {
+        if i > 0 {
+            texto.push(protocolo::partes::SEPARADOR_DA_LISTA);
+        }
+        texto.push_str(nome);
+    }
+    Ok(Lista {
+        texto,
+        quantos: nomes.len(),
+    })
+}
+
+/// O que escolhe os casos da suíte numa rodada: uma parte ([`VARIAVEL`]) ou
+/// uma lista ([`CASOS`]). Sem nenhum, a suíte inteira.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Recorte {
+    Parte(Parte),
+    Casos(Lista),
+}
+
+impl Recorte {
+    /// A parte, se o recorte é uma.
+    pub(crate) fn parte(&self) -> Option<Parte> {
+        match self {
+            Recorte::Parte(p) => Some(*p),
+            Recorte::Casos(_) => None,
+        }
+    }
+
+    /// A lista, se o recorte é uma.
+    pub(crate) fn lista(&self) -> Option<&Lista> {
+        match self {
+            Recorte::Parte(_) => None,
+            Recorte::Casos(l) => Some(l),
+        }
+    }
+}
+
+/// O recorte da suíte que esta rodada pede: a parte de [`VARIAVEL`] ou a
+/// lista do arquivo de [`CASOS`] — as duas juntas são recusadas —, ou
+/// nenhum, sem as duas. Só o `cargo xtask test` o lê; os outros comandos
+/// que compilam a suíte leem só a parte, e recusam a lista
+/// ([`sem_a_lista`]).
+pub(crate) fn recorte_pedido() -> Result<Option<Recorte>, String> {
+    let parte = pedida()?;
+    let lista = match std::env::var_os(CASOS) {
+        None => None,
+        Some(caminho) => {
+            let conteudo = std::fs::read_to_string(&caminho).map_err(|e| {
+                format!(
+                    "{CASOS}={}: não se lê a lista de casos: {e}",
+                    caminho.to_string_lossy()
+                )
+            })?;
+            Some(lista_de_texto(&conteudo)?)
+        }
+    };
+    recorte_de(parte, lista)
+}
+
+/// [`recorte_pedido`], da parte e da lista já lidas.
+fn recorte_de(parte: Option<Parte>, lista: Option<Lista>) -> Result<Option<Recorte>, String> {
+    match (parte, lista) {
+        (Some(p), Some(_)) => Err(format!(
+            "{VARIAVEL}={p} e {CASOS} juntos: uma parte e uma lista de casos não se combinam"
+        )),
+        (Some(p), None) => Ok(Some(Recorte::Parte(p))),
+        (None, Some(l)) => Ok(Some(Recorte::Casos(l))),
+        (None, None) => Ok(None),
+    }
+}
+
+/// Recusa [`CASOS`] num comando que não filtra a suíte: `comando` a
+/// compilaria inteira, e quem pediu a lista leria o verde dela como o da
+/// lista — ou o contrário.
+pub(crate) fn sem_a_lista(comando: &str) -> Result<(), String> {
+    match std::env::var_os(CASOS) {
+        None => Ok(()),
+        Some(_) => Err(format!(
+            "{CASOS} só vale no `cargo xtask test`: o `{comando}` não filtra a suíte"
+        )),
+    }
+}
 
 /// A parte desta rodada, de [`VARIAVEL`] — ou nenhuma, sem a variável.
 pub(crate) fn pedida() -> Result<Option<Parte>, String> {
@@ -136,6 +309,9 @@ pub(crate) fn descrever(parte: Option<Parte>, total: usize) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Anuncio {
     pub(crate) parte: Option<Parte>,
+    /// A lista de casos, se a suíte é filtrada: quantos nomes e a impressão
+    /// dela ([`Lista::impressao`]).
+    pub(crate) lista: Option<(usize, u64)>,
     pub(crate) rodados: usize,
     pub(crate) total: usize,
 }
@@ -143,16 +319,31 @@ pub(crate) struct Anuncio {
 /// O anúncio de uma linha da saída da suíte, se ela é o anúncio:
 /// `  suite de testes :: <arquitetura> :: <total> casos`, a suíte inteira,
 /// ou `  suite de testes :: <arquitetura> :: parte <k> de <n>: <rodados> de
-/// <total> casos` — como `testes::executar_todos` a escreve.
+/// <total> casos`, ou, filtrada por uma lista, `  suite de testes ::
+/// <arquitetura> :: filtrada <nomes> nomes <impressão>: <rodados> de <total>
+/// casos` — como `testes::executar_todos` a escreve.
 pub(crate) fn ler_o_anuncio(linha: &str) -> Option<Anuncio> {
     let (_, resto) = linha.trim_end().split_once("suite de testes :: ")?;
     let (_arquitetura, resto) = resto.split_once(" :: ")?;
     let numero = |texto: &str| texto.parse::<usize>().ok();
+    if let Some(resto) = resto.strip_prefix("filtrada ") {
+        let (nomes, resto) = resto.split_once(" nomes ")?;
+        let (impressao, resto) = resto.split_once(": ")?;
+        let impressao = u64::from_str_radix(impressao.strip_prefix("0x")?, 16).ok()?;
+        let (rodados, resto) = resto.split_once(" de ")?;
+        return Some(Anuncio {
+            parte: None,
+            lista: Some((numero(nomes)?, impressao)),
+            rodados: numero(rodados)?,
+            total: numero(resto.strip_suffix(" casos")?)?,
+        });
+    }
     match resto.strip_prefix("parte ") {
         None => {
             let total = numero(resto.strip_suffix(" casos")?)?;
             Some(Anuncio {
                 parte: None,
+                lista: None,
                 rodados: total,
                 total,
             })
@@ -164,6 +355,7 @@ pub(crate) fn ler_o_anuncio(linha: &str) -> Option<Anuncio> {
             let total = numero(resto.strip_suffix(" casos")?)?;
             Some(Anuncio {
                 parte: Some(Parte::nova(numero(k)?, numero(n)?)?),
+                lista: None,
                 rodados: numero(rodados)?,
                 total,
             })
@@ -219,6 +411,20 @@ pub(crate) fn conferir_a_suite<'a>(
     pedida: Option<Parte>,
     linhas: impl IntoIterator<Item = &'a str>,
 ) -> Result<Anuncio, String> {
+    conferir_o_recorte(pedida.map(Recorte::Parte).as_ref(), linhas)
+}
+
+/// [`conferir_a_suite`], com o recorte pedido — a parte, ou a lista de
+/// casos do filtro: o anúncio diz a mesma lista — a quantidade de nomes e
+/// a impressão dela —, e os casos que roda não são menos que os nomes.
+pub(crate) fn conferir_o_recorte<'a>(
+    pedido: Option<&Recorte>,
+    linhas: impl IntoIterator<Item = &'a str>,
+) -> Result<Anuncio, String> {
+    let pedida = pedido.and_then(Recorte::parte);
+    let lista_pedida = pedido
+        .and_then(Recorte::lista)
+        .map(|l| (l.quantos(), l.impressao()));
     let mut anuncios = Vec::new();
     let mut placares = Vec::new();
     let mut falharam = Vec::new();
@@ -231,16 +437,15 @@ pub(crate) fn conferir_a_suite<'a>(
             falharam.push(linha.trim());
         }
     }
-    let pedido = pedida.map_or_else(
-        || String::from("a suíte inteira"),
-        |p| format!("a parte {p}"),
-    );
-    let anunciada = |a: &Anuncio| {
-        a.parte.map_or_else(
-            || String::from("a suíte inteira"),
-            |p| format!("a parte {p}"),
-        )
+    let descrita = |parte: Option<Parte>, lista: Option<(usize, u64)>| match (parte, lista) {
+        (_, Some((nomes, impressao))) => {
+            format!("a lista de {nomes} nomes de impressão {impressao:#018x}")
+        }
+        (Some(p), None) => format!("a parte {p}"),
+        (None, None) => String::from("a suíte inteira"),
     };
+    let pedido = descrita(pedida, lista_pedida);
+    let anunciada = |a: &Anuncio| descrita(a.parte, a.lista);
     let [anuncio] = anuncios.as_slice() else {
         return Err(if anuncios.is_empty() {
             format!(
@@ -253,7 +458,7 @@ pub(crate) fn conferir_a_suite<'a>(
             )
         });
     };
-    if anuncio.parte != pedida {
+    if anuncio.parte != pedida || anuncio.lista != lista_pedida {
         return Err(format!(
             "pediu {pedido}, e o kernel anunciou {}: o ELF que rodou não é o desta compilação",
             anunciada(anuncio)
@@ -269,6 +474,19 @@ pub(crate) fn conferir_a_suite<'a>(
         // regra tiraria dela —, e um anúncio menor é outra regra.
         return Err(format!(
             "o kernel anunciou {} casos para {}, menos que os {esperado} da regra sobre {}",
+            anuncio.rodados,
+            anunciada(anuncio),
+            anuncio.total
+        ));
+    }
+    if let Some((nomes, _)) = anuncio.lista
+        && (anuncio.rodados < nomes || anuncio.rodados > anuncio.total)
+    {
+        // Cada nome da lista é o de um caso, da tabela ou da cauda, e a
+        // cauda roda inteira: os que rodam são ao menos os nomes, e não
+        // passam da suíte.
+        return Err(format!(
+            "o kernel anunciou {} casos para {}, de {}",
             anuncio.rodados,
             anunciada(anuncio),
             anuncio.total
@@ -326,6 +544,7 @@ pub(crate) fn conferir_as_matrizes() -> Result<std::process::ExitCode, String> {
         let (g, f) = matrizes_com_partes(nome, &texto);
         grupos.extend(g);
         fora.extend(f);
+        fora.extend(os_workflows_nao_filtram_a_suite(nome, &texto));
     }
     if fora.is_empty() {
         println!(
@@ -339,6 +558,21 @@ pub(crate) fn conferir_as_matrizes() -> Result<std::process::ExitCode, String> {
         }
         Ok(std::process::ExitCode::FAILURE)
     }
+}
+
+/// Se o workflow `nome` cita o filtro da suíte ([`CASOS`] ou
+/// [`CASOS_DA_SUITE`]): a CI roda a suíte inteira, ou as partes dela, e
+/// nunca uma lista — um verde de poucos casos não passaria pelo de todos.
+pub(crate) fn os_workflows_nao_filtram_a_suite(nome: &str, texto: &str) -> Option<String> {
+    texto.lines().enumerate().find_map(|(n, linha)| {
+        linha.contains(CASOS).then(|| {
+            format!(
+                ".github/workflows/{nome}:{}: cita {CASOS}, o filtro da suíte — a CI roda a \
+                 suíte inteira ou as partes dela, nunca uma lista de casos",
+                n + 1
+            )
+        })
+    })
 }
 
 /// As chaves de uma entrada da matriz que dizem o que se divide em partes:
@@ -756,6 +990,7 @@ mod testes {
             ler_o_anuncio("  suite de testes :: x86_64 :: 989 casos"),
             Some(Anuncio {
                 parte: None,
+                lista: None,
                 rodados: 989,
                 total: 989
             })
@@ -764,6 +999,7 @@ mod testes {
             ler_o_anuncio("  suite de testes :: aarch64 :: parte 2 de 40: 31 de 987 casos\r"),
             Some(Anuncio {
                 parte: parte(2, 40),
+                lista: None,
                 rodados: 31,
                 total: 987
             })
@@ -811,6 +1047,7 @@ mod testes {
             conferir_a_suite(parte(1, 40), s.iter().copied()),
             Ok(Anuncio {
                 parte: parte(1, 40),
+                lista: None,
                 rodados: 32,
                 total: 989
             })
@@ -990,7 +1227,7 @@ mod testes {
         use std::ffi::{OsStr, OsString};
         let ambiente = |p: Option<Parte>| -> Vec<(OsString, Option<OsString>)> {
             let mut cargo = std::process::Command::new("cargo");
-            super::super::ambiente_do_kernel(&mut cargo, p);
+            super::super::ambiente_do_kernel(&mut cargo, p.map(Recorte::Parte).as_ref());
             cargo
                 .get_envs()
                 .map(|(k, v)| (k.to_owned(), v.map(OsStr::to_owned)))
@@ -1013,9 +1250,195 @@ mod testes {
             false,
             &[],
             None,
-            parte(1, 2),
+            parte(1, 2).map(Recorte::Parte).as_ref(),
         );
         assert!(fora.is_err_and(|e| e.contains("modo-teste")));
+        // A lista de casos, também: só na compilação da suíte.
+        let lista = Recorte::Casos(lista_de_texto("pilha: estouro e detectado").unwrap());
+        let fora = super::super::compilar_o_kernel_com(
+            super::super::Arquitetura::X86_64,
+            false,
+            &[],
+            None,
+            Some(&lista),
+        );
+        assert!(fora.is_err_and(|e| e.contains("modo-teste")));
+    }
+
+    /// A lista do filtro se lê do arquivo: um nome por linha, sem as pontas,
+    /// sem as vazias e os comentários; e recusa a vazia, o nome repetido e o
+    /// que não é ASCII visível. O texto que vai ao kernel junta os nomes
+    /// pela quebra de linha, e a impressão é a dele.
+    #[test]
+    fn a_lista_de_casos_se_le_e_recusa_o_que_nao_se_le() {
+        let l = lista_de_texto(
+            "# o V2 do lote\n  pedir: a serie que sai da vaga por dentro \r\n\n\
+             tpm: a auditoria nao gasta o contador; mensagem, operacao e boot gastam um cada\n",
+        )
+        .unwrap();
+        assert_eq!(l.quantos(), 2);
+        assert_eq!(
+            l.texto(),
+            "pedir: a serie que sai da vaga por dentro\ntpm: a auditoria nao gasta o contador; \
+             mensagem, operacao e boot gastam um cada"
+        );
+        assert_eq!(
+            l.impressao(),
+            protocolo::partes::impressao_da_lista(l.texto())
+        );
+        for (ruim, motivo) in [
+            ("", "nome nenhum"),
+            ("# so um comentario\n\n   \n", "nome nenhum"),
+            ("a: um\nb: dois\n a: um \n", "já está na lista"),
+            ("a: um\nconfiguração: a raiz\n", "ASCII"),
+            ("a: um\tdois\n", "ASCII"),
+        ] {
+            let erro = lista_de_texto(ruim).unwrap_err();
+            assert!(
+                erro.contains(motivo) && erro.contains(CASOS),
+                "{ruim:?}: {erro}"
+            );
+        }
+    }
+
+    /// Uma parte e uma lista juntas são recusadas: as duas escolhem os
+    /// casos. Cada uma sozinha é o recorte dela.
+    #[test]
+    fn a_parte_e_a_lista_nao_se_combinam() {
+        let l = lista_de_texto("a: um").unwrap();
+        let erro = recorte_de(parte(1, 2), Some(l.clone())).unwrap_err();
+        assert!(erro.contains(VARIAVEL) && erro.contains(CASOS), "{erro}");
+        assert_eq!(
+            recorte_de(parte(1, 2), None),
+            Ok(Some(Recorte::Parte(parte(1, 2).unwrap())))
+        );
+        assert_eq!(
+            recorte_de(None, Some(l.clone())),
+            Ok(Some(Recorte::Casos(l)))
+        );
+        assert_eq!(recorte_de(None, None), Ok(None));
+    }
+
+    /// A lista vai para a compilação da suíte pelo mesmo caminho da parte:
+    /// com ela, só a variável dela, com o texto; com a parte, a da lista
+    /// sai; sem nenhuma, as duas saem.
+    #[test]
+    fn a_lista_so_vai_para_a_compilacao_da_suite() {
+        use std::ffi::{OsStr, OsString};
+        let ambiente = |r: Option<&Recorte>| -> Vec<(OsString, Option<OsString>)> {
+            let mut cargo = std::process::Command::new("cargo");
+            super::super::ambiente_do_kernel(&mut cargo, r);
+            cargo
+                .get_envs()
+                .map(|(k, v)| (k.to_owned(), v.map(OsStr::to_owned)))
+                .collect()
+        };
+        let l = lista_de_texto("a: um\nb: dois").unwrap();
+        let com = ambiente(Some(&Recorte::Casos(l)));
+        assert!(
+            com.contains(&(
+                OsString::from(CASOS_DA_SUITE),
+                Some(OsString::from("a: um\nb: dois"))
+            )),
+            "{com:?}"
+        );
+        assert!(com.contains(&(OsString::from(DA_SUITE), None)), "{com:?}");
+        let da_parte = ambiente(parte(2, 3).map(Recorte::Parte).as_ref());
+        assert!(
+            da_parte.contains(&(OsString::from(CASOS_DA_SUITE), None)),
+            "{da_parte:?}"
+        );
+        let sem = ambiente(None);
+        assert!(
+            sem.contains(&(OsString::from(CASOS_DA_SUITE), None)),
+            "{sem:?}"
+        );
+        assert!(sem.contains(&(OsString::from(DA_SUITE), None)), "{sem:?}");
+    }
+
+    /// O anúncio da suíte filtrada se lê, com a quantidade de nomes e a
+    /// impressão; e a conferência passa só com a mesma lista: a de outra
+    /// lista, a suíte inteira no lugar da filtrada, a filtrada no lugar da
+    /// inteira ou de uma parte, e o anúncio de menos casos que os nomes
+    /// reprovam.
+    #[test]
+    fn a_suite_filtrada_se_confere_contra_a_lista_pedida() {
+        let l = lista_de_texto("a: um\nb: dois\nc: tres").unwrap();
+        let impressao = l.impressao();
+        let anuncio = format!(
+            "  suite de testes :: x86_64 :: filtrada 3 nomes {impressao:#018x}: 5 de 1346 casos\r"
+        );
+        assert_eq!(
+            ler_o_anuncio(&anuncio),
+            Some(Anuncio {
+                parte: None,
+                lista: Some((3, impressao)),
+                rodados: 5,
+                total: 1346
+            })
+        );
+        let pedido = Recorte::Casos(l.clone());
+        let filtrada = [anuncio.as_str(), "  5 de 5 passaram"];
+        assert!(conferir_o_recorte(Some(&pedido), filtrada.iter().copied()).is_ok());
+        // Outra lista, com a mesma quantidade de nomes.
+        let outra = Recorte::Casos(lista_de_texto("a: um\nb: dois\nd: quatro").unwrap());
+        let erro = conferir_o_recorte(Some(&outra), filtrada.iter().copied()).unwrap_err();
+        assert!(erro.contains("não é o desta compilação"), "{erro}");
+        // A filtrada no lugar da inteira, e no de uma parte.
+        let erro = conferir_o_recorte(None, filtrada.iter().copied()).unwrap_err();
+        assert!(
+            erro.contains("a suíte inteira") && erro.contains("a lista de 3"),
+            "{erro}"
+        );
+        assert!(conferir_a_suite(parte(1, 2), filtrada.iter().copied()).is_err());
+        // A inteira no lugar da filtrada.
+        let inteira = [
+            "  suite de testes :: x86_64 :: 1346 casos",
+            "  1346 de 1346 passaram",
+        ];
+        let erro = conferir_o_recorte(Some(&pedido), inteira.iter().copied()).unwrap_err();
+        assert!(erro.contains("não é o desta compilação"), "{erro}");
+        // Menos casos que os nomes, ou mais que a suíte.
+        for (rodados, total) in [(2, 1346), (1347, 1346)] {
+            let menos = format!(
+                "  suite de testes :: x86_64 :: filtrada 3 nomes {impressao:#018x}: {rodados} de {total} casos"
+            );
+            let placar = format!("  {rodados} de {rodados} passaram");
+            let s = [menos.as_str(), placar.as_str()];
+            let erro = conferir_o_recorte(Some(&pedido), s.iter().copied()).unwrap_err();
+            assert!(erro.contains("o kernel anunciou"), "{erro}");
+        }
+        // E o placar de outro tamanho.
+        let s = [anuncio.as_str(), "  4 de 5 passaram"];
+        assert!(conferir_o_recorte(Some(&pedido), s.iter().copied()).is_err());
+        for nao in [
+            "  suite de testes :: x86_64 :: filtrada 3 nomes: 5 de 9 casos",
+            "  suite de testes :: x86_64 :: filtrada 3 nomes 12ab: 5 de 9 casos",
+            "  suite de testes :: x86_64 :: filtrada tres nomes 0x12ab: 5 de 9 casos",
+        ] {
+            assert_eq!(ler_o_anuncio(nao), None, "{nao}");
+        }
+    }
+
+    /// Nenhum workflow da CI cita o filtro; um que o citasse é apontado.
+    #[test]
+    fn a_ci_nao_filtra_a_suite() {
+        let dir = super::super::raiz_do_projeto().join(".github/workflows");
+        for e in std::fs::read_dir(&dir).expect("workflows").flatten() {
+            let nome = e.file_name().to_string_lossy().into_owned();
+            let texto = std::fs::read_to_string(e.path()).expect("workflow");
+            assert_eq!(
+                os_workflows_nao_filtram_a_suite(&nome, &texto),
+                None,
+                "{nome}"
+            );
+        }
+        let fora = os_workflows_nao_filtram_a_suite(
+            "ci.yml",
+            "jobs:\n  t:\n    steps:\n      - env:\n          DUKE_CASOS: lista.txt\n",
+        )
+        .unwrap();
+        assert!(fora.contains("ci.yml:5") && fora.contains(CASOS), "{fora}");
     }
 
     /// O nome da variável da compilação é o mesmo dos dois lados: o
@@ -1035,6 +1458,15 @@ mod testes {
             !testes.contains("option_env!(\"DUKE_PARTE\")")
                 && !testes.contains("env!(\"DUKE_PARTE\")"),
             "o kernel lê DUKE_PARTE direto"
+        );
+        // E a lista do filtro, pelo mesmo caminho.
+        assert!(
+            testes.contains(&format!("option_env!(\"{CASOS_DA_SUITE}\")")),
+            "o kernel não lê {CASOS_DA_SUITE}"
+        );
+        assert!(
+            !testes.contains(&format!("env!(\"{CASOS}\")")),
+            "o kernel lê {CASOS} direto"
         );
     }
 

@@ -109,6 +109,7 @@ pub(crate) fn compilar(arch: Arquitetura) -> Result<PathBuf, String> {
         perfil: "debug",
         features: &[],
         parte_da_suite: None,
+        lista_da_suite: None,
         lock: &dir.join("Cargo.lock"),
     })?;
     println!(
