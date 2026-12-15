@@ -1755,8 +1755,8 @@ pub(super) fn enlace_a_origem_recusa() -> Resultado {
         // permissão passa, a segunda não.
         let sem_remote = super::politica_trocada(&[
             (
-                "fabric.offer fabric.send fabric.stream fabric.remote device.pair device.forget\nrecurso operador",
-                "fabric.offer fabric.send fabric.stream device.pair device.forget\nrecurso operador",
+                "fabric.offer fabric.send fabric.stream fabric.remote fabric.accepted device.pair device.forget\nrecurso operador",
+                "fabric.offer fabric.send fabric.stream fabric.accepted device.pair device.forget\nrecurso operador",
             ),
             (
                 "recurso operador fabric.remote dispositivo:par dispositivo:par-2\n",
@@ -1865,6 +1865,92 @@ pub(super) fn enlace_a_origem_e_a_revogacao() -> Resultado {
     })
 }
 
+/// A I-4a no enlace: a resposta é de quem o pedido foi. A pergunta
+/// respondida e lida leva a chave do dispositivo que respondeu e a relação
+/// inteira (`key`, `relation`). Respondida e ainda não lida, o nome passa a
+/// outro dispositivo — a relação desfeita pela Pessoa e o nome registrado de
+/// novo com outra chave, e a mesma relação —: executada de novo pelo gate, a
+/// pergunta não ouve a resposta do dispositivo de antes como a do nome de
+/// agora — `CONFLICT`, sem `remote` —, e a seguinte vai ao dispositivo de
+/// agora. (Mata a mutação da tabela que devolve a resposta sem conferir o
+/// dispositivo e a relação, e a da resposta sem a chave ou sem a relação.)
+pub(super) fn enlace_a_resposta_e_de_quem_o_pedido_foi() -> Resultado {
+    com_o_enlace(|| {
+        let (sessao, bia) = pessoa_com_sessao("bia", "operador")?;
+        let par = sigilo::publica_de(&PAR_DA_ORIGEM);
+        let outro = chave_de_dispositivo(9);
+        let registrar = |chave: &[u8; 32]| {
+            let p = registro_de_dispositivo(
+                chave,
+                "par",
+                bia,
+                "dispositivo",
+                Some("tcp:10.0.2.100:7071"),
+                Some(RELACAO),
+            );
+            admin("device.register", &p, None).map(|_| ())
+        };
+        registrar(&par)?;
+        let quem = crate::autorizacao::Chamador::Pessoa(sessao);
+        let linha = super::pedido_rpc(
+            "fabric.discover",
+            &alloc::format!(
+                r#"{{"device":"dispositivo:par","intent":"{}"}}"#,
+                super::INTENCAO_DA_MALHA
+            ),
+        );
+        let resposta = alloc::format!(
+            r#"{{"jsonrpc":"2.0","id":1,"result":{{"ok":true,"intent":"{}","endpoints":[]}}}}"#,
+            super::INTENCAO_DA_MALHA
+        );
+        // O pedido decidido, levado ao par e respondido; quem pediu acorda.
+        let levar = || -> Resultado {
+            let espera = crate::nativo::responder_suspensivel_de_teste(quem, &linha)
+                .err()
+                .ok_or("o pedido a outro dispositivo nao suspendeu")?;
+            let t = crate::enlace::tomar().ok_or("o pedido nao entrou na fila")?;
+            let mut via = ParQueResponde::novo(PAR_DA_ORIGEM, Some(resposta.as_str()));
+            crate::enlace::levar_pela_via_de_teste(&t, &mut via);
+            if espera.conferir(None) != Some(crate::rede::espera::Desfecho::Chegou) {
+                return Err("quem esperava nao acordou com a resposta do par");
+            }
+            Ok(())
+        };
+        levar()?;
+        let r = crate::nativo::responder_de_teste(quem, &linha);
+        let res = Json(r.as_bytes()).member("result");
+        let campo = |c: &str| res.and_then(|r| r.member(c)).and_then(|v| v.as_str());
+        if codigo_do_envelope(&r) != "ALLOW"
+            || campo("key") != Some(sigilo::hex(&par).as_str())
+            || campo("relation") != Some(RELACAO)
+        {
+            crate::log_error!("teste", "{}", r);
+            return Err("a resposta do par nao trouxe a chave e a relacao de quem respondeu");
+        }
+        // De novo, respondida e não lida; o nome passa a outro dispositivo.
+        levar()?;
+        let f = super::fs_pedir(quem, "device.forget", r#"{"device":"dispositivo:par"}"#);
+        if !f.contains(r#""forgotten":true"#) {
+            crate::log_error!("teste", "{}", f);
+            return Err("device.forget nao passou");
+        }
+        registrar(&outro)?;
+        let r = crate::nativo::responder_de_teste(quem, &linha);
+        if codigo_do_envelope(&r) != "CONFLICT" || r.contains(r#""remote""#) {
+            crate::log_error!("teste", "{}", r);
+            return Err("a resposta do dispositivo de antes foi lida como a do nome de agora");
+        }
+        // A pergunta seguinte é nova, e vai ao dispositivo de agora.
+        let _espera = crate::nativo::responder_suspensivel_de_teste(quem, &linha)
+            .err()
+            .ok_or("a pergunta seguinte nao foi ao par de agora")?;
+        if !core::iter::from_fn(crate::enlace::tomar).any(|t| t.dispositivo == outro) {
+            return Err("a pergunta seguinte nao entrou na fila para o dispositivo de agora");
+        }
+        Ok(())
+    })
+}
+
 /// O par de teste da origem que, ao receber o aperto, faz `no_aperto`
 /// antes de responder: o que muda no meio da conversa do serviço.
 struct ParQueMexeNoAperto<F: FnOnce()> {
@@ -1951,8 +2037,8 @@ pub(super) fn enlace_a_origem_reconfirma_no_commit() -> Resultado {
         // Uma política que não se lê não troca nada — e o caso diz por quê.
         match super::politica_trocada(&[
             (
-                "fabric.offer fabric.send fabric.stream fabric.remote device.pair device.forget\nrecurso operador",
-                "fabric.offer fabric.send fabric.stream device.pair device.forget\nrecurso operador",
+                "fabric.offer fabric.send fabric.stream fabric.remote fabric.accepted device.pair device.forget\nrecurso operador",
+                "fabric.offer fabric.send fabric.stream fabric.accepted device.pair device.forget\nrecurso operador",
             ),
             (
                 "recurso operador fabric.remote dispositivo:par dispositivo:par-2\n",

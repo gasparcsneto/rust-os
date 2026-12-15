@@ -1700,3 +1700,322 @@ pub(super) fn handoff_origem_o_retomado_com_o_toma() -> Resultado {
         r.and(fim)
     })
 }
+
+// ---------------------------------------------------------------------------
+// A I-4a — o handoff fixado no dispositivo e na relação da escolha
+// ---------------------------------------------------------------------------
+
+/// O dispositivo de teste que toma o nome do par depois da escolha: outra
+/// chave.
+const QUEM_TOMA_O_NOME: u8 = 9;
+
+/// A relação de um pareamento novo com o mesmo nome.
+const RELACAO_NOVA: &str = "f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3";
+
+/// A Pessoa desfaz a relação com o par, pelo nome (`device.forget`).
+fn esquecer_o_par(ela: &Ela) -> Resultado {
+    let r = fs_pedir(
+        ela.chamador(),
+        "device.forget",
+        &format!(r#"{{"device":"dispositivo:{NOME_DO_PAR}"}}"#),
+    );
+    if !r.contains(r#""forgotten":true"#) {
+        crate::log_error!("teste", "{}", r);
+        return Err("device.forget nao passou");
+    }
+    Ok(())
+}
+
+/// Espera a origem dizer, depois de `desde`, a linha `handoff <id> <fim>` —
+/// `duvida`, `consulta recusada: <codigo>`.
+fn esperar_a_linha(a: &A, desde: u64, fim: &str) -> Resultado {
+    let prefixo = format!("{}: handoff ", a.atv.nome);
+    esperar_no_par(
+        || {
+            ditas_na_malha(desde, &prefixo)
+                .iter()
+                .any(|l| l.ends_with(fim))
+        },
+        TETO,
+    )
+    .map_err(|_| {
+        crate::log_error!("teste", "esperava `handoff <id> {}`", fim);
+        "a origem nao disse o que se esperava do handoff"
+    })
+}
+
+/// A Pessoa clica em Conferir, na dúvida, e a abertura da `CONSULTA` é
+/// recusada com `codigo`: nenhum fluxo de consulta abriu — o id do handoff não
+/// foi a ninguém —, e a origem continua na dúvida, com a recusa na janela.
+fn conferir_recusado(a: &A, codigo: &str) -> Resultado {
+    let desde = crate::log::total_emitidos();
+    a.clicar("Conferir")?;
+    esperar_a_linha(a, desde, &format!("consulta recusada: {codigo}"))?;
+    let prefixo = format!("{}: handoff ", a.atv.nome);
+    if ditas_na_malha(desde, &prefixo)
+        .iter()
+        .any(|l| l.contains(" consulta no fluxo "))
+    {
+        return Err("a CONSULTA abriu um fluxo depois da recusa");
+    }
+    a.esperar_situacao(&format!("nao abri: {codigo}"))?;
+    a.esperar_situacao("nao sei se continuou em par")
+}
+
+/// HO45 — o `stream.open` fixado, no kernel: com `expect_key` e
+/// `expect_relation` — a chave do dispositivo e a relação que a descoberta deu
+/// —, o fluxo ao par só abre se o nome, decidido agora pelo gate, ainda é
+/// daquela chave **e** daquela relação. Outra chave com a mesma relação, ou a
+/// mesma chave com outra relação: `CONFLICT`, e nada entra na tabela. Os dois
+/// vão juntos e só com `device`, e a forma errada é recusada
+/// (`INVALID_ARGUMENT`) — nunca ignorada. (Mata as mutações da conferência
+/// tirada do kernel, da que compara só a chave e da que compara só a relação,
+/// e a do par que aceita um só dos dois.)
+pub(super) fn handoff_origem_o_dispositivo_fixado() -> Resultado {
+    com_o_par(|| {
+        let (autoridade, _) = bia_no_teclado()?;
+        let p = Ponta::lancar(autoridade)?;
+        let r = (|| -> Resultado {
+            let chave = sigilo::hex(&super::enlace::chave_de_dispositivo(DO_PAR));
+            let outra = sigilo::hex(&super::enlace::chave_de_dispositivo(QUEM_TOMA_O_NOME));
+            let abrir = |device: bool, extra: &str| {
+                let device = if device {
+                    format!(r#","device":"dispositivo:{NOME_DO_PAR}""#)
+                } else {
+                    String::new()
+                };
+                fs_pedir(
+                    p.quem(),
+                    "stream.open",
+                    &format!(
+                        r#"{{"endpoint":"e0e0e0e0e0e0e0e0:7","intent":"imagem.compartilhar"{device}{extra}}}"#
+                    ),
+                )
+            };
+            // A chave em maiúsculas, e com um `+` no lugar de um dígito: a
+            // leitura do número aceitaria as duas, e nenhuma é a forma.
+            let maiuscula = chave.to_uppercase();
+            if maiuscula == chave {
+                return Err("a chave de teste nao tem letra para a forma maiuscula");
+            }
+            let com_mais = format!("+{}", &chave[1..]);
+            let antes = crate::fluxo::contagem();
+            let antes_da_auditoria = crate::autorizacao::ultimo_registro();
+            let casos = [
+                (
+                    true,
+                    format!(r#","expect_key":"{chave}""#),
+                    "INVALID_ARGUMENT",
+                ),
+                (
+                    true,
+                    format!(r#","expect_key":"{maiuscula}","expect_relation":"{RELACAO}""#),
+                    "INVALID_ARGUMENT",
+                ),
+                (
+                    true,
+                    format!(r#","expect_key":"{com_mais}","expect_relation":"{RELACAO}""#),
+                    "INVALID_ARGUMENT",
+                ),
+                (
+                    true,
+                    format!(r#","expect_relation":"{RELACAO}""#),
+                    "INVALID_ARGUMENT",
+                ),
+                (
+                    true,
+                    format!(
+                        r#","expect_key":"{}","expect_relation":"{RELACAO}""#,
+                        &chave[..62]
+                    ),
+                    "INVALID_ARGUMENT",
+                ),
+                // O começo da relação, como o `from.relation` o mostra, não é
+                // a relação.
+                (
+                    true,
+                    format!(
+                        r#","expect_key":"{chave}","expect_relation":"{}""#,
+                        &RELACAO[..8]
+                    ),
+                    "INVALID_ARGUMENT",
+                ),
+                (
+                    false,
+                    format!(r#","expect_key":"{chave}","expect_relation":"{RELACAO}""#),
+                    "INVALID_ARGUMENT",
+                ),
+                (
+                    true,
+                    format!(r#","expect_key":"{outra}","expect_relation":"{RELACAO}""#),
+                    "CONFLICT",
+                ),
+                (
+                    true,
+                    format!(r#","expect_key":"{chave}","expect_relation":"{RELACAO_NOVA}""#),
+                    "CONFLICT",
+                ),
+            ];
+            for (device, extra, codigo) in &casos {
+                let r = abrir(*device, extra);
+                if !super::recusa_de_mensagem(&r, codigo) || fs_texto(&r, "stream").is_some() {
+                    crate::log_error!("teste", "{} -> {}", extra, r);
+                    return Err("o stream.open fixado nao recusou o que devia");
+                }
+            }
+            if crate::fluxo::contagem() != antes {
+                return Err("uma abertura recusada deixou um fluxo na tabela");
+            }
+            // Cada forma errada foi gravada, com o motivo dela.
+            let invalidas = casos
+                .iter()
+                .filter(|(_, _, codigo)| *codigo == "INVALID_ARGUMENT")
+                .count();
+            let gravadas = super::registros_depois(antes_da_auditoria, |e| {
+                e.metodo == "stream.open"
+                    && e.codigo == politica::Codigo::InvalidArgument
+                    && e.detalhe.contains("expect_")
+            });
+            if gravadas.len() != invalidas {
+                crate::log_error!(
+                    "teste",
+                    "{} de {}: {:?}",
+                    gravadas.len(),
+                    invalidas,
+                    gravadas
+                );
+                return Err("a recusa da forma errada do fixado nao foi gravada");
+            }
+            // A chave e a relação de agora: abre.
+            let r = abrir(
+                true,
+                &format!(r#","expect_key":"{chave}","expect_relation":"{RELACAO}""#),
+            );
+            if fs_texto(&r, "stream").is_none() {
+                crate::log_error!("teste", "{}", r);
+                return Err("o stream.open fixado no dispositivo de agora nao abriu");
+            }
+            Ok(())
+        })();
+        let fim = p.encerrar();
+        r.and(fim)
+    })
+}
+
+/// HO46 — o nome não redireciona a `CONSULTA`. Na dúvida:
+///
+/// 1. a conexão caiu, e a `CONSULTA` vai ao **mesmo** dispositivo, pela mesma
+///    relação — o aperto com a chave dele, ao mesmo acolhedor —: a volta dele
+///    continua valendo; ele cai de novo sem responder, e A segue na dúvida;
+/// 2. a Pessoa desfaz a relação: o gate recusa a `CONSULTA` (o nome não
+///    existe), e A segue na dúvida;
+/// 3. o nome é pareado de novo com **outra chave** — e a mesma relação, que
+///    quem registra primeiro sorteia —: o kernel recusa a abertura
+///    (`CONFLICT`) antes de ela sair, e o id do handoff não vai a quem tomou o
+///    nome;
+/// 4. o nome volta à **mesma chave** por um **pareamento novo** (outra
+///    relação): também `CONFLICT`;
+/// 5. "Continuar aqui" esquece o handoff. A nunca soltou.
+///
+/// (Mata as mutações da `CONSULTA` aberta pelo nome sem o fixado, da
+/// conferência tirada do kernel, da que compara só a chave e da que compara só
+/// a relação.)
+pub(super) fn handoff_origem_a_consulta_nao_muda_de_dispositivo() -> Resultado {
+    com_a_conversa(|a, ela| {
+        com_estado(a)?;
+        let desde = crate::log::total_emitidos();
+        let (mut b, id, codigo) = comecar(a, desde)?;
+        b.aceito(id, &codigo)?;
+        let _ = b.estado(id)?;
+        b.cair()?;
+        a.esperar_situacao("nao sei se continuou em par")?;
+        // 1. A perda da conexão, e a volta do mesmo dispositivo.
+        let desde1 = crate::log::total_emitidos();
+        a.clicar("Conferir")?;
+        let mut c = DeB::aceitar(desde1, "consulta", ENDPOINT_DE_LA)?;
+        match c.receber()? {
+            Some(Continuar::Consulta { id: i }) if i == id => {}
+            outra => {
+                crate::log_error!("teste", "{:?}", outra);
+                return Err("a CONSULTA nao foi ao mesmo dispositivo");
+            }
+        }
+        c.cair()?;
+        esperar_a_linha(a, desde1, " duvida")?;
+        a.esperar_situacao("nao sei se continuou em par")?;
+        // 2. A relação desfeita.
+        esquecer_o_par(ela)?;
+        conferir_recusado(a, "DENY_RESOURCE")?;
+        // 3. O mesmo nome, outra chave, a mesma relação.
+        relacionar(
+            ela.pessoa,
+            NOME_DO_PAR,
+            QUEM_TOMA_O_NOME,
+            "dispositivo",
+            RELACAO,
+        )?;
+        conferir_recusado(a, "CONFLICT")?;
+        // 4. O mesmo nome e a mesma chave, por um pareamento novo.
+        esquecer_o_par(ela)?;
+        relacionar(ela.pessoa, NOME_DO_PAR, DO_PAR, "dispositivo", RELACAO_NOVA)?;
+        conferir_recusado(a, "CONFLICT")?;
+        // 5. A Pessoa fica com a atividade.
+        a.clicar("Continuar aqui")?;
+        a.esperar_situacao("continua aqui")?;
+        a.continua(desde)
+    })
+}
+
+/// HO47 — a resposta de outro dispositivo. Na dúvida, a `CONSULTA` abre ao
+/// dispositivo da escolha, e quem responde à sessão é **outro** — a chave de
+/// outro dispositivo, no endereço do par —: ele não lê o aperto, que vai
+/// cifrado para a chave fixada pela relação, e nada do que ele mandasse
+/// chegaria à origem. A conexão cai, e A segue na dúvida, sem soltar. Depois,
+/// o dispositivo da escolha responde a uma `CONSULTA` nova com o `CONTINUADO`,
+/// e só então A solta. (É a demonstração do que o enlace já garante — D1 a
+/// D10 — no caminho do handoff; a mutação que soltasse no fim da consulta sem
+/// o `CONTINUADO` morre aqui.)
+pub(super) fn handoff_origem_a_resposta_de_outro_dispositivo() -> Resultado {
+    com_a_conversa(|a, _| {
+        com_estado(a)?;
+        let desde = crate::log::total_emitidos();
+        let (mut b, id, codigo) = comecar(a, desde)?;
+        b.aceito(id, &codigo)?;
+        let _ = b.estado(id)?;
+        b.cair()?;
+        a.esperar_situacao("nao sei se continuou em par")?;
+        let desde1 = crate::log::total_emitidos();
+        a.clicar("Conferir")?;
+        let n = fluxo_de_a(desde1, "consulta")?;
+        lancar_a_sessao_saindo(n)?;
+        let mut outro = ParQueAceita::novo(QUEM_TOMA_O_NOME);
+        if outro.aceitar_o_aperto().is_ok() {
+            return Err("outro dispositivo leu o aperto da CONSULTA");
+        }
+        fechar_a_linha();
+        esperar_a_sessao_acabar()?;
+        esperar_a_linha(a, desde1, " duvida")?;
+        a.esperar_situacao("nao sei se continuou em par")?;
+        a.continua(desde)?;
+        // O dispositivo da escolha, numa CONSULTA nova.
+        let desde2 = crate::log::total_emitidos();
+        a.clicar("Conferir")?;
+        let mut c = DeB::aceitar(desde2, "consulta", ENDPOINT_DE_LA)?;
+        match c.receber()? {
+            Some(Continuar::Consulta { id: i }) if i == id => {}
+            outra => {
+                crate::log_error!("teste", "{:?}", outra);
+                return Err("a CONSULTA nova nao foi ao dispositivo da escolha");
+            }
+        }
+        c.mandar(&Continuar::Continuado { id })?;
+        match c.receber()? {
+            Some(Continuar::Solto { id: i }) if i == id => {}
+            outra => {
+                crate::log_error!("teste", "{:?}", outra);
+                return Err("A nao mandou o SOLTO ao dispositivo da escolha");
+            }
+        }
+        a.esperar_a_saida(desde2, SAIDA_CONTINUADA)
+    })
+}

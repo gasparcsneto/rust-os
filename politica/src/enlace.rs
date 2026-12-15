@@ -18,7 +18,10 @@
 //! - **Um pedido por pergunta.** O pedido é o canal de quem pede — o
 //!   processo, a sessão da pessoa — e o resumo do que ele pediu. A mesma
 //!   pergunta de novo, enquanto a primeira espera, espera com ela; a
-//!   resposta sai da tabela quando quem perguntou a lê.
+//!   resposta sai da tabela quando quem perguntou a lê — e só se o nome
+//!   ainda resolve no mesmo dispositivo e na mesma relação do pedido: a
+//!   resposta do dispositivo que tinha o nome antes não é lida como a do
+//!   de agora ([`OUTRO_DISPOSITIVO`]).
 //! - **Os nonces do enlace são da relação.** Do outro lado, a janela é a do
 //!   canal remoto (dispositivo, relação, época desta origem), uma só para
 //!   todos os processos daqui que pedem pela mesma relação. Por isso o nonce
@@ -26,7 +29,11 @@
 //!   crescente na relação, e a janela do processo guarda qual — o reenvio
 //!   do mesmo pedido, com o mesmo nonce do processo, leva o mesmo nonce do
 //!   enlace, e o par devolve o mesmo id. O mesmo nonce com outro conteúdo,
-//!   ou um nonce velho, é replay aqui mesmo, como na malha local.
+//!   ou um nonce velho, é replay aqui mesmo, como na malha local. E o nonce
+//!   do enlace é da relação em que foi dado: o reenvio com o mesmo nonce do
+//!   processo, depois de o nome passar a outro dispositivo ou relação, é
+//!   replay — o nonce já se gastou na relação de antes, e nunca vai à de
+//!   agora.
 //! - **Só o que se mandou se pergunta.** O id de uma entrega remota só
 //!   resolve, para `fabric.status` e `fabric.cancel`, no canal que a mandou
 //!   — como na malha local.
@@ -74,6 +81,12 @@ pub const MAIOR_RESPOSTA: usize = 4096;
 /// Quantas entregas remotas cada canal de origem lembra, para perguntar
 /// por elas.
 pub const LEMBRADAS_POR_CANAL: usize = 32;
+
+/// O motivo da pergunta cuja resposta é de outro dispositivo, ou de outra
+/// relação, que não os que o nome resolve agora: o pedido foi a um, e o nome
+/// passou a outro antes de quem perguntou ler a resposta. Ela sai da tabela
+/// sem ser lida; a pergunta seguinte vai ao dispositivo de agora.
+pub const OUTRO_DISPOSITIVO: &str = "o nome e de outro dispositivo ou relacao desde o pedido";
 
 /// Onde está um pedido.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,12 +176,22 @@ impl Recusa {
     }
 }
 
-/// Os nonces recentes de um canal de origem: o do processo, o resumo do
-/// pedido e o nonce do enlace que ele ganhou.
+/// Os nonces recentes de um canal de origem.
 #[derive(Clone, Debug, Default)]
 struct Janela {
     ultimo: u64,
-    recentes: VecDeque<(u64, [u8; 32], u64)>,
+    recentes: VecDeque<Recente>,
+}
+
+/// Um nonce recente de um canal: o do processo, o resumo do pedido, o nonce
+/// do enlace que ele ganhou e a relação em que o ganhou.
+#[derive(Clone, Copy, Debug)]
+struct Recente {
+    nonce: u64,
+    resumo: [u8; 32],
+    do_enlace: u64,
+    dispositivo: [u8; 32],
+    relacao: [u8; 16],
 }
 
 /// Uma entrega remota que um canal daqui mandou: no dispositivo, o id que
@@ -228,6 +251,17 @@ impl Enlace {
                 return Ok(Andamento::Esperando(self.pedidos[i].id));
             }
             let p = self.pedidos.remove(i);
+            // A resposta é de quem o pedido foi: o dispositivo e a relação
+            // daquele momento. Se o nome agora é de outro — a relação
+            // desfeita, e o nome pareado de novo com outra chave ou outra
+            // relação —, quem pergunta não ouve a resposta do anterior como
+            // se fosse a do nome de agora (a I-4a, `docs/DECISOES.md`).
+            if p.dispositivo != dispositivo || p.relacao != relacao {
+                return Ok(Andamento::Pronto(Err((
+                    Codigo::Conflict,
+                    OUTRO_DISPOSITIVO,
+                ))));
+            }
             return Ok(Andamento::Pronto(match p.estado {
                 Estado::Respondido(texto) => Ok(texto),
                 Estado::Falhou(c, m) => Err((c, m)),
@@ -241,9 +275,15 @@ impl Enlace {
             None => (None, None),
             Some(n) => {
                 let janela = self.janelas.get(&canal);
-                match janela.and_then(|j| j.recentes.iter().find(|(m, _, _)| *m == n)) {
-                    Some(&(_, r, _)) if r != resumo => return Err(Recusa::Replay),
-                    Some(&(_, _, l)) => (Some(l), None),
+                match janela.and_then(|j| j.recentes.iter().find(|x| x.nonce == n)) {
+                    Some(x) if x.resumo != resumo => return Err(Recusa::Replay),
+                    // O nonce do enlace é da relação em que foi dado: o nome
+                    // passou a outro dispositivo ou relação, e ele não vai à
+                    // de agora (a I-4a).
+                    Some(x) if (x.dispositivo, x.relacao) != (dispositivo, relacao) => {
+                        return Err(Recusa::Replay);
+                    }
+                    Some(x) => (Some(x.do_enlace), None),
                     None if n == 0 || janela.is_some_and(|j| n <= j.ultimo) => {
                         return Err(Recusa::Replay);
                     }
@@ -273,7 +313,13 @@ impl Enlace {
             if j.recentes.len() >= JANELA_DE_NONCES {
                 j.recentes.pop_front();
             }
-            j.recentes.push_back((n, resumo, l));
+            j.recentes.push_back(Recente {
+                nonce: n,
+                resumo,
+                do_enlace: l,
+                dispositivo,
+                relacao,
+            });
         }
         let id = self.proximo_id;
         self.proximo_id += 1;
@@ -494,7 +540,13 @@ impl Enlace {
         let ids = self.pedidos.iter().all(|p| p.id < self.proximo_id);
         let janelas = self.janelas.values().all(|j| {
             j.recentes.len() <= JANELA_DE_NONCES
-                && j.recentes.iter().all(|(n, _, _)| *n <= j.ultimo)
+                && j.recentes.iter().all(|x| {
+                    x.nonce <= j.ultimo
+                        && self
+                            .nonces
+                            .get(&(x.dispositivo, x.relacao))
+                            .is_none_or(|proximo| x.do_enlace < *proximo)
+                })
         });
         let lembradas = self
             .lembradas
@@ -775,6 +827,95 @@ mod testes {
         e.canal_acabou(P);
         assert_eq!(e.intencao_lembrada(P, &B, "e1:10"), None);
         assert!(e.coerente());
+    }
+
+    /// A I-4a: a resposta que chegou do dispositivo que tinha o nome antes
+    /// não é lida como a do nome de agora — outra chave, ou a mesma chave
+    /// com outra relação. Sai da tabela, e a pergunta seguinte é nova.
+    #[test]
+    fn a_resposta_do_dispositivo_de_antes_nao_e_a_de_agora() {
+        const R2: [u8; 16] = [0x6B; 16];
+        for (outro, outra) in [(C, R), (B, R2), (C, R2)] {
+            let mut e = Enlace::nova();
+            assert_eq!(pedir(&mut e, P, 1, None), Ok(Andamento::Novo(1)));
+            let t = e.tomar().unwrap();
+            // Enquanto o pedido está a caminho, a mesma pergunta espera com
+            // ele; terminado, a resposta não é dela.
+            assert_eq!(
+                e.pedir(P, resumo(1), outro, outra, None, [0; 32], linha, 0),
+                Ok(Andamento::Esperando(1))
+            );
+            assert!(e.responder(t.id, String::from("{\"ok\":true}")));
+            assert_eq!(
+                e.pedir(P, resumo(1), outro, outra, None, [0; 32], linha, 0),
+                Ok(Andamento::Pronto(Err((
+                    Codigo::Conflict,
+                    OUTRO_DISPOSITIVO
+                ))))
+            );
+            assert!(e.pedido(t.id).is_none());
+            assert_eq!(
+                e.pedir(P, resumo(1), outro, outra, None, [0; 32], linha, 0),
+                Ok(Andamento::Novo(2))
+            );
+            let t2 = e.tomar().unwrap();
+            assert_eq!((t2.dispositivo, t2.relacao), (outro, outra));
+            assert!(e.coerente());
+        }
+        // Com nonce: o reenvio do mesmo nonce do processo, depois de o nome
+        // passar a outro dispositivo ou relação, é replay — o nonce do enlace
+        // da relação de antes nunca vai à de agora, e a contagem dela não
+        // anda.
+        for (outro, outra) in [(C, R), (B, R2), (C, R2)] {
+            let mut e = Enlace::nova();
+            assert_eq!(pedir(&mut e, P, 1, Some(7)), Ok(Andamento::Novo(1)));
+            let t = e.tomar().unwrap();
+            assert_eq!(t.linha, "Some(1)");
+            assert!(e.responder(t.id, String::from("{\"ok\":true}")));
+            assert_eq!(
+                e.pedir(P, resumo(1), outro, outra, Some(7), [0; 32], linha, 0),
+                Ok(Andamento::Pronto(Err((
+                    Codigo::Conflict,
+                    OUTRO_DISPOSITIVO
+                ))))
+            );
+            assert_eq!(
+                e.pedir(P, resumo(1), outro, outra, Some(7), [0; 32], linha, 0),
+                Err(Recusa::Replay)
+            );
+            assert!(e.tomar().is_none());
+            // Um nonce novo vai à relação de agora, com o primeiro nonce do
+            // enlace dela.
+            assert_eq!(
+                e.pedir(P, resumo(1), outro, outra, Some(8), [0; 32], linha, 0),
+                Ok(Andamento::Novo(2))
+            );
+            let t2 = e.tomar().unwrap();
+            assert_eq!(
+                (t2.dispositivo, t2.relacao, t2.linha.as_str()),
+                (outro, outra, "Some(1)")
+            );
+            assert!(e.coerente());
+        }
+        // O mesmo dispositivo e a mesma relação: a resposta é lida.
+        let mut e = Enlace::nova();
+        assert_eq!(pedir(&mut e, P, 1, None), Ok(Andamento::Novo(1)));
+        let t = e.tomar().unwrap();
+        assert!(e.responder(t.id, String::from("{\"ok\":true}")));
+        assert_eq!(
+            pedir(&mut e, P, 1, None),
+            Ok(Andamento::Pronto(Ok(String::from("{\"ok\":true}"))))
+        );
+        // A falha também é de quem o pedido foi.
+        assert_eq!(pedir(&mut e, P, 2, None), Ok(Andamento::Novo(2)));
+        e.anular_relacao(&B, &R, Codigo::DenyNotAuthenticated, "relacao desfeita");
+        assert_eq!(
+            e.pedir(P, resumo(2), C, R2, None, [0; 32], linha, 0),
+            Ok(Andamento::Pronto(Err((
+                Codigo::Conflict,
+                OUTRO_DISPOSITIVO
+            ))))
+        );
     }
 
     #[test]

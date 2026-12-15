@@ -204,7 +204,7 @@ recurso sistema device.suspend dispositivo:par dispositivo:par-2
 taxa sistema 400 800
 processos sistema 32
 
-papel administrador agent.read system.read log.read ui.read ui.act process.run net.send net.connect fs.read fs.write fs.restore audit.read policy.read agent.register agent.revoke policy.assign policy.write person.register person.revoke credential.rotate session.revoke lease.revoke message.send message.read message.purge message.purge_mailbox admin.revoke security.read net.observe net.block process.isolate agent.suspend credential.suspend random.read time.sync time.confirm audit.declare process.terminate system.power system.update credential.change_self fabric.offer fabric.send fabric.stream fabric.remote device.register device.revoke device.suspend device.pair device.forget",
+papel administrador agent.read system.read log.read ui.read ui.act process.run net.send net.connect fs.read fs.write fs.restore audit.read policy.read agent.register agent.revoke policy.assign policy.write person.register person.revoke credential.rotate session.revoke lease.revoke message.send message.read message.purge message.purge_mailbox admin.revoke security.read net.observe net.block process.isolate agent.suspend credential.suspend random.read time.sync time.confirm audit.declare process.terminate system.power system.update credential.change_self fabric.offer fabric.send fabric.stream fabric.remote fabric.accepted device.register device.revoke device.suspend device.pair device.forget",
             $chaves_do_administrador,
             "
 recurso administrador fs.read /dados /bin /programas /armazem/compartilhado
@@ -225,6 +225,7 @@ recurso administrador fabric.offer intencao:imagem.compartilhar intencao:pdf.ano
 recurso administrador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
 recurso administrador fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
 recurso administrador fabric.remote dispositivo:par dispositivo:par-2
+recurso administrador fabric.accepted dispositivo:par dispositivo:par-2
 recurso administrador device.suspend dispositivo:par dispositivo:par-2
 recurso administrador device.forget dispositivo:par dispositivo:par-2
 taxa administrador 10 20
@@ -280,8 +281,12 @@ servico nsf seguranca
 ///   disco o serviço de hora não tem papel — o relógio civil fica no RTC,
 ///   como era antes dele;
 /// - os dispositivos relacionados (ver [`dispositivos`]): o `operador`
-///   leva entregas aos dispositivos `par` e `par-2` da pessoa dele
-///   (`fabric.remote`, com o nome resolvido no espaço dela); `dispositivo`
+///   leva entregas aos dispositivos `par` e `par-2` da pessoa dele e abre
+///   fluxos a eles (`fabric.remote`, com o nome resolvido no espaço dela),
+///   e usa — escreve e lê — o fluxo que um deles abriu e que um programa
+///   dele aceitou (`fabric.accepted`, com o mesmo alcance; a HO-I1): uma
+///   não traz a outra, e o programa que só aceita declara só a segunda. O
+///   teto do `administrador` tem as duas, com o mesmo alcance; `dispositivo`
 ///   é o papel de exemplo de uma relação — o que o outro dispositivo pode
 ///   pedir aqui, `fabric.send` e `fabric.stream` para as intenções de
 ///   exemplo e para `handoff.continuar`, e nada mais; `remoto` é o teto de
@@ -366,7 +371,11 @@ pub const PADRAO: &str = concat!(
 # prova (device.register) e revoga com lapide (device.revoke). Levar uma
 # entrega a ele e decidido duas vezes aqui: fabric.send pela intencao e
 # fabric.remote pelo dispositivo, dispositivo:<nome>, enumerado e resolvido
-# no espaco da pessoa de quem pede. O que chega de outro dispositivo e
+# no espaco da pessoa de quem pede. Um fluxo aberto daqui para ele tambem
+# (fabric.remote, a cada escrita e leitura de quem abriu); o fluxo que ele
+# abriu e um programa daqui aceitou, outra permissao (fabric.accepted, sobre
+# o mesmo dispositivo, a cada escrita e leitura de quem aceitou), que nao
+# abre nada. O que chega de outro dispositivo e
 # decidido pelo papel da pessoa local da relacao, pelo papel da relacao e
 # pelo teto da linha `remoto`, os tres. O servico enlace so leva o que o
 # gate ja decidiu: conecta ao par, e nada mais. A propria pessoa tambem
@@ -390,7 +399,7 @@ papel observador agent.read system.read log.read ui.read message.read credential
 taxa observador 20 40
 processos observador 2
 
-papel operador @observador ui.act process.run net.send net.connect fs.read fs.write fs.restore message.send message.read random.read audit.declare key.create key.read key.sign key.destroy credential.change_self fabric.offer fabric.send fabric.stream fabric.remote device.pair device.forget
+papel operador @observador ui.act process.run net.send net.connect fs.read fs.write fs.restore message.send message.read random.read audit.declare key.create key.read key.sign key.destroy credential.change_self fabric.offer fabric.send fabric.stream fabric.remote fabric.accepted device.pair device.forget
 recurso operador fs.read /dados /bin /programas /armazem/compartilhado
 recurso operador fs.write /armazem/compartilhado
 recurso operador fs.restore /armazem/compartilhado
@@ -408,6 +417,7 @@ recurso operador fabric.offer intencao:imagem.compartilhar intencao:pdf.anotar i
 recurso operador fabric.send intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
 recurso operador fabric.stream intencao:imagem.compartilhar intencao:pdf.anotar intencao:handoff.continuar intencao:handoff.retomar
 recurso operador fabric.remote dispositivo:par dispositivo:par-2
+recurso operador fabric.accepted dispositivo:par dispositivo:par-2
 recurso operador device.forget dispositivo:par dispositivo:par-2
 taxa operador 50 100
 processos operador 8
@@ -768,8 +778,9 @@ mod testes {
     /// quem a cria, e não há chave do sistema. A da própria senha também
     /// não: o sistema não é pessoa, e a autoridade máxima não vira um
     /// curinga sobre a credencial de ninguém. Nem levar a outro
-    /// dispositivo, nem parear, nem esquecer uma relação: a relação é de
-    /// uma pessoa, e o sistema não é pessoa. Nem as intenções do handoff
+    /// dispositivo, nem usar o fluxo que outro Duke abriu, nem parear, nem
+    /// esquecer uma relação: a relação é de uma pessoa, e o sistema não é
+    /// pessoa. Nem as intenções do handoff
     /// entre dois Dukes da pessoa (`docs/HANDOFF.md`, "A autoridade"): o
     /// handoff é dela.
     #[test]
@@ -782,6 +793,7 @@ mod testes {
                 || perm == Permissao::KeyRevoke
                 || perm == Permissao::CredentialChangeSelf
                 || perm == Permissao::FabricRemote
+                || perm == Permissao::FabricAccepted
                 || perm == Permissao::DevicePair
                 || perm == Permissao::DeviceForget;
             let esperado =
@@ -839,18 +851,20 @@ mod testes {
         );
         let r = p.cabe_em("operador", "sistema");
         assert!(
-            matches!(&r, Err(Recusa::Proibida(m)) if m.contains("key.") || m.contains("dominio") || m.contains("credential.change_self") || m.contains("fabric.remote") || m.contains("device.pair") || m.contains("device.forget") || m.contains("handoff.")),
+            matches!(&r, Err(Recusa::Proibida(m)) if m.contains("key.") || m.contains("dominio") || m.contains("credential.change_self") || m.contains("fabric.remote") || m.contains("fabric.accepted") || m.contains("device.pair") || m.contains("device.forget") || m.contains("handoff.")),
             "{r:?}"
         );
         // Sem as de chave, sem a da própria senha, sem as dos dispositivos
-        // da pessoa — levar a um, parear e esquecer — e sem as intenções do
-        // handoff dela, os dois cabem no sistema.
+        // da pessoa — levar a um, usar o fluxo que ele abriu, parear e
+        // esquecer — e sem as intenções do handoff dela, os dois cabem no
+        // sistema.
         let sem_identidade: alloc::string::String = PADRAO
             .lines()
             .filter(|l| {
                 !l.starts_with("recurso operador key.")
                     && !l.starts_with("dominios operador")
                     && !l.starts_with("recurso operador fabric.remote")
+                    && !l.starts_with("recurso operador fabric.accepted")
                     && !l.starts_with("recurso operador device.forget")
             })
             .map(|l| {
@@ -859,6 +873,7 @@ mod testes {
                         .replace(" key.create key.read key.sign key.destroy", "")
                         .replace(" credential.change_self", "")
                         .replace(" fabric.remote", "")
+                        .replace(" fabric.accepted", "")
                         .replace(" device.pair device.forget", "");
                     alloc::format!("{l}\n")
                 } else if l.starts_with("recurso operador fabric.") {
@@ -1003,13 +1018,13 @@ mod testes {
         ));
         // Dar ao operador o que o administrador tem: vale.
         let nova =
-            mudar("papel operador @observador ui.act process.run net.send net.connect fs.read fs.write fs.restore message.send message.read key.create key.read key.sign key.destroy fabric.offer fabric.send fabric.stream fabric.remote device.pair device.forget audit.read")
+            mudar("papel operador @observador ui.act process.run net.send net.connect fs.read fs.write fs.restore message.send message.read key.create key.read key.sign key.destroy fabric.offer fabric.send fabric.stream fabric.remote fabric.accepted device.pair device.forget audit.read")
                 .unwrap();
         assert!(nova.papel("operador").unwrap().tem(Permissao::AuditRead));
         // O que ele não tem: não.
         assert!(matches!(
             mudar(
-                "papel operador @observador ui.act process.run net.send net.connect fs.read fs.write fs.restore message.send message.read key.create key.read key.sign key.destroy fabric.offer fabric.send fabric.stream fabric.remote device.pair device.forget keyboard.read"
+                "papel operador @observador ui.act process.run net.send net.connect fs.read fs.write fs.restore message.send message.read key.create key.read key.sign key.destroy fabric.offer fabric.send fabric.stream fabric.remote fabric.accepted device.pair device.forget keyboard.read"
             ),
             Err(Recusa::Proibida(_))
         ));
@@ -1849,7 +1864,7 @@ mod testes {
         // Delegar `time.sync` ao operador cabe no teto: é decisão de quem
         // tem a prova, e a auditoria a grava.
         let delegado = mudar(
-            "papel operador @observador ui.act process.run net.send net.connect fs.read fs.write fs.restore message.send message.read random.read key.create key.read key.sign key.destroy fabric.offer fabric.send fabric.stream fabric.remote device.pair device.forget time.sync",
+            "papel operador @observador ui.act process.run net.send net.connect fs.read fs.write fs.restore message.send message.read random.read key.create key.read key.sign key.destroy fabric.offer fabric.send fabric.stream fabric.remote fabric.accepted device.pair device.forget time.sync",
         )
         .unwrap();
         assert_eq!(
@@ -1978,6 +1993,143 @@ mod testes {
                 assert!(!l.contains('*'), "{l}");
             }
         }
+    }
+
+    /// Usar o fluxo que outro Duke abriu (a HO-I1, a (a)): `fabric.accepted`
+    /// é outra permissão, enumerada, sobre os mesmos dispositivos de
+    /// `fabric.remote` — o `operador` e o teto do `administrador` (nas duas
+    /// embutidas) têm as duas, cada uma com a sua linha de alcance —, e
+    /// nenhuma traz a outra. O `sistema`, o `observador`, o `dispositivo`, o
+    /// `remoto` e o `enlace` não a têm: o par não ganha nada com ela. Por
+    /// inclusão não vem. E a política gravada antes dela — a linha do
+    /// `operador` sem ela — continua valendo, sem ela: nada a concede
+    /// sozinho (a POL-RAIZ (1)).
+    #[test]
+    fn o_fluxo_aceito_na_padrao() {
+        use Permissao::{FabricAccepted, FabricRemote};
+        let p = padrao();
+        let e = Politica::ler(EMERGENCIA).unwrap();
+        for d in ["dispositivo:par", "dispositivo:par-2"] {
+            for perm in [FabricAccepted, FabricRemote] {
+                assert_eq!(p.decidir(Some("operador"), perm, Some(d)), Codigo::Allow);
+                for q in [&p, &e] {
+                    assert_eq!(
+                        q.decidir(Some("administrador"), perm, Some(d)),
+                        Codigo::Allow,
+                        "{} {d}",
+                        perm.nome()
+                    );
+                }
+            }
+        }
+        for fora in [
+            "dispositivo:outro",
+            "dispositivo:*",
+            "dispositivo:",
+            "par",
+            "intencao:handoff.continuar",
+        ] {
+            assert_eq!(
+                p.decidir(Some("operador"), FabricAccepted, Some(fora)),
+                Codigo::DenyResource,
+                "{fora}"
+            );
+        }
+        assert_eq!(
+            p.decidir(Some("operador"), FabricAccepted, None),
+            Codigo::DenyResource
+        );
+        for papel in ["sistema", "observador", "dispositivo", "remoto", "enlace"] {
+            assert_eq!(
+                p.decidir(Some(papel), FabricAccepted, Some("dispositivo:par")),
+                Codigo::DenyPermission,
+                "{papel}"
+            );
+        }
+        assert_eq!(
+            e.decidir(Some("sistema"), FabricAccepted, Some("dispositivo:par")),
+            Codigo::DenyPermission
+        );
+        // As linhas: uma de alcance por papel que a tem, só com os nomes.
+        for (texto, quantas) in [(PADRAO, 2), (EMERGENCIA, 1)] {
+            let linhas: alloc::vec::Vec<&str> = texto
+                .lines()
+                .filter(|l| l.starts_with("recurso ") && l.contains(" fabric.accepted "))
+                .collect();
+            assert_eq!(linhas.len(), quantas, "{linhas:?}");
+            for l in linhas {
+                assert!(
+                    l.ends_with(" fabric.accepted dispositivo:par dispositivo:par-2"),
+                    "{l}"
+                );
+            }
+        }
+        // Uma sem a outra: tirar `fabric.remote` do operador não tira
+        // `fabric.accepted`, e tirar `fabric.accepted` não tira
+        // `fabric.remote`.
+        let linha = PADRAO
+            .lines()
+            .find(|l| l.starts_with("papel operador "))
+            .unwrap();
+        let sem = |perm: &str| -> Politica {
+            let texto: alloc::string::String = PADRAO
+                .lines()
+                .filter(|l| !l.starts_with(&alloc::format!("recurso operador {perm} ")))
+                .map(|l| {
+                    if l == linha {
+                        alloc::format!("{}\n", l.replace(&alloc::format!(" {perm} "), " "))
+                    } else {
+                        alloc::format!("{l}\n")
+                    }
+                })
+                .collect();
+            Politica::ler(&texto).unwrap()
+        };
+        let so_aceito = sem("fabric.remote");
+        let so_remoto = sem("fabric.accepted");
+        for d in ["dispositivo:par", "dispositivo:par-2"] {
+            assert_eq!(
+                so_aceito.decidir(Some("operador"), FabricAccepted, Some(d)),
+                Codigo::Allow
+            );
+            assert_eq!(
+                so_aceito.decidir(Some("operador"), FabricRemote, Some(d)),
+                Codigo::DenyPermission
+            );
+            assert_eq!(
+                so_remoto.decidir(Some("operador"), FabricRemote, Some(d)),
+                Codigo::Allow
+            );
+            // A política gravada antes da HO-I1 é esta: vale, e o operador
+            // não ganha a nova.
+            assert_eq!(
+                so_remoto.decidir(Some("operador"), FabricAccepted, Some(d)),
+                Codigo::DenyPermission
+            );
+        }
+        assert!(!so_remoto.papel("operador").unwrap().tem(FabricAccepted));
+        // Sem a linha do alcance, não é "todos": a política não vale.
+        let sem_alcance: alloc::string::String = PADRAO
+            .lines()
+            .filter(|l| !l.starts_with("recurso operador fabric.accepted "))
+            .map(|l| alloc::format!("{l}\n"))
+            .collect();
+        assert!(matches!(
+            Politica::ler(&sem_alcance).unwrap_err().tipo,
+            arquivo::ErroTipo::RecursoFaltando(papel, perm)
+                if papel == "operador" && perm == "fabric.accepted"
+        ));
+        // Sensível: por inclusão não vem.
+        let h = Politica::ler(&alloc::format!(
+            "{PADRAO}papel herdeiro @operador\nrecurso herdeiro process.run /bin\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            h.decidir(Some("herdeiro"), FabricAccepted, Some("dispositivo:par")),
+            Codigo::DenyPermission
+        );
+        // O operador continua delegável: cabe no teto do administrador.
+        assert!(p.cabe_em("operador", "administrador").is_ok());
     }
 
     /// As linhas do handoff do exemplo de produção (`docs/exemplos/producao`)

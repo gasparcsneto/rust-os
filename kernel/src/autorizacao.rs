@@ -536,19 +536,26 @@ struct Decidido {
     /// a reconfirmação como limitou a decisão.
     programa: Option<Programa>,
     /// O dispositivo de um pedido da malha a outro dispositivo, como a
-    /// decisão de `fabric.remote` o resolveu — ver [`dispositivo_decidido`].
+    /// decisão de `fabric.remote` — ou de `fabric.accepted`, no fluxo que o
+    /// par abriu — o resolveu — ver [`dispositivo_decidido`].
     remoto: Option<DispositivoDecidido>,
 }
 
-/// O dispositivo que a decisão de `fabric.remote` resolveu, no espaço da
-/// pessoa de quem pede: o handler leva o pedido a este, e não resolve de
-/// novo.
+/// O dispositivo que a segunda decisão de um pedido a outro Duke resolveu,
+/// no espaço da pessoa de quem pede: o handler leva o pedido a este, e não
+/// resolve de novo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DispositivoDecidido {
     /// `dispositivo:<nome>`, como o pedido o trouxe e a decisão o viu.
     pub recurso: String,
     pub chave: [u8; 32],
     pub relacao: [u8; 16],
+    /// A permissão decidida sobre ele: `fabric.remote` — o enlace, o
+    /// `stream.open` com `device` e o fluxo que a ponta daqui abriu — ou
+    /// `fabric.accepted` — o fluxo que o par abriu e a ponta daqui aceitou
+    /// (a HO-I1). A reconfirmação decide de novo a mesma; quem abre ou leva
+    /// ao par confere que é `fabric.remote`.
+    pub permissao: Permissao,
 }
 
 /// Quem pediu o comando em execução: a autoridade diz **por quem** ele
@@ -642,9 +649,10 @@ pub fn programa_atestado() -> Option<[u8; 32]> {
     .flatten()
 }
 
-/// O dispositivo que a decisão de `fabric.remote` resolveu para o comando
-/// em execução neste fio — ver [`DispositivoDecidido`]. `None` fora de um
-/// pedido da malha a outro dispositivo, e em outro fio.
+/// O dispositivo que a segunda decisão — `fabric.remote` ou
+/// `fabric.accepted` — resolveu para o comando em execução neste fio — ver
+/// [`DispositivoDecidido`]. `None` fora de um pedido da malha a outro
+/// dispositivo, e em outro fio.
 pub fn dispositivo_decidido() -> Option<DispositivoDecidido> {
     do_comando_deste_fio(|c| c.decidido.as_ref().and_then(|d| d.remoto.clone())).flatten()
 }
@@ -2763,19 +2771,17 @@ pub fn reconfirmar() -> Result<(), (Codigo, &'static str)> {
     {
         return Err((Codigo::DenyPolicy, falta.motivo()));
     }
-    // O dispositivo de um pedido a outro dispositivo: `fabric.remote` de
-    // novo, e o mesmo dispositivo e a mesma relação no espaço da pessoa —
+    // O dispositivo de um pedido a outro dispositivo: a mesma permissão de
+    // novo — `fabric.remote`, ou `fabric.accepted` no fluxo que o par abriu
+    // —, e o mesmo dispositivo e a mesma relação no espaço da pessoa —
     // revogado, suspenso ou trocado no meio, o pedido não sai.
     if let Some(d) = remoto {
-        let (c, m) = decidir_de(&quem, Permissao::FabricRemote, &d.recurso);
+        let (c, m) = decidir_de(&quem, d.permissao, &d.recurso);
         if !c.permite() {
             return Err((c, m));
         }
-        if programa.is_some_and(|p| !p.permite(Permissao::FabricRemote)) {
-            return Err((
-                Codigo::DenyPermission,
-                "o manifesto nao declara fabric.remote",
-            ));
+        if programa.is_some_and(|p| !p.permite(d.permissao)) {
+            return Err((Codigo::DenyPermission, sem_no_manifesto(d.permissao)));
         }
         let pessoa = match autoridade {
             Autoridade::Pessoa { sessao } => crate::pessoas::dona_da_sessao(sessao),
@@ -3617,8 +3623,10 @@ fn decidir_o_pedido(
     };
     // O pedido da malha a outro dispositivo: a segunda permissão,
     // `fabric.remote`, sobre o dispositivo — na mesma decisão, depois da
-    // primeira ter permitido. O fluxo também: o `device` de quem abre, e o
-    // par de um fluxo aberto daqui, a cada escrita e leitura — ver
+    // primeira ter permitido. O fluxo também: o `device` de quem abre e o
+    // par de um fluxo aberto daqui, a cada escrita e leitura, com
+    // `fabric.remote`; o par de um fluxo que ele abriu e a ponta daqui
+    // aceitou, com `fabric.accepted` (a HO-I1) — ver
     // `fluxo::dispositivo_do_pedido`.
     let mut remoto = None;
     let do_fluxo = if exigida == Some(Permissao::FabricStream) {
@@ -3630,14 +3638,18 @@ fn decidir_o_pedido(
     // o recusa: nunca passa por local.
     let do_enlace = politica::enlace::metodo_do_enlace(comando.nome)
         .then(|| {
-            params
-                .member(politica::enlace::PARAMETRO)
-                .map(|v| String::from(v.as_str().unwrap_or("")))
+            params.member(politica::enlace::PARAMETRO).map(|v| {
+                (
+                    Permissao::FabricRemote,
+                    String::from(v.as_str().unwrap_or("")),
+                )
+            })
         })
         .flatten();
-    let (codigo, detalhe) = match (comando.acesso, do_enlace.as_deref().or(do_fluxo.as_deref())) {
-        (Acesso::Exige(_), Some(texto)) if codigo.permite() => {
-            match decidir_o_dispositivo(chamador, autoridade, &quem, texto) {
+    let segunda = do_enlace.as_ref().or(do_fluxo.as_ref());
+    let (codigo, detalhe) = match (comando.acesso, segunda) {
+        (Acesso::Exige(_), Some((permissao, texto))) if codigo.permite() => {
+            match decidir_o_dispositivo(chamador, autoridade, &quem, *permissao, texto) {
                 Ok(d) => {
                     remoto = Some(d);
                     (codigo, detalhe)
@@ -3698,7 +3710,10 @@ fn decidir_o_pedido(
         .member(politica::enlace::PARAMETRO)
         .and_then(|v| v.as_str())
         .filter(|_| politica::enlace::metodo_do_enlace(comando.nome))
-        .or(do_fluxo.as_deref().filter(|d| !d.is_empty()));
+        .or(do_fluxo
+            .as_ref()
+            .map(|(_, d)| d.as_str())
+            .filter(|d| !d.is_empty()));
     for r in todos_os_recursos(comando, &recurso, &mais).chain(dispositivo_pedido) {
         if !recurso_gravado.is_empty() {
             recurso_gravado.push_str(" ; ");
@@ -3767,16 +3782,19 @@ fn decidir_o_pedido(
     }))
 }
 
-/// A segunda permissão de um pedido da malha a outro dispositivo:
-/// `fabric.remote` sobre `dispositivo:<nome>`, com o papel de quem pede —
-/// e o manifesto, se é um processo. Só quem age por uma pessoa fala com
-/// outro dispositivo, e o nome se resolve no espaço dela: o dispositivo de
-/// outra pessoa responde o mesmo que um que não existe. O suspenso não
-/// recebe nada daqui.
+/// A segunda permissão de um pedido da malha a outro dispositivo —
+/// `permissao` sobre `dispositivo:<nome>`, com o papel de quem pede, e o
+/// manifesto, se é um processo: `fabric.remote` para levar ao par e para o
+/// fluxo que a ponta daqui abriu, `fabric.accepted` para o fluxo que o par
+/// abriu e a ponta daqui aceitou (ver `fluxo::dispositivo_do_pedido`). Só
+/// quem age por uma pessoa fala com outro dispositivo, e o nome se resolve
+/// no espaço dela: o dispositivo de outra pessoa responde o mesmo que um
+/// que não existe. O suspenso não recebe nada daqui.
 fn decidir_o_dispositivo(
     chamador: Chamador,
     autoridade: Autoridade,
     quem: &Quem,
+    permissao: Permissao,
     texto: &str,
 ) -> Result<DispositivoDecidido, (Codigo, &'static str)> {
     let pessoa = match autoridade {
@@ -3788,18 +3806,15 @@ fn decidir_o_dispositivo(
         "so quem age por uma pessoa fala com outro dispositivo",
     ))?;
     if let Chamador::Processo { programa, .. } = chamador
-        && !programa.permite(Permissao::FabricRemote)
+        && !programa.permite(permissao)
     {
-        return Err((
-            Codigo::DenyPermission,
-            "o manifesto nao declara fabric.remote",
-        ));
+        return Err((Codigo::DenyPermission, sem_no_manifesto(permissao)));
     }
     let nome = politica::arquivo::nome_de_dispositivo(texto).ok_or((
         Codigo::InvalidArgument,
         "`device` nao e `dispositivo:<nome>`",
     ))?;
-    let (c, d) = decidir_de(quem, Permissao::FabricRemote, texto);
+    let (c, d) = decidir_de(quem, permissao, texto);
     if !c.permite() {
         return Err((c, d));
     }
@@ -3814,7 +3829,19 @@ fn decidir_o_dispositivo(
         recurso: String::from(texto),
         chave,
         relacao: relacao.id,
+        permissao,
     })
+}
+
+/// O motivo da recusa pelo manifesto que não declara a segunda permissão:
+/// `fabric.remote`, ou a do fluxo aceito — as duas únicas que o gate
+/// decide sobre o dispositivo de um pedido a outro Duke.
+fn sem_no_manifesto(permissao: Permissao) -> &'static str {
+    if permissao == Permissao::FabricRemote {
+        "o manifesto nao declara fabric.remote"
+    } else {
+        "o manifesto nao declara fabric.accepted"
+    }
 }
 
 /// Grava um pedido que não chegou a ser um comando: JSON quebrado, método

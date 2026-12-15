@@ -29,7 +29,7 @@ programas::manifesto!(
     "recebedor",
     "fabric.offer",
     "fabric.stream",
-    "fabric.remote",
+    "fabric.accepted",
     "fs.write"
 );
 

@@ -17234,7 +17234,12 @@ acaba os fluxos. Ver [`kernel/src/fluxo.rs`](kernel/src/fluxo.rs) e a conta pura
 [`politica/src/fluxo.rs`](politica/src/fluxo.rs).
 
 **Entre dois Dukes**, com `device` no `stream.open`: decidido aqui com
-`fabric.remote` sobre o dispositivo, e lá pelo gate de lá. Um **fio do
+`fabric.remote` sobre o dispositivo, e lá pelo gate de lá. Cada escrita e
+leitura do processo daqui decide também o dispositivo: com `fabric.remote`
+no fluxo que ele abriu, e com `fabric.accepted` no fluxo que o outro Duke
+abriu e ele aceitou — a HO-I1, a (a): uma permissão enumerada a mais, que
+não abre nada, e o programa que só aceita (o acolhedor do handoff, o
+`recebedor`, o `eco-malha`) não declara `fabric.remote` ([FLUXOS](docs/FLUXOS.md#usar-o-que-se-aceitou-não-é-abrir-a-ho-i1)). Um **fio do
 fluxo**, com a autoridade do serviço de enlace, conecta pelo gate ao
 endereço da relação e faz o mesmo Noise IK do enlace, com a chave do Duke,
 um prólogo próprio (`Duke fluxo entre dispositivos v1`) e um quadro de
@@ -17256,7 +17261,7 @@ o `fechar`, ou vê a conexão cair
 **Testes.** No hospedeiro, a conta do fluxo — os estados, os sentidos, o
 fecho e o aborto, os prazos, as cotas, o crédito, o que cabe do par, a
 ordem e a coerência sob passos sorteados. Na suíte, nas duas arquiteturas,
-45 casos `fluxo:` — dois programas com a autoridade de uma pessoa e a
+47 casos `fluxo:` — dois programas com a autoridade de uma pessoa e a
 suíte ditando os passos, e, entre os Dukes, a suíte como o outro Duke, com
 a chave de teste de um dispositivo: os bytes nos dois sentidos, o fim e o
 fecho, a permissão, o id que não é capacidade, a reconfirmação, o plano de
@@ -17265,7 +17270,8 @@ revogação e a política nova, o desligamento, a inatividade, a auditoria
 sem o conteúdo, as corridas, o quadro 9 só no domínio dele, o aperto
 contra o registro, cada `dados` decidido aqui, o protocolo fechado, os
 tetos das vagas, a suspensão, a revogação e a política nova com o par —
-cada escrita e leitura decide `fabric.remote` de novo, e o que ele mandou
+cada escrita e leitura decide `fabric.remote` de novo — e `fabric.accepted`
+no fluxo que ele abriu, sem que uma traga a outra (FS29) —, e o que ele mandou
 chegando depois do fim daqui não muda o motivo, nem a conexão que cai logo
 atrás do `fechar` dele apaga o dele —, o replay, o fim que a própria
 sessão com o par conclui, que espera a ordem das gravações na mão de outro
@@ -17330,6 +17336,7 @@ reprovadas.
 | a escrita e a leitura ao par sem `fabric.remote`; o aceite, o crédito, o fim e os dados de lá depois do fim daqui; a origem que não lê o `fechar` do par quando o envio falha | "para outro Duke, pelo fio do fluxo, de ponta a ponta", "a suspensao e a revogacao do par" — depois do reforço |
 | a execução do processo que cola a citação no texto | "auditoria: a citacao da decisao fica inteira acima do teto" |
 | o quadro de dados cheio num `net.send` só | a bancada (x86_64→x86_64): a troca de 4 MiB entre os Dukes não fecha — a conexão cai no primeiro quadro cheio |
+| a HO-I1 (H1 a H7): o fluxo aceito decidido com `fabric.remote`, o aberto daqui com `fabric.accepted`, o `stream.open` com `fabric.accepted`, a reconfirmação e o manifesto sempre com `fabric.remote`, `fabric.accepted` no `sistema` | mortas: H1 a H6 e H9; a H7 e a H8 equivalentes — ver [FLUXOS](docs/FLUXOS.md#as-mutações-da-ho-i1) |
 
 O kernel de release cresceu, nos segmentos carregados, 277 368 bytes no
 x86_64 (+5,7%) e 247 548 no aarch64 (+6,1%), contra o fim do D8. Na

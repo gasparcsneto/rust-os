@@ -139,8 +139,23 @@ fotografia, na diferença, na base da compactação e na reposição do boot.
    caminho não chega ao par — nem o aperto, se saiu antes dele, nem a
    linha, se saiu durante ele.
 4. A resposta acorda quem esperava, e a reexecução a lê: `{"ok":…,
-   "device":…,"remote":{…}}` — a resposta da malha de lá — ou a recusa,
-   com o código de quem recusou.
+   "device":…,"key":…,"relation":…,"remote":{…}}` — a resposta da malha de
+   lá, com a chave do dispositivo que a deu e o identificador inteiro da
+   relação por onde ela veio — ou a recusa, com o código de quem recusou.
+   A resposta é **de quem o pedido foi**: se, entre a resposta e a
+   reexecução, o nome passou a outro dispositivo ou a outra relação — a
+   relação desfeita e o nome registrado de novo —, a reexecução ouve
+   `CONFLICT` (`politica::enlace::OUTRO_DISPOSITIVO`), e não a resposta do
+   anterior como a do nome de agora; a pergunta seguinte vai ao de agora
+   (a I-4a, em [DECISOES](DECISOES.md#r15-handoff-a-dh-4-e-o-que-se-decide-com-ela-fechadas)),
+   com um nonce novo: o nonce do enlace é da relação em que foi dado, e o
+   reenvio com o mesmo nonce do processo, depois da troca, é
+   `DENY_REPLAY` — ele nunca leva à relação de agora um nonce da de antes,
+   que a janela de lá aceitaria e que travaria os pedidos seguintes de
+   todos os processos da Pessoa por ela.
+   A chave e a relação não são autoridade: quem as recebe pode fixá-las no
+   `stream.open` seguinte (`expect_key` e `expect_relation`, ver
+   [FLUXOS](FLUXOS.md)), que só abre se o nome ainda for delas.
 
 O estado e o cancelamento de uma entrega mandada a outro dispositivo só
 resolvem para o canal que a mandou.

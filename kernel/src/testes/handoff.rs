@@ -1211,11 +1211,12 @@ pub(super) fn handoff_o_nome_inteiro_do_dispositivo() -> Resultado {
         }
         crate::dispositivos::esquecer_de_teste();
         relacionar(ela.pessoa, NOME_LONGO, DO_PAR, "dispositivo", RELACAO)?;
-        // O `fabric.remote` da Pessoa sobre o nome novo: a leitura do
-        // acolhedor decide sobre ele.
+        // O `fabric.accepted` da Pessoa sobre o nome novo: a leitura do
+        // acolhedor — a ponta que aceitou o fluxo de A — decide sobre ele
+        // (a HO-I1).
         let guardada = crate::autorizacao::com_politica(|p| p.clone());
         let texto = guardada.texto();
-        let linha = "recurso operador fabric.remote dispositivo:par dispositivo:par-2";
+        let linha = "recurso operador fabric.accepted dispositivo:par dispositivo:par-2";
         let com = texto.replace(linha, &format!("{linha} dispositivo:{NOME_LONGO}"));
         if com == texto {
             return Err("a troca da politica nao achou o trecho");

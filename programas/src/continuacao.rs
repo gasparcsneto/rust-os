@@ -38,6 +38,21 @@
 //! descoberta de agora achar — dois acolhedores da Pessoa em B têm tabelas
 //! separadas.
 //!
+//! # O dispositivo escolhido, fixado (a I-4a)
+//!
+//! O nome serve para a Pessoa escolher, e só: no momento em que ela escolhe,
+//! a descoberta devolve, com a resposta, a chave do dispositivo que
+//! respondeu e a relação de pareamento por onde ela veio ([`malha::Fixo`]) —
+//! a identidade que o enlace prova e a relação que o gate de A resolveu. A
+//! origem guarda as duas, e **toda** abertura seguinte — a do handoff e a de
+//! cada `CONSULTA` — as devolve ao kernel
+//! ([`fluxo::abrir_no_par_fixado_avisando`]): se o nome passou a outro
+//! dispositivo, ou a outra relação — a relação desfeita e o nome pareado de
+//! novo, com outra chave ou com a mesma —, a abertura é recusada (`CONFLICT`)
+//! antes de chegar a ele, e a origem fica na dúvida. As mensagens e as
+//! respostas vêm só pelos fluxos assim abertos, que o kernel prende àquela
+//! chave e àquela relação, e acaba se a relação sai.
+//!
 //! # O que fica no log
 //!
 //! O id (8 hex), a atividade e o desfecho. Nunca o estado, o código, nem o nome
@@ -66,7 +81,7 @@ use crate::escreverln;
 use crate::fluxo::{self, EscritaPendente, Fluxo, MAIOR_PEDACO};
 use crate::handoff::{CONTINUAR, RETOMAR};
 use crate::laco::Laco;
-use crate::malha::{self, Candidato};
+use crate::malha::{self, Candidato, Fixo};
 use crate::nativo;
 use crate::quadro::{Entrada, Lido};
 
@@ -186,6 +201,9 @@ pub struct Continuacao {
     nome: String,
     /// `dispositivo:<nome>`, o espaço do gate de A.
     dispositivo: String,
+    /// O dispositivo e a relação que responderam à descoberta, quando a
+    /// Pessoa escolheu: toda abertura os fixa, e o nome não os troca.
+    fixo: Fixo,
     /// O endpoint do acolhedor escolhido: o da `CONSULTA` também.
     endpoint: String,
     principal: Option<Fio>,
@@ -220,9 +238,11 @@ impl Continuacao {
         }
         let dispositivo = format!("dispositivo:{nome}");
         // A mesma recusa para o nome que não existe e para o dispositivo de
-        // outra Pessoa: o gate não as distingue, e a tela também não.
-        let candidatos = malha::Par(&dispositivo)
-            .descobrir(CONTINUAR)
+        // outra Pessoa: o gate não as distingue, e a tela também não. A
+        // resposta traz quem respondeu — a chave e a relação —, e é nisso que
+        // o handoff fica, daqui em diante: não no nome.
+        let (candidatos, fixo) = malha::Par(&dispositivo)
+            .descobrir_fixando(CONTINUAR)
             .map_err(|f| format!("sem resposta de {nome}: {}", f.codigo()))?;
         let endpoint = escolher(&candidatos).map_err(|e| match e {
             proto::SemAcolhedor::Nenhum => format!("nenhum acolhedor em {nome}"),
@@ -232,12 +252,14 @@ impl Continuacao {
         let (maquina, oferta) = Origem::nova(id, codigo, atividade, agora);
         // A máquina tem o dela; esta cópia não serve mais.
         codigo.zerar();
-        let f = fluxo::abrir_no_par_avisando(&dispositivo, &endpoint, CONTINUAR, laco)
-            .map_err(|e| format!("nao abri em {nome}: {} {}", e.codigo(), e.motivo()))?;
+        let f =
+            fluxo::abrir_no_par_fixado_avisando(&dispositivo, &fixo, &endpoint, CONTINUAR, laco)
+                .map_err(|e| format!("nao abri em {nome}: {} {}", e.codigo(), e.motivo()))?;
         let mut c = Continuacao {
             maquina,
             nome: String::from(nome),
             dispositivo,
+            fixo,
             endpoint,
             principal: Some(Fio::novo(f)),
             consulta: None,
@@ -597,14 +619,23 @@ impl Continuacao {
     }
 
     /// A Pessoa pediu para conferir, na dúvida: a `CONSULTA` vai ao **mesmo**
-    /// acolhedor do handoff, num fluxo novo.
+    /// acolhedor do handoff, num fluxo novo — no **mesmo** dispositivo e pela
+    /// **mesma** relação da escolha ([`Fixo`]). Se o nome agora é de outro, o
+    /// kernel recusa a abertura (`CONFLICT`) antes de o pedido sair, e a
+    /// origem continua na dúvida: o id do handoff não vai a quem tomou o nome.
     pub fn conferir(&mut self, laco: &Laco) -> Vec<Efeito> {
         let agora = self.relogio();
         let Some(consulta) = self.maquina.consultar(agora) else {
             return Vec::new();
         };
         self.nota = None;
-        match fluxo::abrir_no_par_avisando(&self.dispositivo, &self.endpoint, CONTINUAR, laco) {
+        match fluxo::abrir_no_par_fixado_avisando(
+            &self.dispositivo,
+            &self.fixo,
+            &self.endpoint,
+            CONTINUAR,
+            laco,
+        ) {
             Ok(f) => {
                 let _ = escreverln!(
                     "{}: handoff {} consulta no fluxo {}",
@@ -619,6 +650,15 @@ impl Continuacao {
                 self.fechar(Qual::Consulta);
             }
             Err(e) => {
+                // A recusa do gate (o nome que não existe mais) e a do kernel
+                // (o nome que agora é de outro dispositivo, `CONFLICT`): a
+                // `CONSULTA` não sai, e a origem continua na dúvida.
+                let _ = escreverln!(
+                    "{}: handoff {} consulta recusada: {}",
+                    self.programa,
+                    self.maquina.id(),
+                    e.codigo()
+                );
                 self.nota = Some(format!("nao abri: {}", e.codigo()));
             }
         }

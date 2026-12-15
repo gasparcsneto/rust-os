@@ -1,7 +1,8 @@
 //! Os casos do fluxo entre dois Dukes — o DN-2 entre dispositivos
 //! (FS19–FS26) —, o fim que a sessão com o par conclui, gravado dentro da
 //! ordem das gravações (FS27), e o fecho de um fluxo acabado por fora, que
-//! só sai ao par com a ordem na mão da sessão (FS28).
+//! só sai ao par com a ordem na mão da sessão (FS28), e a separação entre
+//! usar o fluxo que o par abriu e abrir um para ele (FS29, a HO-I1).
 //!
 //! A suíte faz o outro Duke, com a chave de teste de um dispositivo
 //! relacionado, como nos casos do enlace e do pareamento:
@@ -1581,6 +1582,252 @@ pub(in crate::testes) fn fluxo_a_suspensao_e_a_revogacao() -> Resultado {
             )?;
             fim_gravado_com(antes, &id, motivo::DISPOSITIVO_REVOGADO)
         })();
+        encerrar_todas(r, &[&b])
+    })
+}
+
+// ---------------------------------------------------------------------------
+// FS29 — usar o fluxo aceito não é abrir (a HO-I1).
+// ---------------------------------------------------------------------------
+
+/// Espera a próxima mensagem `dados` de lá, passando o crédito que vem
+/// antes dela.
+fn proximos_dados(la: &mut DeLa) -> Result<Vec<u8>, &'static str> {
+    for _ in 0..8 {
+        match Mensagem::ler(&la.mensagem()?) {
+            Some(Mensagem::Dados(d)) => return Ok(d.to_vec()),
+            Some(Mensagem::Credito(_)) => {}
+            outra => {
+                crate::log_error!("teste", "{:?}", outra);
+                return Err("a sessao daqui mandou outra coisa no lugar dos dados");
+            }
+        }
+    }
+    Err("os dados nao vieram depois do credito")
+}
+
+/// O par fecha o fluxo que a ponta daqui abriu, e a sessão daqui acaba.
+fn fechado_de_la(par: &mut ParQueAceita) -> Resultado {
+    par.mandar(&Mensagem::Fechar("fechado de la"))?;
+    esperar_no_par(|| com_linha(|l| l.acabou).unwrap_or(true), TETO)
+        .map_err(|_| "a sessao daqui nao acabou depois do fechar de la")
+}
+
+/// A separação da HO-I1, a (a): usar o fluxo que outro Duke abriu e que a
+/// ponta daqui aceitou é `fabric.accepted` sobre o dispositivo; abrir um
+/// fluxo para outro Duke — e usar o que a ponta daqui abriu — é
+/// `fabric.remote`. Uma não traz a outra:
+///
+/// - **só `fabric.accepted`** (a política sem `fabric.remote`): a ponta
+///   daqui aceita, lê, escreve e fecha o fluxo que o par abriu, cada
+///   leitura e escrita decidida com o dispositivo no recurso; e não abre
+///   fluxo nenhum para ele (`DENY_PERMISSION`), nem leva uma descoberta a
+///   ele pelo enlace. O manifesto que só declara `fabric.accepted` também
+///   não abre: o gate recusa pelo manifesto, com o motivo dele;
+/// - **só `fabric.remote`** (a política sem `fabric.accepted`, como a
+///   gravada antes dela — nada a concede sozinho): a ponta daqui abre para
+///   o par e escreve no fluxo que abriu, como antes; e o fluxo que o par
+///   abriu ela aceita, mas a primeira leitura é `DENY_PERMISSION`, e o fluxo
+///   acaba com o motivo do gate. Os `dados` de lá continuam decididos aqui
+///   como o dispositivo, pela composição de sempre: o par não depende dela
+///   nem ganha nada com ela;
+/// - **nenhuma das duas**: nem abre, nem lê o que aceitou;
+/// - **o manifesto sem `fabric.accepted`**, com a política inteira: não lê o
+///   que aceitou, e a recusa é do manifesto, com o motivo dele.
+pub(in crate::testes) fn fluxo_o_aceito_nao_abre() -> Resultado {
+    com_o_par(|| {
+        let (bia, _, _) = bia_relacionada("dispositivo")?;
+        let b = Ponta::lancar(bia)?;
+        let politica_de_antes = crate::autorizacao::com_politica(|p| p.clone());
+        let abrir_ao_par = |quem: Chamador, endpoint: &str| {
+            fs_pedir(
+                quem,
+                "stream.open",
+                &format!(
+                    r#"{{"endpoint":"{endpoint}","intent":"{INTENCAO}","device":"dispositivo:{NOME_DO_PAR}"}}"#
+                ),
+            )
+        };
+        let r = (|| -> Resultado {
+            // Só `fabric.accepted`.
+            politica_sem("fabric.remote");
+            let antes = crate::autorizacao::ultimo_registro();
+            let (mut la, id) = aberto_de_la(&b, VAGA)?;
+            la.mandar(&Mensagem::Dados(b"de la"))?;
+            esperar_no_par(
+                || lidos(&ler(b.quem(), &id, 100)).is_some_and(|(d, _)| d == b"de la"),
+                TETO,
+            )
+            .map_err(|_| "so com fabric.accepted a ponta que aceitou nao leu")?;
+            escrito(
+                &escrever(b.quem(), &id, b"daqui"),
+                5,
+                "so com fabric.accepted a ponta que aceitou nao escreveu",
+            )?;
+            if proximos_dados(&mut la)? != b"daqui" {
+                return Err("o par nao recebeu o que a ponta que aceitou escreveu");
+            }
+            // Cada leitura e escrita decidiu o dispositivo, na mesma decisão.
+            let pelo = format!("pelo processo {} (", b.fio());
+            let ao_par = format!("intencao:{INTENCAO} ; dispositivo:{NOME_DO_PAR}");
+            for metodo in ["stream.write", "stream.read"] {
+                let decididas = registros_depois(antes, |e| {
+                    e.metodo == metodo && e.codigo == Codigo::Allow && e.detalhe.starts_with(&pelo)
+                });
+                if decididas.is_empty() || decididas.iter().any(|(_, e)| e.recurso != ao_par) {
+                    crate::log_error!("teste", "{}: {:?}", metodo, decididas);
+                    return Err("uma leitura ou escrita do fluxo aceito nao decidiu o dispositivo");
+                }
+            }
+            // E não abre: nem um fluxo novo ao par, nem a descoberta nele.
+            recusado(
+                &abrir_ao_par(b.quem(), "e0e0e0e0e0e0e0e0:3"),
+                "DENY_PERMISSION",
+                "so com fabric.accepted a ponta abriu um fluxo ao par",
+            )?;
+            recusado(
+                &fs_pedir(
+                    b.quem(),
+                    "fabric.discover",
+                    &format!(r#"{{"intent":"{INTENCAO}","device":"dispositivo:{NOME_DO_PAR}"}}"#),
+                ),
+                "DENY_PERMISSION",
+                "so com fabric.accepted a descoberta foi levada ao par",
+            )?;
+            if crate::fluxo::contagem() != (1, 0) {
+                crate::log_error!("teste", "{:?}", crate::fluxo::contagem());
+                return Err("a abertura recusada deixou um fluxo ou um pedido");
+            }
+            // Fechar o que aceitou não pede nenhuma das duas.
+            feito(
+                &sobre(b.quem(), "stream.close", &id),
+                "so com fabric.accepted a ponta nao fechou o fluxo aceito",
+            )?;
+            la.esperar_o_fim()?;
+            nada_vivo("o fluxo aceito ficou vivo depois do fecho")?;
+            crate::autorizacao::restaurar_politica(politica_de_antes.clone());
+            // O manifesto que só declara `fabric.accepted` não abre, com a
+            // política inteira: a recusa é do manifesto.
+            let antes = crate::autorizacao::ultimo_registro();
+            let so_aceito = simulado_na_malha(9_129_001, bia, "fabric.stream fabric.accepted");
+            recusado(
+                &abrir_ao_par(so_aceito, "e0e0e0e0e0e0e0e0:3"),
+                "DENY_PERMISSION",
+                "o manifesto so com fabric.accepted abriu um fluxo ao par",
+            )?;
+            if registros_depois(antes, |e| {
+                e.metodo == "stream.open"
+                    && e.codigo == Codigo::DenyPermission
+                    && e.detalhe.contains("o manifesto nao declara fabric.remote")
+            })
+            .is_empty()
+            {
+                return Err("a recusa do manifesto sem fabric.remote nao foi gravada com o motivo");
+            }
+
+            // Só `fabric.remote`: abre e usa o que abriu.
+            politica_sem("fabric.accepted");
+            let r = abrir_ao_par(b.quem(), "e0e0e0e0e0e0e0e0:4");
+            feito(&r, "so com fabric.remote a ponta nao abriu o fluxo ao par")?;
+            let id = fs_texto(&r, "stream").ok_or("sem id")?;
+            let n = crate::fluxo::numero_de_teste(&id).ok_or("o id nao e deste boot")?;
+            lancar_a_sessao_saindo(n)?;
+            let mut par = ParQueAceita::novo(DO_PAR);
+            par.aceitar_o_aperto()?;
+            let _ = par.mensagem()?;
+            par.mandar(&Mensagem::Aceito("e0e0e0e0e0e0e0e0:9"))?;
+            esperar_no_par(|| estado(b.quem(), &id).0.as_deref() == Some("open"), TETO)
+                .map_err(|_| "o fluxo aberto so com fabric.remote nao abriu com o aceito")?;
+            escrito(
+                &escrever(b.quem(), &id, b"ida"),
+                3,
+                "so com fabric.remote a ponta nao escreveu no fluxo que abriu",
+            )?;
+            if !matches!(Mensagem::ler(&par.mensagem()?), Some(Mensagem::Dados(d)) if d == b"ida") {
+                return Err("o par nao recebeu o que a ponta que abriu escreveu");
+            }
+            fechado_de_la(&mut par)?;
+            nada_vivo("o fluxo aberto ao par ficou vivo depois do fecho")?;
+            // E o que o par abriu: aceita, mas não lê.
+            let antes = crate::autorizacao::ultimo_registro();
+            let (mut la, id) = aberto_de_la(&b, VAGA + 1)?;
+            la.mandar(&Mensagem::Dados(b"de la"))?;
+            // O `dados` de lá foi decidido aqui como o dispositivo, sem
+            // `fabric.accepted` na política.
+            esperar_no_par(
+                || {
+                    !registros_depois(antes, |e| {
+                        e.metodo == "stream.write"
+                            && e.codigo == Codigo::Allow
+                            && e.titular == politica::auditoria::Titular::Dispositivo
+                    })
+                    .is_empty()
+                },
+                TETO,
+            )
+            .map_err(|_| "o dados de la nao foi decidido aqui como o dispositivo")?;
+            recusado(
+                &ler(b.quem(), &id, 100),
+                "DENY_PERMISSION",
+                "so com fabric.remote a ponta leu o fluxo que o par abriu",
+            )?;
+            match la.esperar_o_fim()? {
+                Some(m) if m.starts_with("DENY_PERMISSION") => {}
+                outro => {
+                    crate::log_error!("teste", "{:?}", outro);
+                    return Err("a leitura recusada nao mandou o fechar ao par");
+                }
+            }
+            fim_gravado_com(antes, &id, "DENY_PERMISSION: ")?;
+            nada_vivo("o fluxo recusado ficou vivo")?;
+
+            // Nenhuma das duas.
+            politica_sem("fabric.remote");
+            recusado(
+                &abrir_ao_par(b.quem(), "e0e0e0e0e0e0e0e0:5"),
+                "DENY_PERMISSION",
+                "sem as duas a ponta abriu um fluxo ao par",
+            )?;
+            let antes = crate::autorizacao::ultimo_registro();
+            let (mut la, id) = aberto_de_la(&b, VAGA + 2)?;
+            recusado(
+                &escrever(b.quem(), &id, b"daqui"),
+                "DENY_PERMISSION",
+                "sem as duas a ponta escreveu no fluxo que o par abriu",
+            )?;
+            la.esperar_o_fim()?;
+            fim_gravado_com(antes, &id, "DENY_PERMISSION: ")?;
+            nada_vivo("o fluxo recusado sem as duas ficou vivo")?;
+
+            // O manifesto sem `fabric.accepted`, com a política inteira: a
+            // leitura do fluxo que o par abriu é recusada pelo manifesto,
+            // com o motivo dele — o `fabric.remote` declarado não a cobre.
+            crate::autorizacao::restaurar_politica(politica_de_antes.clone());
+            let antes = crate::autorizacao::ultimo_registro();
+            let (mut la, id) = aberto_de_la(&b, VAGA + 3)?;
+            let so_remoto = simulado_na_malha(b.fio(), bia, "fabric.stream fabric.remote");
+            recusado(
+                &ler(so_remoto, &id, 100),
+                "DENY_PERMISSION",
+                "o manifesto sem fabric.accepted leu o fluxo que o par abriu",
+            )?;
+            if registros_depois(antes, |e| {
+                e.metodo == "stream.read"
+                    && e.codigo == Codigo::DenyPermission
+                    && e.detalhe
+                        .contains("o manifesto nao declara fabric.accepted")
+            })
+            .is_empty()
+            {
+                return Err(
+                    "a recusa do manifesto sem fabric.accepted nao foi gravada com o motivo",
+                );
+            }
+            la.esperar_o_fim()?;
+            fim_gravado_com(antes, &id, "DENY_PERMISSION: ")?;
+            nada_vivo("o fluxo recusado pelo manifesto ficou vivo")
+        })();
+        crate::autorizacao::restaurar_politica(politica_de_antes);
         encerrar_todas(r, &[&b])
     })
 }

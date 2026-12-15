@@ -217,11 +217,21 @@ fn quem_pede() -> Option<(Canal, [u8; 32])> {
 /// Escreve o desfecho de um pedido que terminou: a resposta do par,
 /// aninhada em `remote` — o que o par diz não se mistura com o que este
 /// Duke diz —, ou a falha.
+///
+/// Com a resposta vão a chave do dispositivo que a deu (`key`) e a relação
+/// por onde ela veio (`relation`, o identificador inteiro): os dele — a
+/// tabela só devolve a resposta ao pedido do mesmo dispositivo e da mesma
+/// relação ([`politica::enlace::OUTRO_DISPOSITIVO`]). Quem pediu pode fixar
+/// os dois no `stream.open` seguinte (`expect_key` e `expect_relation`): o
+/// nome escolhe, e não redireciona o que já foi escolhido (a I-4a,
+/// `docs/DECISOES.md`). Não são autoridade: o gate continua decidindo cada
+/// pedido pelo nome.
 fn escrever_desfecho(
     w: &mut JsonWriter,
-    recurso: &str,
+    alvo: &crate::autorizacao::DispositivoDecidido,
     desfecho: Result<String, (Codigo, &'static str)>,
 ) -> Result<Option<String>, fmt::Error> {
+    let recurso = alvo.recurso.as_str();
     let texto = match desfecho {
         Ok(t) => t,
         Err((codigo, motivo)) => {
@@ -239,6 +249,8 @@ fn escrever_desfecho(
             let ok = r.member("ok").and_then(|v| v.as_bool()).unwrap_or(false);
             w.field_bool("ok", ok)?;
             w.field_str("device", recurso)?;
+            w.field_str("key", &sigilo::hex(&alvo.chave))?;
+            w.field_str("relation", &politica::dispositivos::id_texto(&alvo.relacao))?;
             w.key("remote")?;
             w.raw_value(r.raw_str().unwrap_or("{}"))?;
             w.end_object()?;
@@ -276,7 +288,11 @@ fn escrever_desfecho(
 /// Suspende — sem escrever nada — se o pedido entrou ou já esperava, e o
 /// despachante sabe esperar; responde, se terminou.
 pub fn pelo_enlace(metodo: &'static str, params: Json, w: &mut JsonWriter) -> fmt::Result {
-    let Some(alvo) = crate::autorizacao::dispositivo_decidido() else {
+    // O que vai ao par pelo enlace é decidido com `fabric.remote`, e só ele:
+    // a do fluxo aceito (`fabric.accepted`) não leva nada a outro Duke.
+    let Some(alvo) = crate::autorizacao::dispositivo_decidido()
+        .filter(|d| d.permissao == politica::Permissao::FabricRemote)
+    else {
         w.begin_object()?;
         w.field_bool("ok", false)?;
         w.field_str("code", Codigo::DenyResource.nome())?;
@@ -338,7 +354,7 @@ pub fn pelo_enlace(metodo: &'static str, params: Json, w: &mut JsonWriter) -> fm
             };
             crate::autorizacao::auditar_execucao(&recurso, codigo, detalhe);
             w.begin_object()?;
-            let respondido = escrever_desfecho(w, &recurso, desfecho)?;
+            let respondido = escrever_desfecho(w, &alvo, desfecho)?;
             // A entrega que o par aceitou: só este canal pergunta por ela.
             if let (Some(texto), "fabric.send") = (respondido, metodo) {
                 let resultado = Json(texto.as_bytes()).member("result");

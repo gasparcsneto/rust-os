@@ -31,7 +31,7 @@ programas::manifesto!(
     "recebedor-lento",
     "fabric.offer",
     "fabric.stream",
-    "fabric.remote"
+    "fabric.accepted"
 );
 
 use alloc::format;

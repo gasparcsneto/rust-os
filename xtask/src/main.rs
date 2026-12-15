@@ -4840,6 +4840,12 @@ const CHAMADAS_PROTEGIDAS: &[(&str, &[&str])] = &[
     ("fluxo::anular_dispositivo(", &["kernel/src/enlace.rs"]),
     ("fluxo::anular_relacao(", &["kernel/src/enlace.rs"]),
     ("fluxo::recusado_pelo_gate(", &["kernel/src/autorizacao.rs"]),
+    // O fluxo que outro Duke abriu e a ponta daqui aceitou (a HO-I1): a
+    // permissão dele, `fabric.accepted`, só se escolhe ao resolver o lado do
+    // fluxo, na segunda decisão de uma escrita ou leitura — nenhum comando a
+    // exige, e nenhum outro caminho do kernel a nomeia: abrir e levar ao
+    // par continuam só de `fabric.remote`.
+    ("Permissao::FabricAccepted", &["kernel/src/fluxo.rs"]),
     // O fluxo entre dispositivos (ver `kernel/src/fluxo/par.rs`): só a vaga
     // do enlace entrega à sessão que chega o quadro 9 e o fim da conexão, e
     // só o enlace, o dispositivo que sai; só os fios do enlace conduzem uma
@@ -37202,7 +37208,7 @@ mod testes {
             assert!(politica::PADRAO.contains(de), "{de}");
             politica::Politica::ler(&politica::PADRAO.replace(de, para)).unwrap()
         };
-        const OPERADOR: &str = "papel operador @observador ui.act process.run net.send net.connect fs.read fs.write fs.restore message.send message.read random.read audit.declare key.create key.read key.sign key.destroy credential.change_self fabric.offer fabric.send fabric.stream fabric.remote device.pair device.forget\n";
+        const OPERADOR: &str = "papel operador @observador ui.act process.run net.send net.connect fs.read fs.write fs.restore message.send message.read random.read audit.declare key.create key.read key.sign key.destroy credential.change_self fabric.offer fabric.send fabric.stream fabric.remote fabric.accepted device.pair device.forget\n";
         const TEMPO: &str = "papel tempo net.connect time.sync\n";
         const ALCANCE: &str =
             "recurso tempo net.connect udp:10.0.2.2:5319 udp:10.0.2.2:5320 udp:10.0.2.2:5321\n";

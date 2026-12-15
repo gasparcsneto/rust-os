@@ -26,19 +26,21 @@
 //!
 //! # O manifesto
 //!
-//! `fabric.offer` e `fabric.stream` — as duas intenções —, `fabric.remote`,
+//! `fabric.offer` e `fabric.stream` — as duas intenções —, `fabric.accepted`,
 //! `process.run` — o lançamento — e `system.read` — o relógio dos prazos.
 //! **Sem** `fabric.send` — não procura ninguém, nem manda entregas, e
-//! descarta as que chegam ao endpoint — e **sem** `system.listen` — não
-//! escuta nome do sistema, e por isso não ganha o foco ao abrir (DT-1, 2(f)).
+//! descarta as que chegam ao endpoint —, **sem** `fabric.remote` — não abre
+//! fluxo a outro Duke — e **sem** `system.listen` — não escuta nome do
+//! sistema, e por isso não ganha o foco ao abrir (DT-1, 2(f)).
 //!
-//! O `fabric.remote` não estava no desenho ("ele não fala com outro Duke, só
-//! aceita"), mas o gate o decide a cada leitura e a cada escrita de um fluxo
-//! cujo par é outro Duke — também o aceito, e não só o aberto daqui
-//! (`kernel/src/fluxo.rs`, `dispositivo_do_pedido`) —, com o manifesto de quem
-//! lê: sem ele, a primeira leitura da `OFERTA` é `DENY_PERMISSION`. O
-//! programa não abre fluxo a dispositivo nenhum. Não é política: não permite
-//! nada que o papel da Pessoa não permita.
+//! O `fabric.accepted` é o da ponta que aceita (a HO-I1, a (a)): o gate o
+//! decide sobre o dispositivo a cada leitura e a cada escrita do fluxo que
+//! outro Duke abriu e que o acolhedor aceitou (`kernel/src/fluxo.rs`,
+//! `dispositivo_do_pedido`), com o manifesto de quem lê: sem ele, a primeira
+//! leitura da `OFERTA` é `DENY_PERMISSION`. Ele não abre nada: o
+//! `stream.open` com `device` é `fabric.remote`, que o acolhedor não declara
+//! — comprometido, ele não abre fluxo a outro Duke da Pessoa. Não é
+//! política: não permite nada que o papel da Pessoa não permita.
 //!
 //! # O que espera a DH-4
 //!
@@ -59,7 +61,7 @@ programas::manifesto!(
     "acolhedor",
     "fabric.offer",
     "fabric.stream",
-    "fabric.remote",
+    "fabric.accepted",
     "process.run",
     "system.read"
 );

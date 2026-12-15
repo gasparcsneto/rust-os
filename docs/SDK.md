@@ -176,7 +176,16 @@ o papel de quem roda o programa:
 - `fabric.send` sobre a intenção, para **descobrir** quem a oferece
   (`fabric.discover`) e para mandar entregas — quem só serve não precisa
   dela, quem procura o outro precisa;
-- `fabric.remote` sobre o dispositivo, para falar com outro Duke;
+- `fabric.remote` sobre o dispositivo, para falar com outro Duke: levar
+  uma entrega ou uma descoberta a ele, e abrir um fluxo a ele — e
+  escrever e ler o fluxo que o programa abriu;
+- `fabric.accepted` sobre o dispositivo, para escrever e ler o fluxo que
+  outro Duke abriu e que o programa aceitou. Não abre nada: o programa
+  que só serve outros Dukes declara esta, e não `fabric.remote` (a HO-I1,
+  ver [FLUXOS](FLUXOS.md#usar-o-que-se-aceitou-não-é-abrir-a-ho-i1)). Um
+  programa compilado antes dela, que aceita fluxos de outro Duke só com
+  `fabric.remote`, ouve `DENY_PERMISSION` na primeira leitura do fluxo
+  aceito: declara `fabric.accepted`, e é selado de novo;
 - e, para um programa de fora da imagem, a confiança no editor que o
   selou.
 

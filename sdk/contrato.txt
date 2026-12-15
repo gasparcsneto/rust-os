@@ -163,6 +163,8 @@ comando stream.open
 param stream.open endpoint texto obrigatorio
 param stream.open intent intencao obrigatorio
 param stream.open device texto opcional
+param stream.open expect_key texto opcional
+param stream.open expect_relation texto opcional
 param stream.open notify inteiro opcional
 comando stream.accept
 param stream.accept endpoint texto obrigatorio

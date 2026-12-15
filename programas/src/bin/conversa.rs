@@ -75,6 +75,7 @@ programas::manifesto!(
     "fabric.send",
     "fabric.stream",
     "fabric.remote",
+    "fabric.accepted",
     "fs.read",
     "random.read",
     "system.read"

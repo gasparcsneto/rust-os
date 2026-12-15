@@ -15,7 +15,11 @@
 //! `stream.write`, `stream.read`, `stream.finish`, `stream.close`,
 //! `stream.status` —, com a autoridade de quem lançou o processo, o
 //! manifesto dele declarando `fabric.stream` e a intenção como recurso
-//! enumerado na política. Escrever e ler são o plano de dados: decididos e
+//! enumerado na política. Com outro Duke, cada escrita e leitura decide
+//! também o dispositivo: `fabric.remote` no fluxo que o programa abriu para
+//! ele ([`abrir_no_par`]), `fabric.accepted` no fluxo que ele abriu e o
+//! programa aceitou — o programa que só aceita declara só a segunda, e não
+//! abre fluxo a Duke nenhum. Escrever e ler são o plano de dados: decididos e
 //! gravados um a um, sem gastar a taxa do papel, e por isso todo pedido de
 //! dados daqui leva `wait` — com a auditoria cheia, o kernel o segura em
 //! vez de cobrar a taxa.
@@ -255,7 +259,8 @@ pub fn abrir(endpoint: &str, intencao: &str) -> Result<Fluxo, Falha> {
 
 /// Abre um fluxo contra o `endpoint` de outro Duke — `dispositivo`, como o
 /// registro daqui o chama —, que oferece `intencao`. Decidido aqui, com
-/// `fabric.remote` sobre ele, e lá, pelo gate de lá.
+/// `fabric.remote` sobre ele — e cada escrita e leitura do fluxo também —,
+/// e lá, pelo gate de lá.
 pub fn abrir_no_par(dispositivo: &str, endpoint: &str, intencao: &str) -> Result<Fluxo, Falha> {
     let r = pedir("stream.open", |w| {
         w.field_str("endpoint", endpoint)?;
@@ -292,6 +297,29 @@ pub fn abrir_no_par_avisando(
         w.field_str("endpoint", endpoint)?;
         w.field_str("intent", intencao)?;
         w.field_str("device", dispositivo)?;
+        w.field_u64("notify", laco.descritor())
+    })?;
+    do_resultado(&r)
+}
+
+/// [`abrir_no_par_avisando`], fixado no dispositivo e na relação que a
+/// descoberta deu ([`crate::malha::Par::descobrir_fixando`]): o kernel daqui
+/// só abre se o nome `dispositivo`, decidido agora, ainda é daquela chave e
+/// daquela relação; senão, `CONFLICT`, sem o pedido chegar a outro
+/// dispositivo que tomou o nome (a I-4a, `docs/HANDOFF.md`).
+pub fn abrir_no_par_fixado_avisando(
+    dispositivo: &str,
+    fixo: &crate::malha::Fixo,
+    endpoint: &str,
+    intencao: &str,
+    laco: &crate::laco::Laco,
+) -> Result<Fluxo, Falha> {
+    let r = pedir("stream.open", |w| {
+        w.field_str("endpoint", endpoint)?;
+        w.field_str("intent", intencao)?;
+        w.field_str("device", dispositivo)?;
+        w.field_str("expect_key", &fixo.chave)?;
+        w.field_str("expect_relation", &fixo.relacao)?;
         w.field_u64("notify", laco.descritor())
     })?;
     do_resultado(&r)

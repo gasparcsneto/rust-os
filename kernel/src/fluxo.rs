@@ -56,7 +56,7 @@ use crate::trava::Mutex;
 use politica::Codigo;
 use politica::Permissao;
 use politica::fluxo::{
-    Aceito, Encerramento, Fluxos, Lida, Ponta, Quem, Recusa, Titular, Vista, motivo,
+    Aceito, Encerramento, Fluxos, Lado, Lida, Ponta, Quem, Recusa, Titular, Vista, motivo,
 };
 
 pub(crate) mod par;
@@ -345,40 +345,62 @@ pub fn aberto_para_o_pedido(chamador: Chamador, params: Json) -> bool {
         .unwrap_or(false)
 }
 
-/// O dispositivo do pedido que leva o fluxo a outro Duke — a segunda
-/// permissão, `fabric.remote`, decidida na mesma decisão: o `device` de
-/// quem abre, e o par de um fluxo aberto daqui, a cada escrita e leitura.
-/// `None` para o fluxo local.
+/// O dispositivo do pedido que leva o fluxo a outro Duke, e a segunda
+/// permissão decidida sobre ele na mesma decisão. `None` para o fluxo
+/// local.
+///
+/// A permissão separa **iniciar** de **usar o que se aceitou** (a HO-I1, a
+/// (a)):
+///
+/// - `fabric.remote` — o `device` de quem abre um fluxo para outro Duke, e
+///   cada escrita e leitura do fluxo que o processo daqui abriu para ele;
+/// - `fabric.accepted` — cada escrita e leitura do fluxo que o outro Duke
+///   abriu e que o processo daqui aceitou. Ela não abre nada: o
+///   `stream.open` com `device` só decide `fabric.remote`, e quem só aceita
+///   não alcança os outros Dukes da Pessoa.
+///
+/// O lado vem da tabela, do fluxo de quem pede — nunca do pedido. O fim, o
+/// fecho e o estado não decidem nenhuma das duas: só restringem, ou só
+/// dizem o que a ponta já tem.
 pub fn dispositivo_do_pedido(
     chamador: Chamador,
     comando: &Command,
     params: Json,
-) -> Option<String> {
+) -> Option<(Permissao, String)> {
     match comando.nome {
         // Um `device` que não é texto vai à decisão como o texto vazio, e
         // ela o recusa: nunca passa por local.
-        "stream.open" => params
-            .member(politica::enlace::PARAMETRO)
-            .map(|v| String::from(v.as_str().unwrap_or(""))),
+        "stream.open" => params.member(politica::enlace::PARAMETRO).map(|v| {
+            (
+                Permissao::FabricRemote,
+                String::from(v.as_str().unwrap_or("")),
+            )
+        }),
         "stream.write" | "stream.read" => {
             let (titular, quem) = de_quem(chamador)?;
             let Quem::Processo(_) = quem else {
                 return None;
             };
             let id = params.member(PARAMETRO).and_then(|v| v.as_str())?;
-            let chave = com_tabela(|t| {
+            let (permissao, chave) = com_tabela(|t| {
                 let n = ler_id(&t.epoca, id)?;
                 t.fluxos.intencao_para(titular, quem, n)?;
                 match t.fluxos.par_de(n)? {
-                    Ponta::Remota { dispositivo, .. } => Some(*dispositivo),
-                    Ponta::Processo { .. } => None,
+                    // O par abriu, e a ponta daqui é a que aceitou.
+                    (Lado::Abridor, Ponta::Remota { dispositivo, .. }) => {
+                        Some((Permissao::FabricAccepted, *dispositivo))
+                    }
+                    // A ponta daqui abriu para o par.
+                    (Lado::Aceitante, Ponta::Remota { dispositivo, .. }) => {
+                        Some((Permissao::FabricRemote, *dispositivo))
+                    }
+                    (_, Ponta::Processo { .. }) => None,
                 }
             })?;
             let d = crate::dispositivos::dispositivo(&chave)?;
-            Some(format!(
-                "{}{}",
-                politica::arquivo::PREFIXO_DE_DISPOSITIVO,
-                d.nome
+            Some((
+                permissao,
+                format!("{}{}", politica::arquivo::PREFIXO_DE_DISPOSITIVO, d.nome),
             ))
         }
         _ => None,
@@ -401,6 +423,10 @@ pub enum Falha {
     SoProcesso,
     /// O recurso do pedido não é o que o gate decidiu.
     NaoDecidida,
+    /// O nome resolve agora noutro dispositivo, ou noutra relação, que não os
+    /// que quem abre fixou (`expect_key` e `expect_relation`): o nome escolhe,
+    /// e não redireciona o que já foi escolhido (a I-4a).
+    OutroDispositivo,
 }
 
 impl Falha {
@@ -413,6 +439,7 @@ impl Falha {
             Falha::SemTitular => Codigo::DenyNotAuthenticated,
             Falha::SoProcesso => Codigo::DenyPermission,
             Falha::NaoDecidida => Codigo::DenyResource,
+            Falha::OutroDispositivo => Codigo::Conflict,
         }
     }
 
@@ -425,6 +452,9 @@ impl Falha {
             Falha::SemTitular => "quem pede nao tem titular na malha",
             Falha::SoProcesso => "so um processo e ponta de um fluxo",
             Falha::NaoDecidida => "o recurso nao e o que o gate decidiu",
+            Falha::OutroDispositivo => {
+                "o nome e de outro dispositivo ou relacao que nao os fixados"
+            }
         }
     }
 }
@@ -719,7 +749,20 @@ pub fn abrir(a: &Ator, endpoint: &str, intencao: &str) -> Result<String, Falha> 
 /// endereço; o pedido entra na tabela, com a sessão dele, e o fio do fluxo
 /// sobe para levá-lo ao par — sem fio, o fluxo acaba. O endpoint é o de lá,
 /// como a descoberta o deu; quem o confere é o gate de lá.
-pub fn abrir_no_par(a: &Ator, endpoint: &str, intencao: &str) -> Result<String, Falha> {
+///
+/// `fixado`, se quem abre o deu (`expect_key` e `expect_relation`), é o
+/// dispositivo e a relação que ele escolheu antes — os que a resposta da
+/// descoberta trouxe: o fluxo só abre se o nome, decidido agora, ainda é
+/// deles; senão, [`Falha::OutroDispositivo`], antes de a tabela e o par
+/// saberem do pedido. É uma condição de quem pede, como o `expect_version`
+/// da malha — só restringe: o gate decide como sempre, pelo nome, e o fixado
+/// não concede nada (a I-4a, `docs/DECISOES.md`).
+pub fn abrir_no_par(
+    a: &Ator,
+    endpoint: &str,
+    intencao: &str,
+    fixado: Option<([u8; 32], [u8; 16])>,
+) -> Result<String, Falha> {
     let recurso = recurso_da_intencao(intencao);
     if a.fio().is_none() {
         return recusada(&recurso, Falha::SoProcesso, Falha::SoProcesso.motivo());
@@ -727,7 +770,11 @@ pub fn abrir_no_par(a: &Ator, endpoint: &str, intencao: &str) -> Result<String, 
     if !decidida(intencao) {
         return recusada(&recurso, Falha::NaoDecidida, Falha::NaoDecidida.motivo());
     }
-    let Some(d) = crate::autorizacao::dispositivo_decidido() else {
+    // Abrir para outro Duke é `fabric.remote`, e só ele: a do fluxo aceito
+    // (`fabric.accepted`) nunca abre (a HO-I1).
+    let Some(d) = crate::autorizacao::dispositivo_decidido()
+        .filter(|d| d.permissao == Permissao::FabricRemote)
+    else {
         return recusada(&recurso, Falha::NaoDecidida, Falha::NaoDecidida.motivo());
     };
     if !par::endpoint_valido(endpoint) {
@@ -749,6 +796,16 @@ pub fn abrir_no_par(a: &Ator, endpoint: &str, intencao: &str) -> Result<String, 
                 &recurso,
                 Recusa::NaoExiste.into(),
                 "o dispositivo nao existe para quem pede",
+            );
+        }
+        // O nome escolhe; o que já foi escolhido não muda com ele.
+        if let Some((chave, rel)) = fixado
+            && (chave != d.chave || rel != d.relacao)
+        {
+            return recusada(
+                &recurso,
+                Falha::OutroDispositivo,
+                Falha::OutroDispositivo.motivo(),
             );
         }
         let par = Ponta::Remota {

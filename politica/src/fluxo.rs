@@ -1549,10 +1549,15 @@ impl Fluxos {
         })
     }
 
-    /// A ponta que o par é no fluxo `id`, se há uma.
-    pub fn par_de(&self, id: u64) -> Option<&Ponta> {
+    /// A ponta que o par é no fluxo `id`, se há uma, e o lado dela:
+    /// [`Lado::Abridor`] se o par abriu o fluxo e um processo daqui o
+    /// aceitou; [`Lado::Aceitante`] se um processo daqui o abriu para o
+    /// par. É o que diz qual permissão o gate decide sobre o dispositivo, a
+    /// cada escrita e leitura da ponta daqui — `fabric.accepted` ou
+    /// `fabric.remote` (a HO-I1).
+    pub fn par_de(&self, id: u64) -> Option<(Lado, &Ponta)> {
         let f = &self.vivos[self.i(id)?];
-        f.lado_remoto().map(|l| f.ponta(l))
+        f.lado_remoto().map(|l| (l, f.ponta(l)))
     }
 
     /// Se `quem` pode ler o fluxo `id` agora — ou se não há mais o que

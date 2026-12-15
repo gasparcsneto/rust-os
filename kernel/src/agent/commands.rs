@@ -1464,6 +1464,23 @@ pub static COMANDOS: &[Command] = &[
                             `fabric.remote` sobre ele, e la, pelo gate de la.",
             },
             ParamSpec {
+                nome: "expect_key",
+                tipo: TipoParam::Texto,
+                obrigatorio: false,
+                descricao: "So com `device` e `expect_relation`: a chave do dispositivo, em hex, \
+                            como a resposta de um pedido a ele (`key`) a deu. O fluxo so abre se o \
+                            nome ainda e desse dispositivo; senao, CONFLICT. So restringe: nao \
+                            concede nada.",
+            },
+            ParamSpec {
+                nome: "expect_relation",
+                tipo: TipoParam::Texto,
+                obrigatorio: false,
+                descricao: "So com `device` e `expect_key`: a relacao, o identificador inteiro em \
+                            hex, como a resposta de um pedido ao dispositivo (`relation`) a deu. O \
+                            fluxo so abre se o nome ainda resolve nela; senao, CONFLICT.",
+            },
+            ParamSpec {
                 nome: "notify",
                 tipo: TipoParam::Inteiro,
                 obrigatorio: false,
@@ -8845,8 +8862,20 @@ fn stream_open(params: Json, w: &mut JsonWriter) -> fmt::Result {
         Ok(c) => c,
         Err(m) => return recusa_do_aviso(w, &alloc::format!("intencao:{intencao}"), m),
     };
+    let fixado = match fixado_do_pedido(
+        params.member("expect_key"),
+        params.member("expect_relation"),
+        params.member("device").is_some(),
+    ) {
+        Ok(f) => f,
+        Err(m) => {
+            let recurso = alloc::format!("intencao:{intencao}");
+            crate::autorizacao::auditar_execucao(&recurso, politica::Codigo::InvalidArgument, m);
+            return recusa_de_mensagem(w, politica::Codigo::InvalidArgument, m);
+        }
+    };
     let r = if params.member("device").is_some() {
-        crate::fluxo::abrir_no_par(&ator, endpoint, intencao)
+        crate::fluxo::abrir_no_par(&ator, endpoint, intencao, fixado)
     } else {
         crate::fluxo::abrir(&ator, endpoint, intencao)
     };
@@ -8864,6 +8893,36 @@ fn stream_open(params: Json, w: &mut JsonWriter) -> fmt::Result {
         }
         Err(f) => falha_do_fluxo(w, f),
     }
+}
+
+/// A chave do dispositivo e o identificador da relação que um pedido fixou.
+type Fixado = ([u8; 32], [u8; 16]);
+
+/// O dispositivo e a relação que quem abre um fluxo a outro Duke fixou
+/// (`expect_key` e `expect_relation`): os dois, ou nenhum, e só com
+/// `device`. A forma errada é recusada, nunca ignorada (DS-2).
+fn fixado_do_pedido(
+    chave: Option<Json>,
+    relacao: Option<Json>,
+    com_dispositivo: bool,
+) -> Result<Option<Fixado>, &'static str> {
+    let (chave, relacao) = match (chave, relacao) {
+        (None, None) => return Ok(None),
+        (Some(c), Some(r)) => (c.as_str().unwrap_or(""), r.as_str().unwrap_or("")),
+        _ => return Err("expect_key e expect_relation vao juntos"),
+    };
+    if !com_dispositivo {
+        return Err("expect_key e expect_relation so com device");
+    }
+    // Só a forma canônica — 64 dígitos minúsculos, como o kernel a escreve
+    // na resposta —: o `+` e as maiúsculas, que a leitura do número
+    // aceitaria, são forma errada (DS-2).
+    let chave = sigilo::de_hex_fixo::<32>(chave)
+        .filter(|c| sigilo::hex(c) == chave)
+        .ok_or("expect_key nao e uma chave em hex minusculo")?;
+    let relacao = politica::dispositivos::ler_id(relacao)
+        .ok_or("expect_relation nao e o identificador inteiro de uma relacao")?;
+    Ok(Some((chave, relacao)))
 }
 
 fn stream_accept(params: Json, w: &mut JsonWriter) -> fmt::Result {

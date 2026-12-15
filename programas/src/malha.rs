@@ -308,6 +308,22 @@ pub fn cancelar(id: &str) -> Result<String, Falha> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Par<'a>(pub &'a str);
 
+/// O dispositivo e a relação que responderam a um pedido a outro Duke, como
+/// o kernel daqui os escreve com a resposta: a chave do dispositivo (`key`) e
+/// o identificador inteiro da relação (`relation`), em hex.
+///
+/// Não é autoridade, nem credencial, nem segredo: é o que quem escolheu pelo
+/// nome devolve ao kernel no `stream.open` seguinte
+/// ([`crate::fluxo::abrir_no_par_fixado_avisando`]), para o fluxo só abrir se
+/// o nome ainda for daquele dispositivo e daquela relação — o nome escolhe, e
+/// não redireciona o que já foi escolhido (a I-4a, `docs/HANDOFF.md`). O gate
+/// decide cada pedido como sempre.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fixo {
+    pub chave: String,
+    pub relacao: String,
+}
+
 /// Quantas vezes perguntar de novo por um pedido a outro dispositivo que
 /// ainda está a caminho. Quem espera mais que o prazo da espera ouve
 /// `CONFLICT`, com o número do pedido, e o pedido segue: perguntar de novo,
@@ -339,6 +355,24 @@ impl Par<'_> {
             w.field_str("device", self.0)
         })?;
         candidatos(de_la(&r)?)
+    }
+
+    /// [`descobrir`](Par::descobrir), e o dispositivo e a relação que
+    /// responderam — o [`Fixo`] que o kernel daqui escreve com a resposta.
+    /// Sem eles, a resposta não se lê: quem quer fixar o escolhido não segue
+    /// sem o que fixar.
+    pub fn descobrir_fixando(&self, intencao: &str) -> Result<(Vec<Candidato>, Fixo), Falha> {
+        let r = self.pedir("fabric.discover", |w| {
+            w.field_str("intent", intencao)?;
+            w.field_str("device", self.0)
+        })?;
+        let lista = candidatos(de_la(&r)?)?;
+        let res = r.resultado().map_err(|_| Falha::Resposta)?;
+        let fixo = Fixo {
+            chave: texto(res, "key").ok_or(Falha::Resposta)?,
+            relacao: texto(res, "relation").ok_or(Falha::Resposta)?,
+        };
+        Ok((lista, fixo))
     }
 
     /// Entrega `corpo` ao `endpoint` de lá. O `nonce` é o deste processo,

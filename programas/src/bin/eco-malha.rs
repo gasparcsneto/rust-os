@@ -33,7 +33,7 @@ programas::manifesto!(
     "eco-malha",
     "fabric.offer",
     "fabric.stream",
-    "fabric.remote"
+    "fabric.accepted"
 );
 
 use alloc::collections::BTreeMap;

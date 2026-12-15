@@ -17,6 +17,8 @@ processo A → gate (stream.open: fabric.stream sobre a intenção [+ fabric.rem
      → registro de dispositivos de B → relação → gate de B como o dispositivo, domínio do fluxo]
   → pedido na fila do endpoint → processo B: stream.accept (as duas decisões reconfirmadas)
   → aberto → cada stream.write e cada stream.read pelo gate, no plano de dados
+     [entre Dukes: + fabric.remote sobre o dispositivo, na ponta que abriu;
+      + fabric.accepted sobre o dispositivo, na ponta que aceitou (HO-I1)]
   → fim (finish) / fecho (close) / aborto (revogação, suspensão, morte, exec, desligamento, prazo, protocolo, conexão)
 ```
 
@@ -74,7 +76,7 @@ Todos pelo gate, com `fabric.stream`; só um processo abre e aceita.
 
 | Comando | Plano | O que faz |
 |---|---|---|
-| `stream.open` (`endpoint`, `intent`, `device`, `notify`) | controle | Pede um fluxo ao endpoint que oferece a intenção, de um programa do mesmo titular; com `device`, ao endpoint de outro Duke da Pessoa — decidido aqui com `fabric.remote` sobre `dispositivo:<nome>` e lá pelo gate de lá. Devolve o id. Com `notify`, a ponta de quem abriu avisa no canal de eventos dele (DN-3). |
+| `stream.open` (`endpoint`, `intent`, `device`, `expect_key`, `expect_relation`, `notify`) | controle | Pede um fluxo ao endpoint que oferece a intenção, de um programa do mesmo titular; com `device`, ao endpoint de outro Duke da Pessoa — decidido aqui com `fabric.remote` sobre `dispositivo:<nome>` (nunca com `fabric.accepted`) e lá pelo gate de lá. Com `expect_key` e `expect_relation` (os dois, e só com `device`), a chave do dispositivo e a relação inteira que a resposta de um pedido a ele deu: o fluxo só abre se o nome, decidido agora, ainda é deles — senão `CONFLICT`, antes de a tabela e o par saberem do pedido (a I-4a); a forma errada é `INVALID_ARGUMENT`. Só restringe: não concede nada. Devolve o id. Com `notify`, a ponta de quem abriu avisa no canal de eventos dele (DN-3). |
 | `stream.accept` (`endpoint`, `wait`, `notify`) | controle | Aceita o pedido mais antigo num endpoint seu: a abertura efetiva, com a decisão de quem aceita **e a de quem abriu** reconfirmadas na ordem das gravações. Diz quem abriu, como o kernel o conferiu (o programa, ou o dispositivo). |
 | `stream.write` (`stream`, `content`/anexo, `wait`) | dados | Escreve no seu sentido o que couber no buffer de 16 KiB; zero com ele cheio; com `wait`, espera espaço, a abertura ou o fim. |
 | `stream.read` (`stream`, `max`, `wait`) | dados | Lê o seu sentido, na ordem, até `max`, e `end` depois do último byte; com `wait`, espera um dado ou o fim. |
@@ -221,8 +223,14 @@ gravação não a faz anônima (o F2 do adversário do AE-1).
 - **Ler e escrever**: cada operação é uma decisão do gate sobre a intenção
   do fluxo — a política nova vale na operação seguinte, e a recusa pela
   política encerra o fluxo, com o motivo do gate. Num fluxo com outro
-  Duke, cada escrita e cada leitura do processo daqui decide também
-  `fabric.remote` sobre o dispositivo.
+  Duke, cada escrita e cada leitura do processo daqui decide também uma
+  segunda permissão sobre o dispositivo, na mesma decisão, pelo lado que a
+  ponta daqui tem no fluxo — da tabela, nunca do pedido (a
+  [HO-I1](#usar-o-que-se-aceitou-não-é-abrir-a-ho-i1)):
+  `fabric.remote` no fluxo que ela abriu para o par, `fabric.accepted` no
+  fluxo que o par abriu e ela aceitou.
+- **Terminar, fechar e o estado** decidem só `fabric.stream`: só
+  restringem, ou só dizem o que a ponta já tem.
 - **O que chega de outro Duke** é decidido pelo gate daqui como o
   dispositivo (`Chamador::Remoto`, domínio do fluxo, só `stream.open` e
   `stream.write` — o conjunto fechado): a Pessoa da relação ∩ a relação ∩
@@ -237,6 +245,56 @@ do fluxo com a autoridade do serviço de enlace, e chamam os ganchos de
 encerramento estão em listas fechadas do `cargo xtask invariantes`
 (`CHAMADAS_PROTEGIDAS`, `conferir_os_fluxos`): um caminho novo não passa
 sem aparecer ali.
+
+### Usar o que se aceitou não é abrir (a HO-I1)
+
+Decidida em 7/12/2026 (a (a), no lugar da (b) recomendada; ver
+[DECISOES](DECISOES.md#r15-handoff-a-dh-4-e-o-que-se-decide-com-ela-fechadas)).
+Antes dela, a segunda decisão de toda escrita e leitura de um fluxo com
+outro Duke era `fabric.remote` — também a do fluxo que o par abriu e o
+processo daqui aceitou —, e a mesma permissão deixava abrir fluxos novos a
+qualquer Duke da Pessoa no alcance dela: o acolhedor, que só aceita,
+declarava `fabric.remote` para ler a `OFERTA`, e com isso podia abrir.
+
+Agora são duas permissões do vocabulário fechado, enumeradas, sobre o
+mesmo recurso — `dispositivo:<nome>`, resolvido no espaço da pessoa de
+quem pede —, e uma não traz a outra:
+
+| Operação da ponta daqui | Primeira decisão | Segunda decisão, sobre o dispositivo |
+|---|---|---|
+| `stream.open` com `device` | `fabric.stream` sobre a intenção | `fabric.remote` |
+| `stream.write`, `stream.read` no fluxo que ela abriu para o par | `fabric.stream` | `fabric.remote` |
+| `stream.accept` do pedido do par | `fabric.stream` | — (o par é decidido como o dispositivo) |
+| `stream.write`, `stream.read` no fluxo que o par abriu e ela aceitou | `fabric.stream` | `fabric.accepted` |
+| `stream.finish`, `stream.close`, `stream.status` | `fabric.stream` | — |
+
+- **Quem só aceita** declara `fabric.accepted` e não `fabric.remote`: lê,
+  escreve e fecha o fluxo aceito, e não abre fluxo a Duke nenhum, nem leva
+  uma entrega ou uma descoberta ao par pelo enlace. O `acolhedor`, o
+  `recebedor`, o `recebedor-lento` e o `eco-malha` são assim.
+- **Quem abre e aceita** declara as duas: a `conversa`, o `copiador`, o
+  `fluxos` e o `avisado` da suíte, e o `modelo` do SDK.
+- **Quem só abre** declara só `fabric.remote`: o `remetente`, o
+  `formulario` — e o `carteiro`, que só leva entregas. Ele usa o fluxo que
+  abriu com ela, como antes; o fluxo que um par abrisse a ele, aceito, ele
+  não leria.
+- **O lado vem da tabela**: o kernel escolhe a permissão pelo lado do par
+  no fluxo de quem pede (`fluxo::dispositivo_do_pedido`), e a guarda na
+  decisão (`DispositivoDecidido`): a reconfirmação dentro da ordem decide
+  de novo a mesma, e quem abre ou leva ao par (`fluxo::abrir_no_par`,
+  `enlace::pelo_enlace`) só anda com uma decisão de `fabric.remote`.
+- **O par não ganha nada**: nenhum comando exige `fabric.accepted`, e o que
+  chega de outro Duke continua decidido aqui como o dispositivo, pela
+  composição de sempre (Pessoa ∩ relação ∩ `remoto`, sobre `fabric.stream`).
+  A política padrão não a dá ao `dispositivo`, ao `remoto`, ao `enlace` nem
+  ao `sistema` — o sistema não é pessoa, e a relação é de uma pessoa.
+- **A política gravada antes** dela (sem a linha) continua valendo, sem
+  ela: nada a concede sozinho a quem tinha `fabric.remote` (a
+  [POL-RAIZ](DECISOES.md#pol-raiz) (1)). Numa máquina assim, a ponta que
+  aceita um fluxo de outro Duke ouve `DENY_PERMISSION` na primeira
+  leitura, e o fluxo acaba com o motivo do gate, até quem administra
+  escrever `fabric.accepted` e o alcance dela no papel da Pessoa — a falha
+  fechada, como a das outras permissões que entraram depois da A/B.
 
 ## Entre dois Dukes
 
@@ -384,7 +442,7 @@ identidade e exportação de chaves; multiplexação de fluxos numa sessão.
   pontas, o motivo guardado, a ordem dos bytes e a coerência da tabela sob
   passos sorteados; a permissão `fabric.stream` e a linha da política; e
   no `sigilo`, o quadro 9 como tipo próprio.
-- **Suíte** (x86 e ARM): 45 casos `fluxo:`. Os locais — dois programas
+- **Suíte** (x86 e ARM): 47 casos `fluxo:`. Os locais — dois programas
   `fluxos` com a autoridade de uma pessoa e a suíte ditando os passos —:
   1 MiB nos dois sentidos, terminar um sentido, fechar com dados
   pendentes, cada lado sem a permissão, o id que não é capacidade, o prazo
@@ -428,6 +486,16 @@ identidade e exportação de chaves; multiplexação de fluxos numa sessão.
   fluxo antes de gravar, nada vai ao par. As mutações dos dois (N73 a
   N76, N80 e N81) estão em [`SDK.md`](SDK.md#mutações). E um caso
   `auditoria:`, a citação da decisão inteira acima do teto do detalhe.
+  E a separação da HO-I1 (FS29, `fluxo: usar o fluxo aceito do par nao e
+  abrir para ele`): só com `fabric.accepted`, a ponta que aceitou lê,
+  escreve e fecha o fluxo do par — cada decisão com o dispositivo no
+  recurso — e não abre fluxo nem leva a descoberta a ele; o manifesto que
+  só declara `fabric.accepted` não abre, com o motivo do manifesto; só com
+  `fabric.remote`, a ponta abre e escreve no que abriu, e o fluxo que o
+  par abriu ela aceita e não lê — a recusa o encerra —, com os `dados` de
+  lá decididos como o dispositivo; sem as duas, nem abre nem escreve.
+  No hospedeiro, `politica::permissao::testes::o_fluxo_aceito` e
+  `politica::testes::o_fluxo_aceito_na_padrao`.
 - **Invariantes de fonte** (`cargo xtask invariantes`): cada domínio do
   `Chamador::Remoto` sai de um caminho só do enlace, os conjuntos fechados
   são os dois de sempre, os fios do fluxo falam só como o serviço de
@@ -538,6 +606,39 @@ sobrevive.
 | F54 | o aceite que chega depois do fim daqui encerra a sessão sem o fechar | suíte — `fluxo: a suspensao e a revogacao do par` |
 | F55 | a execução do processo cola a citação no texto (o corte do anel a leva) | suíte — `auditoria: a citacao da decisao fica inteira acima do teto` |
 | F32b | o domínio do enlace aceita os métodos do fluxo | suíte — `fluxo: para outro Duke, pelo fio do fluxo, de ponta a ponta` |
+
+### As mutações da HO-I1
+
+**Rodaram em 15/12/2026**, uma de cada vez, sobre o código final do lote
+HANDOFF-2. As da suíte rodaram no x86_64, filtradas aos 104 casos do
+handoff, dos fluxos, do enlace, do pareamento, da malha e do SDK, com a
+base verde nas duas arquiteturas; as do hospedeiro, com `cargo test -p
+politica`. Cada mutação foi restaurada. **Todas as que não são
+equivalentes morreram:**
+
+| Mutação | O caso que a matou |
+|---|---|
+| H1 | FS29: "so com fabric.accepted a ponta que aceitou nao leu" |
+| H2 | `fluxo: a suspensao e a revogacao do par`: "a politica sem fabric.remote nao recusou a escrita ao par" |
+| H3 | `fluxo: para outro Duke, pelo fio do fluxo, de ponta a ponta`: "o pedido de fluxo ao par nao passou" |
+| H4 | FS29, pela reconfirmação |
+| H5 | `handoff: a Pessoa recusa, pelo botao e pela caixa de fechar`: "a pergunta do acolhedor nao apareceu na arvore" |
+| H6 | no hospedeiro, `o_sistema_e_maximo_e_enumerado` e `o_fluxo_aceito_na_padrao`. Com a linha de recurso junto; sem ela, a política padrão nem carrega (`RecursoFaltando`) |
+| H9 | FS29: "o manifesto sem fabric.accepted leu o fluxo que o par abriu" |
+
+A H7 e a H8 são equivalentes, como a tabela abaixo explica, e não rodaram.
+
+| | Mutação | Deve reprovar por |
+|---|---|---|
+| H1 | a escrita e a leitura do fluxo aceito decidem `fabric.remote` (o de antes) | suíte — FS29 (só `fabric.accepted` não lê; só `fabric.remote` lê); os casos HO do acolhedor, que não declara `fabric.remote` |
+| H2 | a escrita e a leitura do fluxo aberto daqui decidem `fabric.accepted` | suíte — FS29 (só `fabric.remote` não escreve no que abriu), `fluxo: a suspensao e a revogacao do par` (a política sem `fabric.remote` não recusa a escrita ao par) |
+| H3 | o `stream.open` com `device` decide `fabric.accepted` (a nova abre) | suíte — FS29 (só `fabric.remote` não abre; só `fabric.accepted` ouve outro código que não `DENY_PERMISSION`) |
+| H4 | a reconfirmação decide sempre `fabric.remote` | suíte — FS29 (só `fabric.accepted`: a leitura passa no gate e cai na reconfirmação) |
+| H5 | o manifesto conferido é sempre o de `fabric.remote` | suíte — os casos HO do acolhedor (a primeira leitura da `OFERTA`) |
+| H6 | `fabric.accepted` no papel `sistema` da padrão | hospedeiro — `o_sistema_e_maximo_e_enumerado`, `o_fluxo_aceito_na_padrao` |
+| H7 | `abrir_no_par` sem conferir que a decisão foi `fabric.remote` | equivalente sozinha (o gate já decidiu `fabric.remote` no `stream.open`); é a defesa em profundidade contra a H3, e só se vê com ela |
+| H8 | `pelo_enlace` (`kernel/src/enlace.rs`) sem conferir que a decisão foi `fabric.remote` | equivalente sozinha, como a H7: os métodos do enlace só decidem `fabric.remote` (`autorizacao.rs`, o `do_enlace`) |
+| H9 | o manifesto da segunda decisão aceita `fabric.remote` no lugar de `fabric.accepted` | suíte — FS29 (o manifesto sem `fabric.accepted`, com a política inteira: a leitura do aceito recusa com o motivo dele) |
 
 ## Medidas
 

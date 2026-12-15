@@ -16,7 +16,10 @@ em [R15-HANDOFF](DECISOES.md#r15-handoff)):
   oferece a intenção do handoff; o **aceite só pela entrada dela**; o
   kernel não lança nada por pedido remoto;
 - **DH-3(a)** — para onde: **o nome que a Pessoa deu no pareamento**, sem
-  lista neste marco.
+  lista neste marco — **revista pela I-4a** (7/12/2026): o nome serve para a
+  Pessoa escolher, e a operação fica presa à **chave do dispositivo** e à
+  **relação de pareamento** daquele momento; o nome não a redireciona (ver
+  [Para onde](#para-onde-o-nome-do-pareamento-e-o-dispositivo-fixado)).
 
 E as condições do dono, que são os critérios de aceitação deste marco:
 transferir estado, nunca identidade, autoridade, credenciais, chaves,
@@ -158,11 +161,13 @@ o que se lança.
 1. **A Pessoa em A** pede "continuar em" e digita o nome do outro Duke
    (DH-3). O programa da atividade procura, **no dispositivo dela com esse
    nome**, quem oferece `handoff.continuar`
-   (`malha::Par(d).descobrir`), e fica com o candidato de programa
+   (`malha::Par(d).descobrir_fixando`), e fica com o candidato de programa
    `acolhedor` e sem editor — o da imagem de B, como o kernel de B o
-   conferiu. Nenhum candidato: "nenhum acolhedor em `<nome>`", e nada
-   mais.
-2. **A** abre o fluxo (`fluxo::abrir_no_par_avisando`), tira do
+   conferiu — e com **quem respondeu**: a chave do dispositivo e a relação
+   (o `key` e o `relation` da resposta; a I-4a). Nenhum candidato: "nenhum
+   acolhedor em `<nome>`", e nada mais.
+2. **A** abre o fluxo fixado na chave e na relação da escolha
+   (`fluxo::abrir_no_par_fixado_avisando`), tira do
    `random.read` o **id** do handoff (16 bytes) e o **código** (6 dígitos,
    por rejeição, sem viés), mostra o código na janela da atividade —
    "digite 482913 no `<nome>`" — e manda a `OFERTA`. O código **não vai**
@@ -327,7 +332,10 @@ enumerado: `fabric.offer` e `fabric.stream` (as intenções
 janela. Não declara `fabric.send`: não procura ninguém, nem manda
 entregas — e descarta as que chegam ao endpoint dele. **Não** declara `system.listen`: não escuta nome do sistema, e por
 isso não ganha o foco ao abrir (DT-1 2(f)). (O implementado declara também
-`fabric.remote` e `system.read`: ver [o incremento 3](#o-que-o-incremento-3-fez).)
+`fabric.accepted` — a de usar o fluxo que A abriu, desde a HO-I1; antes,
+`fabric.remote` — e `system.read`: ver [o incremento 3](#o-que-o-incremento-3-fez)
+e [a HO-I1](#a-ho-i1-o-acolhedor-sem-fabricremote).) **Não** declara
+`fabric.remote`: não abre fluxo a Duke nenhum.
 
 **Quem o lança.** A Pessoa, em B, na sessão dela — no Terminal, como
 qualquer programa dela (`user.run`). Sem ele no ar, a descoberta de A não
@@ -511,7 +519,7 @@ marco como um todo. Não esperam: o protocolo e os testes do hospedeiro
 (incremento 1), a política (2), o resto do acolhedor (3), a origem e o
 retomado (4), e a bancada sem o passo do aceite (5).
 
-## Para onde: o nome do pareamento
+## Para onde: o nome do pareamento, e o dispositivo fixado
 
 A Pessoa digita, na janela da atividade em A, o nome que ela deu ao outro
 Duke no pareamento; o programa faz dele `dispositivo:<nome>`, e o gate de A
@@ -522,13 +530,68 @@ nem sugestão (D7; DH-3(a)): quem tem muitos Dukes lembra os nomes. Do outro
 lado, o acolhedor mostra A pelo nome que o registro **de B** dá a ele, que
 pode ser outro.
 
+### A revisão pontual da DH-3 (a I-4a)
+
+O residual da DH-3(a) era este: o nome se resolvia de novo a cada abertura.
+A abertura do handoff, logo depois da descoberta, e cada `CONSULTA` da
+dúvida — que pode vir minutos depois, pelo botão Conferir — abriam por
+`dispositivo:<nome>` (`continuacao.rs`, `Continuacao::iniciar` e
+`Continuacao::conferir`): se, nesse meio-tempo, a relação fosse desfeita e o
+nome pareado de novo com outro Duke, a `CONSULTA` — com o id do handoff —
+iria a ele, e um `CONTINUADO` dele faria A soltar. E na tabela do enlace, a
+resposta que chegou do dispositivo de antes, ainda não lida, era entregue à
+pergunta seguinte pelo mesmo nome. A I-4a (7/12/2026) não aceita o residual
+como solução definitiva, e o fecha **só para isto**, com os identificadores
+que já existem — nenhuma identidade nova, nenhum mecanismo de confiança novo:
+
+- **Na escolha, o que se fixa.** A resposta de um pedido a outro dispositivo
+  traz, além do `remote`, a **chave do dispositivo** que respondeu (`key`) — a
+  que o Noise IK do enlace provou — e o **identificador inteiro da relação**
+  por onde ela veio (`relation`), os que o gate de A decidiu
+  (`enlace::escrever_desfecho`). A origem do handoff guarda os dois
+  (`malha::Fixo`, no campo `fixo` da `Continuacao`).
+- **Toda abertura seguinte confere os dois.** O `stream.open` com `device`
+  ganhou `expect_key` e `expect_relation` — parâmetros opcionais, crescimento
+  do contrato v2 (DS-2) —: depois de o gate decidir pelo nome, como sempre,
+  e com a decisão reconfirmada, o kernel de A só abre o fluxo se o nome
+  ainda resolve **naquela chave e naquela relação**; senão `CONFLICT`
+  (`fluxo::Falha::OutroDispositivo`), antes de a tabela e o par saberem do
+  pedido. A abertura do handoff e a de cada `CONSULTA` vão assim
+  (`fluxo::abrir_no_par_fixado_avisando`). O dispositivo revogado ou a
+  relação desfeita: o gate recusa (`DENY_RESOURCE`), como antes; o nome
+  pareado de novo com outra chave, ou com a mesma chave por um pareamento
+  novo (outra relação): `CONFLICT`. A origem fica na dúvida, com a recusa
+  na janela ("nao abri: CONFLICT"), e a Pessoa escolhe — Conferir de novo,
+  ou Continuar aqui. O id do handoff não sai para quem tomou o nome.
+- **As mensagens e as respostas** só vêm pelos fluxos assim abertos, que o
+  kernel prende àquela chave e àquela relação (a `Ponta::Remota` do fluxo, o
+  aperto do fluxo com a chave fixada pela relação) e acaba quando a relação
+  sai: outro dispositivo, mesmo no endereço do par, não lê o aperto, e nada
+  do que ele mandasse chega à origem.
+- **As consultas pendentes no enlace.** A tabela da origem
+  (`politica::enlace`) só devolve a resposta à pergunta do mesmo
+  dispositivo **e** da mesma relação do pedido; se o nome passou a outro
+  entre a resposta e a leitura, a leitura ouve `CONFLICT`
+  (`OUTRO_DISPOSITIVO`), a resposta sai da tabela sem ser lida, e a pergunta
+  seguinte vai ao de agora.
+- **A perda da conexão** não muda nada disso: a `CONSULTA` seguinte vai ao
+  mesmo dispositivo, pela mesma relação, e a volta dele continua valendo.
+
+O que **não** muda: o gate decide cada operação pelo nome, como antes — a
+chave e a relação fixadas só **restringem**, como o `expect_version` da
+malha, e não concedem nada; o `fabric.remote` continua a autorização; o
+nome continua o que a Pessoa digita, sem lista (D7); o pareamento, a
+relação e a revogação são os de sempre (DN-1, D8, D6); nada migra, nada se
+clona (D1, D2). A chave de um dispositivo não é segredo — a Pessoa a vê no
+pareamento —, e a relação é o identificador que o registro já tem.
+
 ## A autoridade
 
 | Quem | O que faz | A decisão |
 |---|---|---|
 | a origem (processo da Pessoa em A) | descobre no par, abre, escreve, lê | `fabric.send` (a descoberta) e `fabric.stream` sobre `intencao:handoff.continuar`, e `fabric.remote` sobre `dispositivo:<nome>`, no papel dela e no manifesto do programa — a cada operação |
 | A, como dispositivo, em B | o `abrir` e cada `dados` | Pessoa ∩ relação ∩ `remoto` sobre `intencao:handoff.continuar`, no gate de B (DF-5) |
-| o acolhedor (processo da Pessoa em B) | oferece, aceita, lê, escreve; lança | `fabric.offer` e `fabric.stream` sobre as duas intenções; `fabric.remote` sobre o dispositivo, a cada leitura e escrita do fluxo de A; `process.run` sobre o caminho da tabela, no papel dela |
+| o acolhedor (processo da Pessoa em B) | oferece, aceita, lê, escreve; lança | `fabric.offer` e `fabric.stream` sobre as duas intenções; `fabric.accepted` sobre o dispositivo, a cada leitura e escrita do fluxo de A (a HO-I1 — sem `fabric.remote`, não abre fluxo a outro Duke); `process.run` sobre o caminho da tabela, no papel dela |
 | o retomado (processo da Pessoa em B) | descobre e abre `handoff.retomar`; depois, tudo o que ele faz | `fabric.send` (a descoberta) e `fabric.stream` sobre `intencao:handoff.retomar`; o papel dela em B, e o manifesto dele |
 | o kernel | nada do handoff: aplica cada decisão e grava | — |
 
@@ -543,9 +606,12 @@ existem (`politica/src/lib.rs`):
 | `recurso dispositivo` e `recurso remoto`, `fabric.send` e `fabric.stream` | sim — A, como o dispositivo, descobre e abre em B | **não**: outro Duke não alcança o fluxo local que entrega o estado |
 | o `sistema` | não | não |
 
-Nenhum `ALLOW(*)`, nenhuma permissão nova, nenhum papel novo. O
+Nenhum `ALLOW(*)`, nenhum papel novo. O
 `fabric.send` em `handoff.continuar` deixaria A mandar uma entrega ao
-acolhedor; ele as descarta, e o handoff não usa entregas.
+acolhedor; ele as descarta, e o handoff não usa entregas. A única
+permissão nova é a da HO-I1, `fabric.accepted`, enumerada, com o alcance
+dos dispositivos da Pessoa no `operador` e no teto do `administrador` —
+ver [a HO-I1](#a-ho-i1-o-acolhedor-sem-fabricremote).
 
 ## Auditoria e proveniência
 
@@ -778,9 +844,12 @@ relatório do marco; a CI completa, verde.
 - **A custódia das chaves.** Nenhuma chave sai, e nenhuma é criada: o id e
   o código são aleatórios, e não derivam da chave do Duke.
 - **Nenhum segundo Gate, Policy, identidade ou cadeia.** O acolhedor é um
-  programa da Pessoa, sem permissão que ela não tenha; o kernel não muda; o
-  `cargo xtask invariantes` pode conferir que o kernel, fora da suíte
-  (`kernel/src/testes*`), não cita o handoff.
+  programa da Pessoa, sem permissão que ela não tenha; o kernel não muda
+  para o handoff — a I-4a deu ao enlace e ao `stream.open` o que serve a
+  qualquer programa (a chave e a relação com a resposta, e o `expect_key` e
+  o `expect_relation`, que só restringem); o `cargo xtask invariantes` pode
+  conferir que o kernel, fora da suíte (`kernel/src/testes*`), não cita o
+  handoff.
 - **As fechadas.** D1, D2 (nada migra); D4 e DF-5 (a composição no destino,
   o atestado que não é critério); D5 (os dois de pé, sem armazenamento-e-
   envio); D6 (a revogação local, sem propagação); D7 e D8 (o nome, sem
@@ -821,8 +890,23 @@ O que este desenho não fecha, e não alega:
 - **A relação ocupada.** Com um fluxo da conversa já aberto na relação, o
   teto de um por relação (DF-6) recusa o handoff; a Pessoa fecha o outro
   fluxo ou espera.
+- **O mesmo dispositivo, o mesmo identificador de relação.** O fixado é a
+  chave e o identificador da relação, e não a instância do registro: se a
+  relação é desfeita e o **mesmo** dispositivo — a mesma chave — é
+  relacionado de novo com o **mesmo** identificador (quem registra primeiro
+  o sorteia, e um registro administrativo o escolhe), a `CONSULTA` vai a ele.
+  É o dispositivo e a relação da escolha, e não outro; um pareamento novo
+  sorteia outro identificador.
 - **A máquina provisionada antes.** A política gravada sem as intenções
-  recusa o handoff, fechada, até mudar (POL-RAIZ).
+  recusa o handoff, fechada, até mudar (POL-RAIZ). A gravada sem
+  `fabric.accepted` também: o acolhedor aceita o fluxo de A e a primeira
+  leitura é `DENY_PERMISSION` — nada concede a nova a quem tinha
+  `fabric.remote` (a POL-RAIZ (1)).
+- ~~**O acolhedor abre fluxos.**~~ Fechado pela HO-I1, a (a): o acolhedor
+  precisava do `fabric.remote` para ler o fluxo aceito, e com ele um
+  acolhedor comprometido abriria fluxos a outros Duke da Pessoa. Agora ele
+  declara só `fabric.accepted`, que não abre — ver
+  [a HO-I1](#a-ho-i1-o-acolhedor-sem-fabricremote).
 - **A negação por um agente.** Um agente que fecha o acolhedor pelo gate,
   ou toma o foco pela Pessoa — o que a DT-1 já deixa como residual —,
   nega o handoff; a atividade fica em A.
@@ -833,8 +917,8 @@ O que este desenho não fecha, e não alega:
 |---|---|
 | 1. O protocolo, puro | **feito** — [`protocolo/src/handoff.rs`](../protocolo/src/handoff.rs) |
 | 2. A política | **feito** — as duas intenções nas linhas de [`politica/src/lib.rs`](../politica/src/lib.rs) e no exemplo de produção |
-| 3. O acolhedor, sem a fonte do código | **feito** — [`programas/src/bin/acolhedor.rs`](../programas/src/bin/acolhedor.rs) e [`programas/src/handoff.rs`](../programas/src/handoff.rs); a **fonte do código** do aceite e os casos que pedem um aceite esperam a DH-4 |
-| 4. A origem e o retomado, na conversa | **feito** — [`programas/src/continuacao.rs`](../programas/src/continuacao.rs) e [`programas/src/bin/conversa.rs`](../programas/src/bin/conversa.rs), com os casos HO20 a HO36 em [`kernel/src/testes/handoff_origem.rs`](../kernel/src/testes/handoff_origem.rs); o aceite em B, que não depende da origem, espera a DH-4 |
+| 3. O acolhedor, sem a fonte do código | **feito** — [`programas/src/bin/acolhedor.rs`](../programas/src/bin/acolhedor.rs) e [`programas/src/handoff.rs`](../programas/src/handoff.rs); a **fonte do código** do aceite e os casos que pedem um aceite esperam a DH-4 — o filtro decidido em 15/12/2026, a [C-ACEITE-CONSOLE](DECISOES.md#c-aceite-console-fechada) (B); o macro-lote ML-4 |
+| 4. A origem e o retomado, na conversa | **feito** — [`programas/src/continuacao.rs`](../programas/src/continuacao.rs) e [`programas/src/bin/conversa.rs`](../programas/src/bin/conversa.rs), com os casos HO20 a HO36 em [`kernel/src/testes/handoff_origem.rs`](../kernel/src/testes/handoff_origem.rs); o aceite em B, que não depende da origem, espera a DH-4. A **I-4a** (a origem fixada na chave e na relação da escolha) está implementada, com os casos HO45 a HO47 e o do enlace — ver [abaixo](#a-i-4a-o-dispositivo-fixado) —, as mutações I1 a I10 mortas e o adversário sem crítico nem alto (15/12/2026); a suíte inteira, as bancadas e a CI são o V3 e o V5 do lote |
 | 5. A bancada de duas máquinas | não começou |
 | 6. O formulário | **feito** — [`programas/src/bin/formulario.rs`](../programas/src/bin/formulario.rs) e [`programas/src/passagem.rs`](../programas/src/passagem.rs), com os casos HO37 a HO44 em [`kernel/src/testes/handoff_origem/formulario.rs`](../kernel/src/testes/handoff_origem/formulario.rs); como no 4, o aceite em B espera a DH-4 |
 | 7. O adversário e a validação | não começou |
@@ -909,7 +993,9 @@ console, e nenhuma porta da suíte aceita no lugar da Pessoa.
   fluxo cujo par é outro Duke — também o **aceito** (`dispositivo_do_pedido`,
   `kernel/src/fluxo.rs`) —, com o manifesto de quem lê: sem ela, a primeira
   leitura é `DENY_PERMISSION`. Ambas o `operador` já tem. O programa não abre
-  fluxo a dispositivo nenhum. **Sem** `fabric.send` e `system.listen`.
+  fluxo a dispositivo nenhum. (Desde a [HO-I1](#a-ho-i1-o-acolhedor-sem-fabricremote), o manifesto
+  declara `fabric.accepted` no lugar de `fabric.remote`: a do fluxo aceito,
+  que não abre.) **Sem** `fabric.send` e `system.listen`.
 - **A pergunta.** Seis rótulos — o título, a atividade da tabela
   ("continuar a conversa"), o nome que o registro de B dá a A ("vinda de
   dispositivo:par": o `from.device`, sem controle nem caractere de direção, até
@@ -1209,8 +1295,9 @@ módulo, e a conversa **não mudou de comportamento**.
     (`laco-<id>`), como a conversa (HO44).
 - **O manifesto** passa de nenhuma permissão a `fabric.send` (a descoberta, no
   outro Duke e a local do retomado), `fabric.stream`, `fabric.remote`,
-  `random.read` e `system.read` — as da origem da conversa, menos a `fabric.offer`
-  e a `fs.read`, que o formulário não usa. Nenhuma permissão nova no sistema,
+  `random.read` e `system.read` — as da origem da conversa, menos a `fabric.offer`,
+  a `fabric.accepted` (desde a HO-I1: o formulário só abre) e a `fs.read`, que o
+  formulário não usa. Nenhuma permissão nova no sistema,
   nenhum papel novo: a permissão efetiva continua sendo a interseção do papel de
   quem o lançou com o manifesto, e o `operador` as tem; o formulário de um
   agente sem elas não consegue pedir o estado nem abrir o handoff — e abre vazio.
@@ -1263,3 +1350,123 @@ A repete, para o texto digitado **antes** do handoff, o que o log dele sempre
 fez; e o campo do nome do outro Duke, onde a Pessoa digita antes de clicar em
 "Continuar em", também está nele nesse trecho — é a instrumentação da suíte do
 toolkit, e só muda se ela mudar.
+
+### A I-4a: o dispositivo fixado
+
+O que mudou (ver [a revisão pontual da DH-3](#a-revisão-pontual-da-dh-3-a-i-4a)):
+
+- `politica/src/enlace.rs`: `Enlace::pedir` só devolve a resposta terminada
+  ao pedido do mesmo dispositivo e da mesma relação; senão
+  `Pronto(Err(CONFLICT, OUTRO_DISPOSITIVO))`, e a resposta sai sem ser lida.
+- `kernel/src/enlace.rs`: `escrever_desfecho` escreve `key` e `relation`
+  (inteira) com a resposta do par.
+- `kernel/src/agent/commands.rs` e `kernel/src/fluxo.rs`: `stream.open` com
+  `expect_key` e `expect_relation` (`fixado_do_pedido`, `abrir_no_par`,
+  `Falha::OutroDispositivo`); `sdk/contrato.txt` com os dois parâmetros.
+- `programas/src/malha.rs` (`Fixo`, `Par::descobrir_fixando`),
+  `programas/src/fluxo.rs` (`abrir_no_par_fixado_avisando`) e
+  `programas/src/continuacao.rs` (o campo `fixo`; a abertura do handoff e a
+  da `CONSULTA` fixadas; a linha `handoff <id> consulta recusada: <codigo>`).
+
+**Os casos** — mensagens ASCII, nos `CASOS` de `kernel/src/testes.rs`:
+
+- **HO45** `handoff origem: o stream.open fixado no dispositivo (I-4a)`: a
+  chave e a relação de agora abrem; outra chave com a mesma relação, e a
+  mesma chave com outra relação, `CONFLICT`, sem nada na tabela; um só dos
+  dois, a chave curta, a chave em maiúsculas ou com um `+` (só a forma que
+  o kernel escreve), o começo da relação (o `from.relation`) e o par sem
+  `device`, `INVALID_ARGUMENT`, cada um gravado na auditoria.
+- **HO46** `handoff origem: a CONSULTA nao muda de dispositivo (I-4a)`: na
+  dúvida, a conexão caída e a `CONSULTA` ao mesmo dispositivo (a volta
+  dele continua valendo); a relação desfeita (`DENY_RESOURCE`); o nome com
+  outra chave e a mesma relação (`CONFLICT`); o nome com a mesma chave por
+  um pareamento novo (`CONFLICT`) — em nenhuma das recusas abre um fluxo de
+  consulta —; e "Continuar aqui". A nunca solta.
+- **HO47** `handoff origem: a resposta de outro dispositivo (I-4a)`: a
+  sessão da `CONSULTA` respondida por outra chave, no endereço do par, não
+  passa do aperto; A segue na dúvida; a `CONSULTA` nova ao dispositivo da
+  escolha, com o `CONTINUADO`, solta.
+- `enlace: a resposta e de quem o pedido foi (I-4a)`
+  (`kernel/src/testes/enlace.rs`): a resposta lida traz a chave e a relação
+  de quem respondeu; respondida e não lida, com a relação desfeita e o nome
+  registrado com outra chave, a releitura ouve `CONFLICT` sem `remote`, e a
+  pergunta seguinte vai ao dispositivo de agora. E no hospedeiro,
+  `politica::enlace`, `a_resposta_do_dispositivo_de_antes_nao_e_a_de_agora`,
+  também com nonce: o reenvio com o mesmo nonce depois da troca é replay,
+  e o nonce do enlace da relação de antes nunca vai à de agora (o achado
+  médio do adversário da integração).
+
+**As mutações** que cada caso deve matar: a
+conferência do fixado tirada do kernel (HO45, HO46); a que compara só a
+chave (HO45, HO46 no passo 4); a que compara só a relação (HO45, HO46 no
+passo 3); o par aceito com um só dos dois (HO45); a `CONSULTA` aberta pelo
+nome, sem o fixado (HO46); a tabela do enlace que devolve a resposta sem
+conferir o dispositivo e a relação (o caso do enlace e o do hospedeiro); a
+resposta sem `key` ou sem `relation` (o caso do enlace; HO20 e todos os que
+começam um handoff, que falham fechados com `RESPOSTA`). O HO47 demonstra o
+que o enlace já garante — o aperto com a chave fixada pela relação —, e
+mata a origem que soltasse no fim da consulta sem o `CONTINUADO`.
+
+**Demonstrado (15/12/2026):**
+- **A revisão adversarial:** nenhum achado crítico nem alto. O médio, o
+  `nonce` de uma relação levado à outra, foi corrigido.
+- **As mutações**, uma de cada vez, sobre o código final, todas mortas:
+  - I1 a I4 e I9 por HO45;
+  - I5 por HO46;
+  - I6 pelo caso do enlace e pelo do hospedeiro;
+  - I7 pelo caminho feliz;
+  - I8, o `nonce` de outra relação, pelo hospedeiro;
+  - I10, a recusa da forma errada sem auditoria, por HO45.
+- **Falta:** a suíte inteira nas duas arquiteturas, as bancadas de
+  dispositivos e a CI, que são o V3 e o V5 do lote.
+
+### A HO-I1: o acolhedor sem `fabric.remote`
+
+**Decidida** em 7/12/2026 — a (a), no lugar da (b) recomendada ([a
+R15-HANDOFF](DECISOES.md#r15-handoff-a-dh-4-e-o-que-se-decide-com-ela-fechadas)).
+**Implementada.** As mutações H1 a H6 e H9 morreram (15/12/2026; ver
+[FLUXOS](FLUXOS.md#as-mutações-da-ho-i1)). A H7 e a H8 são equivalentes.
+A suíte inteira, as bancadas de dispositivos e a CI são o V3 e o V5 do
+lote.
+
+- **O residual que fecha.** O acolhedor declarava `fabric.remote` porque o
+  gate o decidia em cada leitura e escrita de um fluxo cujo par é outro
+  Duke — também o aceito (`dispositivo_do_pedido`, `kernel/src/fluxo.rs`).
+  Com o `fabric.stream` que ele já tem, a mesma permissão deixava abrir
+  fluxos (`stream.open` com `device`) a qualquer Duke da Pessoa no alcance
+  dela: um acolhedor comprometido saía de B para os outros Dukes dela.
+- **A separação.** Uma permissão nova do vocabulário fechado,
+  `fabric.accepted`, sobre `dispositivo:<nome>`, enumerada como a
+  `fabric.remote`, sensível e não administrativa: a segunda decisão de cada
+  escrita e leitura do fluxo que o par abriu e a ponta daqui aceitou. A
+  `fabric.remote` fica com o que é de iniciar: o `stream.open` com
+  `device`, o fluxo que a ponta daqui abriu, e o enlace. Uma não traz a
+  outra; nenhum comando exige a nova; o lado vem da tabela de fluxos, e a
+  reconfirmação decide de novo a mesma. Ver [FLUXOS](FLUXOS.md#usar-o-que-se-aceitou-não-é-abrir-a-ho-i1).
+- **A política.** O `operador` e o teto do `administrador` (nas duas
+  embutidas) têm `fabric.accepted` com o alcance de `fabric.remote`
+  (`dispositivo:par dispositivo:par-2`); o `sistema`, o `dispositivo`, o
+  `remoto` e o `enlace`, não. O exemplo de produção não tem nenhuma das
+  duas, e não mudou.
+- **Os manifestos.** O acolhedor troca `fabric.remote` por
+  `fabric.accepted`. A origem (a `conversa`, o `formulario`) continua com
+  `fabric.remote`; a `conversa`, que também aceita a conversa de outro
+  Duke, declara as duas.
+- **A migração.** Numa máquina com a política gravada antes, o
+  administrador acrescenta ao `operador` (e ao teto do `administrador`) a
+  linha de `fabric.accepted` com o mesmo alcance da `fabric.remote`, por
+  `policy.write`; até lá, o acolhedor não lê a `OFERTA`.
+- **O aceite não decide a nova.** O `stream.accept` do pedido do par
+  continua só com `fabric.stream` (a (a) separa a leitura e a escrita): quem
+  não tem `fabric.accepted` aceita, o par ouve o aceito, e a primeira
+  leitura recusa e fecha o fluxo (o FS29). Exigir a nova no aceite seria
+  semântica nova — um [C] —, e não se fez.
+- **A compatibilidade.** A política gravada antes, sem a linha, continua
+  valendo sem ela: o handoff numa máquina assim para no acolhedor, fechado
+  (a POL-RAIZ (1): nada se concede sozinho).
+- **Os testes.** O caso `fluxo: usar o fluxo aceito do par nao e abrir para
+  ele` (FS29); o HO17 decide a leitura do acolhedor pela linha de
+  `fabric.accepted`; no hospedeiro, `o_fluxo_aceito` e
+  `o_fluxo_aceito_na_padrao`. O plano de validação da proposta: a ponta que
+  aceita sem o `fabric.remote` lê e não abre (o FS29 e os HO do acolhedor);
+  a mutação que junta as duas (a H1 e a H3 de [FLUXOS](FLUXOS.md#as-mutações-da-ho-i1)).

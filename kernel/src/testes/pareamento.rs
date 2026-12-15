@@ -2003,8 +2003,8 @@ pub(super) fn pareamento_a_pessoa_sem_permissao() -> Resultado {
         )?;
         // Sem `device.pair`.
         crate::autorizacao::trocar_politica(super::politica_trocada(&[(
-            "fabric.remote device.pair device.forget\n",
-            "fabric.remote device.forget\n",
+            "fabric.remote fabric.accepted device.pair device.forget\n",
+            "fabric.remote fabric.accepted device.forget\n",
         )])?);
         for l in [&aceitar_par, &parear_par] {
             abertura_recusada(CONSOLE, l, "dispositivo:par", Codigo::DenyPermission, "")?;
@@ -2012,8 +2012,8 @@ pub(super) fn pareamento_a_pessoa_sem_permissao() -> Resultado {
         // Sem `device.forget`: quem não desfaz não cria.
         crate::autorizacao::trocar_politica(super::politica_trocada(&[
             (
-                "fabric.remote device.pair device.forget\n",
-                "fabric.remote device.pair\n",
+                "fabric.remote fabric.accepted device.pair device.forget\n",
+                "fabric.remote fabric.accepted device.pair\n",
             ),
             (
                 "recurso operador device.forget dispositivo:par dispositivo:par-2\n",
@@ -2788,8 +2788,8 @@ pub(super) fn pareamento_a_reconfirmacao_no_commit() -> Resultado {
     }
     fn tirar_a_permissao() {
         trocar(
-            "fabric.remote device.pair device.forget\n",
-            "fabric.remote device.forget\n",
+            "fabric.remote fabric.accepted device.pair device.forget\n",
+            "fabric.remote fabric.accepted device.forget\n",
         );
     }
     fn tirar_o_nome() {

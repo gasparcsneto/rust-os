@@ -124,7 +124,20 @@
 //!   decidido duas vezes na origem: `fabric.send` pela intenção (o quê) e
 //!   `fabric.remote` pelo dispositivo (para onde). Não dá nada do outro
 //!   lado: lá, quem decide é o gate de lá, pelo papel da pessoa de lá.
-//!   Sensível, e não administrativa.
+//!   Sensível, e não administrativa. Num fluxo, é a de **iniciar**: o
+//!   `stream.open` com `device`, e depois cada escrita e leitura do fluxo
+//!   que o processo daqui abriu para o outro Duke.
+//! - `fabric.accepted` autoriza um programa a **usar o fluxo que outro Duke
+//!   abriu** e que ele aceitou: cada escrita e cada leitura do fluxo cujo
+//!   par é o dispositivo que abriu, decididas sobre `dispositivo:<nome>`, com
+//!   o alcance enumerado, resolvido no espaço da pessoa de quem pede, como
+//!   o de `fabric.remote`. Não abre nada: o `stream.open` com `device`
+//!   continua só de `fabric.remote`, e uma não traz a outra (a HO-I1, a
+//!   (a)) — quem só aceita não ganha o caminho para abrir fluxos a outros
+//!   Dukes da Pessoa. Não é exigida por comando nenhum: é a segunda
+//!   decisão, no mesmo gate, das operações de `fabric.stream` sobre esse
+//!   fluxo. Não dá nada ao par: o que chega dele é decidido pelo gate
+//!   daqui como o dispositivo. Sensível, e não administrativa.
 //! - `device.register` e `device.revoke` criam e revogam a relação — e
 //!   revogar é o dispositivo inteiro, com lápide na chave: ela não volta,
 //!   em registro nenhum. Administrativas: só por `admin.execute`, com prova.
@@ -408,11 +421,18 @@ pub enum Permissao {
     /// barra chamada pela Pessoa. Ver o cabeçalho do módulo. Sem alcance;
     /// sensível, e não administrativa.
     SystemListen,
+    /// Usar o fluxo que outro Duke abriu e que o processo daqui aceitou —
+    /// escrever e ler —, `fabric.accepted`: a segunda decisão dessas
+    /// operações, sobre o dispositivo que abriu, `dispositivo:<nome>`, com
+    /// o alcance enumerado. Não abre fluxo nenhum: abrir para outro Duke
+    /// continua sendo `fabric.remote` (a HO-I1). Ver o cabeçalho do módulo.
+    /// Sensível, e não administrativa.
+    FabricAccepted,
 }
 
 /// Todas, na ordem do relatório. As novas entram no fim: a posição é o bit
 /// do manifesto — ver [`crate::manifesto::Permissoes`].
-pub const TODAS: [Permissao; 61] = [
+pub const TODAS: [Permissao; 62] = [
     Permissao::AgentRead,
     Permissao::SystemRead,
     Permissao::LogRead,
@@ -474,6 +494,7 @@ pub const TODAS: [Permissao; 61] = [
     Permissao::DeviceForget,
     Permissao::FabricStream,
     Permissao::SystemListen,
+    Permissao::FabricAccepted,
 ];
 
 impl Permissao {
@@ -541,6 +562,7 @@ impl Permissao {
             Permissao::DeviceForget => "device.forget",
             Permissao::FabricStream => "fabric.stream",
             Permissao::SystemListen => "system.listen",
+            Permissao::FabricAccepted => "fabric.accepted",
         }
     }
 
@@ -605,6 +627,7 @@ impl Permissao {
                 | Permissao::DeviceForget
                 | Permissao::FabricStream
                 | Permissao::SystemListen
+                | Permissao::FabricAccepted
         )
     }
 
@@ -702,12 +725,17 @@ impl Permissao {
     /// nomes. Sem curinga, sem prefixo. O nome é o local, que quem registra
     /// deu ao dispositivo, e nunca o que o par diz; para `fabric.remote` e
     /// `device.forget`, ele se resolve no espaço da pessoa de quem pede.
-    /// Levar uma entrega a outro dispositivo, conter um dispositivo e
-    /// desfazer a própria relação com ele. Ver [`crate::dispositivos`].
+    /// Levar uma entrega a outro dispositivo, conter um dispositivo,
+    /// desfazer a própria relação com ele e usar o fluxo que ele abriu e
+    /// que um processo daqui aceitou (`fabric.accepted`, também resolvido
+    /// no espaço da pessoa de quem pede). Ver [`crate::dispositivos`].
     pub const fn recurso_e_dispositivo(self) -> bool {
         matches!(
             self,
-            Permissao::FabricRemote | Permissao::DeviceSuspend | Permissao::DeviceForget
+            Permissao::FabricRemote
+                | Permissao::DeviceSuspend
+                | Permissao::DeviceForget
+                | Permissao::FabricAccepted
         )
     }
 
@@ -833,7 +861,8 @@ impl Permissao {
             | Permissao::DevicePair
             | Permissao::DeviceForget
             | Permissao::FabricStream
-            | Permissao::SystemListen => true,
+            | Permissao::SystemListen
+            | Permissao::FabricAccepted => true,
         }
     }
 
@@ -1210,7 +1239,12 @@ mod testes {
             .collect();
         assert_eq!(
             de_dispositivo,
-            ["fabric.remote", "device.suspend", "device.forget"]
+            [
+                "fabric.remote",
+                "device.suspend",
+                "device.forget",
+                "fabric.accepted"
+            ]
         );
         for curinga in [
             "device.*",
@@ -1250,7 +1284,7 @@ mod testes {
     }
 
     /// Os nomes do sistema: escutar `terminal` e `janelas`, a sexagésima
-    /// primeira, no fim da lista — as de antes não mudam de bit. Sensível,
+    /// primeira — as de antes não mudam de bit. Sensível,
     /// **não** administrativa, muda o estado — quem escuta recebe o que a
     /// Pessoa pede ao Terminal e ao servidor —, e sem alcance: o recurso
     /// gravado é o nome, e a política diz quem escuta os dois.
@@ -1258,12 +1292,46 @@ mod testes {
     fn os_nomes_do_sistema() {
         let escutar = Permissao::de_nome("system.listen").unwrap();
         assert_eq!(escutar, Permissao::SystemListen);
-        assert_eq!(TODAS.len(), 61);
         assert_eq!(TODAS[60], escutar);
-        assert_eq!(TODAS.last(), Some(&escutar));
         assert!(escutar.sensivel() && !escutar.administrativa() && escutar.muda_estado());
         assert!(!escutar.tem_alcance() && !escutar.contencao());
         for curinga in ["system.*", "system.listen.*", "terminal.listen", "ui.serve"] {
+            assert_eq!(Permissao::de_nome(curinga), None, "{curinga}");
+        }
+    }
+
+    /// Usar o fluxo que outro Duke abriu e que o processo daqui aceitou (a
+    /// HO-I1, a (a)): a sexagésima segunda, no fim da lista — as de antes
+    /// não mudam de bit. Sensível, **não** administrativa, muda o estado, e
+    /// o dispositivo como recurso, com o alcance enumerado, como o de
+    /// `fabric.remote` — e é outra permissão: nenhuma das duas é a outra, e
+    /// nenhum nome com curinga ou prefixo alcança as duas.
+    #[test]
+    fn o_fluxo_aceito() {
+        let aceito = Permissao::de_nome("fabric.accepted").unwrap();
+        assert_eq!(aceito, Permissao::FabricAccepted);
+        assert_eq!(TODAS.len(), 62);
+        assert_eq!(TODAS[61], aceito);
+        assert_eq!(TODAS.last(), Some(&aceito));
+        for (i, p) in TODAS.into_iter().enumerate() {
+            assert_eq!(p as usize, i, "{}", p.nome());
+        }
+        assert_ne!(aceito, Permissao::FabricRemote);
+        assert!(aceito.sensivel() && !aceito.administrativa() && aceito.muda_estado());
+        assert!(aceito.recurso_e_dispositivo() && aceito.tem_alcance());
+        assert!(!aceito.recurso_e_caminho() && !aceito.recurso_e_endereco());
+        assert!(!aceito.recurso_e_chave() && !aceito.recurso_e_intencao());
+        assert!(!aceito.recurso_e_destino() && !aceito.recurso_e_papel());
+        assert!(!aceito.contencao() && !aceito.alvo_e_papel());
+        for curinga in [
+            "fabric.*",
+            "fabric.accept",
+            "fabric.accepted.*",
+            "fabric.remote.*",
+            "fabric.remote.accepted",
+            "fabric.remote_accepted",
+            "stream.accept",
+        ] {
             assert_eq!(Permissao::de_nome(curinga), None, "{curinga}");
         }
     }
