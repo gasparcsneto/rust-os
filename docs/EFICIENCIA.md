@@ -70,7 +70,8 @@ da área desses lotes (`enlace`, `fluxo`, `sdk`) não estavam na série.
 
 - **Desde 30/11:** 304 commits, dos quais 42 `feat`, 70 `fix`, 75 `test`,
   33 `hardening` e 79 `docs`.
-- **O filtro da suíte de hoje** edita `kernel/src/testes.rs` na árvore:
+- **O filtro da suíte, até o ML-1,** editava `kernel/src/testes.rs` na
+  árvore (substituído pelo `DUKE_CASOS`, em "As medidas"):
   - a árvore fica suja durante a rodada filtrada, e nada mais se edita
     nela;
   - o filtro não pode ir para um commit (3.2).
@@ -119,7 +120,7 @@ O primeiro V3 no formato da seção 7, no `e08edca`, de 15:42 a 20:27 UTC:
 
 São 149 minutos menos que a linha de base (434), e as bancadas são as da
 área do lote, a malha, e não mais as do TPM e da atualização, que o lote não
-toca. A estimativa da seção 7 era de 5h30; a medida saiu menor.
+toca.
 
 ### ML-1 — as ferramentas
 

@@ -274,7 +274,7 @@ passo roda só aquele caso, pelo filtro da suíte (`DUKE_CASOS`, ver
 "Testes" no README), e não a suíte inteira:
 
 ```
-$ printf '%s\n' 'pedir: a serie que sai da vaga por dentro' > /tmp/caso.txt
+$ printf '%s\n' 'pedir: a serie que sai da vaga, com as vagas cheias, conta como perdida e nao some sem rastro' > /tmp/caso.txt
 $ git bisect start <o commit vermelho> <o último verde>
 $ git bisect run env DUKE_CASOS=/tmp/caso.txt cargo xtask test --arch aarch64
 ```
@@ -284,8 +284,15 @@ passo. Cada passo é uma compilação incremental, no diretório de build da
 árvore, e um caso só, mais a cauda. O código de saída do `cargo xtask test`
 é o que o `bisect run` lê: `0` quando passou e `1` quando reprovou. O `125`,
 que pula o commit, não sai daqui: um commit que não compila conta como
-vermelho. A regra dos commits compiláveis (o V1 de cada commit, `CLAUDE.md`
-7.1) é o que deixa a bissecção apontar o certo.
+vermelho, e também um filtro que não se lê — o nome que não é o de nenhum
+caso, a lista vazia. A regra dos commits compiláveis (o V1 de cada commit,
+`CLAUDE.md` 7.1) é o que deixa a bissecção apontar o certo.
+
+O nome vai inteiro, como a suíte o imprime. E o filtro existe desde o
+`f941713`: um commit anterior ignora `DUKE_CASOS` e roda a suíte inteira, e
+um caso que ainda não existia num commit não se filtra nele — o nome não é o
+de nenhum caso, e o passo sai vermelho. O último verde do `bisect start` tem
+de ser posterior ao filtro e ter o caso; um passo mais antigo se roda à mão.
 
 Um caso que depende do tempo do hospedeiro pode reprovar num passo e passar
 noutro sem o código mudar. Antes de confiar no commit que o `bisect` aponta,

@@ -723,7 +723,7 @@ Na dúvida sobre a área, roda-se a bancada.
   `DUKE_CASOS=<arquivo> cargo xtask test`, um nome de caso por linha. É o
   filtro do V2 e das mutações, e vai ao kernel pelo mesmo caminho da parte
   (`DUKE_PARTE`). A suíte o anuncia, com a impressão da lista, e o `xtask` o
-  confere. Um nome que nenhum caso tem reprova antes do primeiro, e a lista
+  confere: o anúncio, o placar e a linha `ok` de cada nome. Um nome que nenhum caso tem reprova antes do primeiro, e a lista
   não se combina com uma parte. A CI não o usa: `cargo xtask invariantes`
   confere que nenhum workflow o cita.
 - **A bissecção de uma regressão:** `git bisect run` com o V2 do caso que
