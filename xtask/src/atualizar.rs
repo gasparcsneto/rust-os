@@ -347,23 +347,26 @@ const CENARIOS: &[Cenario] = &[
 /// Os cenários que precisam do kernel com os pontos de queda.
 ///
 /// A ordem conta para as partes da CI (`DUKE_PARTE`, o índice `i % n`, os de
-/// queda depois dos normais): os três mais longos — a imagem de produção com
-/// a identidade, a troca do iniciador e o `dbx` previsto, com a energia
-/// caindo, uns 35 a 42 minutos cada no ARM da CI 631 — caem em partes
-/// diferentes do ARM, em três. Um cenário novo vai ao fim; se ele for longo,
-/// confira a soma de cada parte.
+/// queda depois dos normais). Ela saiu da duração de cada cenário na CI 637:
+/// com o ARM em quatro partes, os três mais longos — o `dbx` previsto, a
+/// troca do iniciador e a imagem de produção com a identidade, com a energia
+/// caindo, de 32 a 43 minutos cada — caem em partes diferentes, e as somas
+/// dos cenários dão 80, 77, 81 e 79 minutos; no x86, em duas, 82 e 79. Em
+/// três, o ARM dava 108, 96 e 113. Um cenário novo vai ao fim; se ele for
+/// longo, confira a soma de cada parte pelas durações (`(<n> s)`) do log da
+/// CI.
 const CENARIOS_DE_QUEDA: &[Cenario] = &[
-    Cenario {
-        nome: "a queda em cada fronteira da instalacao: armada exatamente quando o registro esta no disco, e o controle segue o journal",
-        rodar: as_quedas_na_instalacao,
-    },
-    Cenario {
-        nome: "a queda em cada fronteira da confirmacao: a maquina termina na versao nova, confirmada uma vez",
-        rodar: as_quedas_na_confirmacao,
-    },
     Cenario {
         nome: "a queda no meio da escrita da versao nova: o slot pela metade nao se instala, e a escrita de novo instala",
         rodar: a_queda_no_meio_da_escrita,
+    },
+    Cenario {
+        nome: "o panico na tentativa com um nucleo parado segurando a trava da paginacao: o reinicio nao para nela, e a velha volta",
+        rodar: o_panico_com_a_paginacao_presa,
+    },
+    Cenario {
+        nome: "a queda em cada fronteira da instalacao: armada exatamente quando o registro esta no disco, e o controle segue o journal",
+        rodar: as_quedas_na_instalacao,
     },
     Cenario {
         nome: "a queda em cada fronteira do desfazimento: a velha termina ativa, sem a candidata",
@@ -378,16 +381,24 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
         rodar: o_panico_com_a_trava_presa,
     },
     Cenario {
-        nome: "o panico na tentativa com um nucleo parado segurando a trava da paginacao: o reinicio nao para nela, e a velha volta",
-        rodar: o_panico_com_a_paginacao_presa,
+        nome: "a queda em cada fronteira da confirmacao: a maquina termina na versao nova, confirmada uma vez",
+        rodar: as_quedas_na_confirmacao,
     },
     Cenario {
         nome: "a imagem de producao cuja versao nova entra em panico na tentativa volta para a velha com a identidade nascida no primeiro boot",
         rodar: a_producao_desfeita_com_a_identidade,
     },
     Cenario {
-        nome: "a imagem de producao com a identidade e a energia caindo em cada passo da instalacao (G1-G3) e da confirmacao (A1-A6): a maquina termina na versao 2, com a mesma identidade",
-        rodar: a_producao_com_a_energia_caindo,
+        nome: "o dbx previsto com a energia caindo: no configure (G1-G2) e em cada passo da confirmacao (A1-A6); o dbx termina previsto e confirmado, e as variaveis de antes nao abrem",
+        rodar: o_dbx_com_a_energia_caindo,
+    },
+    Cenario {
+        nome: "o cancelamento da C_c cortado entre o A1 e o A4 com a raiz em C_c: o boot seguinte completa o avanco e para com o C_a a escrever, sem laco; outro boot em C_c nao abre; C_a abre",
+        rodar: o_cancelamento_da_configuracao_no_corte,
+    },
+    Cenario {
+        nome: "a confirmacao na ultima tentativa com a energia caindo em cada passo do avanco: a maquina termina na versao 2 com a identidade, e nao fica na 1 sem ela",
+        rodar: a_confirmacao_na_ultima_tentativa,
     },
     Cenario {
         nome: "a revogacao no corte: o cancelamento cortado antes do avanco, e o boot na versao cancelada completa o avanco sem abrir as sementes e volta para a ativa, sem laco; a copia da area de antes nao abre",
@@ -398,14 +409,6 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
         rodar: a_copia_na_versao_superada,
     },
     Cenario {
-        nome: "a confirmacao na ultima tentativa com a energia caindo em cada passo do avanco: a maquina termina na versao 2 com a identidade, e nao fica na 1 sem ela",
-        rodar: a_confirmacao_na_ultima_tentativa,
-    },
-    Cenario {
-        nome: "o cancelamento da C_c cortado entre o A1 e o A4 com a raiz em C_c: o boot seguinte completa o avanco e para com o C_a a escrever, sem laco; outro boot em C_c nao abre; C_a abre",
-        rodar: o_cancelamento_da_configuracao_no_corte,
-    },
-    Cenario {
         nome: "a troca do iniciador com a energia caindo: no configure (G1-G2) e em cada passo da confirmacao (A1-A6); a troca termina prevista e confirmada, e o iniciador de antes nao abre",
         rodar: a_troca_do_iniciador_com_a_energia_caindo,
     },
@@ -414,8 +417,8 @@ const CENARIOS_DE_QUEDA: &[Cenario] = &[
         rodar: a_volta_da_conjunta_com_a_raiz_nova,
     },
     Cenario {
-        nome: "o dbx previsto com a energia caindo: no configure (G1-G2) e em cada passo da confirmacao (A1-A6); o dbx termina previsto e confirmado, e as variaveis de antes nao abrem",
-        rodar: o_dbx_com_a_energia_caindo,
+        nome: "a imagem de producao com a identidade e a energia caindo em cada passo da instalacao (G1-G3) e da confirmacao (A1-A6): a maquina termina na versao 2, com a mesma identidade",
+        rodar: a_producao_com_a_energia_caindo,
     },
 ];
 

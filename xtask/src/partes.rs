@@ -1057,7 +1057,7 @@ mod testes {
                 "ci.yml/persistencia (arch=x86_64): 3",
                 "ci.yml/persistencia (arch=aarch64): 2",
                 "ci.yml/atualizacao (arch=x86_64): 2",
-                "ci.yml/atualizacao (arch=aarch64): 3",
+                "ci.yml/atualizacao (arch=aarch64): 4",
                 "ci.yml/tempo (arch=x86_64): 3",
                 "ci.yml/tempo (arch=aarch64): 3",
             ]
