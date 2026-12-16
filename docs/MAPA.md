@@ -17,12 +17,12 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Gate, Policy, autorização e autoridade — **crítica**
 
-- **O código:** `politica/` (23.548 linhas), `kernel/src/autorizacao.rs` (6.184 linhas), `kernel/src/agent/` (14.939 linhas), `kernel/src/sessoes.rs` (331 linhas), `kernel/src/pessoas.rs` (1.358 linhas), `kernel/src/nativo.rs` (849 linhas), `kernel/src/contencao.rs` (569 linhas), `kernel/src/contrapressao.rs` (746 linhas), `kernel/src/coordenacao.rs` (1.014 linhas), `kernel/src/atividade.rs` (217 linhas), `kernel/src/mensagens.rs` (843 linhas), `kernel/src/dispositivos.rs` (294 linhas).
-- **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `politica/CONTEXTO.md`.
-- **Os documentos:** `docs/SEGURANCA.md`, `docs/USABILIDADE.md` (as seções na parte 2).
+- **O código:** `politica/` (23.548 linhas), `kernel/src/autorizacao.rs` (6.184 linhas), `kernel/src/agent/` (14.939 linhas), `kernel/src/sessoes.rs` (331 linhas), `kernel/src/pessoas.rs` (1.358 linhas), `kernel/src/nativo.rs` (849 linhas), `kernel/src/contencao.rs` (569 linhas), `kernel/src/contrapressao.rs` (746 linhas), `kernel/src/coordenacao.rs` (1.014 linhas), `kernel/src/atividade.rs` (217 linhas), `kernel/src/mensagens.rs` (843 linhas), `kernel/src/dispositivos.rs` (294 linhas), `programas/src/bin/` (17.805 linhas), `seguranca/src/regras.rs` (1.621 linhas).
+- **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `politica/CONTEXTO.md`, `programas/CONTEXTO.md`, `seguranca/CONTEXTO.md`.
+- **Os documentos:** `docs/SEGURANCA.md`, `docs/USABILIDADE.md`, `docs/ATUALIZACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras.
-- **As falhas já vistas:** `docs/FALHAS.md` l. 35–44.
-- **As decisões em `docs/DECISOES.md`:** COTA-SOMA (l. 769); AUD-ANEL (l. 1512); AUD-JUNTO (l. 3316); AUD-FALHA (l. 3440); AUD-CAMPO (l. 3520); POL-RAIZ (l. 3636); R13-CONSENT (l. 3691); ALC-TEMP (l. 3748); COTA-SOMA (fechada) (l. 6773); AUD-ANEL (fechada) (l. 6918); AUD-JUNTO (fechada) (l. 6947); AUD-FALHA (fechada) (l. 7089); AUD-CAMPO (fechada) (l. 7194); R13-CONSENT e ALC-TEMP (direção decidida) (l. 7900); C-ORIGEM (fechada) (l. 8006); C-PEDIR (fechada) (l. 8027); C-PEDIR-REMOTO (fechada) (l. 8241); C-PEDIR-PAPEL (fechada) (l. 8260); C-M1 (fechada) (l. 8277); C-ORIGEM-TRANSICAO (fechada) (l. 8316).
+- **As falhas já vistas:** `docs/FALHAS.md` l. 35–55.
+- **As decisões em `docs/DECISOES.md`:** COTA-SOMA (l. 769); AUD-ANEL (l. 1512); AUD-JUNTO (l. 3316); AUD-FALHA (l. 3440); AUD-CAMPO (l. 3520); POL-RAIZ (l. 3636); R13-CONSENT (l. 3691); ALC-TEMP (l. 3748); COTA-SOMA (fechada) (l. 6773); AUD-ANEL (fechada) (l. 6918); AUD-JUNTO (fechada) (l. 6947); AUD-FALHA (fechada) (l. 7089); AUD-CAMPO (fechada) (l. 7194); R13-CONSENT e ALC-TEMP (direção decidida) (l. 7931); C-ORIGEM (fechada) (l. 8037); C-PEDIR (fechada) (l. 8058); C-PEDIR-REMOTO (fechada) (l. 8272); C-PEDIR-PAPEL (fechada) (l. 8291); C-M1 (fechada) (l. 8308); C-ORIGEM-TRANSICAO (fechada) (l. 8347).
 
 ### Identidade, TPM, selos e boot medido — **crítica**
 
@@ -30,8 +30,8 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 - **O contexto dos pacotes:** `ancora/CONTEXTO.md`, `kernel/CONTEXTO.md`.
 - **Os documentos:** `docs/PLATAFORMAS.md`, `docs/OPERACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** identidade, atualizacao.
-- **As falhas já vistas:** `docs/FALHAS.md` l. 45–56.
-- **As decisões em `docs/DECISOES.md`:** R13-BOOT (l. 1065); R12-IC-TPM (l. 4164); R13-BOOT (fechada) (l. 6893); R13-BOOT: a C-1, a C-2, a C-3 e a C-4 (fechadas) (l. 7319); C-CANCEL7 (fechada) (l. 7934); C-ACEITE-CONSOLE (fechada) (l. 8294).
+- **As falhas já vistas:** `docs/FALHAS.md` l. 56–67.
+- **As decisões em `docs/DECISOES.md`:** R13-BOOT (l. 1065); R12-IC-TPM (l. 4164); R13-BOOT (fechada) (l. 6893); R13-BOOT: a C-1, a C-2, a C-3 e a C-4 (fechadas) (l. 7319); C-CANCEL7 (fechada) (l. 7965); C-ACEITE-CONSOLE (fechada) (l. 8325).
 
 ### Persistência: journal, âncora, armazém, compactação e cópia — **crítica**
 
@@ -39,8 +39,8 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 - **O contexto dos pacotes:** `ancora/CONTEXTO.md`, `armazem/CONTEXTO.md`, `diario/CONTEXTO.md`, `kernel/CONTEXTO.md`.
 - **Os documentos:** `docs/PERSISTENCIA.md`, `docs/ARMAZENAMENTO.md`, `docs/OPERACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** persistencia, copia.
-- **As falhas já vistas:** `docs/FALHAS.md` l. 57–69.
-- **As decisões em `docs/DECISOES.md`:** P-HISTORIA (l. 1553); R13-DESFAZER (l. 3775); B5-1 (l. 4288); B5-2 (l. 4306); B5-3 (l. 4318); B5-4 (l. 4332); C-COMPACTA-ORDEM (direção decidida) (l. 8149).
+- **As falhas já vistas:** `docs/FALHAS.md` l. 68–80.
+- **As decisões em `docs/DECISOES.md`:** P-HISTORIA (l. 1553); R13-DESFAZER (l. 3775); B5-1 (l. 4288); B5-2 (l. 4306); B5-3 (l. 4318); B5-4 (l. 4332); C-COMPACTA-ORDEM (direção decidida) (l. 8180).
 
 ### Atualização A/B, iniciador e medição — **crítica**
 
@@ -48,7 +48,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 - **O contexto dos pacotes:** `atualizacao/CONTEXTO.md`, `bancada-efi/CONTEXTO.md`, `iniciador/CONTEXTO.md`, `kernel/CONTEXTO.md`, `protocolo/CONTEXTO.md`.
 - **Os documentos:** `docs/ATUALIZACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** atualizacao, iniciador.
-- **As falhas já vistas:** `docs/FALHAS.md` l. 70–82.
+- **As falhas já vistas:** `docs/FALHAS.md` l. 81–93.
 - **As decisões em `docs/DECISOES.md`:** R13-BOOT (l. 1065); R13-BOOT (fechada) (l. 6893); R13-BOOT: a C-1, a C-2, a C-3 e a C-4 (fechadas) (l. 7319).
 
 ### Criptografia, canal seguro (Noise), TLS e certificados — **crítica**
@@ -57,7 +57,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `sigilo/CONTEXTO.md`, `tls/CONTEXTO.md`.
 - **Os documentos:** `docs/SEGURANCA.md`, `docs/QUIC.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras.
-- **As decisões em `docs/DECISOES.md`:** R12-SIMD (l. 3800); R12-CERT (l. 3851); R12-mTLS (l. 4076); R12-QUIC (l. 4130); CERT-B (l. 5886); R12-CERT-RAIZ (fechada) (l. 7280); R12-CERT: a Root YE e a REVOGA (l. 7886).
+- **As decisões em `docs/DECISOES.md`:** R12-SIMD (l. 3800); R12-CERT (l. 3851); R12-mTLS (l. 4076); R12-QUIC (l. 4130); CERT-B (l. 5886); R12-CERT-RAIZ (fechada) (l. 7280); R12-CERT: a Root YE e a REVOGA (l. 7917).
 
 ### Tecido de segurança (NSF): observação, incidente e evidência — **crítica**
 
@@ -73,13 +73,14 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`.
 - **Os documentos:** `docs/MALHA.md`, `docs/ENLACE.md`, `docs/PAREAMENTO.md`, `docs/FLUXOS.md`, `docs/SDK.md`, `docs/HANDOFF.md` (as seções na parte 2).
 - **As bancadas do V3:** enlace, pareamento, fluxo, sdk.
-- **As decisões em `docs/DECISOES.md`:** R15-HANDOFF (l. 939); R15-REMOTOS (l. 4218); R15-PRESENCA (l. 4234); R15-CONTINUIDADE (l. 4251); R15-PACOTES (l. 4269); DN-4 (l. 5833); SDK-CANAL (l. 5848); R15-HANDOFF (fechada) (l. 6866); R15-HANDOFF: a DH-4 e o que se decide com ela (fechadas) (l. 7372); C-PEDIR-REMOTO (fechada) (l. 8241).
+- **As decisões em `docs/DECISOES.md`:** R15-HANDOFF (l. 939); R15-REMOTOS (l. 4218); R15-PRESENCA (l. 4234); R15-CONTINUIDADE (l. 4251); R15-PACOTES (l. 4269); DN-4 (l. 5833); SDK-CANAL (l. 5848); R15-HANDOFF (fechada) (l. 6866); R15-HANDOFF: a DH-4 e o que se decide com ela (fechadas) (l. 7372); C-PEDIR-REMOTO (fechada) (l. 8272).
 
 ### Hora, relógios e timer
 
 - **O código:** `hora/` (5.942 linhas), `kernel/src/hora/` (2.516 linhas), `kernel/src/relogio.rs` (292 linhas), `kernel/src/tempo.rs` (244 linhas), `kernel/src/temporizador.rs` (466 linhas).
 - **O contexto dos pacotes:** `hora/CONTEXTO.md`, `kernel/CONTEXTO.md`.
 - **As bancadas do V3:** tempo.
+- **As falhas já vistas:** `docs/FALHAS.md` l. 100–106.
 
 ### Tela, compositor, janelas e interface
 
@@ -87,8 +88,8 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 - **O contexto dos pacotes:** `aparencia/CONTEXTO.md`, `kernel/CONTEXTO.md`, `tipografia/CONTEXTO.md`, `toolkit/CONTEXTO.md`.
 - **Os documentos:** `docs/INTERFACE.md`, `docs/USABILIDADE.md` (as seções na parte 2).
 - **As bancadas do V3:** a suíte com `--video virtio`.
-- **As falhas já vistas:** `docs/FALHAS.md` l. 91–99.
-- **As decisões em `docs/DECISOES.md`:** C-JANELA (fechada) (l. 7956).
+- **As falhas já vistas:** `docs/FALHAS.md` l. 107–115.
+- **As decisões em `docs/DECISOES.md`:** C-JANELA (fechada) (l. 7987).
 
 ### Rede, HTTP e protocolos externos dos programas
 
@@ -104,8 +105,8 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`.
 - **Os documentos:** `docs/DEPURACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras, nas duas arquiteturas.
-- **As falhas já vistas:** `docs/FALHAS.md` l. 102–106.
-- **As decisões em `docs/DECISOES.md`:** M-EXEC (l. 233); DT-1 (l. 376); M-EXEC (fechada) (l. 6155); DT-1 (fechada) (l. 6291); DT-1: os residuais C1 a C5 (fechados) (l. 7634).
+- **As falhas já vistas:** `docs/FALHAS.md` l. 118–122.
+- **As decisões em `docs/DECISOES.md`:** M-EXEC (l. 233); DT-1 (l. 376); M-EXEC (fechada) (l. 6155); DT-1 (fechada) (l. 6291); DT-1: os residuais C1 a C5 (fechados) (l. 7665).
 
 ### Programas de usuário
 
@@ -128,7 +129,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `xtask/CONTEXTO.md`.
 - **Os documentos:** `docs/EFICIENCIA.md`, `docs/DEPURACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** nenhuma além das suítes.
-- **As falhas já vistas:** `docs/FALHAS.md` l. 111–130.
+- **As falhas já vistas:** `docs/FALHAS.md` l. 127–146.
 
 ## 2. O índice dos documentos
 
@@ -195,7 +196,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
   - l. 369–407: A política padrão
   - l. 408–426: O que não está aqui
 
-### `docs/ATUALIZACAO.md` (872 linhas)
+### `docs/ATUALIZACAO.md` (886 linhas)
 
 - l. 1–17: A atualização A/B
   - l. 18–50: O que não muda
@@ -212,7 +213,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
   - l. 629–677: O que o operador faz
   - l. 678–697: A auditoria
   - l. 698–841: Os testes
-  - l. 842–872: O que fica de fora
+  - l. 842–886: O que fica de fora
 
 ### `docs/COMPILADOR.md` (170 linhas)
 
@@ -282,7 +283,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
     - l. 1037–1057: As perguntas ao dono
   - l. 1058–1085: As previsíveis (15/12/2026)
 
-### `docs/DECISOES.md` (8.346 linhas)
+### `docs/DECISOES.md` (8.377 linhas)
 
 - l. 1–91: As decisões abertas
   - l. 92–120: O índice
@@ -331,9 +332,9 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
     - l. 5886–6060: CERT-B
   - l. 6061–6133: As fechadas que não se reabrem
     - l. 6134–7301: As decididas em 30/11/2026
-    - l. 7302–7915: As decididas em 7/12/2026
-    - l. 7916–8215: As decididas em 14/12/2026
-    - l. 8216–8346: As decididas em 15/12/2026
+    - l. 7302–7946: As decididas em 7/12/2026
+    - l. 7947–8246: As decididas em 14/12/2026
+    - l. 8247–8377: As decididas em 15/12/2026
 
 ### `docs/DEPURACAO.md` (437 linhas)
 
@@ -359,13 +360,13 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
   - l. 475–717: O próximo marco depois do handoff: as D-1 e D-2
   - l. 718–737: Os macro-lotes (decididos em 15/12/2026)
 
-### `docs/EFICIENCIA.md` (168 linhas)
+### `docs/EFICIENCIA.md` (200 linhas)
 
 - l. 1–13: A eficiência do desenvolvimento
   - l. 14–87: A linha de base (15/12/2026)
   - l. 88–103: Os indicadores
   - l. 104–145: As medidas
-  - l. 146–168: A medição do mapa de contexto
+  - l. 146–200: A medição do mapa de contexto
 
 ### `docs/ENLACE.md` (359 linhas)
 
@@ -382,24 +383,24 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
   - l. 258–350: A pessoa no teclado das bancadas
   - l. 351–359: Medidas
 
-### `docs/FALHAS.md` (130 linhas)
+### `docs/FALHAS.md` (146 linhas)
 
 - l. 1–16: As falhas já vistas
   - l. 17–34: Em toda área
-  - l. 35–44: Gate, Policy, autorização e autoridade
-  - l. 45–56: Identidade, TPM, selos e boot medido
-  - l. 57–69: Persistência: journal, âncora, armazém, compactação e cópia
-  - l. 70–82: Atualização A/B, iniciador e medição
-  - l. 83–84: Criptografia, canal seguro (Noise), TLS e certificados
-  - l. 85–86: Tecido de segurança (NSF): observação, incidente e evidência
-  - l. 87–88: Malha, enlace, pareamento, fluxos, SDK e handoff
-  - l. 89–90: Hora, relógios e timer
-  - l. 91–99: Tela, compositor, janelas e interface
-  - l. 100–101: Rede, HTTP e protocolos externos dos programas
-  - l. 102–106: Memória, tarefas, interrupções e drivers
-  - l. 107–108: Programas de usuário
-  - l. 109–110: Senha e botão de energia
-  - l. 111–130: Build, xtask, CI, compilador e eficiência
+  - l. 35–55: Gate, Policy, autorização e autoridade
+  - l. 56–67: Identidade, TPM, selos e boot medido
+  - l. 68–80: Persistência: journal, âncora, armazém, compactação e cópia
+  - l. 81–93: Atualização A/B, iniciador e medição
+  - l. 94–95: Criptografia, canal seguro (Noise), TLS e certificados
+  - l. 96–97: Tecido de segurança (NSF): observação, incidente e evidência
+  - l. 98–99: Malha, enlace, pareamento, fluxos, SDK e handoff
+  - l. 100–106: Hora, relógios e timer
+  - l. 107–115: Tela, compositor, janelas e interface
+  - l. 116–117: Rede, HTTP e protocolos externos dos programas
+  - l. 118–122: Memória, tarefas, interrupções e drivers
+  - l. 123–124: Programas de usuário
+  - l. 125–126: Senha e botão de energia
+  - l. 127–146: Build, xtask, CI, compilador e eficiência
 
 ### `docs/FLUXOS.md` (665 linhas)
 
@@ -852,17 +853,17 @@ Bytes de texto que um agente lê antes de começar, por área. **Sem o mapa:** o
 
 | Área | Sem o mapa | Com o mapa | Fração |
 |---|---:|---:|---:|
-| Gate, Policy, autorização e autoridade | 686.302 | 49.477 | 7% |
-| Identidade, TPM, selos e boot medido | 681.226 | 49.558 | 7% |
-| Persistência: journal, âncora, armazém, compactação e cópia | 1.022.710 | 52.463 | 5% |
-| Atualização A/B, iniciador e medição | 643.396 | 54.130 | 8% |
-| Criptografia, canal seguro (Noise), TLS e certificados | 727.507 | 51.216 | 7% |
-| Tecido de segurança (NSF): observação, incidente e evidência | 665.507 | 47.663 | 7% |
-| Malha, enlace, pareamento, fluxos, SDK e handoff | 919.822 | 55.002 | 5% |
-| Hora, relógios e timer | 32.270 | 46.369 | 143% |
-| Tela, compositor, janelas e interface | 638.375 | 49.460 | 7% |
-| Rede, HTTP e protocolos externos dos programas | 824.655 | 56.942 | 6% |
-| Memória, tarefas, interrupções e drivers | 610.384 | 45.367 | 7% |
-| Programas de usuário | 712.221 | 56.566 | 7% |
+| Gate, Policy, autorização e autoridade | 745.116 | 64.285 | 8% |
+| Identidade, TPM, selos e boot medido | 683.188 | 49.558 | 7% |
+| Persistência: journal, âncora, armazém, compactação e cópia | 1.024.672 | 52.463 | 5% |
+| Atualização A/B, iniciador e medição | 646.360 | 54.130 | 8% |
+| Criptografia, canal seguro (Noise), TLS e certificados | 729.469 | 51.216 | 7% |
+| Tecido de segurança (NSF): observação, incidente e evidência | 667.469 | 47.889 | 7% |
+| Malha, enlace, pareamento, fluxos, SDK e handoff | 921.784 | 55.002 | 5% |
+| Hora, relógios e timer | 32.270 | 46.428 | 143% |
+| Tela, compositor, janelas e interface | 640.337 | 49.462 | 7% |
+| Rede, HTTP e protocolos externos dos programas | 826.617 | 56.942 | 6% |
+| Memória, tarefas, interrupções e drivers | 612.346 | 45.367 | 7% |
+| Programas de usuário | 714.183 | 56.792 | 7% |
 | Senha e botão de energia | 53.065 | 44.889 | 84% |
-| Build, xtask, CI, compilador e eficiência | 62.527 | 50.164 | 80% |
+| Build, xtask, CI, compilador e eficiência | 64.073 | 50.164 | 78% |

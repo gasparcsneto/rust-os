@@ -7509,8 +7509,39 @@ propostas no documento consolidado de 7/12 (ver o [HANDOFF](HANDOFF.md)).
   acorda quem não armou (T6), o canal cheio que perde o evento, o cancelado
   que passa no teto como um rearme (T8) e o prazo fora da faixa. A T6 e a
   T8 sobreviveram à primeira rodada e morreram depois de reforçados o
-  TM06 e o TM08. O adversário, as suítes inteiras (V3) e a CI (V5) ficam
-  para o fim do ML-3.
+  TM06 e o TM08. As suítes inteiras (V3) e a CI (V5) ficam para o fim do
+  ML-3.
+
+  **O adversário** (16/12/2026, duas rodadas, uma sem e outra com o mapa de
+  contexto — ver [EFICIENCIA](EFICIENCIA.md#a-medição-do-mapa-de-contexto)):
+  nenhum bypass do Gate ou da Policy, nenhuma autoridade nova. Os achados,
+  corrigidos no ML-3:
+  - **A raiz antiga perde o `system.uptime`** (média, disponibilidade): a
+    HO-RELOGIO tira o `uptime` do `system.read`, e a política gravada antes
+    não tem `time.read`. A conferência da POL-RAIZ (1), que diria isso antes
+    de armar a atualização, não está implementada: o efeito e o caminho
+    (acrescentar `time.read` à raiz pela configuração nova) estão em
+    [ATUALIZACAO](ATUALIZACAO.md#o-que-fica-de-fora), e a conferência é o
+    trabalho seguinte da POL-RAIZ. Aceitar o `uptime` pelo `system.read` OU
+    pelo `time.read` reabriria a (r2), e não se fez.
+  - **O `icp` lia o relógio sem declarar `time.read`** (baixa): as medidas
+    saíam zeradas, e cada leitura era uma recusa na auditoria e um
+    `ForaDoManifesto` no NSF. O manifesto dele declara `time.read`
+    (`0d5c28b`).
+  - **O armamento e o cancelamento aceitos não iam ao registro da
+    execução** (baixa): só as recusas. Agora vão, como a designação do
+    aviso — "armado no canal C para N ms", "desarmado", "nada
+    armado" —, e o TM03 confere (`5eb56bf`).
+  - **A troca de imagem com o RELOGIO já na fila não era exercitada**
+    (baixa): o TM07 deixa o evento na fila de um processo parado e confere
+    que a troca o tira (`5eb56bf`).
+  - **Os tetos** (informativo): a cota de processos da COTA-SOMA já é pela
+    mesma identidade, e um titular com cota de até 16 processos nunca chega
+    aos 16 armados; o teto por titular só pesa para o `sistema` (32) e para
+    papéis com cota maior, e o global, um por fio, não se alcança. Revogar
+    um papel não desarma o temporizador já armado, como não desfaz a
+    designação de um aviso: ele só acorda, e cada ação depois passa pelo
+    gate.
 - **HO-I1 — (a)**, no lugar da (b) recomendada: separar a permissão de usar
   o fluxo remoto aceito da de iniciar fluxos remotos novos, preservando a
   semântica dos fluxos, o Gate, a Policy e o menor privilégio.

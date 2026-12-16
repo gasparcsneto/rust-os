@@ -10,6 +10,8 @@ A documentação do pacote, no `//!` de `programas/src/lib.rs` (64 linhas): O qu
 
 ## A área
 
+- [Gate, Policy, autorização e autoridade](../docs/MAPA.md#gate-policy-autorização-e-autoridade--crítica) — **crítica**: lotes pequenos (CLAUDE.md, 7.1) e o adversário (6.2).
+  As bancadas do V3: as suítes inteiras.
 - [Programas de usuário](../docs/MAPA.md#programas-de-usuário).
   As bancadas do V3: as suítes inteiras.
 

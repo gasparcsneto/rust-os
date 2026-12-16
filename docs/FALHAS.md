@@ -41,6 +41,17 @@ em "Em toda área". Este arquivo só registra: as decisões estão em
   indisponível e registra a execução — `10a0fc4`, `b308563`, `277f053`,
   `e5be18a`.
 - AUD-INUNDA: as correções do adversário (A2, A3, A4, A7) — `8c5f4ed`.
+- **Uma permissão que muda de comando chega a todos os manifestos.** O
+  `system.uptime` foi do `system.read` para o `time.read` (HO-RELOGIO), e o
+  `icp`, que mede pelo relógio por uma biblioteca, ficou sem declará-la:
+  medidas zeradas, uma recusa na auditoria e um `ForaDoManifesto` no NSF a
+  cada leitura — `0d5c28b`. E a política gravada na raiz, que a A/B não
+  atualiza, perde a função: a nota em ATUALIZACAO, "O que fica de fora", e a
+  conferência da POL-RAIZ (1) ainda por fazer.
+- **O comando aceito também vai ao registro da execução**, não só a
+  recusa: o `time.wake` armado ou cancelado só deixava o ALLOW do gate, sem
+  dizer qual dos dois — `5eb56bf`. O detalhe passa pelo saneamento, que
+  mascara parte do texto: o caso confere o que fica.
 
 ## Identidade, TPM, selos e boot medido
 
@@ -87,6 +98,11 @@ em "Em toda área". Este arquivo só registra: as decisões estão em
 ## Malha, enlace, pareamento, fluxos, SDK e handoff
 
 ## Hora, relógios e timer
+
+- **O caminho que só age quando há o que tirar precisa de um caso com o
+  que tirar.** A troca de imagem descarta o RELOGIO da fila, mas o caso
+  trocava antes de o evento existir, e tirar o descarte sobrevivia —
+  `5eb56bf`.
 
 ## Tela, compositor, janelas e interface
 

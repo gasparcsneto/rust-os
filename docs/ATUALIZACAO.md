@@ -852,6 +852,20 @@ I2) acrescentou 5 120 bytes a cada iniciador de release: 96 768 no x86 e
   dessas também não tem a permissão. Quem mantém uma política própria a
   acrescenta na raiz antes de instalar a versão — pela configuração nova,
   aprovada pelo quórum (acima), enquanto o journal não tem uma `POLITICA`.
+  O mesmo vale para o `time.read` da HO-RELOGIO (o ML-3), e com uma
+  diferença: ele não só falta para uma função nova — ele **tira** do
+  `system.read` uma que já existia, o `system.uptime`. Numa raiz gravada
+  antes dele, nenhum papel tem `time.read`: o `system.uptime` dá `NEGADO` a
+  todos que o liam pelo `system.read` (o observador, o operador, os agentes,
+  os processos do `sistema`), e o acolhedor, a conversa e o formulário,
+  que trocaram o `system.read` por ele, ficam sem relógio — o acolhedor nem
+  sobe ("sem relogio"), e o handoff para. A conferência decidida na
+  [POL-RAIZ](DECISOES.md#as-exposições-achadas-no-desenvolvimento-fechadas)
+  (1) — dizer, antes de armar uma atualização, as permissões que a política
+  aplicável não enumera — ainda não está implementada; até ela estar, quem
+  instala esta versão sobre uma raiz antiga acrescenta `time.read` aos
+  papéis `sistema`, `administrador` e `observador` da raiz antes, pela
+  configuração nova.
 - **O iniciador não se atualiza**: ele mora na ESP, e uma versão nova dele
   vai por um provisionamento novo da ESP. Ele é pequeno e muda pouco; um
   iniciador A/B pediria um segundo carregador antes dele.

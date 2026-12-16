@@ -10,6 +10,8 @@ A documentação do pacote, no `//!` de `seguranca/src/lib.rs` (39 linhas): O qu
 
 ## A área
 
+- [Gate, Policy, autorização e autoridade](../docs/MAPA.md#gate-policy-autorização-e-autoridade--crítica) — **crítica**: lotes pequenos (CLAUDE.md, 7.1) e o adversário (6.2).
+  As bancadas do V3: as suítes inteiras.
 - [Tecido de segurança (NSF): observação, incidente e evidência](../docs/MAPA.md#tecido-de-segurança-nsf-observação-incidente-e-evidência--crítica) — **crítica**: lotes pequenos (CLAUDE.md, 7.1) e o adversário (6.2).
   As bancadas do V3: as suítes inteiras.
 

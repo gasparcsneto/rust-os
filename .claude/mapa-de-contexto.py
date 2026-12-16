@@ -26,8 +26,13 @@ AREAS = [
     ('Gate, Policy, autorização e autoridade', True,
      ['politica/', 'kernel/src/autorizacao.rs', 'kernel/src/agent/', 'kernel/src/sessoes.rs', 'kernel/src/pessoas.rs',
       'kernel/src/nativo.rs', 'kernel/src/contencao.rs', 'kernel/src/contrapressao.rs', 'kernel/src/coordenacao.rs',
-      'kernel/src/atividade.rs', 'kernel/src/mensagens.rs', 'kernel/src/dispositivos.rs'],
-     ['SEGURANCA.md', 'USABILIDADE.md'], ['as suítes inteiras'],
+      'kernel/src/atividade.rs', 'kernel/src/mensagens.rs', 'kernel/src/dispositivos.rs',
+      # Uma permissão nova ou movida chega aos manifestos de todos os binários e à regra do manifesto do
+      # NSF (o adversário do ML-3 com o mapa, 16/12/2026: o `icp` sem `time.read`).
+      'programas/src/bin/', 'seguranca/src/regras.rs'],
+     # E à política gravada na raiz, que a A/B não atualiza: ATUALIZACAO.md, "O que fica de fora" (idem: a
+     # raiz antiga sem `time.read`).
+     ['SEGURANCA.md', 'USABILIDADE.md', 'ATUALIZACAO.md'], ['as suítes inteiras'],
      ['POL-', 'AUD-', 'COTA-', 'C-PEDIR', 'R13-CONSENT', 'ALC-TEMP', 'C-ORIGEM', 'C-M1']),
     ('Identidade, TPM, selos e boot medido', True,
      ['kernel/src/identidade.rs', 'kernel/src/tpm.rs', 'kernel/src/selo.rs', 'kernel/src/boot_medido.rs',

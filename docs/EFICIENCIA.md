@@ -166,3 +166,35 @@ com o `medir-consumo.py` (6.5):
   **sem** perder achados nem qualidade (5.5). Um achado que só a rodada A fez
   pesa mais que a economia: a rota que faltou entra na tabela `AREAS`, e a
   medida se repete.
+
+### A primeira medição (16/12/2026)
+
+- **A tarefa:** o adversário do `d927f42` (a HO-RELOGIO e a HO-D1, área
+  crítica: Gate e Policy), só leitura, Opus com esforço alto nas duas
+  rodadas, lançadas juntas. A rodada A com o papel de antes do mapa e a
+  ordem de não ler o mapa; a B com o papel de agora e o pedido pelo
+  `PEDIDO.md`.
+- **O consumo** (das transcrições, cada mensagem uma vez):
+
+  | | A, sem o mapa | B, com o mapa |
+  |---|---|---|
+  | chamadas | 70 | 76 |
+  | escrita do cache | 213.596 | 218.677 |
+  | leitura do cache | 10.715.256 | 12.099.574 |
+  | saída | 53.487 | 56.318 |
+  | duração | 8,8 min | 9,9 min |
+
+- **Os achados:** a A, dois baixos e três informativos; a B, um médio, dois
+  baixos e um informativo. Em comum, a troca de imagem com o evento na
+  fila. Só a B: a raiz antiga que perde o `system.uptime` (o médio) e o
+  `icp` sem `time.read`. Só a A: o armamento aceito sem o registro da
+  execução.
+- **O resultado:** a B gastou mais (cerca de 9% de chamadas e 13% de
+  leitura do cache) e achou mais, e o achado médio só ela fez. Nenhuma
+  economia por entrega se demonstrou, e a B deixou de fazer um achado da
+  A. Pelo critério, nada se economiza: as rotas que a B precisou procurar
+  fora do pedido — os manifestos de `programas/src/bin`, a regra do
+  manifesto do NSF e `docs/ATUALIZACAO.md` — entraram na rota do Gate
+  (`AREAS`). O achado que só a A fez não foi de rota: os arquivos estavam
+  na rota da B. Uma medição é uma amostra; a próxima tarefa crítica a
+  repete.
