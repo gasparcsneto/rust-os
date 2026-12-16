@@ -68,7 +68,7 @@ A documentação do pacote, no `//!` de `programas/src/lib.rs` (64 linhas): O qu
 - `programas/src/bin/gestor.rs` — 1.746 linhas: O gestor de canisters: uma pessoa ou um agente opera os canisters de
 - `programas/src/bin/guardar.rs` — 275 linhas: Um programa que guarda dados no armazém do Duke — ver
 - `programas/src/bin/herdeira.rs` — 57 linhas: O programa que um `exec` põe no lugar de outro que tinha uma superfície
-- `programas/src/bin/icp.rs` — 792 linhas: Consulta o canister da bancada do Internet Computer, e confere de dentro
+- `programas/src/bin/icp.rs` — 793 linhas: Consulta o canister da bancada do Internet Computer, e confere de dentro
 - `programas/src/bin/implantacao.rs` — 979 linhas: A implantação na bancada do Internet Computer (ICP-4e): uma identidade
 - `programas/src/bin/impostor.rs` — 194 linhas: O impostor: um programa que **diz** ser o `correio` — o manifesto dele
 - `programas/src/bin/incansavel.rs` — 383 linhas: A carga da bancada da disponibilidade: processos de um titular que pedem

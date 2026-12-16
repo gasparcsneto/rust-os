@@ -109,7 +109,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Programas de usuário
 
-- **O código:** `programas/` (25.258 linhas), `kernel/src/usuario/` (8.217 linhas).
+- **O código:** `programas/` (25.259 linhas), `kernel/src/usuario/` (8.217 linhas).
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `programas/CONTEXTO.md`.
 - **Os documentos:** `docs/SDK.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras.
@@ -835,7 +835,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
 | [`iniciador/`](../iniciador/CONTEXTO.md) | 5.967 |
 | [`kernel/`](../kernel/CONTEXTO.md) | 292.261 |
 | [`politica/`](../politica/CONTEXTO.md) | 23.548 |
-| [`programas/`](../programas/CONTEXTO.md) | 25.258 |
+| [`programas/`](../programas/CONTEXTO.md) | 25.259 |
 | [`protocolo/`](../protocolo/CONTEXTO.md) | 8.614 |
 | [`seguranca/`](../seguranca/CONTEXTO.md) | 14.138 |
 | [`sigilo/`](../sigilo/CONTEXTO.md) | 4.647 |
