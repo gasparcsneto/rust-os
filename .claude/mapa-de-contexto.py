@@ -185,6 +185,41 @@ def decisoes_da_area(prefixos, todas):
     return [(n, t) for n, t in todas if any(t.startswith(p) for p in prefixos)]
 
 
+def secao_por_titulo(rel, comeca):
+    for a, b, _, t in secoes(ler(rel), 2)[0]:
+        if t.startswith(comeca):
+            return a, b
+    return None
+
+
+def falhas_da_area(nome):
+    # A seção da área em docs/FALHAS.md, se ela tem alguma linha além do título.
+    if not existe('docs/FALHAS.md'):
+        return None
+    r = secao_por_titulo('docs/FALHAS.md', nome)
+    if r and any(l.startswith('- ') for l in ler('docs/FALHAS.md').split('\n')[r[0]:r[1]]):
+        return r
+    return None
+
+
+def comeco():
+    # O checkpoint da sessão: onde o projeto está, o que espera o dono, e como pedir a um agente.
+    s = ['## Comece por aqui', '']
+    est = secao_por_titulo('docs/DIAGNOSTICO-ESTRATEGICO-DUKE.md', '8. O estado de hoje')
+    if est:
+        s.append(f'1. **Onde o projeto está:** `docs/DIAGNOSTICO-ESTRATEGICO-DUKE.md` l. {est[0]}–{est[1]} — a '
+                 'ponta publicada, o lote em curso, o que espera o dono. Quem fecha um lote o atualiza (5.2).')
+    s.append('2. **O que espera o dono:** `docs/DECISOES-PENDENTES.md` e o índice de `docs/DECISOES.md` (parte 2).')
+    s.append('3. **A rota da tarefa:** a área na parte 1, e o `CONTEXTO.md` dos pacotes dela.')
+    toda = secao_por_titulo('docs/FALHAS.md', 'Em toda área') if existe('docs/FALHAS.md') else None
+    if toda:
+        s[-1] += f' As falhas que valem em toda área: `docs/FALHAS.md` l. {toda[0]}–{toda[1]}.'
+    s.append('4. **O pedido a um agente:** `.claude/PEDIDO.md`. **Os procedimentos** (V1 a V5, mutações, '
+             'bissecção, promoção): as skills de `.claude/skills/`.')
+    s.append('')
+    return s
+
+
 def mapa():
     todas = decisoes()
     docs = sorted(f for f in os.listdir(os.path.join(RAIZ, 'docs')) if f.endswith('.md') and f != 'MAPA.md')
@@ -193,8 +228,9 @@ def mapa():
          'leia o `CONTEXTO.md` dos pacotes dela e só as seções citadas, pelas linhas: `sed -n \'A,Bp\' arquivo`. As '
          'invariantes (CLAUDE.md, 1.7) valem sempre, em toda área. Uma área **crítica** anda em lotes pequenos (7.1) '
          'e tem o adversário (6.2).', '',
-         'Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está desatualizado.', '',
-         '## 1. As rotas por área', '']
+         'Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está desatualizado.', '']
+    s += comeco()
+    s += ['## 1. As rotas por área', '']
     for nome, critica, codigo, ds, bancadas, prefixos in AREAS:
         s += [f'### {nome}' + (' — **crítica**' if critica else ''), '']
         cod = [f'`{c}`' + (f' ({milhar(linhas(c))} linhas)' if arquivos_rs(c) else '') for c in codigo if existe(c)]
@@ -205,6 +241,9 @@ def mapa():
         if ds:
             s.append('- **Os documentos:** ' + ', '.join(f'`docs/{d}`' for d in ds) + ' (as seções na parte 2).')
         s.append('- **As bancadas do V3:** ' + ', '.join(bancadas) + '.')
+        fal = falhas_da_area(nome)
+        if fal:
+            s.append(f'- **As falhas já vistas:** `docs/FALHAS.md` l. {fal[0]}–{fal[1]}.')
         dec = decisoes_da_area(prefixos, todas)
         if dec:
             s.append('- **As decisões em `docs/DECISOES.md`:** ' + '; '.join(f'{t} (l. {n})' for n, t in dec) + '.')
