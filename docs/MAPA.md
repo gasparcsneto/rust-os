@@ -125,7 +125,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Build, xtask, CI, compilador e eficiência
 
-- **O código:** `xtask/` (106.901 linhas), `kernel/src/testes/` (65.654 linhas), `kernel/src/testes.rs` (87.097 linhas), `.github/`, `rust-toolchain.toml`, `.claude/`.
+- **O código:** `xtask/` (106.901 linhas), `kernel/src/testes/` (65.660 linhas), `kernel/src/testes.rs` (87.097 linhas), `.github/`, `rust-toolchain.toml`, `.claude/`.
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `xtask/CONTEXTO.md`.
 - **Os documentos:** `docs/EFICIENCIA.md`, `docs/DEPURACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** nenhuma além das suítes.
@@ -834,7 +834,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
 | [`hora/`](../hora/CONTEXTO.md) | 5.942 |
 | [`http/`](../http/CONTEXTO.md) | 13.694 |
 | [`iniciador/`](../iniciador/CONTEXTO.md) | 5.967 |
-| [`kernel/`](../kernel/CONTEXTO.md) | 292.263 |
+| [`kernel/`](../kernel/CONTEXTO.md) | 292.269 |
 | [`politica/`](../politica/CONTEXTO.md) | 23.548 |
 | [`programas/`](../programas/CONTEXTO.md) | 25.259 |
 | [`protocolo/`](../protocolo/CONTEXTO.md) | 8.614 |

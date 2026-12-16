@@ -146,8 +146,14 @@ pub(super) fn temporizador_o_prazo_e_o_evento() -> Resultado {
             if vence < t0 + 50 {
                 return Err("o due_ms devolvido e antes do prazo pedido");
             }
-            if crate::temporizador::armado_de_teste(a.fio()).map(|(g, _)| g) != Some(1) {
-                return Err("o temporizador nao ficou armado");
+            // Armado, ou já vencido: a resposta do `time.wake` volta pelo
+            // caminho do comando, e num hospedeiro lento chega depois dos
+            // 50 ms — o disparo então já desarmou. Nem armado nem disparado
+            // é o que reprova.
+            match crate::temporizador::armado_de_teste(a.fio()).map(|(g, _)| g) {
+                Some(1) => {}
+                None if crate::temporizador::medidas().disparados > antes.disparados => {}
+                _ => return Err("o temporizador nao ficou armado"),
             }
             let g = esperar_o_relogio(&a, desde)?;
             let chegou = crate::tempo::uptime_ms();
