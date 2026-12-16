@@ -7531,7 +7531,7 @@ propostas no documento consolidado de 7/12 (ver o [HANDOFF](HANDOFF.md)).
     (`0d5c28b`).
   - **O armamento e o cancelamento aceitos não iam ao registro da
     execução** (baixa): só as recusas. Agora vão, como a designação do
-    aviso — "armado no canal C para N ms", "desarmado", "nada
+    aviso — "armado: N ms, canal C", "desarmado", "nada
     armado" —, e o TM03 confere (`5eb56bf`).
   - **A troca de imagem com o RELOGIO já na fila não era exercitada**
     (baixa): o TM07 deixa o evento na fila de um processo parado e confere

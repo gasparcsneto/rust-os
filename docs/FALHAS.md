@@ -52,6 +52,11 @@ em "Em toda área". Este arquivo só registra: as decisões estão em
   recusa: o `time.wake` armado ou cancelado só deixava o ALLOW do gate, sem
   dizer qual dos dois — `5eb56bf`. O detalhe passa pelo saneamento, que
   mascara parte do texto: o caso confere o que fica.
+- **O que importa no detalhe da auditoria vem primeiro.** O detalhe tem
+  teto (`MAIOR_DETALHE`, 96 bytes), e o corte leva o fim: o registro do
+  `time.wake` punha o prazo depois do nome do canal, e com os PIDs de quatro
+  algarismos da suíte inteira o prazo sumia; o V2 filtrado, de PIDs curtos,
+  passava — `53f30b8`.
 
 ## Identidade, TPM, selos e boot medido
 
@@ -97,12 +102,22 @@ em "Em toda área". Este arquivo só registra: as decisões estão em
 
 ## Malha, enlace, pareamento, fluxos, SDK e handoff
 
+- **O caso que conta a lista de um contrato reprova quando o contrato
+  cresce, e o V2 de quem muda o contrato leva os casos `sdk:`.** O
+  `time.wake` entrou no contrato do SDK, o caso do `agent.describe` exigia
+  quinze comandos, e o V2 do ML-3 não tinha os casos `sdk:`: só a suíte
+  inteira o achou — `fd0ad60`.
+
 ## Hora, relógios e timer
 
 - **O caminho que só age quando há o que tirar precisa de um caso com o
   que tirar.** A troca de imagem descarta o RELOGIO da fila, mas o caso
   trocava antes de o evento existir, e tirar o descarte sobrevivia —
   `5eb56bf`.
+- **O estado intermediário conferido depois de uma ida e volta pelo
+  comando corre contra o prazo que se armou.** O TM01 armava 50 ms e
+  conferia o armado depois da resposta do `time.wake`; num hospedeiro lento
+  o disparo vinha antes. Vale armado ou já disparado — `fda2861`.
 
 ## Tela, compositor, janelas e interface
 
