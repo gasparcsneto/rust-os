@@ -16,17 +16,17 @@ A documentação do pacote, no `//!` de `protocolo/src/lib.rs` (31 linhas): Por 
 ## Os arquivos
 
 - `protocolo/src/dns.rs` — 732 linhas: DNS: a pergunta pelo endereço IPv4 de um nome, e a resposta.
-- `protocolo/src/handoff.rs` — 3.891 linhas: O handoff entre dois Dukes da Pessoa: as mensagens, o estado das
+- `protocolo/src/handoff.rs` — 3.997 linhas: O handoff entre dois Dukes da Pessoa: as mensagens, o estado das
 - `protocolo/src/json.rs` — 664 linhas: JSON sem alocação: o do canal do agente, o da interface nativa e o dos
 - `protocolo/src/lib.rs` — 690 linhas: O contrato entre o iniciador UEFI e o kernel.
 - `protocolo/src/mapa.rs` — 112 linhas: Onde cada coisa mora no espaço virtual do kernel.
 - `protocolo/src/partes.rs` — 272 linhas: As partes de uma rodada: a suíte do kernel e as bancadas longas do
 - `protocolo/src/quadro.rs` — 169 linhas: O quadro do SDK: mensagens sobre os bytes de um fluxo da malha.
-- `protocolo/src/usuario.rs` — 1.970 linhas: A ABI entre o kernel e os programas de usuário.
+- `protocolo/src/usuario.rs` — 1.978 linhas: A ABI entre o kernel e os programas de usuário.
 
 ## Os testes
 
-81 funções `#[test]` no pacote.
+83 funções `#[test]` no pacote.
 
 ## Os documentos que o citam
 

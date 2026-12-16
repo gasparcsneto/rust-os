@@ -17,7 +17,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Gate, Policy, autorização e autoridade — **crítica**
 
-- **O código:** `politica/` (23.497 linhas), `kernel/src/autorizacao.rs` (6.184 linhas), `kernel/src/agent/` (14.800 linhas), `kernel/src/sessoes.rs` (331 linhas), `kernel/src/pessoas.rs` (1.358 linhas), `kernel/src/nativo.rs` (849 linhas), `kernel/src/contencao.rs` (569 linhas), `kernel/src/contrapressao.rs` (746 linhas), `kernel/src/coordenacao.rs` (1.014 linhas), `kernel/src/atividade.rs` (217 linhas), `kernel/src/mensagens.rs` (843 linhas), `kernel/src/dispositivos.rs` (294 linhas).
+- **O código:** `politica/` (23.548 linhas), `kernel/src/autorizacao.rs` (6.184 linhas), `kernel/src/agent/` (14.921 linhas), `kernel/src/sessoes.rs` (331 linhas), `kernel/src/pessoas.rs` (1.358 linhas), `kernel/src/nativo.rs` (849 linhas), `kernel/src/contencao.rs` (569 linhas), `kernel/src/contrapressao.rs` (746 linhas), `kernel/src/coordenacao.rs` (1.014 linhas), `kernel/src/atividade.rs` (217 linhas), `kernel/src/mensagens.rs` (843 linhas), `kernel/src/dispositivos.rs` (294 linhas).
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `politica/CONTEXTO.md`.
 - **Os documentos:** `docs/SEGURANCA.md`, `docs/USABILIDADE.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras.
@@ -44,7 +44,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Atualização A/B, iniciador e medição — **crítica**
 
-- **O código:** `atualizacao/` (9.022 linhas), `iniciador/` (5.967 linhas), `protocolo/` (8.500 linhas), `bancada-efi/` (818 linhas), `kernel/src/slots.rs` (2.282 linhas).
+- **O código:** `atualizacao/` (9.022 linhas), `iniciador/` (5.967 linhas), `protocolo/` (8.614 linhas), `bancada-efi/` (818 linhas), `kernel/src/slots.rs` (2.282 linhas).
 - **O contexto dos pacotes:** `atualizacao/CONTEXTO.md`, `bancada-efi/CONTEXTO.md`, `iniciador/CONTEXTO.md`, `kernel/CONTEXTO.md`, `protocolo/CONTEXTO.md`.
 - **Os documentos:** `docs/ATUALIZACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** atualizacao, iniciador.
@@ -61,7 +61,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Tecido de segurança (NSF): observação, incidente e evidência — **crítica**
 
-- **O código:** `seguranca/` (14.138 linhas), `kernel/src/seguranca.rs` (395 linhas), `kernel/src/rastro.rs` (239 linhas), `kernel/src/eventos.rs` (816 linhas), `kernel/src/oleoduto.rs` (532 linhas), `kernel/src/metricas.rs` (353 linhas).
+- **O código:** `seguranca/` (14.138 linhas), `kernel/src/seguranca.rs` (395 linhas), `kernel/src/rastro.rs` (239 linhas), `kernel/src/eventos.rs` (830 linhas), `kernel/src/oleoduto.rs` (532 linhas), `kernel/src/metricas.rs` (353 linhas).
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `seguranca/CONTEXTO.md`.
 - **Os documentos:** `docs/SEGURANCA.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras.
@@ -69,7 +69,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Malha, enlace, pareamento, fluxos, SDK e handoff
 
-- **O código:** `kernel/src/malha.rs` (1.342 linhas), `kernel/src/enlace.rs` (1.857 linhas), `kernel/src/pareamento.rs` (2.386 linhas), `kernel/src/fluxo.rs` (1.659 linhas), `kernel/src/fluxo/` (1.804 linhas), `kernel/src/fios/` (5.187 linhas), `kernel/src/aviso.rs` (1.228 linhas), `sdk/modelo/` (396 linhas).
+- **O código:** `kernel/src/malha.rs` (1.351 linhas), `kernel/src/enlace.rs` (1.857 linhas), `kernel/src/pareamento.rs` (2.386 linhas), `kernel/src/fluxo.rs` (1.659 linhas), `kernel/src/fluxo/` (1.804 linhas), `kernel/src/fios/` (5.190 linhas), `kernel/src/aviso.rs` (1.236 linhas), `kernel/src/temporizador.rs` (466 linhas), `sdk/modelo/` (397 linhas).
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`.
 - **Os documentos:** `docs/MALHA.md`, `docs/ENLACE.md`, `docs/PAREAMENTO.md`, `docs/FLUXOS.md`, `docs/SDK.md`, `docs/HANDOFF.md` (as seções na parte 2).
 - **As bancadas do V3:** enlace, pareamento, fluxo, sdk.
@@ -77,7 +77,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Hora, relógios e timer
 
-- **O código:** `hora/` (5.942 linhas), `kernel/src/hora/` (2.516 linhas), `kernel/src/relogio.rs` (292 linhas), `kernel/src/tempo.rs` (244 linhas).
+- **O código:** `hora/` (5.942 linhas), `kernel/src/hora/` (2.516 linhas), `kernel/src/relogio.rs` (292 linhas), `kernel/src/tempo.rs` (244 linhas), `kernel/src/temporizador.rs` (466 linhas).
 - **O contexto dos pacotes:** `hora/CONTEXTO.md`, `kernel/CONTEXTO.md`.
 - **As bancadas do V3:** tempo.
 
@@ -100,7 +100,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Memória, tarefas, interrupções e drivers
 
-- **O código:** `kernel/src/paginacao.rs` (900 linhas), `kernel/src/heap.rs` (518 linhas), `kernel/src/frames.rs` (778 linhas), `kernel/src/tarefas/` (1.585 linhas), `kernel/src/irq.rs` (153 linhas), `kernel/src/traps.rs` (673 linhas), `kernel/src/nucleos.rs` (678 linhas), `kernel/src/arch/` (18.356 linhas), `kernel/src/nvme.rs` (932 linhas), `kernel/src/pci.rs` (697 linhas), `kernel/src/usb/` (1.775 linhas), `kernel/src/vfs/` (2.511 linhas), `kernel/src/virtio/` (5.573 linhas), `kernel/src/mmio.rs` (146 linhas), `kernel/src/serial.rs` (217 linhas), `kernel/src/teclado.rs` (864 linhas), `kernel/src/ponteiro.rs` (366 linhas), `kernel/src/qemu.rs` (30 linhas), `kernel/src/main.rs` (911 linhas), `kernel/src/machine.rs` (302 linhas), `kernel/src/trava.rs` (227 linhas), `kernel/src/ordem_das_travas.rs` (584 linhas), `kernel/src/log.rs` (488 linhas).
+- **O código:** `kernel/src/paginacao.rs` (900 linhas), `kernel/src/heap.rs` (518 linhas), `kernel/src/frames.rs` (778 linhas), `kernel/src/tarefas/` (1.585 linhas), `kernel/src/irq.rs` (153 linhas), `kernel/src/traps.rs` (674 linhas), `kernel/src/nucleos.rs` (678 linhas), `kernel/src/arch/` (18.356 linhas), `kernel/src/nvme.rs` (932 linhas), `kernel/src/pci.rs` (697 linhas), `kernel/src/usb/` (1.775 linhas), `kernel/src/vfs/` (2.511 linhas), `kernel/src/virtio/` (5.573 linhas), `kernel/src/mmio.rs` (146 linhas), `kernel/src/serial.rs` (217 linhas), `kernel/src/teclado.rs` (864 linhas), `kernel/src/ponteiro.rs` (366 linhas), `kernel/src/qemu.rs` (30 linhas), `kernel/src/main.rs` (912 linhas), `kernel/src/machine.rs` (302 linhas), `kernel/src/trava.rs` (227 linhas), `kernel/src/ordem_das_travas.rs` (584 linhas), `kernel/src/log.rs` (488 linhas).
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`.
 - **Os documentos:** `docs/DEPURACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras, nas duas arquiteturas.
@@ -109,7 +109,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Programas de usuário
 
-- **O código:** `programas/` (24.942 linhas), `kernel/src/usuario/` (8.217 linhas).
+- **O código:** `programas/` (25.226 linhas), `kernel/src/usuario/` (8.217 linhas).
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `programas/CONTEXTO.md`.
 - **Os documentos:** `docs/SDK.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras.
@@ -124,7 +124,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Build, xtask, CI, compilador e eficiência
 
-- **O código:** `xtask/` (106.901 linhas), `kernel/src/testes/` (64.674 linhas), `kernel/src/testes.rs` (86.970 linhas), `.github/`, `rust-toolchain.toml`, `.claude/`.
+- **O código:** `xtask/` (106.901 linhas), `kernel/src/testes/` (65.485 linhas), `kernel/src/testes.rs` (87.089 linhas), `.github/`, `rust-toolchain.toml`, `.claude/`.
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `xtask/CONTEXTO.md`.
 - **Os documentos:** `docs/EFICIENCIA.md`, `docs/DEPURACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** nenhuma além das suítes.
@@ -134,47 +134,47 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
 
-### `README.md` (22.098 linhas)
+### `README.md` (22.102 linhas)
 
 - l. 1–14: Duke
   - l. 15–79: O que torna o Duke diferente
   - l. 80–214: Começando
-  - l. 215–351: Comandos disponíveis
-  - l. 352–1067: Arquitetura
-  - l. 1068–1096: Multitarefa cooperativa
-  - l. 1097–1150: Multitarefa preemptiva
-  - l. 1151–2280: Vários núcleos
-  - l. 2281–4060: Userspace
-  - l. 4061–4173: Interface nativa
-  - l. 4174–4410: Armazenamento nativo
-  - l. 4411–6733: Rede nativa
-  - l. 6734–9690: O tecido de segurança
-  - l. 9691–11025: O tempo
-  - l. 11026–11866: O código de fora da imagem
-  - l. 11867–12378: O Internet Computer
-  - l. 12379–16308: Vários agentes
-  - l. 16309–16858: Operação
-  - l. 16859–16962: A malha
-  - l. 16963–17077: O enlace entre dispositivos
-  - l. 17078–17203: O pareamento pela própria pessoa
-  - l. 17204–17350: Os fluxos da malha
-  - l. 17351–17923: O SDK da malha
-  - l. 17924–17975: Barramento PCI
-  - l. 17976–18057: Operar por uma pessoa
-  - l. 18058–18177: A árvore semântica
-  - l. 18178–18270: A tela que só mostra o que se manda
-  - l. 18271–18342: O compositor
-  - l. 18343–18404: A barra superior
-  - l. 18405–18530: O console rola
-  - l. 18531–18601: O mouse
-  - l. 18602–18757: Sistema de arquivos
-  - l. 18758–19221: O iniciador UEFI
-  - l. 19222–21526: Testes
-  - l. 21527–21571: Depuração
-  - l. 21572–21596: Como o Duke é desenvolvido
-  - l. 21597–21603: Idioma
-  - l. 21604–22092: Roteiro
-  - l. 22093–22098: Licença
+  - l. 215–352: Comandos disponíveis
+  - l. 353–1071: Arquitetura
+  - l. 1072–1100: Multitarefa cooperativa
+  - l. 1101–1154: Multitarefa preemptiva
+  - l. 1155–2284: Vários núcleos
+  - l. 2285–4064: Userspace
+  - l. 4065–4177: Interface nativa
+  - l. 4178–4414: Armazenamento nativo
+  - l. 4415–6737: Rede nativa
+  - l. 6738–9694: O tecido de segurança
+  - l. 9695–11029: O tempo
+  - l. 11030–11870: O código de fora da imagem
+  - l. 11871–12382: O Internet Computer
+  - l. 12383–16312: Vários agentes
+  - l. 16313–16862: Operação
+  - l. 16863–16966: A malha
+  - l. 16967–17081: O enlace entre dispositivos
+  - l. 17082–17207: O pareamento pela própria pessoa
+  - l. 17208–17354: Os fluxos da malha
+  - l. 17355–17927: O SDK da malha
+  - l. 17928–17979: Barramento PCI
+  - l. 17980–18061: Operar por uma pessoa
+  - l. 18062–18181: A árvore semântica
+  - l. 18182–18274: A tela que só mostra o que se manda
+  - l. 18275–18346: O compositor
+  - l. 18347–18408: A barra superior
+  - l. 18409–18534: O console rola
+  - l. 18535–18605: O mouse
+  - l. 18606–18761: Sistema de arquivos
+  - l. 18762–19225: O iniciador UEFI
+  - l. 19226–21530: Testes
+  - l. 21531–21575: Depuração
+  - l. 21576–21600: Como o Duke é desenvolvido
+  - l. 21601–21607: Idioma
+  - l. 21608–22096: Roteiro
+  - l. 22097–22102: Licença
 
 ### `docs/ARMAZENAMENTO.md` (426 linhas)
 
@@ -767,23 +767,23 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
   - l. 766–958: A recomendação
   - l. 959–981: As incoerências achadas nas fontes
 
-### `docs/SDK.md` (1.417 linhas)
+### `docs/SDK.md` (1.489 linhas)
 
 - l. 1–44: O SDK da malha (DN-3)
   - l. 45–54: Por que
   - l. 55–147: O contrato v2 (DS-2)
   - l. 148–202: Escrever um programa
-  - l. 203–416: O laço
-  - l. 417–466: As entregas e os fluxos
-  - l. 467–493: Os padrões
-  - l. 494–506: As falhas e os motivos
-  - l. 507–529: As cotas
-  - l. 530–571: Construir fora, selar, instalar e rodar
-  - l. 572–668: Testes
-  - l. 669–1283: Mutações
-  - l. 1284–1329: Medidas
-  - l. 1330–1398: Limites conhecidos
-  - l. 1399–1417: O que não existe
+  - l. 203–488: O laço
+  - l. 489–538: As entregas e os fluxos
+  - l. 539–565: Os padrões
+  - l. 566–578: As falhas e os motivos
+  - l. 579–601: As cotas
+  - l. 602–643: Construir fora, selar, instalar e rodar
+  - l. 644–740: Testes
+  - l. 741–1355: Mutações
+  - l. 1356–1401: Medidas
+  - l. 1402–1470: Limites conhecidos
+  - l. 1471–1489: O que não existe
 
 ### `docs/SEGURANCA.md` (1.186 linhas)
 
@@ -832,10 +832,10 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
 | [`hora/`](../hora/CONTEXTO.md) | 5.942 |
 | [`http/`](../http/CONTEXTO.md) | 13.694 |
 | [`iniciador/`](../iniciador/CONTEXTO.md) | 5.967 |
-| [`kernel/`](../kernel/CONTEXTO.md) | 290.513 |
-| [`politica/`](../politica/CONTEXTO.md) | 23.497 |
-| [`programas/`](../programas/CONTEXTO.md) | 24.942 |
-| [`protocolo/`](../protocolo/CONTEXTO.md) | 8.500 |
+| [`kernel/`](../kernel/CONTEXTO.md) | 292.066 |
+| [`politica/`](../politica/CONTEXTO.md) | 23.548 |
+| [`programas/`](../programas/CONTEXTO.md) | 25.226 |
+| [`protocolo/`](../protocolo/CONTEXTO.md) | 8.614 |
 | [`seguranca/`](../seguranca/CONTEXTO.md) | 14.138 |
 | [`sigilo/`](../sigilo/CONTEXTO.md) | 4.647 |
 | [`tipografia/`](../tipografia/CONTEXTO.md) | 272 |
@@ -843,7 +843,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
 | [`toolkit/`](../toolkit/CONTEXTO.md) | 2.443 |
 | [`web3/`](../web3/CONTEXTO.md) | 17.591 |
 | [`xtask/`](../xtask/CONTEXTO.md) | 106.901 |
-| `sdk/modelo/` | 396 |
+| `sdk/modelo/` | 397 |
 
 ## 4. A leitura por área, com e sem o mapa
 
@@ -851,17 +851,17 @@ Bytes de texto que um agente lê antes de começar, por área. **Sem o mapa:** o
 
 | Área | Sem o mapa | Com o mapa | Fração |
 |---|---:|---:|---:|
-| Gate, Policy, autorização e autoridade | 681.146 | 49.360 | 7% |
-| Identidade, TPM, selos e boot medido | 676.070 | 49.441 | 7% |
-| Persistência: journal, âncora, armazém, compactação e cópia | 1.017.554 | 52.346 | 5% |
-| Atualização A/B, iniciador e medição | 638.240 | 54.013 | 8% |
-| Criptografia, canal seguro (Noise), TLS e certificados | 722.351 | 51.099 | 7% |
-| Tecido de segurança (NSF): observação, incidente e evidência | 660.351 | 47.546 | 7% |
-| Malha, enlace, pareamento, fluxos, SDK e handoff | 905.453 | 54.842 | 6% |
-| Hora, relógios e timer | 32.270 | 46.209 | 143% |
-| Tela, compositor, janelas e interface | 633.219 | 49.343 | 7% |
-| Rede, HTTP e protocolos externos dos programas | 819.499 | 56.825 | 6% |
-| Memória, tarefas, interrupções e drivers | 605.228 | 45.250 | 7% |
-| Programas de usuário | 702.280 | 56.337 | 8% |
-| Senha e botão de energia | 53.065 | 44.772 | 84% |
-| Build, xtask, CI, compilador e eficiência | 61.864 | 50.047 | 80% |
+| Gate, Policy, autorização e autoridade | 681.146 | 49.477 | 7% |
+| Identidade, TPM, selos e boot medido | 676.070 | 49.558 | 7% |
+| Persistência: journal, âncora, armazém, compactação e cópia | 1.017.554 | 52.463 | 5% |
+| Atualização A/B, iniciador e medição | 638.240 | 54.130 | 8% |
+| Criptografia, canal seguro (Noise), TLS e certificados | 722.351 | 51.216 | 7% |
+| Tecido de segurança (NSF): observação, incidente e evidência | 660.351 | 47.663 | 7% |
+| Malha, enlace, pareamento, fluxos, SDK e handoff | 910.238 | 55.002 | 6% |
+| Hora, relógios e timer | 32.270 | 46.369 | 143% |
+| Tela, compositor, janelas e interface | 633.219 | 49.460 | 7% |
+| Rede, HTTP e protocolos externos dos programas | 819.499 | 56.942 | 6% |
+| Memória, tarefas, interrupções e drivers | 605.228 | 45.367 | 7% |
+| Programas de usuário | 707.065 | 56.566 | 8% |
+| Senha e botão de energia | 53.065 | 44.889 | 84% |
+| Build, xtask, CI, compilador e eficiência | 61.864 | 50.164 | 81% |

@@ -1325,6 +1325,21 @@ impl Origem {
         }
     }
 
+    /// Quando o próximo prazo da origem vence, no relógio de `agora` de
+    /// [`Origem::tempo`] — o relógio é o do programa, em milissegundos —, ou
+    /// `None` sem prazo pendente: a dúvida, e as fases que acabaram, não
+    /// têm. É o que o programa arma no temporizador do kernel (`time.wake`):
+    /// ao vencer, `tempo` faz o que o prazo manda.
+    pub fn proximo_prazo(&self) -> Option<u64> {
+        let prazo = match self.fase {
+            FaseOrigem::Oferecida | FaseOrigem::Fotografando => PRAZO_DO_ACEITO,
+            FaseOrigem::Enviado => PRAZO_DO_CONTINUADO,
+            FaseOrigem::Consultando => PRAZO_DA_CONSULTA,
+            FaseOrigem::Duvida | FaseOrigem::Solta | FaseOrigem::Ficou => return None,
+        };
+        Some(self.desde.saturating_add(prazo))
+    }
+
     /// O fluxo do handoff acabou — a conexão caiu, a relação foi revogada, o
     /// outro fechou: antes do `ESTADO`, fica; depois, a dúvida.
     pub fn fim(&mut self) -> Passo {
@@ -1836,6 +1851,20 @@ impl Acolhedor {
             self.acabar(motivo, &mut s);
         }
         s
+    }
+
+    /// Quando o próximo prazo do handoff em curso vence, no relógio de
+    /// [`Acolhedor::tempo`], ou `None` sem handoff: o que o programa arma no
+    /// temporizador do kernel (`time.wake`). Os mesmos prazos de `tempo`, e
+    /// a mesma conta — um não anda sem o outro.
+    pub fn proximo_prazo(&self) -> Option<u64> {
+        let c = self.curso.as_ref()?;
+        let prazo = match c.fase {
+            FaseAcolhedor::Perguntando => PRAZO_DA_PERGUNTA,
+            FaseAcolhedor::Aceitou => PRAZO_DO_ESTADO,
+            FaseAcolhedor::Entregando | FaseAcolhedor::Entregue => PRAZO_DO_RETOMADO,
+        };
+        Some(c.desde.saturating_add(prazo))
     }
 }
 
@@ -2571,6 +2600,46 @@ mod testes {
         assert_eq!(o.tempo(t2 + PRAZO_DA_CONSULTA), Passo::Duvida);
     }
 
+    /// O próximo prazo da origem é o que o `tempo` vence — na fronteira, e em
+    /// cada fase —, e some onde não há prazo: a dúvida e o fim. É o que o
+    /// programa arma no temporizador do kernel (HO-D1).
+    #[test]
+    fn o_proximo_prazo_da_origem_e_o_que_o_tempo_vence() {
+        let k = cod(b"333333");
+        let t0 = 5_000;
+        let (mut o, _) = Origem::nova(ID, k, Atividade::Formulario, t0);
+        assert_eq!(o.proximo_prazo(), Some(t0 + PRAZO_DO_ACEITO));
+        o.receber(&c(&Continuar::Aceito { id: ID, codigo: k }), t0 + 1);
+        assert_eq!(o.fase(), FaseOrigem::Fotografando);
+        assert_eq!(o.proximo_prazo(), Some(t0 + PRAZO_DO_ACEITO));
+        let e = Estado::Formulario {
+            nome: "a".into(),
+            sobrenome: "b".into(),
+        }
+        .codificar()
+        .unwrap();
+        let t1 = t0 + 60_000;
+        o.fotografia(&e, t1);
+        assert_eq!(o.fase(), FaseOrigem::Enviado);
+        assert_eq!(o.proximo_prazo(), Some(t1 + PRAZO_DO_CONTINUADO));
+        // A fronteira é a mesma do `tempo`: um milissegundo antes, nada.
+        let prazo = o.proximo_prazo().unwrap();
+        assert_eq!(o.tempo(prazo - 1), Passo::Esperar);
+        assert_eq!(o.tempo(prazo), Passo::Duvida);
+        // A dúvida não tem prazo; a consulta tem, e conta de novo.
+        assert_eq!(o.proximo_prazo(), None);
+        let t2 = t1 + 100_000;
+        assert_eq!(o.consultar(t2), Some(Continuar::Consulta { id: ID }));
+        assert_eq!(o.proximo_prazo(), Some(t2 + PRAZO_DA_CONSULTA));
+        assert_eq!(o.tempo(t2 + PRAZO_DA_CONSULTA), Passo::Duvida);
+        assert_eq!(o.proximo_prazo(), None);
+        // O `ACEITO` que não veio: o prazo vence, a origem fica, e acabou.
+        let (mut o, _) = Origem::nova(ID, k, Atividade::Formulario, t0);
+        let prazo = o.proximo_prazo().unwrap();
+        assert!(matches!(o.tempo(prazo), Passo::Fica { .. }));
+        assert_eq!(o.proximo_prazo(), None);
+    }
+
     /// A dúvida: a `CONSULTA` solta com o `CONTINUADO` só se nada mudou
     /// desde a fotografia (M9); com edição, A fica; o `DESCONHECIDO`, A
     /// fica; o resto, a dúvida continua; continuar aqui esquece.
@@ -3213,6 +3282,43 @@ mod testes {
         com_local.push(Saida::Fechar(L));
         assert_eq!(b.tempo(5_000 + PRAZO_DO_RETOMADO), com_local);
         assert_eq!(b.em_curso(), None);
+    }
+
+    /// O próximo prazo do acolhedor é o que o `tempo` vence: sem handoff,
+    /// nenhum; em cada fase, o `desde` dela mais o prazo dela — e, no
+    /// vencimento, o `tempo` acaba o handoff e o prazo some. É o que o
+    /// programa arma no temporizador do kernel (HO-D1): 60 s na pergunta,
+    /// 30 s no `ESTADO`, 10 s no `PEDIR` e no `ASSUMI`.
+    #[test]
+    fn o_proximo_prazo_do_acolhedor_e_o_que_o_tempo_vence() {
+        let t0 = 1_000;
+        let mut b = Acolhedor::novo();
+        assert_eq!(b.proximo_prazo(), None);
+        b.chegou(F, &oferta(ID), t0);
+        assert_eq!(b.proximo_prazo(), Some(t0 + PRAZO_DA_PERGUNTA));
+        let prazo = b.proximo_prazo().unwrap();
+        assert_eq!(b.tempo(prazo - 1), vec![]);
+        assert!(!b.tempo(prazo).is_empty());
+        assert_eq!(b.proximo_prazo(), None);
+        // O `ESTADO` depois do `ACEITO`: o `desde` é o do aceite.
+        let mut b = Acolhedor::novo();
+        b.chegou(F, &oferta(ID), t0);
+        let t1 = t0 + 50_000;
+        b.digitou(cod(b"000001"), t1);
+        assert_eq!(b.proximo_prazo(), Some(t1 + PRAZO_DO_ESTADO));
+        let prazo = b.proximo_prazo().unwrap();
+        assert_eq!(b.tempo(prazo - 1), vec![]);
+        assert!(!b.tempo(prazo).is_empty());
+        assert_eq!(b.proximo_prazo(), None);
+        // O `PEDIR` e o `ASSUMI`: 10 s cada, contados de cada passo.
+        let mut b = entregando();
+        assert_eq!(b.proximo_prazo(), Some(2 + PRAZO_DO_RETOMADO));
+        b.pediu(L, Some(Atividade::Conversa), &pedir(), 5_000);
+        assert_eq!(b.proximo_prazo(), Some(5_000 + PRAZO_DO_RETOMADO));
+        let prazo = b.proximo_prazo().unwrap();
+        assert_eq!(b.tempo(prazo - 1), vec![]);
+        assert!(!b.tempo(prazo).is_empty());
+        assert_eq!(b.proximo_prazo(), None);
     }
 
     /// Os prazos ficam abaixo da inatividade do fluxo (120 s), e o

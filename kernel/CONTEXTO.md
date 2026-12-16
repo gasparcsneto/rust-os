@@ -41,13 +41,13 @@ A documentação do pacote, no `//!` de `kernel/src/main.rs` (35 linhas): Duke �
 
 ## Os arquivos
 
-- `kernel/src/agent/` — 14.800 linhas, 8 arquivos
+- `kernel/src/agent/` — 14.921 linhas, 8 arquivos
 - `kernel/src/aleatorio.rs` — 135 linhas: Números aleatórios para o kernel.
 - `kernel/src/arch/` — 18.356 linhas, 26 arquivos
 - `kernel/src/armazem.rs` — 1.828 linhas: O armazém no kernel: a árvore gravável, montada em `/armazem`.
 - `kernel/src/atividade.rs` — 217 linhas: Quem está agindo na máquina: os agentes conectados, e quem agiu por
 - `kernel/src/autorizacao.rs` — 6.184 linhas: O ponto único de decisão.
-- `kernel/src/aviso.rs` — 1.228 linhas: O aviso da malha (DS-1): o kernel avisa um processo, no canal de eventos
+- `kernel/src/aviso.rs` — 1.236 linhas: O aviso da malha (DS-1): o kernel avisa um processo, no canal de eventos
 - `kernel/src/barra.rs` — 800 linhas: A barra superior: o nome do sistema, os botões e o tempo ligado.
 - `kernel/src/bloco.rs` — 572 linhas: O disco da máquina, de qualquer driver: as janelas de escrita, a
 - `kernel/src/boot_medido.rs` — 562 linhas: O gancho da C-4 (f1)+(g) no nascimento da identidade (R13-BOOT; o
@@ -63,9 +63,9 @@ A documentação do pacote, no `//!` de `kernel/src/main.rs` (35 linhas): Duke �
 - `kernel/src/e1000.rs` — 787 linhas: A placa de rede Intel 82574L: a da máquina física de referência.
 - `kernel/src/energia.rs` — 405 linhas: Reiniciar e desligar a máquina: `system.reboot` e `system.poweroff`.
 - `kernel/src/enlace.rs` — 1.857 linhas: O enlace entre dois Dukes relacionados: o pedido da malha que vai de um
-- `kernel/src/eventos.rs` — 816 linhas: Canais de eventos: por onde o kernel fala com um processo que escuta.
+- `kernel/src/eventos.rs` — 830 linhas: Canais de eventos: por onde o kernel fala com um processo que escuta.
 - `kernel/src/fecho.rs` — 424 linhas: O fecho do PCR 8 (R13-BOOT, I3).
-- `kernel/src/fios/` — 5.187 linhas, 2 arquivos
+- `kernel/src/fios/` — 5.190 linhas, 2 arquivos
 - `kernel/src/fluxo/` — 1.804 linhas, 1 arquivos
 - `kernel/src/fluxo.rs` — 1.659 linhas: O fluxo da malha no kernel: um canal ordenado de bytes, nos dois
 - `kernel/src/frames.rs` — 778 linhas: Alocador de frames de memória física.
@@ -78,8 +78,8 @@ A documentação do pacote, no `//!` de `kernel/src/main.rs` (35 linhas): Duke �
 - `kernel/src/irq.rs` — 153 linhas: Contabilidade de interrupções de hardware.
 - `kernel/src/log.rs` — 488 linhas: Logging estruturado do kernel.
 - `kernel/src/machine.rs` — 302 linhas: Descrição da máquina, independente de arquitetura.
-- `kernel/src/main.rs` — 911 linhas: Duke — kernel agent-native em Rust
-- `kernel/src/malha.rs` — 1.342 linhas: A malha do Duke no kernel: os programas de um titular cooperando por
+- `kernel/src/main.rs` — 912 linhas: Duke — kernel agent-native em Rust
+- `kernel/src/malha.rs` — 1.351 linhas: A malha do Duke no kernel: os programas de um titular cooperando por
 - `kernel/src/mensagens.rs` — 843 linhas: As mensagens entre titulares, no kernel: um recurso do sistema, e não um
 - `kernel/src/metricas.rs` — 353 linhas: O custo da segurança, medido — o que `security.metrics` diz.
 - `kernel/src/mmio.rs` — 146 linhas: Como o kernel alcança a memória de um dispositivo.
@@ -112,10 +112,11 @@ A documentação do pacote, no `//!` de `kernel/src/main.rs` (35 linhas): Duke �
 - `kernel/src/teclado.rs` — 864 linhas: O teclado: o que uma pessoa digita chega ao kernel.
 - `kernel/src/tela/` — 1.845 linhas, 3 arquivos
 - `kernel/src/tempo.rs` — 244 linhas: Contagem de tempo desde o boot.
-- `kernel/src/testes/` — 64.674 linhas, 37 arquivos
-- `kernel/src/testes.rs` — 86.970 linhas: Suíte de testes do kernel.
+- `kernel/src/temporizador.rs` — 466 linhas: O temporizador do processo (HO-D1, alternativa (t1), e a HO-RELOGIO):
+- `kernel/src/testes/` — 65.485 linhas, 38 arquivos
+- `kernel/src/testes.rs` — 87.089 linhas: Suíte de testes do kernel.
 - `kernel/src/tpm.rs` — 787 linhas: O TPM da máquina, pela interface TIS ou pela CRB.
-- `kernel/src/traps.rs` — 673 linhas: Contabilidade e tratamento de falhas, neutra de arquitetura.
+- `kernel/src/traps.rs` — 674 linhas: Contabilidade e tratamento de falhas, neutra de arquitetura.
 - `kernel/src/trava.rs` — 227 linhas: A trava do kernel: exclusão mútua **justa** entre núcleos.
 - `kernel/src/ui.rs` — 972 linhas: A árvore semântica: o que está na tela, e o que se pode fazer com cada
 - `kernel/src/usb/` — 1.775 linhas, 3 arquivos

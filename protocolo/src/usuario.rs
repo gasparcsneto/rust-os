@@ -482,6 +482,14 @@ pub mod evento {
         /// nenhuma autoridade. Quem recebe pede ao gate o que fazer — ler,
         /// escrever, aceitar, receber —, e o pedido pode não achar nada.
         pub const MALHA: u32 = 9;
+        /// O temporizador do processo venceu — o que ele armou com
+        /// `time.wake` (HO-D1). `a` é a geração do armamento, um contador
+        /// do processo que cresce a cada `time.wake`; `b` e `c` são zero.
+        /// Só acorda: não leva dado, nem identidade, nem autoridade. O
+        /// programa lê o relógio e decide — e cada ação que decidir é um
+        /// pedido ao gate. A resolução é a do tique (10 ms), a do
+        /// `system.uptime`; o evento nunca chega antes do prazo.
+        pub const RELOGIO: u32 = 10;
     }
 
     /// Os campos de um evento [`tipo::MALHA`]: o tipo do objeto, em `a`, e

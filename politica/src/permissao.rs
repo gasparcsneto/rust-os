@@ -27,6 +27,17 @@
 //! outro papel —, e nenhuma tem alcance próprio: as fontes são destinos de
 //! `net.connect`, e o alcance delas é o dessa permissão.
 //!
+//! `time.read` autoriza **ler o relógio** — o tempo desde o boot, o
+//! `system.uptime` — e armar o temporizador do processo, o `time.wake` (a
+//! HO-RELOGIO, a (r2), e a HO-D1, a (t1), decididas em 7/12/2026). É o
+//! relógio dos prazos de um programa, separado de `system.read`: quem só
+//! precisa medir um prazo não ganha, por isso, a lista dos processos, da
+//! memória e dos dispositivos. Não sensível, como `system.read` — o papel
+//! que inclui outro a traz —, sem alcance, e não muda o estado de ninguém:
+//! o temporizador é do próprio processo, morre com ele e só avisa o canal
+//! de eventos dele. `system.info`, de `system.read`, continua dizendo o
+//! tempo desde o boot entre os outros números do sistema.
+//!
 //! # A declaração
 //!
 //! `audit.declare` autoriza um programa a **declarar** um fato dele para a
@@ -428,11 +439,16 @@ pub enum Permissao {
     /// continua sendo `fabric.remote` (a HO-I1). Ver o cabeçalho do módulo.
     /// Sensível, e não administrativa.
     FabricAccepted,
+    /// Ler o relógio dos prazos — `system.uptime` — e armar o temporizador
+    /// do próprio processo — `time.wake` —, `time.read` (a HO-RELOGIO e a
+    /// HO-D1). Sem alcance; não sensível; não muda o estado. Ver o
+    /// cabeçalho do módulo.
+    TimeRead,
 }
 
 /// Todas, na ordem do relatório. As novas entram no fim: a posição é o bit
 /// do manifesto — ver [`crate::manifesto::Permissoes`].
-pub const TODAS: [Permissao; 62] = [
+pub const TODAS: [Permissao; 63] = [
     Permissao::AgentRead,
     Permissao::SystemRead,
     Permissao::LogRead,
@@ -495,6 +511,7 @@ pub const TODAS: [Permissao; 62] = [
     Permissao::FabricStream,
     Permissao::SystemListen,
     Permissao::FabricAccepted,
+    Permissao::TimeRead,
 ];
 
 impl Permissao {
@@ -563,6 +580,7 @@ impl Permissao {
             Permissao::FabricStream => "fabric.stream",
             Permissao::SystemListen => "system.listen",
             Permissao::FabricAccepted => "fabric.accepted",
+            Permissao::TimeRead => "time.read",
         }
     }
 
@@ -815,7 +833,8 @@ impl Permissao {
             | Permissao::NetObserve
             | Permissao::RandomRead
             | Permissao::AuditDeclare
-            | Permissao::KeyRead => false,
+            | Permissao::KeyRead
+            | Permissao::TimeRead => false,
             Permissao::UiAct
             | Permissao::FsWrite
             | Permissao::FsRawWrite
@@ -905,6 +924,9 @@ mod testes {
             "audit.declare",
             // O que é público da chave.
             "key.read",
+            // O relógio, e o temporizador do próprio processo, que só avisa
+            // o canal dele.
+            "time.read",
         ];
         for p in TODAS {
             assert_eq!(
@@ -1310,9 +1332,7 @@ mod testes {
     fn o_fluxo_aceito() {
         let aceito = Permissao::de_nome("fabric.accepted").unwrap();
         assert_eq!(aceito, Permissao::FabricAccepted);
-        assert_eq!(TODAS.len(), 62);
         assert_eq!(TODAS[61], aceito);
-        assert_eq!(TODAS.last(), Some(&aceito));
         for (i, p) in TODAS.into_iter().enumerate() {
             assert_eq!(p as usize, i, "{}", p.nome());
         }
@@ -1500,5 +1520,36 @@ mod testes {
         assert_eq!(Permissao::de_nome("key"), None);
         assert_eq!(Permissao::de_nome("key.export"), None);
         assert_eq!(Permissao::de_nome("key.import"), None);
+    }
+
+    /// O relógio dos prazos (a HO-RELOGIO, a (r2), e a HO-D1, a (t1)): a
+    /// sexagésima terceira, no fim da lista — as de antes não mudam de bit.
+    /// Não sensível, como `system.read`, não administrativa, não muda o
+    /// estado e sem alcance; e é outra permissão: nenhuma das duas é a
+    /// outra, e nenhum nome com curinga ou prefixo a alcança.
+    #[test]
+    fn o_relogio_dos_prazos() {
+        let relogio = Permissao::de_nome("time.read").unwrap();
+        assert_eq!(relogio, Permissao::TimeRead);
+        assert_eq!(TODAS.len(), 63);
+        assert_eq!(TODAS[62], relogio);
+        assert_eq!(TODAS.last(), Some(&relogio));
+        for (i, p) in TODAS.into_iter().enumerate() {
+            assert_eq!(p as usize, i, "{}", p.nome());
+        }
+        assert_ne!(relogio, Permissao::SystemRead);
+        assert!(!relogio.sensivel() && !relogio.administrativa() && !relogio.muda_estado());
+        assert!(!relogio.tem_alcance() && !relogio.contencao() && !relogio.alvo_e_papel());
+        for curinga in [
+            "time.*",
+            "time",
+            "time.read.*",
+            "time.wake",
+            "system.uptime",
+            "system.read.time",
+            "clock.read",
+        ] {
+            assert_eq!(Permissao::de_nome(curinga), None, "{curinga}");
+        }
     }
 }

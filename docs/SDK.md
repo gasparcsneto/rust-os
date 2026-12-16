@@ -60,11 +60,11 @@ pode usar sem que mude.
 |---|---|---|
 | `chamada` | as 20 chamadas de mecanismo, `SAIR` a `PEDIR_COM_ANEXO` | `protocolo::usuario::numero` |
 | `erro` | os 20 erros das chamadas | `protocolo::usuario::erro` |
-| `evento` | os 9 tipos de evento, `MALHA` entre eles | `protocolo::usuario::evento::tipo` |
+| `evento` | os 10 tipos de evento, `MALHA` e `RELOGIO` entre eles | `protocolo::usuario::evento::tipo` |
 | `malha` | os tipos de objeto e os bits do aviso | `protocolo::usuario::evento::malha` |
 | `nativo` | os tetos do envelope: o pedido (4096) e o anexo (61440) | `protocolo::usuario::nativo` |
 | `codigo` | os 15 códigos de decisão, `ALLOW` a `DENY_CREDENTIAL` | `politica::Codigo` |
-| `comando`/`param` | os 15 comandos da malha (`fabric.*` e `stream.*`), cada parâmetro com o tipo e a obrigatoriedade | o registro do kernel |
+| `comando`/`param` | os 15 comandos da malha (`fabric.*` e `stream.*`) e o `time.wake` (o temporizador do processo), cada parâmetro com o tipo e a obrigatoriedade | o registro do kernel |
 
 A forma binária do programa — o ELF dos dois alvos, o `usuario.ld`, a
 entrada `principal` e a nota `Duke` com `duke-manifesto 1` — também é
@@ -224,6 +224,7 @@ loop {
                 }
             }
             Acontecimento::Fluxo { numero, prontidao } => { /* ler e escrever o fluxo `numero` */ }
+            Acontecimento::Relogio { geracao } => { /* o prazo armado venceu: ler o relógio e decidir */ }
             Acontecimento::Evento(e) => { /* a janela, o pseudo-terminal, ENCERRAR */ }
         }
     }
@@ -413,6 +414,77 @@ canal (`dropped`), os `notify` recusados (`refused`) e a latência do aviso
 publicado até a operação do dono que o consome (`to_operation_samples`,
 `to_operation_avg_ns`, `to_operation_max_ns`). `dropped` conta também as
 designações acabadas que passaram do teto do processo.
+
+### O temporizador do processo (HO-D1)
+
+O laço só acordava por evento: um programa com prazo — a pergunta de 60 s do
+acolhedor, os 40 s e os 90 s da origem do handoff — só o via vencer no acordar
+seguinte, e no pior caso isso eram minutos. O `time.wake` é o evento que
+faltava (a HO-D1, alternativa (t1), com a HO-RELOGIO (r2), aprovadas em
+7/12/2026):
+
+- **O comando.** `time.wake` arma, ou rearma, **o** temporizador do processo
+  que pede: `ms` (de 1 a 600000 — dez minutos; fora disso, `INVALID_ARGUMENT`,
+  e o temporizador de antes fica como estava) e `notify` (o descritor de um
+  canal de eventos do processo, o mesmo do aviso da malha, conferido como
+  ele), os dois obrigatórios para armar; `cancel` (verdadeiro) desarma, sem
+  `ms` nem `notify`. O resultado é `{"armed":true,"generation":g,"due_ms":t}`
+  — `due_ms` é o prazo no relógio do `system.uptime` — ou
+  `{"armed":false}`. Só um processo arma: o pedido de uma pessoa ou de um
+  agente é recusado (`DENY_PERMISSION`). Com [`programas::relogio`](../programas/src/relogio.rs):
+  `armar(&laco, ms)`, `desarmar()` e o `Despertador`, que arma o prazo
+  mais próximo do programa, não repete o que já está armado e desarma sem
+  prazo.
+- **A permissão** é `time.read`, a do relógio — a mesma do `system.uptime`,
+  e não mais o `system.read`, que o relógio deixou de ser parte (a
+  HO-RELOGIO). O comando não tem recurso: o gate o decide como a todos, com a
+  Policy de sempre, e o programa declara `time.read` no manifesto. Quem
+  armava o prazo girando sobre o `system.uptime` já tinha `time.read`: o
+  temporizador não dá nada a mais.
+- **O evento** é um `RELOGIO` (tipo 10): `a` é a **geração** do armamento — um
+  contador **do processo**, que cresce a cada `time.wake`, e que não diz
+  nada de quantos temporizadores os outros armaram —, `b` e `c` são zero. Só
+  acorda: não leva dado, nem identidade, nem autoridade, e cada ação depois
+  dele é um pedido ao gate. O programa lê o relógio e decide; um evento de um
+  armamento já trocado — que estava na fila — é só um acordar a mais, e a
+  geração o distingue.
+- **Um por processo, de um tiro.** Armar de novo **troca** o prazo — o de
+  antes não dispara, e a geração cresce —; o que venceu desarma. O programa
+  arma o prazo mais próximo que lhe interessa e rearma depois de cada passo
+  (o acolhedor, a `conversa` e o `formulario` fazem assim).
+- **Os tetos.** No máximo 16 temporizadores armados por titular — a
+  identidade da cota de processos, a régua da COTA-SOMA: o 17º, de outro
+  processo do mesmo titular, ouve `DENY_QUOTA`; o rearme do mesmo processo
+  não conta de novo — e um teto na máquina (o tamanho da tabela de fios), com
+  a mesma recusa.
+- **A resolução é a do tique** (10 ms), a do `system.uptime`: o coletor de
+  fios entrega o que venceu uma vez por tique, e o evento **nunca chega antes
+  do prazo**; depois dele, é no primeiro tique que o kernel alcança. O
+  temporizador não dá ao programa uma régua mais fina do que o relógio que
+  ele já tinha com `time.read`, e a geração é do processo: não é um canal
+  para saber o que os outros fazem.
+- **O canal cheio** deixa o evento **devido**: o temporizador continua
+  armado, e o coletor tenta de novo até haver vaga — nunca se perde, e chega
+  uma vez. Se o processo não escuta mais o canal, o temporizador sai sem
+  publicar.
+- **Onde ele morre.** Com o processo, e com a troca de imagem — que também
+  descarta o evento que esperava na fila —; o filho de um `fork` não o herda
+  (a tabela é por processo, e ele tem o descritor do pai, não o canal).
+- **Falha aberta.** O programa que não consegue armar — o gate recusou, o teto
+  chegou, a taxa do papel estourou — continua como era: acorda por evento, e o
+  prazo vence no acordar seguinte.
+- **Auditoria e medidas.** A decisão de cada `time.wake` vai à auditoria como
+  a de qualquer comando, e a recusa do comando — o teto, o `notify` — vai como
+  a execução dela; o evento não vai. As medidas vão ao `security.metrics`, em
+  `timers`: as entradas (`entries`), os armamentos (`armed`) e os rearmes
+  (`rearmed`), os eventos publicados (`fired`), os que acharam o canal cheio
+  (`full_channel`), os cancelamentos (`canceled`), os descartados — o
+  processo não escutava mais (`dropped`) — e as recusas pelo teto
+  (`refused_by_cap`).
+
+O evento é o tipo `RELOGIO` do contrato: um programa que não o conhece o
+ignora, como ao tipo de evento que não conhece (NS05). O programa que casa
+`Acontecimento` sem coringa ganha um braço com o `Relogio`.
 
 ## As entregas e os fluxos
 

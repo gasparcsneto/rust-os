@@ -49,11 +49,17 @@
 //! # Os prazos
 //!
 //! Antes de cada mensagem e de cada evento, o laço lê o relógio
-//! (`system.uptime`, que pede `system.read`) e deixa a máquina vencer o que
-//! passou do prazo. O laço de eventos do runtime não tem temporizador: um
-//! prazo vence no acordar seguinte — uma mensagem, o aviso do fim do fluxo, o
-//! clique da Pessoa. O fluxo e a origem têm os prazos deles (90 s na origem,
-//! 120 s de inatividade no fluxo), que acordam o acolhedor.
+//! (`system.uptime`, que pede `time.read`) e deixa a máquina vencer o que
+//! passou do prazo. E o prazo não espera mais o acordar de outro: antes de
+//! dormir no laço, o acolhedor arma o temporizador do processo (`time.wake`,
+//! a HO-D1, também `time.read`) no prazo mais próximo que a máquina tem
+//! pendente — a pergunta de 60 s, o `ESTADO` de 30 s, o `PEDIR` e o `ASSUMI`
+//! de 10 s —, e o kernel o acorda com um evento
+//! [`Acontecimento::Relogio`] quando vence; sem prazo pendente, desarma. O
+//! evento só acorda: a máquina vence o prazo pela leitura do relógio, como
+//! sempre, e um temporizador que não se arma — o gate, o teto — deixa o
+//! acolhedor como era, acordando por evento. O fluxo tem a inatividade dele
+//! (120 s), no kernel.
 //!
 //! # O filho
 //!
@@ -77,6 +83,7 @@ use crate::fluxo::{self, EscritaPendente, Fluxo, Origem};
 use crate::janela::{Gesto, Janela};
 use crate::laco::{Acontecimento, Laco, Prontidao, numero_do_id};
 use crate::quadro::{self, Entrada, FalhaDoQuadro, Lido};
+use crate::relogio::Despertador;
 use crate::{malha, nativo, sistema};
 use protocolo::usuario::evento::{BOTAO_ESQUERDO, Evento, tipo};
 
@@ -221,6 +228,8 @@ pub struct Acolhedor {
     agora: u64,
     /// Os botões do ponteiro no último evento.
     botoes: i64,
+    /// O temporizador do processo, no prazo mais próximo da máquina.
+    despertador: Despertador,
 }
 
 impl Acolhedor {
@@ -272,6 +281,7 @@ impl Acolhedor {
             janela: None,
             agora,
             botoes: 0,
+            despertador: Despertador::novo(),
         })
     }
 
@@ -286,8 +296,12 @@ impl Acolhedor {
         );
     }
 
-    /// Espera os acontecimentos — o único lugar em que o processo dorme.
+    /// Espera os acontecimentos — o único lugar em que o processo dorme —,
+    /// com o temporizador no prazo mais próximo da máquina: o que vence acorda
+    /// o laço, e não espera o acordar de outro.
     pub fn esperar(&mut self) -> Result<Vec<Acontecimento>, i64> {
+        self.despertador
+            .ate(&self.laco, self.maquina.proximo_prazo(), self.agora);
         self.laco.esperar()
     }
 
@@ -310,6 +324,10 @@ impl Acolhedor {
         match a {
             Acontecimento::Endpoint { numero, prontidao } => self.endpoint(numero, prontidao),
             Acontecimento::Fluxo { numero, .. } => self.andar(numero),
+            // O prazo venceu: o tempo já passou, no começo desta função — a
+            // máquina venceu o que passou —, e o temporizador desse
+            // armamento acabou.
+            Acontecimento::Relogio { geracao } => self.despertador.disparou(geracao),
             Acontecimento::Evento(e) => return self.evento(e),
         }
         None

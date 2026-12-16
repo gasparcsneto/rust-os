@@ -1269,6 +1269,9 @@ fn passada_do_coletor() {
     // E os avisos da malha que o canal cheio deixou devidos, e os que uma
     // operação recusada espaçou.
     crate::aviso::passada_do_coletor();
+    // E os temporizadores dos processos que venceram: o evento no canal
+    // deles, no tique — a resolução é a do `system.uptime`.
+    crate::temporizador::passada_do_coletor();
     // E a cerimônia de pareamento: os prazos dela, a sessão que acabou e
     // o desligamento — e a acabada que ninguém precisa mais sai.
     crate::pareamento::passada_do_coletor();

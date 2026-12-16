@@ -109,6 +109,8 @@ const RASCUNHO: &str = "rascunhoxyz";
 /// A conversa de A lançada como a Pessoa: o endpoint, o canal e a janela.
 struct A {
     atv: Atv,
+    /// O fio do processo da atividade.
+    fio: u64,
     canal: String,
     camada: u32,
     saiu: core::cell::Cell<bool>,
@@ -117,7 +119,7 @@ struct A {
 impl A {
     /// Lança a atividade `atv` e espera a janela dela na árvore.
     fn lancar_de(atv: Atv, autoridade: Autoridade) -> Result<A, &'static str> {
-        let (_p, resto) = NaMalha::lancar(atv.nome, autoridade, atv.pronta)?;
+        let (p, resto) = NaMalha::lancar(atv.nome, autoridade, atv.pronta)?;
         let canal = match atv.canal {
             Some(c) => String::from(c),
             None => {
@@ -130,6 +132,7 @@ impl A {
         let camada = super::handoff::janela_titulada(atv.titulo, None)?;
         Ok(A {
             atv,
+            fio: p.fio,
             canal,
             camada,
             saiu: core::cell::Cell::new(false),
@@ -776,9 +779,10 @@ pub(super) fn handoff_origem_o_recusado() -> Resultado {
 // ---------------------------------------------------------------------------
 
 /// O `CONTINUADO` perdido: a dúvida. Na primeira vez B se cala, e o prazo
-/// vence na **tecla** da Pessoa — ignorada, com a edição congelada, mas um
-/// evento dela, que acorda o laço; na segunda, a conexão cai. A
-/// janela diz "nao sei se continuou", a edição volta, e **Conferir** abre um
+/// vence **sozinho** — o temporizador da conversa (`time.wake`, a HO-D1)
+/// acorda o laço aos 40 s, sem aviso do fluxo, clique nem tecla; a tecla da
+/// Pessoa no meio da espera é ignorada, com a edição congelada; na segunda, a
+/// conexão cai. A janela diz "nao sei se continuou", a edição volta, e **Conferir** abre um
 /// fluxo novo ao **mesmo** acolhedor e manda a `CONSULTA` do id: com o
 /// `DESCONHECIDO`, A fica; com o `CONTINUADO`, solta — e o `SOLTO` vai no fluxo
 /// da consulta.
@@ -790,20 +794,21 @@ pub(super) fn handoff_origem_o_continuado_perdido() -> Resultado {
         let (mut b, id, codigo) = comecar(a, desde)?;
         b.aceito(id, &codigo)?;
         let estado = b.estado(id)?;
-        // B se cala; o prazo passa com o laço dormindo, e a tecla da Pessoa o
-        // acorda — sem nenhum aviso do fluxo nem clique.
-        esperar_ms(protocolo::handoff::PRAZO_DO_CONTINUADO + 1500)?;
+        // A tecla da Pessoa com a edição congelada não é lida.
         if !com_o_foco(a.camada) {
             return Err("a conversa perdeu o foco antes da tecla");
         }
         digitar_pelo_teclado("z")?;
         so_a_janela();
+        // B se cala; o prazo passa com o laço dormindo, e o temporizador o
+        // acorda — sem nenhum aviso do fluxo, clique nem tecla.
+        esperar_ms(protocolo::handoff::PRAZO_DO_CONTINUADO + 1500)?;
         a.esperar_situacao("nao sei se continuou em par")
-            .map_err(|_| "a tecla com a edicao congelada nao acordou o prazo")?;
+            .map_err(|_| "o temporizador nao acordou o prazo da origem")?;
         // A dúvida fechou o fluxo do handoff.
         let _ = b.fim_sem_mais();
         esperar_a_sessao_acabar()?;
-        // A edição voltou — e a tecla que a acordou não foi lida.
+        // A edição voltou — e a tecla de antes não foi lida.
         a.digitar("mensagem", "q")?;
         esperar_no_par(|| a.valor("mensagem") == format!("{RASCUNHO}q"), TETO)
             .map_err(|_| "a edicao nao voltou na duvida")?;
@@ -1356,10 +1361,14 @@ pub(super) fn handoff_origem_a_escolha_do_acolhedor() -> Resultado {
 // HO34 — o prazo: o CONTINUADO tardio não vale
 // ---------------------------------------------------------------------------
 
-/// O `CONTINUADO` que chega depois dos 40 s do `ESTADO` não solta: o laço lê o
-/// relógio **antes** de cada mensagem, e o prazo já passou — a dúvida —, de
-/// modo que a mensagem tardia chega a um fluxo que a origem já fechou. (A
-/// mutação que tira o `tempo()` antes do `receber` é morta aqui.)
+/// O `CONTINUADO` que chega depois dos 40 s do `ESTADO` não solta. Com o
+/// temporizador do processo (`time.wake`, a HO-D1), a origem acorda **sozinha**
+/// no prazo e duvida — o fluxo do handoff fecha —, de modo que a mensagem
+/// tardia chega a um fluxo que a origem já fechou. (A leitura do relógio antes
+/// de cada mensagem, que mata o `CONTINUADO` tardio quando o temporizador não
+/// armou, continua no `Continuacao::andar`; com o temporizador armado, quem o
+/// vence é o evento do relógio, e a mutação que tira o `tempo()` antes do
+/// `receber` só se vê com o temporizador desarmado.)
 pub(super) fn handoff_origem_o_continuado_tardio() -> Resultado {
     com_a_conversa(|a, _| {
         com_estado(a)?;
@@ -1367,13 +1376,72 @@ pub(super) fn handoff_origem_o_continuado_tardio() -> Resultado {
         let (mut b, id, codigo) = comecar(a, desde)?;
         b.aceito(id, &codigo)?;
         let _ = b.estado(id)?;
-        // O prazo passa sem nenhum aviso de A: o processo dorme no laço.
+        // O prazo passa sem nenhum aviso de A, clique ou tecla: o processo
+        // dorme no laço, e o temporizador o acorda.
         esperar_ms(protocolo::handoff::PRAZO_DO_CONTINUADO + 1500)?;
-        b.mandar(&Continuar::Continuado { id })?;
+        a.esperar_situacao("nao sei se continuou em par")
+            .map_err(|_| "o temporizador nao acordou o prazo da origem")?;
+        // O `CONTINUADO` tardio chega a um fluxo que a origem já fechou — se
+        // chega —, e nada solta.
+        let _ = b.mandar(&Continuar::Continuado { id });
         a.esperar_situacao("nao sei se continuou em par")?;
         a.continua(desde)?;
         let _ = b.fim_sem_mais();
         Ok(())
+    })
+}
+
+/// Um fio que não existe, para encher o teto do titular no caso seguinte —
+/// fora dos que a suíte cria, e dos do caso do teto (`testes::temporizador`).
+const FIO_FALSO_DO_TETO: u64 = 9_200_000;
+
+/// O `CONTINUADO` tardio **sem** o temporizador: com o teto do titular cheio
+/// (16 armados de fios que não existem, da identidade da cota da conversa),
+/// o `time.wake` da conversa é recusado (`DENY_QUOTA`), e ela segue como antes
+/// do temporizador — a falha aberta de `programas::relogio` —: dorme até a
+/// mensagem seguinte, e o laço lê o relógio **antes** de cada mensagem. O
+/// prazo já passou: a dúvida, e o tardio não solta. (A mutação que tira o
+/// `tempo()` antes do `receber`, que o temporizador esconde no caso de cima,
+/// é morta aqui.)
+pub(super) fn handoff_origem_o_continuado_tardio_sem_temporizador() -> Resultado {
+    com_a_conversa(|a, _| {
+        let cota = crate::fios::identidade_do_processo(a.fio)
+            .ok_or("a conversa nao tem identidade da cota")?;
+        let chave = crate::eventos::Chave {
+            vaga: 0,
+            geracao: 0,
+        };
+        let r = (|| -> Resultado {
+            if crate::temporizador::armado_de_teste(a.fio).is_some() {
+                return Err("a conversa ja tinha um temporizador antes do handoff");
+            }
+            for k in 0..crate::temporizador::TETO_POR_TITULAR as u64 {
+                crate::temporizador::armar_como_de_teste(
+                    FIO_FALSO_DO_TETO + k,
+                    chave,
+                    cota,
+                    600_000,
+                )
+                .map_err(|_| "o teto do titular nao encheu")?;
+            }
+            com_estado(a)?;
+            let desde = crate::log::total_emitidos();
+            let (mut b, id, codigo) = comecar(a, desde)?;
+            b.aceito(id, &codigo)?;
+            let _ = b.estado(id)?;
+            // Sem o temporizador: o que vence o prazo é a leitura do relógio.
+            if crate::temporizador::armado_de_teste(a.fio).is_some() {
+                return Err("a conversa armou o temporizador com o teto cheio");
+            }
+            esperar_ms(protocolo::handoff::PRAZO_DO_CONTINUADO + 1500)?;
+            b.mandar(&Continuar::Continuado { id })?;
+            a.esperar_situacao("nao sei se continuou em par")?;
+            a.continua(desde)?;
+            let _ = b.fim_sem_mais();
+            Ok(())
+        })();
+        crate::temporizador::esvaziar_de_teste();
+        r
     })
 }
 

@@ -58,13 +58,19 @@
 //! O id (8 hex), a atividade e o desfecho. Nunca o estado, o código, nem o nome
 //! que a Pessoa digitou a não ser no fim (`continuada em <nome>`).
 //!
-//! # O que não há aqui
+//! # Os prazos
 //!
-//! Um temporizador: o laço do runtime não o tem. Os prazos de A (90 s do
-//! `OFERTA` ao `ACEITO`, 40 s do `ESTADO` ao `CONTINUADO`) vencem no acordar
-//! seguinte — um evento da Pessoa, uma mensagem, o aviso do fim do fluxo — e a
-//! inatividade do fluxo (120 s) acorda a origem no pior caso. Um temporizador no
-//! laço seria kernel ou contrato, e é \[C\].
+//! Os prazos de A — 90 s do `OFERTA` ao `ACEITO`, 40 s do `ESTADO` ao
+//! `CONTINUADO` e da `CONSULTA` à resposta — não esperam mais o acordar de
+//! outro: [`Continuacao::proximo_prazo`] diz o mais próximo, e o programa da
+//! atividade o arma no temporizador do processo (`time.wake`, a HO-D1, pela
+//! [`Passagem`](crate::passagem::Passagem)). O kernel acorda o laço no prazo
+//! com um evento
+//! [`Relogio`](crate::laco::Acontecimento::Relogio), e [`Continuacao::tempo`]
+//! faz o que o prazo manda — como sempre, pela leitura do relógio. O evento só
+//! acorda. O temporizador que não se arma deixa a origem como era: o prazo
+//! vence no acordar seguinte, e o laço lê o relógio **antes** de cada
+//! mensagem, de modo que um `CONTINUADO` tardio nunca vale.
 
 use alloc::format;
 use alloc::string::String;
@@ -311,6 +317,22 @@ impl Continuacao {
     /// A origem acabou: soltou, ou ficou com a atividade.
     pub fn acabou(&self) -> bool {
         matches!(self.fase(), FaseOrigem::Solta | FaseOrigem::Ficou)
+    }
+
+    /// Quando o próximo prazo da origem vence, no relógio do `system.uptime`,
+    /// em milissegundos — o 90 s da `OFERTA`, o 40 s do `ESTADO` ou da
+    /// `CONSULTA` —, ou `None` sem prazo: na dúvida, e depois de acabar.
+    pub fn proximo_prazo(&self) -> Option<u64> {
+        if self.acabou() {
+            return None;
+        }
+        self.maquina.proximo_prazo()
+    }
+
+    /// O último relógio que a origem leu, em milissegundos: com ele, o
+    /// programa diz ao temporizador quanto falta.
+    pub fn agora(&self) -> u64 {
+        self.agora
     }
 
     /// O nome do outro Duke, como a Pessoa o digitou.

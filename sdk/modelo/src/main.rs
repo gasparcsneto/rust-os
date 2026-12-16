@@ -389,7 +389,8 @@ fn principal() -> i64 {
                     escreverln!("modelo: encerrado");
                     return CODIGO;
                 }
-                Acontecimento::Evento(_) => {}
+                // O temporizador (`time.wake`) só acorda: este programa não arma.
+                Acontecimento::Relogio { .. } | Acontecimento::Evento(_) => {}
             }
         }
     }

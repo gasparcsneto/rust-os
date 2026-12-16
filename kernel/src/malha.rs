@@ -1208,11 +1208,20 @@ fn encerrar_o_canal(canal: Canal, fim: Fim) {
     // O processo que acabou não ouve mais aviso nenhum; o que trocou de
     // imagem também não ouve os da anterior — as designações saem, e os
     // avisos que esperavam na fila dos canais dele também (a imagem nova
-    // herda os descritores). Antes de os fluxos acabarem: o DS-1.
+    // herda os descritores). Antes de os fluxos acabarem: o DS-1. O
+    // temporizador do processo (HO-D1) sai pelo mesmo caminho: o fim e a
+    // troca de imagem o tiram, e o evento do relógio que esperava na fila
+    // também.
     if let Some(f) = fio {
         match fim {
-            Fim::Acabou => crate::aviso::largar_do_processo(f),
-            Fim::Trocou { .. } => crate::aviso::trocou_de_imagem(f),
+            Fim::Acabou => {
+                crate::aviso::largar_do_processo(f);
+                crate::temporizador::largar_do_processo(f);
+            }
+            Fim::Trocou { .. } => {
+                crate::aviso::trocou_de_imagem(f);
+                crate::temporizador::trocou_de_imagem(f);
+            }
         }
     }
     // Os pedidos dele a outros dispositivos saem também, e os fluxos de que

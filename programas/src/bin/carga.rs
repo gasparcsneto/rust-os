@@ -21,7 +21,7 @@
 
 extern crate alloc;
 
-programas::manifesto!("carga", "net.connect", "system.read");
+programas::manifesto!("carga", "net.connect", "time.read");
 
 use alloc::vec::Vec;
 use programas::conexao::{self, Conexao, Prazo};

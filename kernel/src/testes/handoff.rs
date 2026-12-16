@@ -457,9 +457,12 @@ pub(super) fn handoff_a_pessoa_recusa() -> Resultado {
 
 /// A pergunta sem resposta vence em 60 s: o `RECUSADO` (prazo), e nada
 /// lançado. Aos 30 s ela ainda está na tela — o prazo é dele, e não o de uma
-/// outra coisa —, e o programa vê o prazo ao acordar: a próxima mensagem de A
-/// o acorda, e a mensagem que o acordou já não vale (o fluxo acabou antes de
-/// ela). O laço do runtime não tem temporizador (`programas::handoff`).
+/// outra coisa —, e o prazo vence **sozinho**: o acolhedor armou o
+/// temporizador do processo (`time.wake`, a HO-D1) no prazo da pergunta, e o
+/// kernel o acorda com o laço parado, sem outra mensagem de A, clique ou
+/// tecla. O `RECUSADO` nunca chega antes dos 60 s — o mínimo é rigoroso —, e
+/// chega bem antes dos 180 s do pior caso de antes do temporizador — o máximo
+/// é folgado, pelo tempo do hospedeiro (a CI 637).
 pub(super) fn handoff_o_prazo_da_pergunta() -> Resultado {
     com_o_acolhedor(|a, antes, _| {
         let mut de_a = DeA::abrir(a, VAGA)?;
@@ -471,11 +474,23 @@ pub(super) fn handoff_o_prazo_da_pergunta() -> Resultado {
         if camada_da_pergunta() != Some(camada) {
             return Err("a pergunta sumiu antes do prazo");
         }
-        let falta = (t0 + 61_000).saturating_sub(crate::tempo::uptime_ms());
-        esperar_ms(falta)?;
-        // O que acorda o acolhedor depois do prazo.
-        de_a.mandar(&Continuar::Desisto { id: id(0x21) })?;
+        // Nada acorda o acolhedor: o prazo vence com o temporizador. A
+        // espera vai até perto do prazo, e o teto do par cobre o resto — a
+        // leitura do par sozinha não espera os 30 s que faltam.
+        let quase = (t0 + protocolo::handoff::PRAZO_DA_PERGUNTA)
+            .saturating_sub(5_000)
+            .saturating_sub(crate::tempo::uptime_ms());
+        esperar_ms(quase)?;
         de_a.recusado(id(0x21), Motivo::Prazo)?;
+        let decorrido = crate::tempo::uptime_ms().saturating_sub(t0);
+        if decorrido < protocolo::handoff::PRAZO_DA_PERGUNTA {
+            crate::log_error!("teste", "o prazo veio aos {} ms", decorrido);
+            return Err("o RECUSADO do prazo chegou antes dos 60 s");
+        }
+        if decorrido > protocolo::handoff::PRAZO_DA_PERGUNTA + 90_000 {
+            crate::log_error!("teste", "o prazo veio aos {} ms", decorrido);
+            return Err("o RECUSADO do prazo demorou: o temporizador nao acordou o laco");
+        }
         de_a.fim_sem_mais()?;
         esperar_sem_pergunta("a pergunta com o prazo vencido continuou na tela")?;
         nada_lancado(antes)

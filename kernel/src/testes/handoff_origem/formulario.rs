@@ -301,8 +301,10 @@ pub(in crate::testes) fn handoff_formulario_o_recusado() -> Resultado {
 // ---------------------------------------------------------------------------
 
 /// O `CONTINUADO` perdido: a dúvida. Na primeira vez B se cala, e o prazo
-/// vence na **tecla** da Pessoa — ignorada, com a edição congelada, mas um
-/// evento dela, que acorda o laço; na segunda, a conexão cai. A janela diz
+/// vence **sozinho** — o temporizador do formulário (`time.wake`, a HO-D1)
+/// acorda o laço aos 40 s, sem aviso do fluxo, clique nem tecla; a tecla da
+/// Pessoa no meio da espera é ignorada, com a edição congelada; na segunda, a
+/// conexão cai. A janela diz
 /// "nao sei se continuou", a edição volta, e **Conferir** abre um fluxo novo
 /// ao **mesmo** acolhedor e manda a `CONSULTA` do id: com o `DESCONHECIDO`, A
 /// fica; com o `CONTINUADO`, e os campos como na fotografia, solta — e o
@@ -315,19 +317,20 @@ pub(in crate::testes) fn handoff_formulario_a_duvida() -> Resultado {
         let (mut b, id, codigo) = comecar(a, desde)?;
         b.aceito(id, &codigo)?;
         let _ = b.estado(id)?;
-        // B se cala; o prazo passa com o laço dormindo, e a tecla da Pessoa o
-        // acorda — sem nenhum aviso do fluxo nem clique.
-        esperar_ms(PRAZO_DO_CONTINUADO + 1500)?;
+        // A tecla da Pessoa com a edição congelada não é lida.
         if !com_o_foco(a.camada) {
             return Err("o formulario perdeu o foco antes da tecla");
         }
         digitar_pelo_teclado("z")?;
         so_a_janela();
+        // B se cala; o prazo passa com o laço dormindo, e o temporizador o
+        // acorda — sem nenhum aviso do fluxo, clique nem tecla.
+        esperar_ms(PRAZO_DO_CONTINUADO + 1500)?;
         a.esperar_situacao("nao sei se continuou em par")
-            .map_err(|_| "a tecla com a edicao congelada nao acordou o prazo")?;
+            .map_err(|_| "o temporizador nao acordou o prazo da origem")?;
         let _ = b.fim_sem_mais();
         esperar_a_sessao_acabar()?;
-        // A edição voltou — e a tecla que a acordou não foi lida.
+        // A edição voltou — e a tecla de antes não foi lida.
         campos_sao(a, NOME, SOBRENOME).map_err(|_| "a tecla congelada mudou um campo")?;
         a.continua(desde)?;
         let desde_da_consulta = crate::log::total_emitidos();

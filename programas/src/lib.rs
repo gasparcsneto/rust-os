@@ -83,6 +83,7 @@ pub mod monte;
 pub mod nativo;
 pub mod passagem;
 pub mod quadro;
+pub mod relogio;
 pub mod saida;
 pub mod sistema;
 pub mod superficie;

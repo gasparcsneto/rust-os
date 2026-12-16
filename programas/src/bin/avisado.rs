@@ -513,6 +513,9 @@ fn principal() -> i64 {
                 Acontecimento::Endpoint { numero, prontidao } => {
                     diz!("aviso endpoint {} {}", numero, prontidao.bits())
                 }
+                // O temporizador (`time.wake`): a suíte o arma como este
+                // processo (`temporizador:`), e confere o que chega aqui.
+                Acontecimento::Relogio { geracao } => diz!("relogio {}", geracao),
                 Acontecimento::Evento(Evento { tipo: t, a, b, c }) => match t {
                     tipo::ENCERRAR => {
                         diz!("encerrado");

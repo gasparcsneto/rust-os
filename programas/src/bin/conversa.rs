@@ -60,7 +60,7 @@
 //!   erro, começa vazia, como sempre.
 //!
 //! Nada daqui concede autoridade: cada passo é um pedido ao gate, com o
-//! manifesto abaixo — o `random.read` do código e do id, e o `system.read` do
+//! manifesto abaixo — o `random.read` do código e do id, e o `time.read` do
 //! relógio dos prazos —, e a conferência do acolhedor, e o que vale em B, são
 //! do gate e da Pessoa de lá.
 
@@ -78,7 +78,7 @@ programas::manifesto!(
     "fabric.accepted",
     "fs.read",
     "random.read",
-    "system.read"
+    "time.read"
 );
 
 use alloc::string::String;
@@ -568,6 +568,9 @@ fn principal() -> i64 {
     }
     let mut botoes = 0;
     loop {
+        // O prazo da origem acorda o laço: o temporizador do processo, no
+        // mais próximo (a HO-D1).
+        c.passagem.armar_o_prazo(&c.laco);
         let acontecimentos = match c.laco.esperar() {
             Ok(v) => v,
             Err(e) => {
@@ -580,6 +583,13 @@ fn principal() -> i64 {
         let mut mexeu = false;
         for a in acontecimentos {
             let gesto = match a {
+                // O prazo venceu: o relógio dos prazos da origem anda, sem
+                // ninguém ter mexido.
+                Acontecimento::Relogio { geracao } => {
+                    mexeu = true;
+                    c.passagem.relogio_disparou(geracao);
+                    Gesto::Nada
+                }
                 Acontecimento::Endpoint { prontidao, .. } => {
                     mexeu = true;
                     c.aceitar(prontidao);

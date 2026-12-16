@@ -93,6 +93,7 @@ evento ENCERRAR 6
 evento ACAO 7
 evento SAIDA 8
 evento MALHA 9
+evento RELOGIO 10
 
 # O aviso da malha (DS-1): o tipo do objeto, no campo `a`, e os bits de
 # prontidão, no campo `c`.
@@ -185,3 +186,10 @@ comando stream.close
 param stream.close stream texto obrigatorio
 comando stream.status
 param stream.status stream texto obrigatorio
+
+# O comando do temporizador do processo (HO-D1): arma o evento RELOGIO no
+# canal do processo. Exige `time.read`; só acorda, não concede nada.
+comando time.wake
+param time.wake ms inteiro opcional
+param time.wake notify inteiro opcional
+param time.wake cancel booleano opcional

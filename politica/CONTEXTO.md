@@ -31,14 +31,14 @@ A documentação do pacote, no `//!` de `politica/src/lib.rs` (40 linhas): A cad
 - `politica/src/manifesto.rs` — 330 linhas: O manifesto de um programa: quem ele diz ser, e o que pretende fazer.
 - `politica/src/mensagens.rs` — 1.640 linhas: As mensagens entre titulares: as caixas, os estados, as cotas e os
 - `politica/src/pareamento.rs` — 1.605 linhas: A cerimônia de pareamento — o autosserviço da Pessoa (D8) —, como conta
-- `politica/src/permissao.rs` — 1.504 linhas: O vocabulário fechado das permissões.
+- `politica/src/permissao.rs` — 1.555 linhas: O vocabulário fechado das permissões.
 - `politica/src/procedencia.rs` — 228 linhas: A procedência do código: por que um código de fora da imagem não roda.
 - `politica/src/sigiloso.rs` — 254 linhas: Texto que sai da memória zerado: o corpo de uma mensagem e o que o
 - `politica/src/taxa.rs` — 292 linhas: O balde de fichas: quantos pedidos por segundo, com rajada.
 
 ## Os testes
 
-279 funções `#[test]` no pacote.
+280 funções `#[test]` no pacote.
 
 ## Os documentos que o citam
 

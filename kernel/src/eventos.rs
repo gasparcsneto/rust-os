@@ -769,6 +769,20 @@ pub fn vaga_de_teste(nome: &str) -> Option<usize> {
     com_canais(|canais| canais.iter().position(|c| c.chama(nome.as_bytes())))
 }
 
+/// Só para a suíte: a chave do canal `nome`, se ele está aberto.
+#[cfg(feature = "modo-teste")]
+pub fn chave_de_teste(nome: &str) -> Option<Chave> {
+    com_canais(|canais| {
+        canais
+            .iter()
+            .position(|c| c.chama(nome.as_bytes()))
+            .map(|vaga| Chave {
+                vaga,
+                geracao: canais[vaga].geracao,
+            })
+    })
+}
+
 /// Só para a suíte: quantos canais o `ouvinte` escuta agora — depois da
 /// varredura que devolve os de ouvinte morto.
 #[cfg(feature = "modo-teste")]

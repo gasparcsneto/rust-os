@@ -234,7 +234,7 @@ pub fn pedir_com_anexo(
 }
 
 /// O tempo desde o boot, em milissegundos, pelo `system.uptime` — uma
-/// decisão do gate, como qualquer pedido. Zero, se o relógio não
+/// decisão do gate, como qualquer pedido, por `time.read`. Zero, se o relógio não
 /// respondeu. É a régua de quem mede: anda de 10 em 10 ms.
 pub fn uptime_ms() -> u64 {
     pedir("system.uptime", |_| Ok(()))

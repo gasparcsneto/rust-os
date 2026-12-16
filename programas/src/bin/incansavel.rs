@@ -20,7 +20,7 @@
 //!
 //! # O pedido
 //!
-//! `system.uptime`, o handler mais barato do registro, com `system.read`,
+//! `system.uptime`, o handler mais barato do registro, com `time.read`,
 //! que o manifesto declara. É exercício de autoridade: paga a ficha da taxa
 //! do principal de quem lançou, e a taxa se esgota em menos de um segundo.
 //! Daí em diante quase todo pedido passa pelo gate inteiro e ouve
@@ -60,7 +60,7 @@
 
 extern crate alloc;
 
-programas::manifesto!("incansavel", "system.read", "fs.read");
+programas::manifesto!("incansavel", "time.read", "fs.read");
 
 use alloc::string::String;
 use core::fmt::Write;

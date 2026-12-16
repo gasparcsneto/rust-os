@@ -33,6 +33,7 @@ programas::manifesto!(
     "net.connect",
     "random.read",
     "system.read",
+    "time.read",
     "fs.read",
     "audit.declare",
     "key.read",

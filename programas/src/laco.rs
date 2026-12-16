@@ -14,7 +14,14 @@
 //! - a malha avisa os objetos que o programa pediu com `notify` — o endpoint
 //!   de [`crate::malha::oferecer_avisando`], as pontas de
 //!   [`crate::fluxo::abrir_avisando`] e de [`crate::fluxo::aceitar_avisando`]
-//!   — com um evento [`MALHA`](protocolo::usuario::evento::tipo::MALHA).
+//!   — com um evento [`MALHA`](protocolo::usuario::evento::tipo::MALHA);
+//! - o kernel acorda o laço no prazo que o programa armou
+//!   ([`crate::relogio`], `time.wake`) com um evento
+//!   [`RELOGIO`](protocolo::usuario::evento::tipo::RELOGIO): o prazo vence
+//!   sem esperar que alguém mexa. É só um acordar — a geração do armamento,
+//!   e nada mais —: ao receber, o programa lê o relógio e decide, como ao
+//!   acordar por qualquer outro motivo. O laço continua sendo o único lugar
+//!   em que o processo dorme; o temporizador é o que o faz acordar.
 //!
 //! O aviso só **sinaliza**: diz qual objeto e que prontidão, e nada mais. O
 //! que o programa faz com ele é um pedido ao gate — ler, escrever, aceitar,
@@ -101,6 +108,11 @@ pub enum Acontecimento {
     Endpoint { numero: u64, prontidao: Prontidao },
     /// Uma ponta de fluxo deste processo ficou pronta: o número do id dele.
     Fluxo { numero: u64, prontidao: Prontidao },
+    /// O temporizador do processo venceu (`time.wake`, HO-D1): a geração do
+    /// armamento — a que [`relogio::armar`](crate::relogio::armar) devolveu.
+    /// Só acorda: o programa lê o relógio e decide, e um evento de um
+    /// armamento que já foi trocado é só um acordar a mais.
+    Relogio { geracao: u64 },
     /// Outro evento do canal — a janela, o pseudo-terminal, a suíte.
     Evento(Evento),
 }
@@ -109,6 +121,13 @@ impl Acontecimento {
     /// O acontecimento de um evento do canal. Um aviso da malha com um tipo
     /// de objeto que esta versão não conhece é ignorado: `None`.
     pub fn de(e: Evento) -> Option<Acontecimento> {
+        if e.tipo == evento::tipo::RELOGIO {
+            // Uma geração fora do que um contador dá é um evento que esta
+            // versão não entende: ignorado, como o aviso de tipo estranho.
+            return u64::try_from(e.a)
+                .ok()
+                .map(|geracao| Acontecimento::Relogio { geracao });
+        }
         if e.tipo != evento::tipo::MALHA {
             return Some(Acontecimento::Evento(e));
         }

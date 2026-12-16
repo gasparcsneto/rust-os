@@ -148,6 +148,14 @@ pub struct Canal {
     dono: u64,
 }
 
+impl Canal {
+    /// A chave do canal de eventos: o temporizador do processo
+    /// ([`crate::temporizador`]) publica nela, e só nela.
+    pub fn chave(self) -> crate::eventos::Chave {
+        self.chave
+    }
+}
+
 /// O que mudou num objeto, como quem muda o vê: um fluxo inteiro (as duas
 /// pontas), um endpoint, ou os endpoints todos — a malha mudou. A vaga na
 /// cota de fluxos de um processo — um fluxo dele acabou — tem a marca dela

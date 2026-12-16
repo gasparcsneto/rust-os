@@ -56,6 +56,7 @@ mod recolhimento;
 mod residuais;
 mod sdk;
 mod selo_medido;
+mod temporizador;
 mod trava_da_auditoria;
 mod vagas;
 mod variaveis_previstas;
@@ -37251,6 +37252,80 @@ fn manifesto_a_permissao_e_a_intersecao() -> Resultado {
     resultado
 }
 
+/// A HO-RELOGIO, a (r2), decidida em 7/12/2026: o relógio dos prazos —
+/// `system.uptime` — exige `time.read`, e não mais `system.read`. Do sistema,
+/// o programa que só declara `time.read` lê o relógio e não lê o
+/// `system.info`; o que só declara `system.read` não lê o relógio, e a
+/// recusa diz o que faltou. De uma pessoa operadora — o papel herda o
+/// `time.read` do observador —, declarar `time.read` basta. E as atividades
+/// do handoff e o acolhedor, que só precisam do relógio, não declaram mais o
+/// `system.read`.
+fn manifesto_o_relogio_dos_prazos() -> Resultado {
+    use crate::autorizacao::{Autoridade, Chamador, Programa};
+    use crate::pessoas::Console;
+    use politica::Permissao;
+    const FIO: u64 = 7_000_004;
+    let imagem = |permite: &str| Programa::Imagem {
+        manifesto: Some(manifesto_de_teste("relogio", permite)),
+        resumo: [0xab; 32],
+        editor: None,
+    };
+    let decide = |autoridade, programa, metodo: &str| {
+        let chamador = Chamador::Processo {
+            fio: FIO,
+            autoridade,
+            programa,
+        };
+        decisao_do_envelope(&crate::nativo::responder_de_teste(
+            chamador,
+            &pedido_rpc(metodo, "{}"),
+        ))
+    };
+    crate::pessoas::esquecer_registradas();
+    let resultado = (|| -> Resultado {
+        let sistema = Autoridade::Sistema;
+        let relogio = imagem("time.read");
+        if decide(sistema, relogio, "system.uptime") != "ALLOW" {
+            return Err("time.read nao le o relogio dos prazos");
+        }
+        if decide(sistema, relogio, "system.info") != "DENY_PERMISSION" {
+            return Err("time.read leu o system.info");
+        }
+        let leitura = imagem("system.read");
+        if decide(sistema, leitura, "system.uptime") != "DENY_PERMISSION" {
+            return Err("system.read ainda le o relogio dos prazos");
+        }
+        let e = ultimo_que(|e| e.metodo == "system.uptime").ok_or("a recusa nao foi gravada")?;
+        if !e.detalhe.ends_with("o manifesto nao declara time.read") {
+            crate::log_error!("teste", "{:?}", e);
+            return Err("a recusa do relogio nao disse o time.read");
+        }
+        let sessao = crate::pessoas::sessao_de_teste(Console::Fisico, "dora", "operador");
+        if decide(Autoridade::Pessoa { sessao }, relogio, "system.uptime") != "ALLOW" {
+            return Err("o operador nao le o relogio com time.read declarado");
+        }
+        // Os manifestos de verdade: o relógio sem o `system.read`.
+        let dir = crate::usuario::DIRETORIO_DOS_COMPILADOS;
+        for nome in ["acolhedor", "conversa", "formulario"] {
+            let bytes = crate::vfs::ler_tudo(&alloc::format!("{dir}/{nome}"))
+                .map_err(|_| "o programa nao esta no disco")?;
+            let elf = crate::usuario::elf::validar(&bytes)?;
+            let texto = elf.manifesto().ok_or("o programa nao tem manifesto")?;
+            let m = politica::manifesto::ler(texto).map_err(|e| e.motivo())?;
+            let declaradas: alloc::vec::Vec<Permissao> = m.permite.iter().collect();
+            if !declaradas.contains(&Permissao::TimeRead)
+                || declaradas.contains(&Permissao::SystemRead)
+            {
+                crate::log_error!("teste", "{}: {:?}", nome, declaradas);
+                return Err("o manifesto da atividade nao trocou system.read por time.read");
+            }
+        }
+        Ok(())
+    })();
+    crate::pessoas::esquecer_registradas();
+    resultado
+}
+
 /// O executável diz quem é: o manifesto que o pacote `programas` põe na
 /// nota é o que o kernel acha e lê; o programa sem `manifesto!` não tem
 /// nota; e um manifesto adulterado recusa a imagem, em vez de valer como
@@ -44429,6 +44504,10 @@ static CASOS: &[Caso] = &[
         f: manifesto_a_permissao_e_a_intersecao,
     },
     Caso {
+        nome: "manifesto: o relogio dos prazos (HO-RELOGIO)",
+        f: manifesto_o_relogio_dos_prazos,
+    },
+    Caso {
         nome: "manifesto: o executavel diz quem e",
         f: manifesto_o_executavel_diz_quem_e,
     },
@@ -46988,6 +47067,42 @@ static CASOS: &[Caso] = &[
         f: aviso::aviso_o_transbordo_nao_diz_que_outro_mexeu,
     },
     Caso {
+        nome: "temporizador: o prazo vence e o evento chega, uma vez, nunca antes",
+        f: temporizador::temporizador_o_prazo_e_o_evento,
+    },
+    Caso {
+        nome: "temporizador: o rearme troca o prazo e a geracao cresce",
+        f: temporizador::temporizador_o_rearme_troca_o_prazo,
+    },
+    Caso {
+        nome: "temporizador: o cancelamento desarma",
+        f: temporizador::temporizador_o_cancelamento_desarma,
+    },
+    Caso {
+        nome: "temporizador: o pedido invalido nao muda o temporizador de antes",
+        f: temporizador::temporizador_os_pedidos_invalidos,
+    },
+    Caso {
+        nome: "temporizador: a permissao e time.read, e so ela",
+        f: temporizador::temporizador_a_permissao_e_a_do_relogio,
+    },
+    Caso {
+        nome: "temporizador: o notify que nao e canal do processo e recusado",
+        f: temporizador::temporizador_o_canal_que_nao_e_do_processo,
+    },
+    Caso {
+        nome: "temporizador: o fim, a troca de imagem e o fork levam o temporizador",
+        f: temporizador::temporizador_o_fim_e_a_troca_levam_o_temporizador,
+    },
+    Caso {
+        nome: "temporizador: o teto por titular, e a geracao e do processo",
+        f: temporizador::temporizador_o_teto_por_titular,
+    },
+    Caso {
+        nome: "temporizador: o canal cheio deixa o evento devido",
+        f: temporizador::temporizador_o_canal_cheio_deixa_devido,
+    },
+    Caso {
         nome: "sdk: o eco-malha serve tres clientes, um processo so",
         f: sdk::sdk_o_eco_serve_tres_clientes,
     },
@@ -47114,6 +47229,10 @@ static CASOS: &[Caso] = &[
     Caso {
         nome: "handoff origem: o CONTINUADO tardio",
         f: handoff_origem::handoff_origem_o_continuado_tardio,
+    },
+    Caso {
+        nome: "handoff origem: o CONTINUADO tardio sem o temporizador",
+        f: handoff_origem::handoff_origem_o_continuado_tardio_sem_temporizador,
     },
     Caso {
         nome: "handoff origem: o agente na janela",

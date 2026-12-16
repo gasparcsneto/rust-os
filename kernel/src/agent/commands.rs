@@ -352,7 +352,7 @@ pub static COMANDOS: &[Command] = &[
         nome: "system.uptime",
         resumo: "Tempo desde o boot, em ticks do timer e em milissegundos.",
         params: &[],
-        acesso: Acesso::Exige(Permissao::SystemRead),
+        acesso: Acesso::Exige(Permissao::TimeRead),
         recurso: None,
         mais: Mais::Nada,
         plano: Plano::Controle,
@@ -410,6 +410,35 @@ pub static COMANDOS: &[Command] = &[
         mais: Mais::Nada,
         plano: Plano::Controle,
         handler: time_sync,
+    },
+    Command {
+        nome: "time.wake",
+        resumo: "Arma, ou rearma, o temporizador do processo que pede: de um tiro, um por processo - armar de novo troca o prazo de antes. Daqui a `ms` milissegundos (de 1 a 600000; a resolucao e a do tique, 10 ms, a do system.uptime) o kernel publica no canal de eventos `notify` - um canal que o processo escuta - um evento RELOGIO, com a geracao do armamento em `a` e nada mais: nao leva dado nem concede nada, so acorda. Cada acao depois dele e um pedido decidido pelo gate. `cancel` desarma, sem `ms` nem `notify`. O canal cheio deixa o evento devido, entregue quando houver vaga. O temporizador morre com o processo e com a troca de imagem, e o filho de um fork nao o herda. No maximo 16 armados por titular (a identidade da cota de processos) e um teto na maquina: acima deles, DENY_QUOTA. So um processo arma. Exige time.read, a permissao do relogio.",
+        params: &[
+            ParamSpec {
+                nome: "ms",
+                tipo: TipoParam::Inteiro,
+                obrigatorio: false,
+                descricao: "Daqui a quantos milissegundos o evento chega, de 1 a 600000. Obrigatorio para armar; fora da faixa, INVALID_ARGUMENT e o temporizador de antes continua.",
+            },
+            ParamSpec {
+                nome: "notify",
+                tipo: TipoParam::Inteiro,
+                obrigatorio: false,
+                descricao: "O descritor de um canal de eventos que o processo escuta: onde o evento chega. Obrigatorio para armar; um canal que nao e do processo e recusado, e nada e armado.",
+            },
+            ParamSpec {
+                nome: "cancel",
+                tipo: TipoParam::Booleano,
+                obrigatorio: false,
+                descricao: "Se verdadeiro, desarma o temporizador do processo, se ha; sem `ms` nem `notify`.",
+            },
+        ],
+        acesso: Acesso::Exige(Permissao::TimeRead),
+        recurso: None,
+        mais: Mais::Nada,
+        plano: Plano::Controle,
+        handler: time_wake,
     },
     Command {
         nome: "tasks.stats",
@@ -4253,6 +4282,84 @@ fn system_uptime(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     // bootar". Este campo remove a ambiguidade.
     w.field_bool("timer_active", hz > 0)?;
     w.end_object()
+}
+
+/// `time.wake`: o temporizador do processo (HO-D1) — ver
+/// [`crate::temporizador`]. O gate já decidiu `time.read`; aqui só se
+/// confere que quem pede é um processo, que o canal é dele e que o prazo
+/// cabe. O evento que o temporizador publica só acorda: nenhuma autoridade
+/// viaja com ele.
+fn time_wake(params: Json, w: &mut JsonWriter) -> fmt::Result {
+    use crate::autorizacao::Pedinte;
+    use politica::Codigo;
+    w.begin_object()?;
+    let Some(Pedinte::Processo(fio)) = crate::autorizacao::pedinte() else {
+        return recusa_do_temporizador(
+            w,
+            Codigo::DenyPermission,
+            "so um processo arma um temporizador: o canal de eventos e dele",
+        );
+    };
+    let cancelar = params.member("cancel").and_then(|v| v.as_bool()) == Some(true);
+    let ms = params.member("ms").and_then(|v| v.as_u64());
+    let notify = params.member("notify");
+    if cancelar {
+        if ms.is_some() || notify.is_some() {
+            return recusa_do_temporizador(
+                w,
+                Codigo::InvalidArgument,
+                "cancel nao leva ms nem notify",
+            );
+        }
+        crate::temporizador::desarmar(fio);
+        w.field_bool("ok", true)?;
+        w.field_bool("armed", false)?;
+        return w.end_object();
+    }
+    let prazo = crate::temporizador::MENOR_PRAZO_MS..=crate::temporizador::MAIOR_PRAZO_MS;
+    let Some(ms) = ms.filter(|m| prazo.contains(m)) else {
+        return recusa_do_temporizador(
+            w,
+            Codigo::InvalidArgument,
+            "ms e obrigatorio para armar, de 1 a 600000",
+        );
+    };
+    if notify.is_none() {
+        return recusa_do_temporizador(
+            w,
+            Codigo::InvalidArgument,
+            "notify e obrigatorio para armar",
+        );
+    }
+    let canal = match crate::aviso::canal_do_pedido(notify) {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            return recusa_do_temporizador(w, Codigo::InvalidArgument, crate::aviso::RECUSA);
+        }
+        Err(m) => return recusa_do_temporizador(w, Codigo::InvalidArgument, m),
+    };
+    match crate::temporizador::armar(fio, canal.chave(), ms) {
+        Ok(a) => {
+            w.field_bool("ok", true)?;
+            w.field_bool("armed", true)?;
+            w.field_u64("generation", a.geracao)?;
+            w.field_u64("due_ms", a.vence_em_ms)?;
+            w.end_object()
+        }
+        Err(r) => recusa_do_temporizador(w, r.codigo(), r.motivo()),
+    }
+}
+
+/// A recusa de `time.wake`: o comando falha antes de armar nada, e a falha
+/// vai à auditoria como a execução da decisão — o código e o motivo, nunca o
+/// que outro processo armou.
+fn recusa_do_temporizador(
+    w: &mut JsonWriter,
+    codigo: politica::Codigo,
+    motivo: &str,
+) -> fmt::Result {
+    crate::autorizacao::auditar_execucao("temporizador", codigo, motivo);
+    recusa_de_mensagem(w, codigo, motivo)
 }
 
 /// Quantos bytes um `random.read` devolve sem `bytes`, e no máximo.
@@ -9934,6 +10041,20 @@ fn security_metrics(_params: Json, w: &mut JsonWriter) -> fmt::Result {
     w.field_u64("to_operation_samples", n)?;
     w.field_u64("to_operation_avg_ns", crate::metricas::nanos(media))?;
     w.field_u64("to_operation_max_ns", crate::metricas::nanos(maior))?;
+    w.end_object()?;
+    // Os temporizadores dos processos (HO-D1): não vão à auditoria, e por
+    // isso contam aqui.
+    let t = crate::temporizador::medidas();
+    w.key("timers")?;
+    w.begin_object()?;
+    w.field_u64("entries", t.entradas as u64)?;
+    w.field_u64("armed", t.armados)?;
+    w.field_u64("rearmed", t.rearmados)?;
+    w.field_u64("fired", t.disparados)?;
+    w.field_u64("full_channel", t.devidos)?;
+    w.field_u64("canceled", t.desarmados)?;
+    w.field_u64("dropped", t.descartados)?;
+    w.field_u64("refused_by_cap", t.recusados_pelo_teto)?;
     w.end_object()?;
     w.end_object()
 }

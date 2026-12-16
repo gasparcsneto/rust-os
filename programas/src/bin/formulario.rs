@@ -50,7 +50,7 @@
 //!
 //! Nada daqui concede autoridade: cada passo do handoff é um pedido ao gate,
 //! com o manifesto abaixo — a descoberta e o fluxo no outro Duke, o
-//! `random.read` do código e o `system.read` do relógio dos prazos.
+//! `random.read` do código e o `time.read` do relógio dos prazos (a HO-RELOGIO).
 
 #![no_std]
 #![no_main]
@@ -63,7 +63,7 @@ programas::manifesto!(
     "fabric.stream",
     "fabric.remote",
     "random.read",
-    "system.read"
+    "time.read"
 );
 
 use alloc::string::String;
@@ -313,6 +313,9 @@ fn principal() -> i64 {
     let mut botoes = 0;
     let mut sondar = false;
     loop {
+        // O prazo da origem acorda o laço: o temporizador do processo, no
+        // mais próximo (a HO-D1).
+        passagem.armar_o_prazo(&laco);
         let acontecimentos = match laco.esperar() {
             Ok(v) => v,
             Err(_) => return 6,
@@ -322,6 +325,13 @@ fn principal() -> i64 {
         let mut mexeu = false;
         for a in acontecimentos {
             let gesto = match a {
+                // O prazo venceu: o relógio dos prazos da origem anda, sem
+                // ninguém ter mexido.
+                Acontecimento::Relogio { geracao } => {
+                    mexeu = true;
+                    passagem.relogio_disparou(geracao);
+                    Gesto::Nada
+                }
                 Acontecimento::Fluxo { numero, .. } => {
                     mexeu = true;
                     if passagem.e_do_fluxo(numero) {

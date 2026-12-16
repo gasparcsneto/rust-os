@@ -27,7 +27,7 @@
 //! # O manifesto
 //!
 //! `fabric.offer` e `fabric.stream` — as duas intenções —, `fabric.accepted`,
-//! `process.run` — o lançamento — e `system.read` — o relógio dos prazos.
+//! `process.run` — o lançamento — e `time.read` — o relógio dos prazos (a HO-RELOGIO).
 //! **Sem** `fabric.send` — não procura ninguém, nem manda entregas, e
 //! descarta as que chegam ao endpoint —, **sem** `fabric.remote` — não abre
 //! fluxo a outro Duke — e **sem** `system.listen` — não escuta nome do
@@ -63,7 +63,7 @@ programas::manifesto!(
     "fabric.stream",
     "fabric.accepted",
     "process.run",
-    "system.read"
+    "time.read"
 );
 
 use programas::escreverln;

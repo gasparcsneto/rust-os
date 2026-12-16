@@ -35,6 +35,7 @@ use crate::continuacao::{self, Continuacao, Efeito};
 use crate::escreverln;
 use crate::janela::Janela;
 use crate::laco::Laco;
+use crate::relogio::Despertador;
 
 /// O estado de agora da atividade, em bytes, como o `ESTADO` o leva.
 pub type Atual<'a> = &'a mut dyn FnMut(&mut Janela) -> Vec<u8>;
@@ -55,6 +56,8 @@ pub struct Passagem {
     situacao: String,
     /// O código de saída, quando a origem soltou.
     saindo: Option<i64>,
+    /// O temporizador do processo, no próximo prazo da origem.
+    despertador: Despertador,
 }
 
 impl Passagem {
@@ -74,7 +77,26 @@ impl Passagem {
             continuacao: None,
             situacao: String::new(),
             saindo: None,
+            despertador: Despertador::novo(),
         }
+    }
+
+    /// Arma o temporizador do processo no próximo prazo da origem — o 90 s da
+    /// `OFERTA`, o 40 s do `ESTADO` ou da `CONSULTA` —, ou o desarma sem
+    /// prazo: o programa chama antes de dormir no laço, e o prazo vence sem
+    /// esperar o acordar de outro. O evento só acorda ([`Passagem::tempo`] faz
+    /// o que o prazo manda).
+    pub fn armar_o_prazo(&mut self, laco: &Laco) {
+        let (prazo, agora) = match self.continuacao.as_ref().filter(|h| !h.acabou()) {
+            Some(h) => (h.proximo_prazo(), h.agora()),
+            None => (None, 0),
+        };
+        self.despertador.ate(laco, prazo, agora);
+    }
+
+    /// O temporizador venceu — o evento `geracao` chegou.
+    pub fn relogio_disparou(&mut self, geracao: u64) {
+        self.despertador.disparou(geracao);
     }
 
     /// A edição está congelada: a atividade deu a fotografia e espera.

@@ -132,6 +132,7 @@ mod tarefas;
 mod teclado;
 mod tela;
 mod tempo;
+mod temporizador;
 #[cfg(feature = "modo-teste")]
 mod testes;
 mod tpm;
