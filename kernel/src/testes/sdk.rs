@@ -635,9 +635,10 @@ fn comandos_do_contrato() -> Vec<(String, Vec<Parametro>)> {
 }
 
 /// O `agent.describe` — o que um agente lê para descobrir o canal — diz,
-/// de cada comando da malha, exatamente os parâmetros do contrato: os
-/// nomes, os tipos e a obrigatoriedade. Nenhum comando `fabric.*` ou
-/// `stream.*` fora da lista, e nenhum da lista faltando.
+/// de cada comando do contrato, exatamente os parâmetros dele: os nomes,
+/// os tipos e a obrigatoriedade. A lista tem os quinze comandos da malha e
+/// o `time.wake` (a HO-D1). Nenhum comando `fabric.*` ou `stream.*` fora
+/// da lista, e nenhum da lista faltando.
 pub(super) fn sdk_o_describe_confere_com_o_contrato() -> Resultado {
     let texto = chamar("agent.describe", "{}")?;
     let descrito = Json(texto.as_bytes());
@@ -645,8 +646,12 @@ pub(super) fn sdk_o_describe_confere_com_o_contrato() -> Resultado {
         .member("commands")
         .ok_or("o agent.describe nao listou os comandos")?;
     let contrato = comandos_do_contrato();
-    if contrato.len() != 15 {
+    let da_malha = |n: &str| n.starts_with("fabric.") || n.starts_with("stream.");
+    if contrato.iter().filter(|(n, _)| da_malha(n)).count() != 15 {
         return Err("a lista do contrato nao tem os quinze comandos da malha");
+    }
+    if contrato.len() != 16 || !contrato.iter().any(|(n, _)| n == "time.wake") {
+        return Err("a lista do contrato nao tem so a malha e o time.wake");
     }
     let mut vistos = 0;
     let mut i = 0;
@@ -655,7 +660,7 @@ pub(super) fn sdk_o_describe_confere_com_o_contrato() -> Resultado {
         let Some(nome) = c.member("name").and_then(|v| v.as_str()) else {
             return Err("um comando descrito sem nome");
         };
-        if !nome.starts_with("fabric.") && !nome.starts_with("stream.") {
+        if !da_malha(nome) && !contrato.iter().any(|(n, _)| n == nome) {
             continue;
         }
         let Some((_, esperados)) = contrato.iter().find(|(n, _)| n == nome) else {
