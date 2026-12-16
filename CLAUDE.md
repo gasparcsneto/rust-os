@@ -379,8 +379,10 @@ Ao fim de cada tarefa:
 2. rodar os testes que se aplicam;
 3. integrar na linha oficial;
 4. atualizar a documentação e o roteiro (a seção "Roteiro" do README);
-5. identificar o próximo gargalo ou a próxima dependência;
-6. começar a próxima tarefa autorizada.
+5. atualizar o mapa de contexto (gerado e conferido) e registrar as falhas
+   do lote em [`docs/FALHAS.md`](docs/FALHAS.md);
+6. identificar o próximo gargalo ou a próxima dependência;
+7. começar a próxima tarefa autorizada.
 
 Não se para para perguntar qual é a próxima tarefa quando o roteiro e as
 dependências já a determinam.
@@ -529,6 +531,8 @@ especializados; nada essencial à segurança sai dele. A busca é dirigida —
 o `grep`, os índices, as linhas citadas. O coordenador lê os logs e os
 relatórios longos por script, e uma sessão longa se compacta nas
 fronteiras de fase (`/compact`): cada chamada relê o contexto inteiro.
+O que ler para cada tarefa está em [`docs/MAPA.md`](docs/MAPA.md), e o
+pedido a um agente segue [`.claude/PEDIDO.md`](.claude/PEDIDO.md).
 
 ### 6.5 A medida
 

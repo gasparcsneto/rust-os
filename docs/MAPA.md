@@ -851,17 +851,17 @@ Bytes de texto que um agente lê antes de começar, por área. **Sem o mapa:** o
 
 | Área | Sem o mapa | Com o mapa | Fração |
 |---|---:|---:|---:|
-| Gate, Policy, autorização e autoridade | 680.882 | 49.096 | 7% |
-| Identidade, TPM, selos e boot medido | 675.806 | 49.177 | 7% |
-| Persistência: journal, âncora, armazém, compactação e cópia | 1.017.290 | 52.082 | 5% |
-| Atualização A/B, iniciador e medição | 637.976 | 53.749 | 8% |
-| Criptografia, canal seguro (Noise), TLS e certificados | 722.087 | 50.835 | 7% |
-| Tecido de segurança (NSF): observação, incidente e evidência | 660.087 | 47.282 | 7% |
-| Malha, enlace, pareamento, fluxos, SDK e handoff | 905.189 | 54.578 | 6% |
-| Hora, relógios e timer | 32.006 | 45.945 | 143% |
-| Tela, compositor, janelas e interface | 632.955 | 49.079 | 7% |
-| Rede, HTTP e protocolos externos dos programas | 819.235 | 56.561 | 6% |
-| Memória, tarefas, interrupções e drivers | 604.964 | 44.986 | 7% |
-| Programas de usuário | 702.016 | 56.073 | 7% |
-| Senha e botão de energia | 52.801 | 44.508 | 84% |
-| Build, xtask, CI, compilador e eficiência | 61.600 | 49.783 | 80% |
+| Gate, Policy, autorização e autoridade | 681.146 | 49.360 | 7% |
+| Identidade, TPM, selos e boot medido | 676.070 | 49.441 | 7% |
+| Persistência: journal, âncora, armazém, compactação e cópia | 1.017.554 | 52.346 | 5% |
+| Atualização A/B, iniciador e medição | 638.240 | 54.013 | 8% |
+| Criptografia, canal seguro (Noise), TLS e certificados | 722.351 | 51.099 | 7% |
+| Tecido de segurança (NSF): observação, incidente e evidência | 660.351 | 47.546 | 7% |
+| Malha, enlace, pareamento, fluxos, SDK e handoff | 905.453 | 54.842 | 6% |
+| Hora, relógios e timer | 32.270 | 46.209 | 143% |
+| Tela, compositor, janelas e interface | 633.219 | 49.343 | 7% |
+| Rede, HTTP e protocolos externos dos programas | 819.499 | 56.825 | 6% |
+| Memória, tarefas, interrupções e drivers | 605.228 | 45.250 | 7% |
+| Programas de usuário | 702.280 | 56.337 | 8% |
+| Senha e botão de energia | 53.065 | 44.772 | 84% |
+| Build, xtask, CI, compilador e eficiência | 61.864 | 50.047 | 80% |
