@@ -21587,6 +21587,13 @@ tarefa pelo roteiro, e só uma decisão nova de identidade, autoridade,
 confiança, criptografia, persistência, auditoria ou segurança espera o
 dono do projeto.
 
+O que ler para cada tarefa está no [mapa de contexto](docs/MAPA.md): as
+rotas por área — o código, os documentos, as bancadas do V3 e as decisões,
+pela linha —, o índice das seções do README e de `docs/`, e um
+`CONTEXTO.md` curto em cada pacote. Os três são gerados da árvore por
+`python3 -I .claude/mapa-de-contexto.py`, e o `--conferir` diz se estão
+desatualizados. Só apontam: não decidem nada, e não mudam a política.
+
 ## Idioma
 
 O código e os comentários estão em português — o projeto é também um material
