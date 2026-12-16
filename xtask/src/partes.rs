@@ -401,7 +401,7 @@ pub(crate) fn e_um_caso_que_falhou(linha: &str) -> bool {
 
 /// O nome do caso que a linha diz ter passado — o laço da suíte escreve
 /// `  <nome, alinhado> ok` —, ou nada.
-fn caso_que_passou(linha: &str) -> Option<&str> {
+pub(crate) fn caso_que_passou(linha: &str) -> Option<&str> {
     let nome = linha.trim().strip_suffix(" ok")?.trim_end();
     (!nome.is_empty()).then_some(nome)
 }

@@ -34,7 +34,7 @@ Build system do projeto.
 - `xtask/src/identidade.rs` — 1.675 linhas: A bancada da identidade do Duke: `cargo xtask identidade`.
 - `xtask/src/incidente.rs` — 2.679 linhas: O incidente de uma máquina que parou de andar: o estado de todas as CPUs,
 - `xtask/src/kernel_do_slot.rs` — 864 linhas: O kernel que vai para o slot: a cópia do ELF sem a tabela de símbolos e
-- `xtask/src/main.rs` — 38.538 linhas: Build system do projeto.
+- `xtask/src/main.rs` — 38.562 linhas: Build system do projeto.
 - `xtask/src/medicao.rs` — 1.941 linhas: `cargo xtask medicao` — o que o firmware e o TPM entregam (R13-BOOT, I0).
 - `xtask/src/medida.rs` — 1.528 linhas: `cargo xtask medicao medida` — o iniciador mede o kernel no PCR 8
 - `xtask/src/pareamento.rs` — 1.644 linhas: A bancada do pareamento: `cargo xtask pareamento`.
@@ -56,7 +56,7 @@ Build system do projeto.
 
 ## Os testes
 
-553 funções `#[test]` no pacote.
+554 funções `#[test]` no pacote.
 
 ## Os documentos que o citam
 

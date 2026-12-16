@@ -124,7 +124,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Build, xtask, CI, compilador e eficiência
 
-- **O código:** `xtask/` (106.877 linhas), `kernel/src/testes/` (64.674 linhas), `kernel/src/testes.rs` (86.970 linhas), `.github/`, `rust-toolchain.toml`, `.claude/`.
+- **O código:** `xtask/` (106.901 linhas), `kernel/src/testes/` (64.674 linhas), `kernel/src/testes.rs` (86.970 linhas), `.github/`, `rust-toolchain.toml`, `.claude/`.
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `xtask/CONTEXTO.md`.
 - **Os documentos:** `docs/EFICIENCIA.md`, `docs/DEPURACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** nenhuma além das suítes.
@@ -842,7 +842,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
 | [`tls/`](../tls/CONTEXTO.md) | 4.387 |
 | [`toolkit/`](../toolkit/CONTEXTO.md) | 2.443 |
 | [`web3/`](../web3/CONTEXTO.md) | 17.591 |
-| [`xtask/`](../xtask/CONTEXTO.md) | 106.877 |
+| [`xtask/`](../xtask/CONTEXTO.md) | 106.901 |
 | `sdk/modelo/` | 396 |
 
 ## 4. A leitura por área, com e sem o mapa

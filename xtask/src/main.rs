@@ -36292,12 +36292,15 @@ fn termina_um_caso(linha: &[u8]) -> bool {
 }
 
 /// Se a linha é uma das que [`partes::conferir_a_suite`] confere no fim: o
-/// anúncio da parte, o placar e a de um caso que reprovou. As outras — o
-/// log, os casos que passaram — o andamento só repassa.
+/// anúncio da parte, o placar, a de um caso que reprovou e a de um caso que
+/// passou — a suíte filtrada confere que cada nome da lista terminou `ok`, e
+/// sem a linha do `ok` guardada nenhum nome terminava. O log o andamento só
+/// repassa.
 fn se_confere_no_fim(texto: &str) -> bool {
     partes::ler_o_anuncio(texto).is_some()
         || partes::ler_o_placar(texto).is_some()
         || partes::e_um_caso_que_falhou(texto)
+        || partes::caso_que_passou(texto).is_some()
 }
 
 /// Aguarda o processo, matando-o se passar `janela` —
@@ -36909,6 +36912,27 @@ mod testes {
         ] {
             assert!(!termina(log), "{}", String::from_utf8_lossy(log));
         }
+    }
+
+    /// O andamento guarda, para a conferência do fim, a linha do caso que
+    /// passou: a suíte filtrada confere que cada nome da lista terminou `ok`,
+    /// e sem ela guardada toda suíte filtrada reprovava com os casos todos
+    /// verdes (o ML-3, 16/12/2026). E guarda as outras três, como antes.
+    #[test]
+    fn o_andamento_guarda_o_caso_que_passou() {
+        use super::se_confere_no_fim as guarda;
+        assert!(guarda("  handoff: o prazo da pergunta               ok"));
+        assert!(guarda(
+            "  handoff origem: a acao da arvore nao comeca (HO-A3) ok"
+        ));
+        assert!(guarda(
+            "  armazem: o lote e inteiro                  FALHOU -- o lote valeu pela metade"
+        ));
+        assert!(guarda("  378 de 379 passaram"));
+        assert!(!guarda(
+            "[ 1375]   681810ms error virtio   a placa devolveu a cadeia 0; desligada"
+        ));
+        assert!(!guarda(""));
     }
 
     /// Um processo de verdade, com a janela curta: o que para de terminar
