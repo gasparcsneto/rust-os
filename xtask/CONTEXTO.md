@@ -60,7 +60,7 @@ Build system do projeto.
 
 ## Os documentos que o citam
 
-`README.md` (249), `docs/DECISOES.md` (62), `docs/PERSISTENCIA.md` (21), `docs/ICP.md` (16), `docs/SEGURANCA.md` (13), `docs/QUIC.md` (10), `docs/SDK.md` (10), `docs/DIAGNOSTICO-ESTRATEGICO-DUKE.md` (3).
+`README.md` (249), `docs/DECISOES.md` (62), `docs/PERSISTENCIA.md` (21), `docs/ICP.md` (16), `docs/SEGURANCA.md` (13), `docs/QUIC.md` (10), `docs/SDK.md` (10), `docs/COMPILADOR.md` (5).
 
 ## Sempre
 

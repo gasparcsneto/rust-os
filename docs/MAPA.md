@@ -200,6 +200,14 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
   - l. 698–841: Os testes
   - l. 842–872: O que fica de fora
 
+### `docs/COMPILADOR.md` (170 linhas)
+
+- l. 1–16: O compilador
+  - l. 17–72: 4.1 O compilador oficial
+  - l. 73–106: 4.2 A CI oficial e o canário
+  - l. 107–135: 4.3 A promoção
+  - l. 136–170: 4.4 A proveniência
+
 ### `docs/DECISOES-PENDENTES.md` (1.085 linhas)
 
 - l. 1–51: As cinco decisões [C] pendentes (14/12/2026)
@@ -808,17 +816,17 @@ Bytes de texto que um agente lê antes de começar, por área. **Sem o mapa:** o
 
 | Área | Sem o mapa | Com o mapa | Fração |
 |---|---:|---:|---:|
-| Gate, Policy, autorização e autoridade | 686.277 | 54.146 | 7% |
-| Identidade, TPM, selos e boot medido | 681.201 | 54.479 | 7% |
-| Persistência: journal, âncora, armazém, compactação e cópia | 1.022.685 | 57.383 | 5% |
-| Atualização A/B, iniciador e medição | 643.371 | 59.092 | 9% |
-| Criptografia, canal seguro (Noise), TLS e certificados | 727.482 | 56.230 | 7% |
-| Tecido de segurança (NSF): observação, incidente e evidência | 665.482 | 52.599 | 7% |
-| Malha, enlace, pareamento, fluxos, SDK e handoff | 910.584 | 59.935 | 6% |
-| Hora, relógios e timer | 37.401 | 51.340 | 137% |
-| Tela, compositor, janelas e interface | 638.350 | 54.290 | 8% |
-| Rede, HTTP e protocolos externos dos programas | 824.630 | 61.956 | 7% |
-| Memória, tarefas, interrupções e drivers | 608.585 | 50.132 | 8% |
-| Programas de usuário | 707.411 | 61.468 | 8% |
-| Senha e botão de energia | 58.196 | 49.903 | 85% |
-| Build, xtask, CI, compilador e eficiência | 62.556 | 55.137 | 88% |
+| Gate, Policy, autorização e autoridade | 680.572 | 48.441 | 7% |
+| Identidade, TPM, selos e boot medido | 675.496 | 48.774 | 7% |
+| Persistência: journal, âncora, armazém, compactação e cópia | 1.016.980 | 51.678 | 5% |
+| Atualização A/B, iniciador e medição | 637.666 | 53.387 | 8% |
+| Criptografia, canal seguro (Noise), TLS e certificados | 721.777 | 50.525 | 7% |
+| Tecido de segurança (NSF): observação, incidente e evidência | 659.777 | 46.894 | 7% |
+| Malha, enlace, pareamento, fluxos, SDK e handoff | 904.879 | 54.230 | 5% |
+| Hora, relógios e timer | 31.696 | 45.635 | 143% |
+| Tela, compositor, janelas e interface | 632.645 | 48.585 | 7% |
+| Rede, HTTP e protocolos externos dos programas | 818.925 | 56.251 | 6% |
+| Memória, tarefas, interrupções e drivers | 602.880 | 44.427 | 7% |
+| Programas de usuário | 701.706 | 55.763 | 7% |
+| Senha e botão de energia | 52.491 | 44.198 | 84% |
+| Build, xtask, CI, compilador e eficiência | 56.851 | 49.414 | 86% |
