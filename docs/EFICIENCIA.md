@@ -133,3 +133,27 @@ toca.
   com os cenários reordenados para somarem 80, 77, 81 e 79 minutos, e o x86
   82 e 79 nas 2 dele. A soma é uma previsão, a partir dos tempos de cada
   cenário; a duração medida sai da CI do lote.
+
+## A medição do mapa de contexto
+
+O mapa de contexto ([`docs/MAPA.md`](MAPA.md), o `CONTEXTO.md` de cada
+pacote, [`docs/FALHAS.md`](FALHAS.md), o modelo de pedido em
+`.claude/PEDIDO.md` e as skills de `.claude/skills/`) entrou em 15/12/2026,
+e a seção 4 do `CLAUDE.md` passou para [`docs/COMPILADOR.md`](COMPILADOR.md)
+(o `CLAUDE.md` foi de 37,4 kB a 31,4 kB). A parte 4 do mapa conta os bytes
+que cada área pede para ler; isso não é o consumo. O consumo se mede assim,
+com o `medir-consumo.py` (6.5):
+
+- **A tarefa:** a mesma, nas duas rodadas, e de verdade — por exemplo um
+  achado pequeno de uma área crítica, com o especialista, o adversário e o
+  revisor —, com o mesmo modelo e o mesmo esforço por papel.
+- **A rodada A, sem o mapa:** os pedidos aos agentes no formato de antes, sem
+  citar `docs/MAPA.md` nem os `CONTEXTO.md`.
+- **A rodada B, com o mapa:** os pedidos pelo `.claude/PEDIDO.md`.
+- **O que se anota, das duas:** as chamadas e os tokens por papel (entrada,
+  escrita e leitura do cache, saída); os achados do adversário e do revisor;
+  as rodadas até o V3 verde; e o que um agente deixou de ler e fez falta.
+- **O critério:** o mapa fica se a rodada B gasta menos por entrega validada
+  **sem** perder achados nem qualidade (5.5). Um achado que só a rodada A fez
+  pesa mais que a economia: a rota que faltou entra na tabela `AREAS`, e a
+  medida se repete.

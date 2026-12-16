@@ -359,11 +359,12 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
   - l. 475–717: O próximo marco depois do handoff: as D-1 e D-2
   - l. 718–737: Os macro-lotes (decididos em 15/12/2026)
 
-### `docs/EFICIENCIA.md` (101 linhas)
+### `docs/EFICIENCIA.md` (125 linhas)
 
 - l. 1–13: A eficiência do desenvolvimento
   - l. 14–86: A linha de base (15/12/2026)
-  - l. 87–101: Os indicadores
+  - l. 87–102: Os indicadores
+  - l. 103–125: A medição do mapa de contexto
 
 ### `docs/ENLACE.md` (359 linhas)
 
@@ -862,4 +863,4 @@ Bytes de texto que um agente lê antes de começar, por área. **Sem o mapa:** o
 | Memória, tarefas, interrupções e drivers | 602.880 | 44.486 | 7% |
 | Programas de usuário | 701.706 | 55.763 | 7% |
 | Senha e botão de energia | 52.491 | 44.198 | 84% |
-| Build, xtask, CI, compilador e eficiência | 56.851 | 49.473 | 87% |
+| Build, xtask, CI, compilador e eficiência | 58.251 | 49.473 | 84% |
