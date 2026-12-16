@@ -15,8 +15,8 @@ Build system do projeto.
 
 - `xtask/build.rs` — 26 linhas: O commit do rustc que compila o `xtask`, para a conferência do
 - `xtask/src/assinaturas.rs` — 565 linhas: As listas de assinaturas do Secure Boot e o acréscimo (I6.7, a
-- `xtask/src/atualizar.rs` — 4.882 linhas: A bancada da atualização A/B — ver `docs/ATUALIZACAO.md`.
-- `xtask/src/bancada_efi.rs` — 481 linhas: O programa EFI de bancada (`bancada-efi/`, a I6.4 da R13-I6): compilá-lo,
+- `xtask/src/atualizar.rs` — 4.885 linhas: A bancada da atualização A/B — ver `docs/ATUALIZACAO.md`.
+- `xtask/src/bancada_efi.rs` — 482 linhas: O programa EFI de bancada (`bancada-efi/`, a I6.4 da R13-I6): compilá-lo,
 - `xtask/src/bancada_sdk.rs` — 839 linhas: A bancada do SDK da malha: `cargo xtask sdk`.
 - `xtask/src/botao.rs` — 826 linhas: A bancada do botão de energia: `cargo xtask botao`.
 - `xtask/src/canal_tcp.rs` — 109 linhas: O canal do agente por TCP, do lado do hospedeiro: a porta que o emulador
@@ -34,18 +34,18 @@ Build system do projeto.
 - `xtask/src/identidade.rs` — 1.675 linhas: A bancada da identidade do Duke: `cargo xtask identidade`.
 - `xtask/src/incidente.rs` — 2.679 linhas: O incidente de uma máquina que parou de andar: o estado de todas as CPUs,
 - `xtask/src/kernel_do_slot.rs` — 864 linhas: O kernel que vai para o slot: a cópia do ELF sem a tabela de símbolos e
-- `xtask/src/main.rs` — 38.458 linhas: Build system do projeto.
+- `xtask/src/main.rs` — 38.538 linhas: Build system do projeto.
 - `xtask/src/medicao.rs` — 1.941 linhas: `cargo xtask medicao` — o que o firmware e o TPM entregam (R13-BOOT, I0).
 - `xtask/src/medida.rs` — 1.528 linhas: `cargo xtask medicao medida` — o iniciador mede o kernel no PCR 8
 - `xtask/src/pareamento.rs` — 1.644 linhas: A bancada do pareamento: `cargo xtask pareamento`.
-- `xtask/src/partes.rs` — 1.186 linhas: As partes de uma rodada, do lado do hospedeiro: a variável `DUKE_PARTE`,
+- `xtask/src/partes.rs` — 1.710 linhas: As partes de uma rodada, do lado do hospedeiro: a variável `DUKE_PARTE`,
 - `xtask/src/persistencia.rs` — 9.482 linhas: A bancada de persistência: a mesma máquina, subida várias vezes sobre o
 - `xtask/src/plataforma.rs` — 2.104 linhas: `cargo xtask plataforma` — o Authenticode do iniciador e a plataforma
 - `xtask/src/producao.rs` — 2.372 linhas: A máquina de verdade: a imagem de produção, as chaves de quem a opera e
-- `xtask/src/proveniencia.rs` — 702 linhas: A proveniência dos artefatos compilados.
+- `xtask/src/proveniencia.rs` — 721 linhas: A proveniência dos artefatos compilados.
 - `xtask/src/rede_principal.rs` — 1.603 linhas: A fumaça real da rede principal do IC — `cargo xtask mainnet`: à mão, e
 - `xtask/src/registro_tcg.rs` — 1.110 linhas: O leitor do registro de eventos do TCG, e a conta que o reproduz nos PCR.
-- `xtask/src/sdk.rs` — 1.292 linhas: O SDK da malha no `xtask` (DN-3): o contrato público da interface
+- `xtask/src/sdk.rs` — 1.293 linhas: O SDK da malha no `xtask` (DN-3): o contrato público da interface
 - `xtask/src/senha.rs` — 909 linhas: A bancada da troca da própria senha: `cargo xtask senha`.
 - `xtask/src/servidor_de_hora.rs` — 892 linhas: O servidor de Roughtime da bancada de tempo: as três fontes do registro
 - `xtask/src/slots.rs` — 652 linhas: A atualização A/B do lado do hospedeiro: a imagem de um slot — o
@@ -56,11 +56,11 @@ Build system do projeto.
 
 ## Os testes
 
-547 funções `#[test]` no pacote.
+553 funções `#[test]` no pacote.
 
 ## Os documentos que o citam
 
-`README.md` (249), `docs/DECISOES.md` (62), `docs/PERSISTENCIA.md` (21), `docs/ICP.md` (16), `docs/SEGURANCA.md` (13), `docs/QUIC.md` (10), `docs/SDK.md` (10), `docs/COMPILADOR.md` (5).
+`README.md` (251), `docs/DECISOES.md` (62), `docs/PERSISTENCIA.md` (21), `docs/ICP.md` (16), `docs/SEGURANCA.md` (13), `docs/QUIC.md` (10), `docs/SDK.md` (10), `docs/COMPILADOR.md` (5).
 
 ## Sempre
 

@@ -44,7 +44,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Atualização A/B, iniciador e medição — **crítica**
 
-- **O código:** `atualizacao/` (9.022 linhas), `iniciador/` (5.967 linhas), `protocolo/` (8.459 linhas), `bancada-efi/` (818 linhas), `kernel/src/slots.rs` (2.282 linhas).
+- **O código:** `atualizacao/` (9.022 linhas), `iniciador/` (5.967 linhas), `protocolo/` (8.500 linhas), `bancada-efi/` (818 linhas), `kernel/src/slots.rs` (2.282 linhas).
 - **O contexto dos pacotes:** `atualizacao/CONTEXTO.md`, `bancada-efi/CONTEXTO.md`, `iniciador/CONTEXTO.md`, `kernel/CONTEXTO.md`, `protocolo/CONTEXTO.md`.
 - **Os documentos:** `docs/ATUALIZACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** atualizacao, iniciador.
@@ -124,7 +124,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Build, xtask, CI, compilador e eficiência
 
-- **O código:** `xtask/` (106.249 linhas), `kernel/src/testes/` (64.674 linhas), `kernel/src/testes.rs` (86.888 linhas), `.github/`, `rust-toolchain.toml`, `.claude/`.
+- **O código:** `xtask/` (106.877 linhas), `kernel/src/testes/` (64.674 linhas), `kernel/src/testes.rs` (86.970 linhas), `.github/`, `rust-toolchain.toml`, `.claude/`.
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `xtask/CONTEXTO.md`.
 - **Os documentos:** `docs/EFICIENCIA.md`, `docs/DEPURACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** nenhuma além das suítes.
@@ -134,47 +134,47 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
 
-### `README.md` (22.075 linhas)
+### `README.md` (22.098 linhas)
 
 - l. 1–14: Duke
   - l. 15–79: O que torna o Duke diferente
-  - l. 80–213: Começando
-  - l. 214–350: Comandos disponíveis
-  - l. 351–1066: Arquitetura
-  - l. 1067–1095: Multitarefa cooperativa
-  - l. 1096–1149: Multitarefa preemptiva
-  - l. 1150–2279: Vários núcleos
-  - l. 2280–4059: Userspace
-  - l. 4060–4172: Interface nativa
-  - l. 4173–4409: Armazenamento nativo
-  - l. 4410–6732: Rede nativa
-  - l. 6733–9689: O tecido de segurança
-  - l. 9690–11024: O tempo
-  - l. 11025–11865: O código de fora da imagem
-  - l. 11866–12377: O Internet Computer
-  - l. 12378–16307: Vários agentes
-  - l. 16308–16857: Operação
-  - l. 16858–16961: A malha
-  - l. 16962–17076: O enlace entre dispositivos
-  - l. 17077–17202: O pareamento pela própria pessoa
-  - l. 17203–17349: Os fluxos da malha
-  - l. 17350–17922: O SDK da malha
-  - l. 17923–17974: Barramento PCI
-  - l. 17975–18056: Operar por uma pessoa
-  - l. 18057–18176: A árvore semântica
-  - l. 18177–18269: A tela que só mostra o que se manda
-  - l. 18270–18341: O compositor
-  - l. 18342–18403: A barra superior
-  - l. 18404–18529: O console rola
-  - l. 18530–18600: O mouse
-  - l. 18601–18756: Sistema de arquivos
-  - l. 18757–19220: O iniciador UEFI
-  - l. 19221–21503: Testes
-  - l. 21504–21548: Depuração
-  - l. 21549–21573: Como o Duke é desenvolvido
-  - l. 21574–21580: Idioma
-  - l. 21581–22069: Roteiro
-  - l. 22070–22075: Licença
+  - l. 80–214: Começando
+  - l. 215–351: Comandos disponíveis
+  - l. 352–1067: Arquitetura
+  - l. 1068–1096: Multitarefa cooperativa
+  - l. 1097–1150: Multitarefa preemptiva
+  - l. 1151–2280: Vários núcleos
+  - l. 2281–4060: Userspace
+  - l. 4061–4173: Interface nativa
+  - l. 4174–4410: Armazenamento nativo
+  - l. 4411–6733: Rede nativa
+  - l. 6734–9690: O tecido de segurança
+  - l. 9691–11025: O tempo
+  - l. 11026–11866: O código de fora da imagem
+  - l. 11867–12378: O Internet Computer
+  - l. 12379–16308: Vários agentes
+  - l. 16309–16858: Operação
+  - l. 16859–16962: A malha
+  - l. 16963–17077: O enlace entre dispositivos
+  - l. 17078–17203: O pareamento pela própria pessoa
+  - l. 17204–17350: Os fluxos da malha
+  - l. 17351–17923: O SDK da malha
+  - l. 17924–17975: Barramento PCI
+  - l. 17976–18057: Operar por uma pessoa
+  - l. 18058–18177: A árvore semântica
+  - l. 18178–18270: A tela que só mostra o que se manda
+  - l. 18271–18342: O compositor
+  - l. 18343–18404: A barra superior
+  - l. 18405–18530: O console rola
+  - l. 18531–18601: O mouse
+  - l. 18602–18757: Sistema de arquivos
+  - l. 18758–19221: O iniciador UEFI
+  - l. 19222–21526: Testes
+  - l. 21527–21571: Depuração
+  - l. 21572–21596: Como o Duke é desenvolvido
+  - l. 21597–21603: Idioma
+  - l. 21604–22092: Roteiro
+  - l. 22093–22098: Licença
 
 ### `docs/ARMAZENAMENTO.md` (426 linhas)
 
@@ -335,7 +335,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
     - l. 7841–8140: As decididas em 14/12/2026
     - l. 8141–8271: As decididas em 15/12/2026
 
-### `docs/DEPURACAO.md` (405 linhas)
+### `docs/DEPURACAO.md` (437 linhas)
 
 - l. 1–7: Depuração
   - l. 8–24: O que o Duke tem
@@ -343,7 +343,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
   - l. 87–134: Símbolos: `cargo xtask simbolo`
   - l. 135–167: Desmontagem: `cargo xtask asm`
   - l. 168–199: O que não funciona aqui, e por quê
-  - l. 200–405: O ciclo
+  - l. 200–437: O ciclo
 
 ### `docs/DIAGNOSTICO-ESTRATEGICO-DUKE.md` (737 linhas)
 
@@ -359,12 +359,13 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
   - l. 475–717: O próximo marco depois do handoff: as D-1 e D-2
   - l. 718–737: Os macro-lotes (decididos em 15/12/2026)
 
-### `docs/EFICIENCIA.md` (125 linhas)
+### `docs/EFICIENCIA.md` (159 linhas)
 
 - l. 1–13: A eficiência do desenvolvimento
-  - l. 14–86: A linha de base (15/12/2026)
-  - l. 87–102: Os indicadores
-  - l. 103–125: A medição do mapa de contexto
+  - l. 14–87: A linha de base (15/12/2026)
+  - l. 88–103: Os indicadores
+  - l. 104–136: As medidas
+  - l. 137–159: A medição do mapa de contexto
 
 ### `docs/ENLACE.md` (359 linhas)
 
@@ -831,17 +832,17 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
 | [`hora/`](../hora/CONTEXTO.md) | 5.942 |
 | [`http/`](../http/CONTEXTO.md) | 13.694 |
 | [`iniciador/`](../iniciador/CONTEXTO.md) | 5.967 |
-| [`kernel/`](../kernel/CONTEXTO.md) | 290.431 |
+| [`kernel/`](../kernel/CONTEXTO.md) | 290.513 |
 | [`politica/`](../politica/CONTEXTO.md) | 23.497 |
 | [`programas/`](../programas/CONTEXTO.md) | 24.942 |
-| [`protocolo/`](../protocolo/CONTEXTO.md) | 8.459 |
+| [`protocolo/`](../protocolo/CONTEXTO.md) | 8.500 |
 | [`seguranca/`](../seguranca/CONTEXTO.md) | 14.138 |
 | [`sigilo/`](../sigilo/CONTEXTO.md) | 4.647 |
 | [`tipografia/`](../tipografia/CONTEXTO.md) | 272 |
 | [`tls/`](../tls/CONTEXTO.md) | 4.387 |
 | [`toolkit/`](../toolkit/CONTEXTO.md) | 2.443 |
 | [`web3/`](../web3/CONTEXTO.md) | 17.591 |
-| [`xtask/`](../xtask/CONTEXTO.md) | 106.249 |
+| [`xtask/`](../xtask/CONTEXTO.md) | 106.877 |
 | `sdk/modelo/` | 396 |
 
 ## 4. A leitura por área, com e sem o mapa
@@ -850,17 +851,17 @@ Bytes de texto que um agente lê antes de começar, por área. **Sem o mapa:** o
 
 | Área | Sem o mapa | Com o mapa | Fração |
 |---|---:|---:|---:|
-| Gate, Policy, autorização e autoridade | 680.572 | 48.498 | 7% |
-| Identidade, TPM, selos e boot medido | 675.496 | 48.831 | 7% |
-| Persistência: journal, âncora, armazém, compactação e cópia | 1.016.980 | 51.735 | 5% |
-| Atualização A/B, iniciador e medição | 637.666 | 53.444 | 8% |
-| Criptografia, canal seguro (Noise), TLS e certificados | 721.777 | 50.525 | 7% |
-| Tecido de segurança (NSF): observação, incidente e evidência | 659.777 | 46.894 | 7% |
-| Malha, enlace, pareamento, fluxos, SDK e handoff | 904.879 | 54.230 | 5% |
-| Hora, relógios e timer | 31.696 | 45.635 | 143% |
-| Tela, compositor, janelas e interface | 632.645 | 48.642 | 7% |
-| Rede, HTTP e protocolos externos dos programas | 818.925 | 56.251 | 6% |
-| Memória, tarefas, interrupções e drivers | 602.880 | 44.486 | 7% |
-| Programas de usuário | 701.706 | 55.763 | 7% |
-| Senha e botão de energia | 52.491 | 44.198 | 84% |
-| Build, xtask, CI, compilador e eficiência | 58.251 | 49.473 | 84% |
+| Gate, Policy, autorização e autoridade | 680.882 | 48.808 | 7% |
+| Identidade, TPM, selos e boot medido | 675.806 | 49.141 | 7% |
+| Persistência: journal, âncora, armazém, compactação e cópia | 1.017.290 | 52.045 | 5% |
+| Atualização A/B, iniciador e medição | 637.976 | 53.754 | 8% |
+| Criptografia, canal seguro (Noise), TLS e certificados | 722.087 | 50.835 | 7% |
+| Tecido de segurança (NSF): observação, incidente e evidência | 660.087 | 47.204 | 7% |
+| Malha, enlace, pareamento, fluxos, SDK e handoff | 905.189 | 54.540 | 6% |
+| Hora, relógios e timer | 32.006 | 45.945 | 143% |
+| Tela, compositor, janelas e interface | 632.955 | 48.952 | 7% |
+| Rede, HTTP e protocolos externos dos programas | 819.235 | 56.561 | 6% |
+| Memória, tarefas, interrupções e drivers | 604.964 | 44.796 | 7% |
+| Programas de usuário | 702.016 | 56.073 | 7% |
+| Senha e botão de energia | 52.801 | 44.508 | 84% |
+| Build, xtask, CI, compilador e eficiência | 61.600 | 49.783 | 80% |

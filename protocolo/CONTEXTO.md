@@ -20,13 +20,13 @@ A documentação do pacote, no `//!` de `protocolo/src/lib.rs` (31 linhas): Por 
 - `protocolo/src/json.rs` — 664 linhas: JSON sem alocação: o do canal do agente, o da interface nativa e o dos
 - `protocolo/src/lib.rs` — 690 linhas: O contrato entre o iniciador UEFI e o kernel.
 - `protocolo/src/mapa.rs` — 112 linhas: Onde cada coisa mora no espaço virtual do kernel.
-- `protocolo/src/partes.rs` — 231 linhas: As partes de uma rodada: a suíte do kernel e as bancadas longas do
+- `protocolo/src/partes.rs` — 272 linhas: As partes de uma rodada: a suíte do kernel e as bancadas longas do
 - `protocolo/src/quadro.rs` — 169 linhas: O quadro do SDK: mensagens sobre os bytes de um fluxo da malha.
 - `protocolo/src/usuario.rs` — 1.970 linhas: A ABI entre o kernel e os programas de usuário.
 
 ## Os testes
 
-80 funções `#[test]` no pacote.
+81 funções `#[test]` no pacote.
 
 ## Os documentos que o citam
 

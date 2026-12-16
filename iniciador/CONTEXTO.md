@@ -36,7 +36,7 @@ A documentação do pacote, no `//!` de `iniciador/src/main.rs` (47 linhas): Ini
 
 ## Os documentos que o citam
 
-`README.md` (6), `docs/DECISOES.md` (2), `docs/EFICIENCIA.md` (2), `docs/ATUALIZACAO.md` (1), `docs/DEPURACAO.md` (1), `docs/DIAGNOSTICO-ESTRATEGICO-DUKE.md` (1), `docs/PERSISTENCIA.md` (1), `docs/PLATAFORMAS.md` (1).
+`README.md` (7), `docs/DECISOES.md` (2), `docs/EFICIENCIA.md` (2), `docs/ATUALIZACAO.md` (1), `docs/DEPURACAO.md` (1), `docs/DIAGNOSTICO-ESTRATEGICO-DUKE.md` (1), `docs/PERSISTENCIA.md` (1), `docs/PLATAFORMAS.md` (1).
 
 ## Sempre
 

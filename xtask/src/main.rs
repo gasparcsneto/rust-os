@@ -3341,6 +3341,7 @@ fn conferir_invariantes() -> Result<ExitCode, String> {
         conferir_o_panico_mascarado()?,
         conferir_a_porta_do_canal_tcp(),
         conferir_o_tempo(),
+        conferir_o_mapa_de_contexto(),
         conferir_os_trechos_da_politica()?,
         conferir_a_chave_da_copia()?,
         conferir_os_fluxos()?,
@@ -4164,6 +4165,43 @@ fn conferir_a_porta_do_canal_tcp() -> ExitCode {
         }
         Err(motivo) => {
             println!("[xtask] {motivo}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Confere que o mapa de contexto (`docs/MAPA.md`) e o `CONTEXTO.md` de cada
+/// pacote estão em dia com a árvore.
+///
+/// # Por que isto virou conferência
+///
+/// O mapa diz a um agente o que ler, pela linha: uma seção que andou, uma
+/// decisão nova, um arquivo novo num pacote, e ele aponta para o lugar
+/// errado sem reclamar de nada — o agente lê o trecho errado, ou deixa de
+/// ler o certo. Os arquivos são gerados por `.claude/mapa-de-contexto.py`, que
+/// só lê a árvore; o `--conferir` dele sai com falha quando algum gerado não
+/// bate, e diz qual. O conserto é gerar de novo e commitar.
+fn conferir_o_mapa_de_contexto() -> ExitCode {
+    let saida = Command::new("python3")
+        .args(["-I", ".claude/mapa-de-contexto.py", "--conferir"])
+        .current_dir(raiz_do_projeto())
+        .output();
+    match saida {
+        Ok(s) if s.status.success() => {
+            println!(
+                "[xtask] o mapa de contexto: docs/MAPA.md e os CONTEXTO.md batem com a árvore"
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(s) => {
+            print!(
+                "[xtask] o mapa de contexto: {}",
+                String::from_utf8_lossy(&s.stdout)
+            );
+            ExitCode::FAILURE
+        }
+        Err(e) => {
+            println!("[xtask] o mapa de contexto: o python3 não roda ({e})");
             ExitCode::FAILURE
         }
     }

@@ -113,7 +113,7 @@ A documentação do pacote, no `//!` de `kernel/src/main.rs` (35 linhas): Duke �
 - `kernel/src/tela/` — 1.845 linhas, 3 arquivos
 - `kernel/src/tempo.rs` — 244 linhas: Contagem de tempo desde o boot.
 - `kernel/src/testes/` — 64.674 linhas, 37 arquivos
-- `kernel/src/testes.rs` — 86.888 linhas: Suíte de testes do kernel.
+- `kernel/src/testes.rs` — 86.970 linhas: Suíte de testes do kernel.
 - `kernel/src/tpm.rs` — 787 linhas: O TPM da máquina, pela interface TIS ou pela CRB.
 - `kernel/src/traps.rs` — 673 linhas: Contabilidade e tratamento de falhas, neutra de arquitetura.
 - `kernel/src/trava.rs` — 227 linhas: A trava do kernel: exclusão mútua **justa** entre núcleos.
@@ -130,7 +130,7 @@ A documentação do pacote, no `//!` de `kernel/src/main.rs` (35 linhas): Duke �
 
 ## Os documentos que o citam
 
-`docs/DECISOES.md` (78), `README.md` (42), `docs/QUIC.md` (19), `docs/DECISOES-PENDENTES.md` (14), `docs/HANDOFF.md` (14), `docs/PERSISTENCIA.md` (13), `docs/OPERACAO.md` (3), `docs/PLATAFORMAS.md` (3).
+`docs/DECISOES.md` (78), `README.md` (43), `docs/QUIC.md` (19), `docs/DECISOES-PENDENTES.md` (14), `docs/HANDOFF.md` (14), `docs/PERSISTENCIA.md` (13), `docs/OPERACAO.md` (3), `docs/PLATAFORMAS.md` (3).
 
 ## Sempre
 
