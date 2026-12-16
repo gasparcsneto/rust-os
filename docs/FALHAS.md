@@ -115,3 +115,9 @@ em "Em toda área". Este arquivo só registra: as decisões estão em
   da chave do Duke em arquivo — `21350e6`.
 - Um link de documentação que só existe na suíte quebra o `cargo doc` fora
   dela — `551b220`.
+- **Um filtro que roda menos do que pediu passa verde.** O kernel que
+  casasse mal os nomes do `DUKE_CASOS` rodaria só uma parte, com o placar de
+  acordo; o `xtask` exige agora a linha `ok` de cada nome — `5bb6a17`. E um
+  comando que ignora a lista em silêncio dá um verde que não é o dela (a
+  mutação X6 do ML-1 sobreviveu no `iniciador`): todo comando que não é o
+  `test` recusa a lista, antes do despacho — `98757a3`.

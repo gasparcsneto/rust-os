@@ -128,7 +128,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `xtask/CONTEXTO.md`.
 - **Os documentos:** `docs/EFICIENCIA.md`, `docs/DEPURACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** nenhuma além das suítes.
-- **As falhas já vistas:** `docs/FALHAS.md` l. 111–117.
+- **As falhas já vistas:** `docs/FALHAS.md` l. 111–123.
 
 ## 2. O índice dos documentos
 
@@ -382,7 +382,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
   - l. 258–350: A pessoa no teclado das bancadas
   - l. 351–359: Medidas
 
-### `docs/FALHAS.md` (117 linhas)
+### `docs/FALHAS.md` (123 linhas)
 
 - l. 1–16: As falhas já vistas
   - l. 17–34: Em toda área
@@ -399,7 +399,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
   - l. 102–106: Memória, tarefas, interrupções e drivers
   - l. 107–108: Programas de usuário
   - l. 109–110: Senha e botão de energia
-  - l. 111–117: Build, xtask, CI, compilador e eficiência
+  - l. 111–123: Build, xtask, CI, compilador e eficiência
 
 ### `docs/FLUXOS.md` (665 linhas)
 
@@ -854,7 +854,7 @@ Bytes de texto que um agente lê antes de começar, por área. **Sem o mapa:** o
 | Gate, Policy, autorização e autoridade | 680.882 | 49.096 | 7% |
 | Identidade, TPM, selos e boot medido | 675.806 | 49.177 | 7% |
 | Persistência: journal, âncora, armazém, compactação e cópia | 1.017.290 | 52.082 | 5% |
-| Atualização A/B, iniciador e medição | 637.976 | 53.754 | 8% |
+| Atualização A/B, iniciador e medição | 637.976 | 53.749 | 8% |
 | Criptografia, canal seguro (Noise), TLS e certificados | 722.087 | 50.835 | 7% |
 | Tecido de segurança (NSF): observação, incidente e evidência | 660.087 | 47.282 | 7% |
 | Malha, enlace, pareamento, fluxos, SDK e handoff | 905.189 | 54.578 | 6% |
