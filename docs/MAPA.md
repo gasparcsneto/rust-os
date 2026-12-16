@@ -17,7 +17,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Gate, Policy, autorização e autoridade — **crítica**
 
-- **O código:** `politica/` (23.497 linhas), `kernel/src/autorizacao.rs` (6.184 linhas), `kernel/src/agent/` (14.800 linhas), `kernel/src/sessoes.rs` (331 linhas), `kernel/src/pessoas.rs` (1.358 linhas).
+- **O código:** `politica/` (23.497 linhas), `kernel/src/autorizacao.rs` (6.184 linhas), `kernel/src/agent/` (14.800 linhas), `kernel/src/sessoes.rs` (331 linhas), `kernel/src/pessoas.rs` (1.358 linhas), `kernel/src/nativo.rs` (849 linhas), `kernel/src/contencao.rs` (569 linhas), `kernel/src/contrapressao.rs` (746 linhas), `kernel/src/coordenacao.rs` (1.014 linhas), `kernel/src/atividade.rs` (217 linhas), `kernel/src/mensagens.rs` (843 linhas), `kernel/src/dispositivos.rs` (294 linhas).
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `politica/CONTEXTO.md`.
 - **Os documentos:** `docs/SEGURANCA.md`, `docs/USABILIDADE.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras.
@@ -26,7 +26,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Identidade, TPM, selos e boot medido — **crítica**
 
-- **O código:** `kernel/src/identidade.rs` (1.448 linhas), `kernel/src/tpm.rs` (787 linhas), `kernel/src/selo.rs` (1.179 linhas), `kernel/src/boot_medido.rs` (562 linhas), `kernel/src/registro_tcg.rs` (1.258 linhas), `kernel/src/chaves.rs` (868 linhas), `kernel/src/configuracao.rs` (1.099 linhas), `kernel/src/configuracao_nova.rs` (1.506 linhas), `ancora/` (12.570 linhas).
+- **O código:** `kernel/src/identidade.rs` (1.448 linhas), `kernel/src/tpm.rs` (787 linhas), `kernel/src/selo.rs` (1.179 linhas), `kernel/src/boot_medido.rs` (562 linhas), `kernel/src/registro_tcg.rs` (1.258 linhas), `kernel/src/chaves.rs` (868 linhas), `kernel/src/configuracao.rs` (1.099 linhas), `kernel/src/configuracao_nova.rs` (1.506 linhas), `kernel/src/fecho.rs` (424 linhas), `ancora/` (12.570 linhas).
 - **O contexto dos pacotes:** `ancora/CONTEXTO.md`, `kernel/CONTEXTO.md`.
 - **Os documentos:** `docs/PLATAFORMAS.md`, `docs/OPERACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** identidade, atualizacao.
@@ -35,7 +35,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Persistência: journal, âncora, armazém, compactação e cópia — **crítica**
 
-- **O código:** `diario/` (2.842 linhas), `ancora/` (12.570 linhas), `armazem/` (4.321 linhas), `kernel/src/persistencia.rs` (7.591 linhas), `kernel/src/armazem.rs` (1.828 linhas), `kernel/src/copia.rs` (710 linhas), `kernel/src/volume.rs` (994 linhas), `kernel/src/particoes.rs` (354 linhas), `kernel/src/bloco.rs` (572 linhas), `kernel/src/imagem.rs` (115 linhas).
+- **O código:** `diario/` (2.842 linhas), `ancora/` (12.570 linhas), `armazem/` (4.321 linhas), `kernel/src/persistencia.rs` (7.591 linhas), `kernel/src/armazem.rs` (1.828 linhas), `kernel/src/copia.rs` (710 linhas), `kernel/src/volume.rs` (994 linhas), `kernel/src/particoes.rs` (354 linhas), `kernel/src/bloco.rs` (572 linhas), `kernel/src/imagem.rs` (115 linhas), `kernel/src/quedas.rs` (560 linhas).
 - **O contexto dos pacotes:** `ancora/CONTEXTO.md`, `armazem/CONTEXTO.md`, `diario/CONTEXTO.md`, `kernel/CONTEXTO.md`.
 - **Os documentos:** `docs/PERSISTENCIA.md`, `docs/ARMAZENAMENTO.md`, `docs/OPERACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** persistencia, copia.
@@ -61,7 +61,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Tecido de segurança (NSF): observação, incidente e evidência — **crítica**
 
-- **O código:** `seguranca/` (14.138 linhas), `kernel/src/seguranca.rs` (395 linhas), `kernel/src/rastro.rs` (239 linhas), `kernel/src/eventos.rs` (816 linhas).
+- **O código:** `seguranca/` (14.138 linhas), `kernel/src/seguranca.rs` (395 linhas), `kernel/src/rastro.rs` (239 linhas), `kernel/src/eventos.rs` (816 linhas), `kernel/src/oleoduto.rs` (532 linhas), `kernel/src/metricas.rs` (353 linhas).
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `seguranca/CONTEXTO.md`.
 - **Os documentos:** `docs/SEGURANCA.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras.
@@ -69,7 +69,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Malha, enlace, pareamento, fluxos, SDK e handoff
 
-- **O código:** `kernel/src/malha.rs` (1.342 linhas), `kernel/src/enlace.rs` (1.857 linhas), `kernel/src/pareamento.rs` (2.386 linhas), `kernel/src/fluxo.rs` (1.659 linhas), `kernel/src/fluxo/` (1.804 linhas), `kernel/src/fios/` (5.187 linhas), `sdk/modelo/` (396 linhas).
+- **O código:** `kernel/src/malha.rs` (1.342 linhas), `kernel/src/enlace.rs` (1.857 linhas), `kernel/src/pareamento.rs` (2.386 linhas), `kernel/src/fluxo.rs` (1.659 linhas), `kernel/src/fluxo/` (1.804 linhas), `kernel/src/fios/` (5.187 linhas), `kernel/src/aviso.rs` (1.228 linhas), `sdk/modelo/` (396 linhas).
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`.
 - **Os documentos:** `docs/MALHA.md`, `docs/ENLACE.md`, `docs/PAREAMENTO.md`, `docs/FLUXOS.md`, `docs/SDK.md`, `docs/HANDOFF.md` (as seções na parte 2).
 - **As bancadas do V3:** enlace, pareamento, fluxo, sdk.
@@ -83,7 +83,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Tela, compositor, janelas e interface
 
-- **O código:** `kernel/src/tela/` (1.845 linhas), `kernel/src/grafico/` (2.135 linhas), `kernel/src/superficies.rs` (1.599 linhas), `kernel/src/ui.rs` (972 linhas), `toolkit/` (2.443 linhas), `aparencia/` (265 linhas), `tipografia/` (272 linhas).
+- **O código:** `kernel/src/tela/` (1.845 linhas), `kernel/src/grafico/` (2.135 linhas), `kernel/src/superficies.rs` (1.599 linhas), `kernel/src/ui.rs` (972 linhas), `toolkit/` (2.443 linhas), `aparencia/` (265 linhas), `tipografia/` (272 linhas), `kernel/src/interpretador.rs` (4.523 linhas), `kernel/src/pseudoterminal.rs` (672 linhas), `kernel/src/barra.rs` (800 linhas).
 - **O contexto dos pacotes:** `aparencia/CONTEXTO.md`, `kernel/CONTEXTO.md`, `tipografia/CONTEXTO.md`, `toolkit/CONTEXTO.md`.
 - **Os documentos:** `docs/INTERFACE.md`, `docs/USABILIDADE.md` (as seções na parte 2).
 - **As bancadas do V3:** a suíte com `--video virtio`.
@@ -100,7 +100,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Memória, tarefas, interrupções e drivers
 
-- **O código:** `kernel/src/paginacao.rs` (900 linhas), `kernel/src/heap.rs` (518 linhas), `kernel/src/frames.rs` (778 linhas), `kernel/src/tarefas/` (1.585 linhas), `kernel/src/irq.rs` (153 linhas), `kernel/src/traps.rs` (673 linhas), `kernel/src/nucleos.rs` (678 linhas), `kernel/src/arch/` (18.356 linhas), `kernel/src/nvme.rs` (932 linhas), `kernel/src/pci.rs` (697 linhas), `kernel/src/usb/` (1.775 linhas), `kernel/src/vfs/` (2.511 linhas), `kernel/src/virtio/` (5.573 linhas), `kernel/src/mmio.rs` (146 linhas), `kernel/src/serial.rs` (217 linhas), `kernel/src/teclado.rs` (864 linhas), `kernel/src/ponteiro.rs` (366 linhas), `kernel/src/qemu.rs` (30 linhas).
+- **O código:** `kernel/src/paginacao.rs` (900 linhas), `kernel/src/heap.rs` (518 linhas), `kernel/src/frames.rs` (778 linhas), `kernel/src/tarefas/` (1.585 linhas), `kernel/src/irq.rs` (153 linhas), `kernel/src/traps.rs` (673 linhas), `kernel/src/nucleos.rs` (678 linhas), `kernel/src/arch/` (18.356 linhas), `kernel/src/nvme.rs` (932 linhas), `kernel/src/pci.rs` (697 linhas), `kernel/src/usb/` (1.775 linhas), `kernel/src/vfs/` (2.511 linhas), `kernel/src/virtio/` (5.573 linhas), `kernel/src/mmio.rs` (146 linhas), `kernel/src/serial.rs` (217 linhas), `kernel/src/teclado.rs` (864 linhas), `kernel/src/ponteiro.rs` (366 linhas), `kernel/src/qemu.rs` (30 linhas), `kernel/src/main.rs` (911 linhas), `kernel/src/machine.rs` (302 linhas), `kernel/src/trava.rs` (227 linhas), `kernel/src/ordem_das_travas.rs` (584 linhas), `kernel/src/log.rs` (488 linhas).
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`.
 - **Os documentos:** `docs/DEPURACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras, nas duas arquiteturas.
@@ -851,17 +851,17 @@ Bytes de texto que um agente lê antes de começar, por área. **Sem o mapa:** o
 
 | Área | Sem o mapa | Com o mapa | Fração |
 |---|---:|---:|---:|
-| Gate, Policy, autorização e autoridade | 680.882 | 48.808 | 7% |
-| Identidade, TPM, selos e boot medido | 675.806 | 49.141 | 7% |
-| Persistência: journal, âncora, armazém, compactação e cópia | 1.017.290 | 52.045 | 5% |
+| Gate, Policy, autorização e autoridade | 680.882 | 49.096 | 7% |
+| Identidade, TPM, selos e boot medido | 675.806 | 49.177 | 7% |
+| Persistência: journal, âncora, armazém, compactação e cópia | 1.017.290 | 52.082 | 5% |
 | Atualização A/B, iniciador e medição | 637.976 | 53.754 | 8% |
 | Criptografia, canal seguro (Noise), TLS e certificados | 722.087 | 50.835 | 7% |
-| Tecido de segurança (NSF): observação, incidente e evidência | 660.087 | 47.204 | 7% |
-| Malha, enlace, pareamento, fluxos, SDK e handoff | 905.189 | 54.540 | 6% |
+| Tecido de segurança (NSF): observação, incidente e evidência | 660.087 | 47.282 | 7% |
+| Malha, enlace, pareamento, fluxos, SDK e handoff | 905.189 | 54.578 | 6% |
 | Hora, relógios e timer | 32.006 | 45.945 | 143% |
-| Tela, compositor, janelas e interface | 632.955 | 48.952 | 7% |
+| Tela, compositor, janelas e interface | 632.955 | 49.079 | 7% |
 | Rede, HTTP e protocolos externos dos programas | 819.235 | 56.561 | 6% |
-| Memória, tarefas, interrupções e drivers | 604.964 | 44.796 | 7% |
+| Memória, tarefas, interrupções e drivers | 604.964 | 44.986 | 7% |
 | Programas de usuário | 702.016 | 56.073 | 7% |
 | Senha e botão de energia | 52.801 | 44.508 | 84% |
 | Build, xtask, CI, compilador e eficiência | 61.600 | 49.783 | 80% |

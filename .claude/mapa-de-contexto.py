@@ -1,7 +1,8 @@
 """O mapa de contexto do Duke: o que ler para cada tarefa (CLAUDE.md, 6.2 e 6.4).
 
 Uso: python3 -I .claude/mapa-de-contexto.py            gera docs/MAPA.md e o CONTEXTO.md de cada pacote
-     python3 -I .claude/mapa-de-contexto.py --conferir  sai com falha se algum gerado está desatualizado
+     python3 -I .claude/mapa-de-contexto.py --conferir  sai com falha se algum gerado está desatualizado, ou se
+                                                        algum `.rs` da árvore não está em área nenhuma de AREAS
 
 Lê só a árvore: o código, os `//!` dos pacotes, o README e os docs. Não chama a rede, não chama o git e não
 muda nada fora dos arquivos que gera. O mesmo conteúdo da árvore dá sempre os mesmos bytes, para que o
@@ -23,19 +24,21 @@ GERADO = '<!-- Gerado por .claude/mapa-de-contexto.py. Não edite: gere de novo.
 # (área, crítica (7.1), código, docs, bancadas do V3 (7.3), prefixos das decisões em docs/DECISOES.md)
 AREAS = [
     ('Gate, Policy, autorização e autoridade', True,
-     ['politica/', 'kernel/src/autorizacao.rs', 'kernel/src/agent/', 'kernel/src/sessoes.rs', 'kernel/src/pessoas.rs'],
+     ['politica/', 'kernel/src/autorizacao.rs', 'kernel/src/agent/', 'kernel/src/sessoes.rs', 'kernel/src/pessoas.rs',
+      'kernel/src/nativo.rs', 'kernel/src/contencao.rs', 'kernel/src/contrapressao.rs', 'kernel/src/coordenacao.rs',
+      'kernel/src/atividade.rs', 'kernel/src/mensagens.rs', 'kernel/src/dispositivos.rs'],
      ['SEGURANCA.md', 'USABILIDADE.md'], ['as suítes inteiras'],
      ['POL-', 'AUD-', 'COTA-', 'C-PEDIR', 'R13-CONSENT', 'ALC-TEMP', 'C-ORIGEM', 'C-M1']),
     ('Identidade, TPM, selos e boot medido', True,
      ['kernel/src/identidade.rs', 'kernel/src/tpm.rs', 'kernel/src/selo.rs', 'kernel/src/boot_medido.rs',
       'kernel/src/registro_tcg.rs', 'kernel/src/chaves.rs', 'kernel/src/configuracao.rs',
-      'kernel/src/configuracao_nova.rs', 'ancora/'],
+      'kernel/src/configuracao_nova.rs', 'kernel/src/fecho.rs', 'ancora/'],
      ['PLATAFORMAS.md', 'OPERACAO.md'], ['identidade', 'atualizacao'],
      ['R13-BOOT', 'R12-IC-TPM', 'C-ACEITE', 'C-CANCEL7']),
     ('Persistência: journal, âncora, armazém, compactação e cópia', True,
      ['diario/', 'ancora/', 'armazem/', 'kernel/src/persistencia.rs', 'kernel/src/armazem.rs',
       'kernel/src/copia.rs', 'kernel/src/volume.rs', 'kernel/src/particoes.rs', 'kernel/src/bloco.rs',
-      'kernel/src/imagem.rs'],
+      'kernel/src/imagem.rs', 'kernel/src/quedas.rs'],
      ['PERSISTENCIA.md', 'ARMAZENAMENTO.md', 'OPERACAO.md'], ['persistencia', 'copia'],
      ['P-HISTORIA', 'C-COMPACTA', 'B5-', 'R13-DESFAZER']),
     ('Atualização A/B, iniciador e medição', True,
@@ -45,11 +48,12 @@ AREAS = [
      ['sigilo/', 'tls/', 'kernel/src/aleatorio.rs'],
      ['SEGURANCA.md', 'QUIC.md'], ['as suítes inteiras'], ['R12-CERT', 'R12-mTLS', 'R12-QUIC', 'R12-SIMD', 'CERT-B']),
     ('Tecido de segurança (NSF): observação, incidente e evidência', True,
-     ['seguranca/', 'kernel/src/seguranca.rs', 'kernel/src/rastro.rs', 'kernel/src/eventos.rs'],
+     ['seguranca/', 'kernel/src/seguranca.rs', 'kernel/src/rastro.rs', 'kernel/src/eventos.rs',
+      'kernel/src/oleoduto.rs', 'kernel/src/metricas.rs'],
      ['SEGURANCA.md'], ['as suítes inteiras'], ['AUD-']),
     ('Malha, enlace, pareamento, fluxos, SDK e handoff', False,
      ['kernel/src/malha.rs', 'kernel/src/enlace.rs', 'kernel/src/pareamento.rs', 'kernel/src/fluxo.rs',
-      'kernel/src/fluxo/', 'kernel/src/fios/', 'sdk/modelo/'],
+      'kernel/src/fluxo/', 'kernel/src/fios/', 'kernel/src/aviso.rs', 'sdk/modelo/'],
      ['MALHA.md', 'ENLACE.md', 'PAREAMENTO.md', 'FLUXOS.md', 'SDK.md', 'HANDOFF.md'],
      ['enlace', 'pareamento', 'fluxo', 'sdk'], ['R15-', 'DN-', 'SDK-', 'C-PEDIR-REMOTO']),
     ('Hora, relógios e timer', False,
@@ -57,7 +61,8 @@ AREAS = [
      [], ['tempo'], []),
     ('Tela, compositor, janelas e interface', False,
      ['kernel/src/tela/', 'kernel/src/grafico/', 'kernel/src/superficies.rs', 'kernel/src/ui.rs', 'toolkit/',
-      'aparencia/', 'tipografia/'],
+      'aparencia/', 'tipografia/', 'kernel/src/interpretador.rs', 'kernel/src/pseudoterminal.rs',
+      'kernel/src/barra.rs'],
      ['INTERFACE.md', 'USABILIDADE.md'], ['a suíte com `--video virtio`'], ['C-JANELA']),
     # O nome não cita o IC: ele entra no CONTEXTO.md do kernel e da política (CLAUDE.md, 3.1).
     ('Rede, HTTP e protocolos externos dos programas', False,
@@ -68,7 +73,8 @@ AREAS = [
       'kernel/src/irq.rs', 'kernel/src/traps.rs', 'kernel/src/nucleos.rs', 'kernel/src/arch/',
       'kernel/src/nvme.rs', 'kernel/src/pci.rs', 'kernel/src/usb/', 'kernel/src/vfs/', 'kernel/src/virtio/',
       'kernel/src/mmio.rs', 'kernel/src/serial.rs', 'kernel/src/teclado.rs', 'kernel/src/ponteiro.rs',
-      'kernel/src/qemu.rs'],
+      'kernel/src/qemu.rs', 'kernel/src/main.rs', 'kernel/src/machine.rs', 'kernel/src/trava.rs',
+      'kernel/src/ordem_das_travas.rs', 'kernel/src/log.rs'],
      ['DEPURACAO.md'], ['as suítes inteiras, nas duas arquiteturas'], ['M-EXEC', 'DT-1']),
     ('Programas de usuário', False,
      ['programas/', 'kernel/src/usuario/'], ['SDK.md'], ['as suítes inteiras'], ['A9-RESUMO']),
@@ -356,6 +362,20 @@ def gerar():
     return saida
 
 
+def sem_rota():
+    # Todo `.rs` da árvore cai em alguma área da tabela AREAS: o código novo sem rota é um arquivo que nenhum agente
+    # é mandado ler. O `--conferir` reprova com ele, e o conserto é pô-lo na área dele.
+    rotas = [c for a in AREAS for c in a[2]]
+    saida = []
+    for r, ds, fs in os.walk(RAIZ):
+        ds[:] = sorted(d for d in ds if d not in ('target', '.git'))
+        for f in sorted(fs):
+            rel = os.path.relpath(os.path.join(r, f), RAIZ)
+            if f.endswith('.rs') and not any(rel.startswith(c) for c in rotas):
+                saida.append(rel)
+    return saida
+
+
 def main():
     conferir = '--conferir' in sys.argv[1:]
     fora = []
@@ -370,10 +390,16 @@ def main():
             with open(caminho, 'w', encoding='utf-8') as f:
                 f.write(texto)
             print(f'gerado: {rel}')
+    falha = 0
     if fora:
         print('desatualizados — rode `python3 -I .claude/mapa-de-contexto.py`:\n  ' + '\n  '.join(fora))
-        return 1
-    return 0
+        falha = 1
+    orfaos = sem_rota()
+    if orfaos:
+        print('sem rota — ponha cada um na área dele, na tabela AREAS de .claude/mapa-de-contexto.py:\n  ' +
+              '\n  '.join(orfaos))
+        falha = 1
+    return falha
 
 
 if __name__ == '__main__':
