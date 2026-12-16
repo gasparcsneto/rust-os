@@ -22084,8 +22084,9 @@ agora** as decisões do roteiro sem consumidor (a R13-DESFAZER e as das fases
       enumeradas na política, e o 3, o acolhedor (`programas::handoff` e o
       programa `acolhedor`), sem a fonte do código do aceite, que espera a
       DH-4: a pergunta abre, a Pessoa a recusa ou o prazo a vence — no
-      acordar seguinte: o laço não tem temporizador —, e a atividade fica em A; e o 4,
-      a origem e o retomado na conversa (`programas::continuacao`): o botão
+      prazo, pelo temporizador do processo (`time.wake`, a HO-D1, desde o
+      ML-3) —, e a atividade fica em A; e o 4, a origem e o retomado na
+      conversa (`programas::continuacao`): o botão
       "Continuar em", o código na janela, a edição congelada, a dúvida com
       Conferir e Continuar aqui, e o soltar só com o `CONTINUADO`; e o 6, o
       `formulario` como a segunda atividade, sobre o mesmo runtime

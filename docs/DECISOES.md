@@ -7383,8 +7383,9 @@ propostas no documento consolidado de 7/12 (ver o [HANDOFF](HANDOFF.md)).
   Pessoa; a ação genérica da árvore de interface não basta.
 
   **Implementado** (sublote 3c do ML-3). O botão Continuar em da `conversa`
-  e do `formulario` só começa o handoff pela tecla da Pessoa na janela
-  dela: a ação que chega pela árvore de interface (`ui.act`, de um agente
+  e do `formulario` só começa o handoff por uma manifestação da Pessoa na
+  janela dela — o clique do ponteiro ou o Enter do teclado: a ação que
+  chega pela árvore de interface (`ui.act`, de um agente
   ou mesmo com a origem `Pessoa`) é recusada pelo programa — o braço
   `pela_arvore` —, e o log diz `o Continuar em pela arvore nao comeca o
   handoff`. Nenhuma autoridade nova: o gate decide o `ui.act` como sempre,
@@ -7536,8 +7537,9 @@ propostas no documento consolidado de 7/12 (ver o [HANDOFF](HANDOFF.md)).
     (baixa): o TM07 deixa o evento na fila de um processo parado e confere
     que a troca o tira (`5eb56bf`).
   - **Os tetos** (informativo): a cota de processos da COTA-SOMA já é pela
-    mesma identidade, e um titular com cota de até 16 processos nunca chega
-    aos 16 armados; o teto por titular só pesa para o `sistema` (32) e para
+    mesma identidade, e um titular com cota de até 16 processos nunca passa
+    dos 16 armados, e o teto nunca o recusa; o teto por titular só pesa
+    para o `sistema` (32) e para
     papéis com cota maior, e o global, um por fio, não se alcança. Revogar
     um papel não desarma o temporizador já armado, como não desfaz a
     designação de um aviso: ele só acorda, e cada ação depois passa pelo

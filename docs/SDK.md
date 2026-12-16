@@ -474,8 +474,10 @@ faltava (a HO-D1, alternativa (t1), com a HO-RELOGIO (r2), aprovadas em
   chegou, a taxa do papel estourou — continua como era: acorda por evento, e o
   prazo vence no acordar seguinte.
 - **Auditoria e medidas.** A decisão de cada `time.wake` vai à auditoria como
-  a de qualquer comando, e a recusa do comando — o teto, o `notify` — vai como
-  a execução dela; o evento não vai. As medidas vão ao `security.metrics`, em
+  a de qualquer comando, e a execução dela grava o que o gate não diz: o
+  armamento aceito ("armado no canal C para N ms"), o cancelamento
+  ("desarmado" ou "nada armado") e a recusa do comando — o teto, o `notify`,
+  o prazo —; o evento `RELOGIO` não vai. As medidas vão ao `security.metrics`, em
   `timers`: as entradas (`entries`), os armamentos (`armed`) e os rearmes
   (`rearmed`), os eventos publicados (`fired`), os que acharam o canal cheio
   (`full_channel`), os cancelamentos (`canceled`), os descartados — o

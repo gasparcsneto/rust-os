@@ -342,8 +342,9 @@ janela. Não declara `fabric.send`: não procura ninguém, nem manda
 entregas — e descarta as que chegam ao endpoint dele. **Não** declara `system.listen`: não escuta nome do sistema, e por
 isso não ganha o foco ao abrir (DT-1 2(f)). (O implementado declara também
 `fabric.accepted` — a de usar o fluxo que A abriu, desde a HO-I1; antes,
-`fabric.remote` — e `system.read`: ver [o incremento 3](#o-que-o-incremento-3-fez)
-e [a HO-I1](#a-ho-i1-o-acolhedor-sem-fabricremote).) **Não** declara
+`fabric.remote` — e `time.read`, que era `system.read` até a HO-RELOGIO:
+ver [o incremento 3](#o-que-o-incremento-3-fez) e
+[a HO-I1](#a-ho-i1-o-acolhedor-sem-fabricremote).) **Não** declara
 `fabric.remote`: não abre fluxo a Duke nenhum.
 
 **Quem o lança.** A Pessoa, em B, na sessão dela — no Terminal, como
@@ -1000,7 +1001,8 @@ console, e nenhuma porta da suíte aceita no lugar da Pessoa.
   a pergunta, abre com a `OFERTA` conferida e some com o fim do handoff. O
   manifesto é `fabric.offer`, `fabric.stream`, `fabric.remote`,
   `process.run` e `system.read`. Duas permissões não estavam no desenho:
-  `system.read`, porque o relógio dos prazos é `system.uptime`; e
+  `system.read`, porque o relógio dos prazos é `system.uptime` (desde a
+  HO-RELOGIO, o ML-3, é `time.read`, no lugar do `system.read`); e
   `fabric.remote`, porque o gate a decide a cada leitura e escrita de um
   fluxo cujo par é outro Duke — também o **aceito** (`dispositivo_do_pedido`,
   `kernel/src/fluxo.rs`) —, com o manifesto de quem lê: sem ela, a primeira
@@ -1502,8 +1504,8 @@ A HO-D1, alternativa (t1), com a HO-RELOGIO (r2), aprovadas pelo dono em
   o que passou: o evento só acorda, e quem vence o prazo é a máquina, como
   antes.
 - **A origem** — a `conversa` e o `formulario`, pela `Passagem` — faz o mesmo
-  com os prazos dela (`Origem::proximo_prazo`): 90 s da `OFERTA` ao `ACEITO`,
-  40 s do `ESTADO` ao `CONTINUADO`, 40 s da `CONSULTA`. Na dúvida e depois de
+  com os prazos dela (`Origem::proximo_prazo`): 90 s da `OFERTA` até o
+  `ESTADO` sair (o `ACEITO` e a fotografia), 40 s do `ESTADO` ao `CONTINUADO`, 40 s da `CONSULTA`. Na dúvida e depois de
   acabar não há prazo, e o temporizador se desarma. O relógio dos prazos da
   origem anda também no `Relogio`, e continua sem andar com o ponteiro que
   passeia.
@@ -1530,9 +1532,9 @@ A HO-D1, alternativa (t1), com a HO-RELOGIO (r2), aprovadas pelo dono em
 - **Os casos da suíte.** `handoff: o prazo da pergunta` vence os 60 s **sem**
   nenhuma outra mensagem de A — antes, ele acordava o acolhedor com um
   `DESISTO` depois do prazo —, com o mínimo conferido com rigor (nunca antes de
-  60 s) e o máximo com folga; `handoff origem: o CONTINUADO perdido`, `o
-  CONTINUADO tardio` e `handoff formulario: a duvida` vencem os 40 s sem a
-  tecla que acordava o laço. Os prazos de 30 s e de 10 s, e o `PEDIR`, são do
+  60 s) e o máximo com folga; `handoff origem: o CONTINUADO perdido e a
+  CONSULTA`, `o CONTINUADO tardio` e `handoff formulario: a duvida e a
+  CONSULTA` vencem os 40 s sem a tecla que acordava o laço. Os prazos de 30 s e de 10 s, e o `PEDIR`, são do
   acolhedor que aceitou — e o aceite espera a DH-4: o acolhedor de verdade não
   chega a eles na suíte, e o `Acolhedor::proximo_prazo` os confere no hospedeiro
   (`o_proximo_prazo_do_acolhedor_e_o_que_o_tempo_vence`).
