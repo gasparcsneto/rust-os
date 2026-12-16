@@ -41,7 +41,7 @@ A documentação do pacote, no `//!` de `kernel/src/main.rs` (35 linhas): Duke �
 
 ## Os arquivos
 
-- `kernel/src/agent/` — 14.939 linhas, 8 arquivos
+- `kernel/src/agent/` — 14.941 linhas, 8 arquivos
 - `kernel/src/aleatorio.rs` — 135 linhas: Números aleatórios para o kernel.
 - `kernel/src/arch/` — 18.356 linhas, 26 arquivos
 - `kernel/src/armazem.rs` — 1.828 linhas: O armazém no kernel: a árvore gravável, montada em `/armazem`.

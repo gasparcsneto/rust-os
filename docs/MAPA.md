@@ -17,7 +17,7 @@ Gerado por `python3 -I .claude/mapa-de-contexto.py`; o `--conferir` diz se está
 
 ### Gate, Policy, autorização e autoridade — **crítica**
 
-- **O código:** `politica/` (23.548 linhas), `kernel/src/autorizacao.rs` (6.184 linhas), `kernel/src/agent/` (14.939 linhas), `kernel/src/sessoes.rs` (331 linhas), `kernel/src/pessoas.rs` (1.358 linhas), `kernel/src/nativo.rs` (849 linhas), `kernel/src/contencao.rs` (569 linhas), `kernel/src/contrapressao.rs` (746 linhas), `kernel/src/coordenacao.rs` (1.014 linhas), `kernel/src/atividade.rs` (217 linhas), `kernel/src/mensagens.rs` (843 linhas), `kernel/src/dispositivos.rs` (294 linhas), `programas/src/bin/` (17.805 linhas), `seguranca/src/regras.rs` (1.621 linhas).
+- **O código:** `politica/` (23.548 linhas), `kernel/src/autorizacao.rs` (6.184 linhas), `kernel/src/agent/` (14.941 linhas), `kernel/src/sessoes.rs` (331 linhas), `kernel/src/pessoas.rs` (1.358 linhas), `kernel/src/nativo.rs` (849 linhas), `kernel/src/contencao.rs` (569 linhas), `kernel/src/contrapressao.rs` (746 linhas), `kernel/src/coordenacao.rs` (1.014 linhas), `kernel/src/atividade.rs` (217 linhas), `kernel/src/mensagens.rs` (843 linhas), `kernel/src/dispositivos.rs` (294 linhas), `programas/src/bin/` (17.805 linhas), `seguranca/src/regras.rs` (1.621 linhas).
 - **O contexto dos pacotes:** `kernel/CONTEXTO.md`, `politica/CONTEXTO.md`, `programas/CONTEXTO.md`, `seguranca/CONTEXTO.md`.
 - **Os documentos:** `docs/SEGURANCA.md`, `docs/USABILIDADE.md`, `docs/ATUALIZACAO.md` (as seções na parte 2).
 - **As bancadas do V3:** as suítes inteiras.
@@ -834,7 +834,7 @@ A linha inicial e a final de cada seção. Nos maiores, até o nível 3.
 | [`hora/`](../hora/CONTEXTO.md) | 5.942 |
 | [`http/`](../http/CONTEXTO.md) | 13.694 |
 | [`iniciador/`](../iniciador/CONTEXTO.md) | 5.967 |
-| [`kernel/`](../kernel/CONTEXTO.md) | 292.261 |
+| [`kernel/`](../kernel/CONTEXTO.md) | 292.263 |
 | [`politica/`](../politica/CONTEXTO.md) | 23.548 |
 | [`programas/`](../programas/CONTEXTO.md) | 25.259 |
 | [`protocolo/`](../protocolo/CONTEXTO.md) | 8.614 |

@@ -266,7 +266,7 @@ pub(super) fn temporizador_o_cancelamento_desarma() -> Resultado {
             // O armamento e o cancelamento vão ao registro da execução da
             // decisão — o canal e o prazo; o desarmado —, e não
             // só o ALLOW do gate, que não diz qual dos dois foi.
-            let armado = format!("armado no canal {} para 300 ms", a.canal);
+            let armado = format!("armado: 300 ms, canal {}", a.canal);
             let resposta = cancelar(&a);
             if !fs_ok(&resposta) {
                 crate::log_error!("teste", "{}", resposta);

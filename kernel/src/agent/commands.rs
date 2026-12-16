@@ -4346,16 +4346,18 @@ fn time_wake(params: Json, w: &mut JsonWriter) -> fmt::Result {
     match crate::temporizador::armar(fio, canal.chave(), ms) {
         Ok(a) => {
             // O armamento no registro da execução da decisão, como a
-            // designação do aviso: o canal e o prazo — o gate
+            // designação do aviso: o prazo e o canal — o gate
             // grava o ALLOW sem os parâmetros, e sem isto não se distingue
-            // armar de cancelar.
+            // armar de cancelar. O prazo vem antes do canal: o detalhe tem
+            // teto (`MAIOR_DETALHE`), e o corte leva o fim do texto — um
+            // nome de canal longo perde o fim dele, e não o prazo.
             crate::autorizacao::auditar_execucao(
                 "temporizador",
                 Codigo::Allow,
                 &alloc::format!(
-                    "armado no canal {} para {} ms",
-                    crate::aviso::nome_do_canal(canal),
-                    ms
+                    "armado: {} ms, canal {}",
+                    ms,
+                    crate::aviso::nome_do_canal(canal)
                 ),
             );
             w.field_bool("ok", true)?;
