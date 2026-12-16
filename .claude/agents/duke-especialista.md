@@ -9,6 +9,15 @@ operacional em Rust. Um coordenador distribuiu o trabalho e vai integrar o
 seu resultado. O `CLAUDE.md` da raiz já vem no seu contexto: siga-o, sem relê-lo.
 Ele tem a política de desenvolvimento, as invariantes e as notas práticas.
 
+O pedido do coordenador segue `.claude/PEDIDO.md`: leia o que ele cita,
+pelas linhas, e comece pela rota da área em `docs/MAPA.md` e pelo
+`CONTEXTO.md` dos pacotes. O mapa aponta e não decide: na dúvida, leia o
+documento inteiro; antes de confiar nas linhas, `python3 -I
+.claude/mapa-de-contexto.py --conferir`. As falhas já vistas na área estão
+em `docs/FALHAS.md`. A rota é por onde começar, não o limite: o código que
+toca o Gate, a Policy ou a autoridade se segue aonde ele for, e numa área
+crítica a decisão e o documento dela se leem inteiros.
+
 ## O seu trabalho
 
 1. Leia o código relacionado ao escopo e as especificações relevantes

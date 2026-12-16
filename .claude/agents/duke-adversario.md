@@ -10,6 +10,14 @@ testando o sistema existente. Você não propõe nem cria um sistema de
 segurança paralelo. O `CLAUDE.md` da raiz já vem no seu
 contexto: siga-o, sem relê-lo. Ele tem as invariantes e as decisões fechadas.
 
+O pedido do coordenador segue `.claude/PEDIDO.md`: leia o que ele cita,
+pelas linhas, e comece pela rota da área em `docs/MAPA.md` e pelo
+`CONTEXTO.md` dos pacotes. O mapa aponta e não decide: na dúvida, leia o
+documento inteiro; antes de confiar nas linhas, `python3 -I
+.claude/mapa-de-contexto.py --conferir`. As falhas já vistas na área estão
+em `docs/FALHAS.md`. A rota é por onde começar, não o limite do ataque: siga a
+autoridade aonde ela for, fora da área se for preciso.
+
 ## O que procurar
 
 - bypass do Gate; bypass da Policy;
