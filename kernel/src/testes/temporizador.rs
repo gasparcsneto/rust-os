@@ -252,6 +252,32 @@ pub(super) fn temporizador_o_rearme_troca_o_prazo() -> Resultado {
     })
 }
 
+/// O detalhe composto gravou `inteiro` sem o fim, e só porque ele inteiro
+/// não cabia no teto (`politica::auditoria::MAIOR_DETALHE`)? O texto entre
+/// quem pediu e a citação é um começo de `inteiro`, cortado numa fronteira de
+/// palavra e com a marca do corte, que guarda ao menos `essencial` — o que o
+/// registro põe primeiro para não perder —, e o detalhe com `inteiro` no
+/// lugar dele passaria do teto. Os números da suíte inteira (o processo, a
+/// decisão) são mais longos que os de uma rodada filtrada: o mesmo registro
+/// cabe numa e não na outra.
+fn cortado_so_pelo_teto(detalhe: &str, inteiro: &str, essencial: &str) -> bool {
+    use politica::auditoria::{MAIOR_DETALHE, MARCA_DO_CORTE};
+    let Some((antes, citacao)) = detalhe.rsplit_once("; decisao ") else {
+        return false;
+    };
+    let Some((quem, texto)) = antes.rsplit_once("): ") else {
+        return false;
+    };
+    let Some(guardado) = texto.strip_suffix(MARCA_DO_CORTE) else {
+        return false;
+    };
+    let sem_o_teto = quem.len() + "): ".len() + inteiro.len() + "; decisao ".len() + citacao.len();
+    guardado.starts_with(essencial)
+        && inteiro.starts_with(guardado)
+        && inteiro[guardado.len()..].starts_with(' ')
+        && sem_o_teto > MAIOR_DETALHE
+}
+
 // ---------------------------------------------------------------------------
 // TM03 — o cancelamento
 // ---------------------------------------------------------------------------
@@ -301,13 +327,19 @@ pub(super) fn temporizador_o_cancelamento_desarma() -> Resultado {
             ] {
                 esperar_ate(
                     || {
-                        gravado_na_malha(
-                            registro,
-                            "time.wake",
-                            "temporizador",
-                            Codigo::Allow,
-                            trecho,
-                        )
+                        !registros_depois(registro, |e| {
+                            e.metodo == "time.wake"
+                                && e.recurso == "temporizador"
+                                && e.codigo == Codigo::Allow
+                                && (e.detalhe.contains(trecho)
+                                    || (trecho == armado
+                                        && cortado_so_pelo_teto(
+                                            &e.detalhe,
+                                            trecho,
+                                            "armado: 300 ms",
+                                        )))
+                        })
+                        .is_empty()
                     },
                     TETO_DA_MALHA,
                 )

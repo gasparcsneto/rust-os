@@ -113,7 +113,7 @@ A documentação do pacote, no `//!` de `kernel/src/main.rs` (35 linhas): Duke �
 - `kernel/src/tela/` — 1.845 linhas, 3 arquivos
 - `kernel/src/tempo.rs` — 244 linhas: Contagem de tempo desde o boot.
 - `kernel/src/temporizador.rs` — 466 linhas: O temporizador do processo (HO-D1, alternativa (t1), e a HO-RELOGIO):
-- `kernel/src/testes/` — 65.665 linhas, 38 arquivos
+- `kernel/src/testes/` — 65.697 linhas, 38 arquivos
 - `kernel/src/testes.rs` — 87.097 linhas: Suíte de testes do kernel.
 - `kernel/src/tpm.rs` — 787 linhas: O TPM da máquina, pela interface TIS ou pela CRB.
 - `kernel/src/traps.rs` — 674 linhas: Contabilidade e tratamento de falhas, neutra de arquitetura.

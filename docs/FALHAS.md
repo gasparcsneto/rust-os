@@ -57,6 +57,12 @@ em "Em toda área". Este arquivo só registra: as decisões estão em
   `time.wake` punha o prazo depois do nome do canal, e com os PIDs de quatro
   algarismos da suíte inteira o prazo sumia; o V2 filtrado, de PIDs curtos,
   passava — `53f30b8`.
+- **O caso que confere um detalhe com teto aceita o corte legítimo.** Com o
+  prazo primeiro, o nome do canal ainda saía no V3 seguinte: as decisões de
+  seis algarismos da suíte inteira passavam o detalhe do teto por um byte. O
+  caso (`TM03`) aceita o detalhe inteiro, ou cortado só se o inteiro não
+  coubesse, numa fronteira de palavra e com o prazo guardado — e não um
+  trecho mais curto, que esconderia a perda.
 
 ## Identidade, TPM, selos e boot medido
 
