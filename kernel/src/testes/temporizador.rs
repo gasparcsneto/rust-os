@@ -17,7 +17,7 @@ use super::aviso::{Avisado, com_os_avisos, encerrar_todos, pessoa};
 use super::{
     Resultado, TETO_DA_MALHA, decisao_do_envelope, desfecho_na_malha, ditas_na_malha, esperar_ate,
     fs_numero, fs_ok, fs_pedir, fs_texto, gravado_na_malha, linhas_do_programa, manifesto_de_teste,
-    politica_sem,
+    politica_sem, registros_depois,
 };
 use crate::autorizacao::{Chamador, Programa};
 use alloc::format;
@@ -259,9 +259,14 @@ pub(super) fn temporizador_o_cancelamento_desarma() -> Resultado {
         let a = Avisado::lancar(bia)?;
         let r = (|| -> Resultado {
             let desde = crate::log::total_emitidos();
+            let registro = crate::autorizacao::ultimo_registro();
             if geracao(&armar(&a, 300))? != 1 {
                 return Err("a primeira geracao nao e 1");
             }
+            // O armamento e o cancelamento vão ao registro da execução da
+            // decisão — o canal e o prazo; o desarmado —, e não
+            // só o ALLOW do gate, que não diz qual dos dois foi.
+            let armado = format!("armado no canal {} para 300 ms", a.canal);
             let resposta = cancelar(&a);
             if !fs_ok(&resposta) {
                 crate::log_error!("teste", "{}", resposta);
@@ -281,10 +286,58 @@ pub(super) fn temporizador_o_cancelamento_desarma() -> Resultado {
             if crate::temporizador::medidas().desarmados == 0 {
                 return Err("o cancelamento nao foi contado");
             }
-            // Sem nada armado, cancelar de novo não é erro.
+            for (trecho, erro) in [
+                (
+                    armado.as_str(),
+                    "o armamento nao foi gravado com o canal e o prazo",
+                ),
+                ("desarmado", "o cancelamento nao foi gravado"),
+            ] {
+                esperar_ate(
+                    || {
+                        gravado_na_malha(
+                            registro,
+                            "time.wake",
+                            "temporizador",
+                            Codigo::Allow,
+                            trecho,
+                        )
+                    },
+                    TETO_DA_MALHA,
+                )
+                .map_err(|_| {
+                    for (_, e) in registros_depois(registro, |e| e.metodo == "time.wake") {
+                        crate::log_error!(
+                            "teste",
+                            "{} {} {:?} {}",
+                            e.metodo,
+                            e.recurso,
+                            e.codigo,
+                            e.detalhe
+                        );
+                    }
+                    erro
+                })?;
+            }
+            // Sem nada armado, cancelar de novo não é erro, e o registro diz
+            // que não havia o que desarmar.
+            let registro = crate::autorizacao::ultimo_registro();
             if !fs_ok(&cancelar(&a)) {
                 return Err("cancelar o que nao esta armado foi recusado");
             }
+            esperar_ate(
+                || {
+                    gravado_na_malha(
+                        registro,
+                        "time.wake",
+                        "temporizador",
+                        Codigo::Allow,
+                        "nada armado",
+                    )
+                },
+                TETO_DA_MALHA,
+            )
+            .map_err(|_| "o cancelamento sem nada armado nao foi gravado")?;
             // O cancelamento não leva ms nem notify: forma errada, recusada.
             let r = querer(&a, "time.read", r#"{"cancel":true,"ms":100}"#);
             if desfecho_na_malha(&r) != "INVALID_ARGUMENT" {
@@ -498,6 +551,35 @@ pub(super) fn temporizador_o_fim_e_a_troca_levam_o_temporizador() -> Resultado {
                 if crate::temporizador::armado_de_teste(fio).is_some() {
                     return Err("o fim ou a troca nao tirou o temporizador");
                 }
+            }
+            // A troca com o evento já na fila: `b` parado, o temporizador
+            // dispara e o RELOGIO fica no canal; a troca — o caminho que o
+            // `process.exec` chama, isolado — o tira de lá, e a imagem nova
+            // não acorda pelo prazo da anterior.
+            let desde = b.ditar(PAUSAR, 2_000, 0)?;
+            b.dito(desde, "pausando")?;
+            let disparados_antes = crate::temporizador::medidas().disparados;
+            let descartados = crate::eventos::descartados_de_teste();
+            geracao(&armar(&b, 10))?;
+            esperar_ate(
+                || crate::temporizador::medidas().disparados > disparados_antes,
+                TETO_DA_MALHA,
+            )
+            .map_err(|_| "o temporizador de b nao disparou")?;
+            let canal_de_b =
+                crate::eventos::chave_de_teste(&b.canal).ok_or("o canal de b nao esta aberto")?;
+            let relogio_na_fila =
+                || crate::eventos::guarda_de_teste(canal_de_b, |e| e.tipo == tipo::RELOGIO);
+            if !relogio_na_fila() {
+                return Err("o RELOGIO de b nao ficou na fila do canal");
+            }
+            crate::temporizador::trocou_de_imagem(b.fio());
+            if relogio_na_fila() || crate::eventos::descartados_de_teste() <= descartados {
+                return Err("a troca de imagem nao tirou o RELOGIO da fila");
+            }
+            sossego(2_500);
+            if !relogios(&b, desde).is_empty() {
+                return Err("o RELOGIO da imagem anterior chegou depois da troca");
             }
             // A troca de imagem de `a`: o temporizador sai, e nada dispara.
             let disparados = crate::temporizador::medidas().disparados;

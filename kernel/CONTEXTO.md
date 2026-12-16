@@ -41,7 +41,7 @@ A documentação do pacote, no `//!` de `kernel/src/main.rs` (35 linhas): Duke �
 
 ## Os arquivos
 
-- `kernel/src/agent/` — 14.921 linhas, 8 arquivos
+- `kernel/src/agent/` — 14.939 linhas, 8 arquivos
 - `kernel/src/aleatorio.rs` — 135 linhas: Números aleatórios para o kernel.
 - `kernel/src/arch/` — 18.356 linhas, 26 arquivos
 - `kernel/src/armazem.rs` — 1.828 linhas: O armazém no kernel: a árvore gravável, montada em `/armazem`.
@@ -113,7 +113,7 @@ A documentação do pacote, no `//!` de `kernel/src/main.rs` (35 linhas): Duke �
 - `kernel/src/tela/` — 1.845 linhas, 3 arquivos
 - `kernel/src/tempo.rs` — 244 linhas: Contagem de tempo desde o boot.
 - `kernel/src/temporizador.rs` — 466 linhas: O temporizador do processo (HO-D1, alternativa (t1), e a HO-RELOGIO):
-- `kernel/src/testes/` — 65.572 linhas, 38 arquivos
+- `kernel/src/testes/` — 65.654 linhas, 38 arquivos
 - `kernel/src/testes.rs` — 87.097 linhas: Suíte de testes do kernel.
 - `kernel/src/tpm.rs` — 787 linhas: O TPM da máquina, pela interface TIS ou pela CRB.
 - `kernel/src/traps.rs` — 674 linhas: Contabilidade e tratamento de falhas, neutra de arquitetura.

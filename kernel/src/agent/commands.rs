@@ -4311,7 +4311,12 @@ fn time_wake(params: Json, w: &mut JsonWriter) -> fmt::Result {
                 "cancel nao leva ms nem notify",
             );
         }
-        crate::temporizador::desarmar(fio);
+        let havia = crate::temporizador::desarmar(fio);
+        crate::autorizacao::auditar_execucao(
+            "temporizador",
+            Codigo::Allow,
+            if havia { "desarmado" } else { "nada armado" },
+        );
         w.field_bool("ok", true)?;
         w.field_bool("armed", false)?;
         return w.end_object();
@@ -4340,6 +4345,19 @@ fn time_wake(params: Json, w: &mut JsonWriter) -> fmt::Result {
     };
     match crate::temporizador::armar(fio, canal.chave(), ms) {
         Ok(a) => {
+            // O armamento no registro da execução da decisão, como a
+            // designação do aviso: o canal e o prazo — o gate
+            // grava o ALLOW sem os parâmetros, e sem isto não se distingue
+            // armar de cancelar.
+            crate::autorizacao::auditar_execucao(
+                "temporizador",
+                Codigo::Allow,
+                &alloc::format!(
+                    "armado no canal {} para {} ms",
+                    crate::aviso::nome_do_canal(canal),
+                    ms
+                ),
+            );
             w.field_bool("ok", true)?;
             w.field_bool("armed", true)?;
             w.field_u64("generation", a.geracao)?;
