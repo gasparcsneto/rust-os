@@ -44,9 +44,10 @@ código mudado (as duas, se ele é comum):
 cargo xtask test --arch x86_64     # e/ou --arch aarch64
 ```
 
-O filtro: o do `xtask`, quando existir (7.4); até lá, a linha temporária de
-filtro, que **nunca** entra num commit (3.2). Uma suíte filtrada nunca conta
-como a inteira.
+O filtro é o `DUKE_CASOS=<arquivo> cargo xtask test --arch <arq>`, um nome
+de caso por linha (7.4). A lista mora fora da árvore e nunca entra num
+commit (3.2); a CI não a usa (`cargo xtask invariantes` confere). Uma suíte
+filtrada nunca conta como a inteira.
 
 ## V3 — no fim do lote, uma vez, no SHA do lote; o push só depois
 
