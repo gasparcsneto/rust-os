@@ -848,3 +848,9 @@ pub(in crate::testes) fn handoff_formulario_o_canal_tomado() -> Resultado {
         r
     })
 }
+
+/// HO48 no formulário: a ação da árvore no "Continuar em" e no campo do nome
+/// não começa o handoff, e o clique da Pessoa começa (a HO-A3, a (b)).
+pub(in crate::testes) fn handoff_formulario_a_acao_da_arvore() -> Resultado {
+    super::a_acao_da_arvore(FORMULARIO)
+}

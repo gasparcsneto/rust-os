@@ -47239,6 +47239,14 @@ static CASOS: &[Caso] = &[
         f: handoff_origem::handoff_origem_o_agente_na_janela,
     },
     Caso {
+        nome: "handoff origem: a acao da arvore nao comeca (HO-A3)",
+        f: handoff_origem::handoff_origem_a_acao_da_arvore,
+    },
+    Caso {
+        nome: "handoff formulario: a acao da arvore nao comeca (HO-A3)",
+        f: handoff_origem::formulario::handoff_formulario_a_acao_da_arvore,
+    },
+    Caso {
         nome: "handoff origem: o retomado com o TOMA",
         f: handoff_origem::handoff_origem_o_retomado_com_o_toma,
     },

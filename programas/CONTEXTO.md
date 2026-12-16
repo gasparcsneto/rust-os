@@ -52,7 +52,7 @@ A documentação do pacote, no `//!` de `programas/src/lib.rs` (64 linhas): O qu
 - `programas/src/bin/compressao.rs` — 546 linhas: A compressão do HTTP de ponta a ponta, contra o servidor da bancada —
 - `programas/src/bin/consulta.rs` — 101 linhas: Uma visita curta ao servidor HTTP da bancada, para a suíte rodar várias
 - `programas/src/bin/contido.rs` — 77 linhas: Um programa que declara pouco: só `system.read`. Confere de dentro que o
-- `programas/src/bin/conversa.rs` — 729 linhas: A conversa: uma janela e um fluxo nos dois sentidos no mesmo laço — o
+- `programas/src/bin/conversa.rs` — 746 linhas: A conversa: uma janela e um fluxo nos dois sentidos no mesmo laço — o
 - `programas/src/bin/cookies.rs` — 798 linhas: Os cookies de ponta a ponta, contra o servidor da bancada — claro e
 - `programas/src/bin/copiador.rs` — 435 linhas: O copiador: um arquivo do armazém mandado por um fluxo a outro
 - `programas/src/bin/correio.rs` — 91 linhas: Quem atende: a ponta que recebe nos casos `malha:` da suíte — o
@@ -63,7 +63,7 @@ A documentação do pacote, no `//!` de `programas/src/lib.rs` (64 linhas): O qu
 - `programas/src/bin/encerravel.rs` — 145 linhas: Um processo que a suíte encerra: o outro lado dos casos `processos:` de
 - `programas/src/bin/entrada.rs` — 120 linhas: Uma janela que não é do servidor de janelas: a superfície com o canal de
 - `programas/src/bin/fluxos.rs` — 341 linhas: Uma ponta de fluxo para a suíte: os casos `fluxo:` lançam dois deste,
-- `programas/src/bin/formulario.rs` — 456 linhas: Um formulário feito com o toolkit: dois campos e dois botões.
+- `programas/src/bin/formulario.rs` — 471 linhas: Um formulário feito com o toolkit: dois campos e dois botões.
 - `programas/src/bin/fotos.rs` — 206 linhas: Quem manda: a ponta que entrega nos casos `malha:` da suíte — o
 - `programas/src/bin/gestor.rs` — 1.746 linhas: O gestor de canisters: uma pessoa ou um agente opera os canisters de
 - `programas/src/bin/guardar.rs` — 275 linhas: Um programa que guarda dados no armazém do Duke — ver

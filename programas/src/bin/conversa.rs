@@ -582,6 +582,19 @@ fn principal() -> i64 {
         // mensagem, um clique, uma tecla —, e não do ponteiro que passeia.
         let mut mexeu = false;
         for a in acontecimentos {
+            // A HO-A3, a (b), decidida em 7/12/2026: começar o handoff exige
+            // a manifestação da Pessoa — o clique do ponteiro ou o Enter do
+            // teclado, que o kernel só entrega dos dispositivos físicos —, e
+            // a ação genérica da árvore (o `press` ou o `confirm` de um agente
+            // pelo `ui.act`, ou o da Pessoa pelo console) não basta: ela não
+            // começa nada.
+            let pela_arvore = matches!(
+                a,
+                Acontecimento::Evento(Evento {
+                    tipo: tipo::ACAO,
+                    ..
+                })
+            );
             let gesto = match a {
                 // O prazo venceu: o relógio dos prazos da origem anda, sem
                 // ninguém ter mexido.
@@ -666,6 +679,10 @@ fn principal() -> i64 {
             };
             match gesto {
                 Gesto::Acionado(ENVIAR) => c.enviar(),
+                Gesto::Acionado(CONTINUAR_EM) if pela_arvore => {
+                    let _ =
+                        escreverln!("conversa: o Continuar em pela arvore nao comeca o handoff");
+                }
                 Gesto::Acionado(CONTINUAR_EM) => c.continuar_em(),
                 Gesto::Acionado(CONFERIR) => c.conferir(),
                 Gesto::Acionado(CONTINUAR_AQUI) => c.continuar_aqui(),

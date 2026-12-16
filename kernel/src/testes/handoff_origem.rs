@@ -1523,6 +1523,87 @@ pub(super) fn handoff_origem_o_agente_na_janela() -> Resultado {
 }
 
 // ---------------------------------------------------------------------------
+// HO48 — a ação da árvore não começa o handoff (a HO-A3)
+// ---------------------------------------------------------------------------
+
+/// A HO-A3, a (b), decidida em 7/12/2026: começar o handoff exige a
+/// manifestação da Pessoa, e a ação genérica da árvore não basta. Com o nome
+/// do par no campo, o `press` no "Continuar em" e o `confirm` no campo do
+/// nome — de um agente e da Pessoa pelo console, as duas origens da árvore —
+/// não começam nada: a atividade diz no log que ignorou cada um, não pede a
+/// descoberta ao outro Duke e não mostra código. Depois, o clique da Pessoa
+/// pelo ponteiro começa o handoff, e B o recusa. (A mutação que tirasse o
+/// braço da árvore morre aqui: a primeira ação pediria a descoberta.)
+pub(super) fn handoff_origem_a_acao_da_arvore() -> Resultado {
+    a_acao_da_arvore(CONVERSA)
+}
+
+/// O corpo de [`handoff_origem_a_acao_da_arvore`] para a atividade `atv`.
+fn a_acao_da_arvore(atv: Atv) -> Resultado {
+    use crate::ui::{Acao, Origem};
+    com_a(atv, |a, _| {
+        let id_de = |rotulo: &str| -> Result<u32, &'static str> {
+            let indice = crate::superficies::com_descricao(a.camada, |d| {
+                d.elementos.iter().position(|e| e.rotulo == rotulo)
+            })
+            .flatten()
+            .ok_or("a janela nao tem o elemento")?;
+            crate::ui::id_do_elemento(a.camada, indice).ok_or("o elemento nao tem id na arvore")
+        };
+        let botao = id_de("Continuar em")?;
+        let campo = id_de("nome do outro Duke")?;
+        let ignorado = format!(
+            "{}: o Continuar em pela arvore nao comeca o handoff",
+            a.atv.nome
+        );
+        let desde = crate::log::total_emitidos();
+        // O `confirm` pede o arrendamento do campo, que é de quem o editou
+        // por último: o agente põe o nome com `set_value` e age; depois a
+        // Pessoa digita — e toma o campo, pela preempção dela — e age.
+        let agente = Origem::Agente(0);
+        crate::ui::agir(campo, Acao::DefinirValor, Some(NOME_DO_PAR), agente)
+            .map_err(|_| "a arvore recusou o set_value, e o caso nao prova nada")?;
+        let acoes = [
+            (botao, Acao::Pressionar, agente),
+            (campo, Acao::Confirmar, agente),
+            (botao, Acao::Pressionar, Origem::Pessoa),
+            (campo, Acao::Confirmar, Origem::Pessoa),
+        ];
+        for (n, (id, acao, origem)) in acoes.into_iter().enumerate() {
+            if n == 2 {
+                a.digitar(
+                    "nome do outro Duke",
+                    &format!("{}{}", "\u{8}".repeat(40), NOME_DO_PAR),
+                )?;
+            }
+            crate::ui::agir(id, acao, None, origem)
+                .map_err(|_| "a arvore recusou a acao, e o caso nao prova nada")?;
+            esperar_ate(|| linhas_do_programa(desde, &ignorado) == n + 1, TETO).map_err(|_| {
+                crate::log_error!("teste", "acao {} de {:?}", n, origem);
+                "a atividade nao disse que ignorou a acao da arvore"
+            })?;
+        }
+        // Nada começou: nenhuma descoberta na fila do enlace, nenhum código.
+        esperar_ms(500)?;
+        if crate::enlace::tomar().is_some() {
+            return Err("a acao da arvore pediu a descoberta ao outro Duke");
+        }
+        if a.situacao().contains("digite") {
+            return Err("a acao da arvore mostrou o codigo");
+        }
+        // O clique da Pessoa começa.
+        let (mut b, id, _) = comecar(a, desde)?;
+        b.mandar(&Continuar::Recusado {
+            id,
+            motivo: Motivo::Pessoa,
+        })?;
+        b.fim_sem_mais()?;
+        a.esperar_situacao("a Pessoa recusou em par")?;
+        a.continua(desde)
+    })
+}
+
+// ---------------------------------------------------------------------------
 // HO36 — o retomado com o TOMA
 // ---------------------------------------------------------------------------
 
