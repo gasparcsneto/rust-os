@@ -7381,6 +7381,24 @@ propostas no documento consolidado de 7/12 (ver o [HANDOFF](HANDOFF.md)).
   evolução compartilhada com a R13-CONSENT (abaixo).
 - **HO-A3 — (b).** Começar o handoff exige a manifestação legítima da
   Pessoa; a ação genérica da árvore de interface não basta.
+
+  **Implementado** (sublote 3c do ML-3). O botão Continuar em da `conversa`
+  e do `formulario` só começa o handoff pela tecla da Pessoa na janela
+  dela: a ação que chega pela árvore de interface (`ui.act`, de um agente
+  ou mesmo com a origem `Pessoa`) é recusada pelo programa — o braço
+  `pela_arvore` —, e o log diz `o Continuar em pela arvore nao comeca o
+  handoff`. Nenhuma autoridade nova: o gate decide o `ui.act` como sempre,
+  e o programa só não toma a ação como manifestação da Pessoa. Os casos
+  `handoff origem: a acao da arvore nao comeca (HO-A3)` e
+  `handoff formulario: a acao da arvore nao comeca (HO-A3)`
+  (`kernel/src/testes/handoff_origem.rs` e
+  `handoff_origem/formulario.rs`) conferem que nada começa — nenhuma
+  pergunta ao par, nenhum código — e que o clique da Pessoa, depois,
+  começa.
+  **Demonstrado** (16/12/2026, `8930731`): o V1; os dois casos nas suítes
+  filtradas das duas arquiteturas; as mutações H1 e H2, que tiram a guarda
+  de cada atividade, morreram. As suítes inteiras (V3) e a CI (V5) ficam
+  para o fim do ML-3.
 - **HO-B3 — (a)**, condicionada à identificação **inequívoca** da instância
   do processo filho: o pid sozinho não basta se puder ser reutilizado.
   Reutilizar um mecanismo existente, ou um interno equivalente, sem criar
@@ -7428,14 +7446,71 @@ propostas no documento consolidado de 7/12 (ver o [HANDOFF](HANDOFF.md)).
   (`kernel/src/testes/enlace.rs`) e o teste do hospedeiro
   `a_resposta_do_dispositivo_de_antes_nao_e_a_de_agora`
   (`politica::enlace`), com as mutações de cada um descritas no
-  [HANDOFF](HANDOFF.md#a-i-4a-o-dispositivo-fixado). Escritos sem compilar
-  nem rodar: a suíte nas duas arquiteturas, o hospedeiro, as mutações e a
-  revisão adversarial ficam para a validação.
+  [HANDOFF](HANDOFF.md#a-i-4a-o-dispositivo-fixado).
 - **HO-D1 e HO-RELOGIO — (t1)+(r2).** Temporizadores do kernel para os
   programas, limitados por titular, e uma permissão específica de relógio;
   o `system.read` sai dos manifestos que não precisam das outras operações
   dele. Validar os prazos vencidos, o escalonamento, os limites de recursos
   e os canais laterais.
+
+  **HO-RELOGIO — a permissão, implementada** (sublote 3a do ML-3). Uma
+  permissão nova do vocabulário fechado, `time.read` (a sexagésima
+  terceira, no fim da lista — nenhuma muda de bit), sem alcance, não
+  sensível e que não muda o estado de ninguém: autoriza o `system.uptime`
+  e o `time.wake`. O `system.uptime` deixa de pedir `system.read`; o
+  `system.info` continua pedindo. Os papéis `sistema`, `administrador` e
+  `observador` a recebem, ao lado de `system.read`. O `acolhedor`, a
+  `conversa`, o `formulario`, a `carga` e o `incansavel` trocam
+  `system.read` por `time.read` — só mediam prazos —; os programas que
+  ainda usam outra operação de `system.read` ficam com as duas. O caso
+  `manifesto: o relogio dos prazos (HO-RELOGIO)` (`kernel/src/testes.rs`)
+  confere a separação nos dois sentidos — `time.read` dá o `uptime` e não
+  o `info`; `system.read` sozinho não dá mais o `uptime` —, o papel de
+  operador com `time.read` e os manifestos dos três programas do handoff.
+  **Demonstrado** (16/12/2026, `d927f42`): o V1; o caso nas suítes
+  filtradas das duas arquiteturas; a mutação R1 — o `system.uptime` pelo
+  `system.read` de novo — morreu. O V3 e o V5 ficam para o fim do ML-3.
+
+  **HO-D1 — o temporizador, implementado** (sublote 3b do ML-3; a permissão
+  `time.read` e os manifestos são do 3a). Um comando novo, `time.wake`
+  (`ms`, `notify`, `cancel`), com `time.read` e sem recurso, só de processo:
+  arma, ou rearma, **o** temporizador do processo — de um tiro, um por
+  processo, de 1 ms a dez minutos —, e o kernel publica no canal de eventos
+  dele, no primeiro tique depois do prazo, um evento novo, `RELOGIO` (tipo 10,
+  no contrato: a geração do armamento em `a`, um contador do processo, e mais
+  nada). O módulo `kernel/src/temporizador.rs` guarda a tabela por fio sob uma
+  trava, e a passada do coletor de fios — a do aviso da malha — entrega o que
+  venceu: o canal cheio deixa o evento devido, e a passada seguinte tenta de
+  novo; o processo que não escuta mais o canal o perde, sem publicar. Morre
+  com o processo e com a troca de imagem, no mesmo ponto do aviso da malha
+  (`malha::encerrar_o_canal`); o filho de um `fork` não herda. Os tetos: 16
+  armados por `IdentidadeDaCota` (a régua da COTA-SOMA) e um por fio na
+  máquina; acima, `DENY_QUOTA`, e o rearme não conta de novo. Nenhuma
+  autoridade nova: o gate e a Policy decidem o `time.wake` como a todos, o
+  evento só acorda, e cada ação depois dele passa pelo gate. O runtime
+  (`programas::relogio`, `Acontecimento::Relogio`) e o uso: o acolhedor, a
+  `conversa` e o `formulario` armam o prazo mais próximo da máquina
+  (`Acolhedor::proximo_prazo`, `Origem::proximo_prazo`, em
+  `protocolo::handoff`), e os prazos de 60, 30, 10, 90 e 40 s vencem **no
+  prazo**, e não no acordar seguinte: o pior caso de 180 s da pergunta deixou
+  de existir. **Os canais laterais:** a resolução é a do tique (10 ms), a do
+  `system.uptime`, e o evento nunca chega antes do prazo — o temporizador não
+  dá uma régua mais fina do que o relógio que `time.read` já dava —; a
+  geração é do processo, e não diz nada do que os outros armaram; o
+  `due_ms` é o uptime que o `system.uptime` já diz; o teto por titular
+  limita quanto um titular acorda a máquina. Ver [HANDOFF](HANDOFF.md#os-prazos-com-o-temporizador-a-ho-d1)
+  e o [SDK](SDK.md#o-temporizador-do-processo-ho-d1).
+  **Demonstrado** (16/12/2026, `d927f42`): o V1, com os testes do
+  hospedeiro; os casos `temporizador:` (TM01 a TM09) e os `handoff` que
+  vencem os prazos sozinhos, nas suítes filtradas das duas arquiteturas; as
+  mutações T1 a T8 e C1 morreram — o temporizador que não dispara, o que
+  dispara um segundo antes, o cancelamento que não desarma, o teto que não
+  conta, o fim que não leva o temporizador, o canal de outro processo que
+  acorda quem não armou (T6), o canal cheio que perde o evento, o cancelado
+  que passa no teto como um rearme (T8) e o prazo fora da faixa. A T6 e a
+  T8 sobreviveram à primeira rodada e morreram depois de reforçados o
+  TM06 e o TM08. O adversário, as suítes inteiras (V3) e a CI (V5) ficam
+  para o fim do ML-3.
 - **HO-I1 — (a)**, no lugar da (b) recomendada: separar a permissão de usar
   o fluxo remoto aceito da de iniciar fluxos remotos novos, preservando a
   semântica dos fluxos, o Gate, a Policy e o menor privilégio.

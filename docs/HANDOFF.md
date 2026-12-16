@@ -228,6 +228,15 @@ o que se lança.
 Todos ficam abaixo da inatividade do fluxo (120 s), e o acolhedor aceita o
 fluxo pelo aviso, bem dentro do prazo do aceite da malha (30 s).
 
+Os prazos vencem **no prazo**, e não no acordar seguinte: o acolhedor e a
+origem — a `conversa` e o `formulario` — armam, antes de dormir no laço, o
+temporizador do processo (`time.wake`, a HO-D1, com a permissão `time.read`)
+no prazo mais próximo que a máquina tem pendente, e o kernel os acorda com um
+evento `RELOGIO`; ao acordar, o programa lê o relógio e a máquina vence o que
+passou, como sempre. A resolução é a do tique do kernel (10 ms): um prazo vence
+no primeiro tique depois dele, nunca antes. Ver [Os prazos, com o
+temporizador](#os-prazos-com-o-temporizador-a-ho-d1).
+
 ### O que viaja, e o que nunca viaja
 
 Viajam: o id e a atividade na `OFERTA`; o código no `ACEITO`, de B para A;
@@ -751,7 +760,10 @@ dos casos (`HO`) e das mutações (`M`) são os deste desenho.
   - Os que o desenho não numerava, do incremento 4: **HO32** desistir antes
     do `ESTADO` (o `DESISTO`); **HO33** a escolha do acolhedor — o nome e a
     imagem atestada, sem editor —; **HO34** o `CONTINUADO` depois do prazo
-    não solta; **HO35** o agente na janela: o `set_value` com direção e
+    não solta — com o temporizador (HO-D1), a origem acorda sozinha no prazo;
+    e **sem** ele, com o teto do titular cheio e o `time.wake` recusado, a
+    leitura do relógio antes de cada mensagem é que vence o prazo (o caso
+    `o CONTINUADO tardio sem o temporizador`, ML-3) —; **HO35** o agente na janela: o `set_value` com direção e
     largura zero, e a edição congelada.
 - **As mutações.** A origem que solta no `ACEITO` ou ao mandar o `ESTADO`
   (M1, HO20 e HO23); o código mandado na `OFERTA` (M13: o caso confere que
@@ -1018,13 +1030,14 @@ console, e nenhuma porta da suíte aceita no lugar da Pessoa.
   contrato) e sem dispositivo. As entregas que chegam aos endpoints são
   descartadas.
 - **Os prazos.** Antes de cada mensagem e de cada evento o laço lê o relógio e
-  deixa a máquina vencer o que passou. **O laço do runtime não tem
-  temporizador:** o prazo de B vence ao acordar seguinte — uma mensagem de A,
-  o fim do fluxo, o clique —, e não sozinho; a origem (90 s) e a inatividade do
-  fluxo (120 s) acordam o acolhedor, de modo que a pergunta de 60 s pode
-  durar, no pior caso, até uns 180 s, se A a segurar com dados soltos — meio
-  quadro pouco antes dos 60 s, e nada mais até a inatividade. É uma limitação do laço, e não do
-  protocolo; um temporizador no laço seria kernel ou contrato, e [C].
+  deixa a máquina vencer o que passou. Antes da HO-D1, **o laço do runtime não
+  tinha temporizador**: o prazo de B vencia ao acordar seguinte — uma mensagem
+  de A, o fim do fluxo, o clique —, e não sozinho, e a pergunta de 60 s podia
+  durar, no pior caso, até uns 180 s. Hoje o acolhedor arma o temporizador do
+  processo (`time.wake`) no prazo mais próximo da máquina — 60 s na pergunta,
+  30 s no `ESTADO`, 10 s no `PEDIR` e no `ASSUMI` —, e o prazo vence sozinho,
+  com o laço parado: o pior caso deixou de existir (ver [Os prazos, com o
+  temporizador](#os-prazos-com-o-temporizador-a-ho-d1)).
 - **O lançamento.** `caminho(atividade)` é a tabela fechada
   (`/programas/<arquitetura>/conversa` e `/formulario`); `lancar` é
   `bifurcar` e `executar` nela, e o filho não faz mais nada. O pai não espera o
@@ -1223,15 +1236,16 @@ Onde o caso difere do desenho:
   `NAO_ASSUMI`, e a conversa começa vazia; e um programa da Pessoa que não é
   o acolhedor (o `fluxos`) oferecendo `handoff.retomar` não recebe pedido
   nenhum.
-- **HO34** leva 41 s: é o prazo de verdade.
+- **HO34** leva 41 s, e o caso sem o temporizador, outros 41 s: é o prazo de verdade.
 
 **As mutações** (uma de cada vez, a árvore restaurada e o SHA-256 conferido, em
 `x86_64`): ver o relatório do incremento.
 
-Os limites que ficam: o laço não tem temporizador, e os prazos de A (90 s e
-40 s) vencem no acordar seguinte — um evento da Pessoa, uma mensagem, o fim do
-fluxo, a inatividade dele (120 s) —, o que é só mais um motivo para a [C]
-do temporizador; uma linha que chega à conversa entre a fotografia e o
+Os limites que ficam: os prazos de A (90 s e 40 s) vencem no acordar
+seguinte quando o temporizador do processo não se arma (o gate recusou, o teto
+do titular chegou) — um evento da Pessoa, uma mensagem, o fim do fluxo, a
+inatividade dele (120 s); com o temporizador armado, vencem no prazo (a HO-D1,
+abaixo). Uma linha que chega à conversa entre a fotografia e o
 `CONTINUADO` espera e, se a origem solta, vai-se com ela — a outra conversa vê
 "a outra saiu".
 
@@ -1470,3 +1484,55 @@ lote.
   `o_fluxo_aceito_na_padrao`. O plano de validação da proposta: a ponta que
   aceita sem o `fabric.remote` lê e não abre (o FS29 e os HO do acolhedor);
   a mutação que junta as duas (a H1 e a H3 de [FLUXOS](FLUXOS.md#as-mutações-da-ho-i1)).
+
+### Os prazos, com o temporizador (a HO-D1)
+
+O laço do runtime só acordava por evento, e os prazos do handoff venciam no
+acordar seguinte: a pergunta de 60 s, no pior caso, em uns 180 s; o `PEDIR` de
+10 s só quando algo acordava o acolhedor, até a inatividade do fluxo (120 s).
+A HO-D1, alternativa (t1), com a HO-RELOGIO (r2), aprovadas pelo dono em
+7/12/2026, deu ao processo o que faltava — o `time.wake`, o temporizador de
+**um tiro por processo** ([SDK](SDK.md#o-temporizador-do-processo-ho-d1)):
+
+- **O acolhedor** arma, antes de cada espera no laço, o prazo mais próximo da
+  máquina (`Acolhedor::proximo_prazo`, em `protocolo::handoff`): 60 s na
+  pergunta, 30 s no `ESTADO` depois do `ACEITO`, 10 s no `PEDIR` e no `ASSUMI`.
+  Sem handoff, ou sem prazo pendente, o temporizador se desarma. Ao receber o
+  `Relogio`, o acolhedor roda o `tempo()` da máquina — que lê o relógio e vence
+  o que passou: o evento só acorda, e quem vence o prazo é a máquina, como
+  antes.
+- **A origem** — a `conversa` e o `formulario`, pela `Passagem` — faz o mesmo
+  com os prazos dela (`Origem::proximo_prazo`): 90 s da `OFERTA` ao `ACEITO`,
+  40 s do `ESTADO` ao `CONTINUADO`, 40 s da `CONSULTA`. Na dúvida e depois de
+  acabar não há prazo, e o temporizador se desarma. O relógio dos prazos da
+  origem anda também no `Relogio`, e continua sem andar com o ponteiro que
+  passeia.
+- **Os prazos não mudaram:** 60, 30, 10, 90 e 40 s são os do desenho, nas
+  mesmas máquinas, com as mesmas fronteiras — o `proximo_prazo` é o que o
+  `tempo` vence, e um teste do hospedeiro o confere em cada fase. O que mudou é
+  **quando** o programa acorda para vencê-los.
+- **O pior caso de 180 s deixou de existir** — a pergunta vence aos 60 s, mais
+  o tique de 10 ms, com o laço parado —, e a leitura do relógio antes de cada
+  mensagem continua: o `CONTINUADO` tardio nunca vale, com o temporizador
+  armado ou não.
+- **A falha é aberta.** O programa que não consegue armar — o gate recusou, o
+  teto do titular chegou, a taxa do papel estourou — fica como era: acorda por
+  evento, e o prazo vence no acordar seguinte.
+- **O que não mudou:** nenhuma autoridade. O temporizador é do processo, avisa
+  só o canal dele e não decide nada; cada ação depois do aviso — responder,
+  fechar, lançar — passa pelo gate, com o manifesto do programa. A
+  permissão é `time.read`, a do relógio dos prazos, que o acolhedor, a
+  `conversa` e o `formulario` já tinham no lugar do `system.read` (a
+  HO-RELOGIO).
+- **A resolução** é a do tique (10 ms), a do `system.uptime`: o temporizador não
+  dá uma régua mais fina do que o relógio que um programa com `time.read` já
+  tem.
+- **Os casos da suíte.** `handoff: o prazo da pergunta` vence os 60 s **sem**
+  nenhuma outra mensagem de A — antes, ele acordava o acolhedor com um
+  `DESISTO` depois do prazo —, com o mínimo conferido com rigor (nunca antes de
+  60 s) e o máximo com folga; `handoff origem: o CONTINUADO perdido`, `o
+  CONTINUADO tardio` e `handoff formulario: a duvida` vencem os 40 s sem a
+  tecla que acordava o laço. Os prazos de 30 s e de 10 s, e o `PEDIR`, são do
+  acolhedor que aceitou — e o aceite espera a DH-4: o acolhedor de verdade não
+  chega a eles na suíte, e o `Acolhedor::proximo_prazo` os confere no hospedeiro
+  (`o_proximo_prazo_do_acolhedor_e_o_que_o_tempo_vence`).

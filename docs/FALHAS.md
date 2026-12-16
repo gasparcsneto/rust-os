@@ -121,3 +121,10 @@ em "Em toda área". Este arquivo só registra: as decisões estão em
   comando que ignora a lista em silêncio dá um verde que não é o dela (a
   mutação X6 do ML-1 sobreviveu no `iniciador`): todo comando que não é o
   `test` recusa a lista, antes do despacho — `98757a3`.
+- **A conferência que olha uma linha que ninguém guardou reprova tudo.** A
+  exigência da linha `ok` de cada nome (`5bb6a17`) conferia as linhas que o
+  andamento guardava, e ele só guardava o anúncio, o placar e as `FALHOU`:
+  toda suíte filtrada reprovava com os casos verdes, e só o primeiro uso de
+  verdade (o V2 do ML-3) o mostrou, porque o teste do hospedeiro chamava a
+  conferência com as linhas prontas. O andamento guarda a linha do caso que
+  passou, e um teste confere o que ele guarda — `9d6c5f2`.

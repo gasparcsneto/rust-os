@@ -131,7 +131,7 @@ A documentação do pacote, no `//!` de `kernel/src/main.rs` (35 linhas): Duke �
 
 ## Os documentos que o citam
 
-`docs/DECISOES.md` (78), `README.md` (43), `docs/QUIC.md` (19), `docs/DECISOES-PENDENTES.md` (14), `docs/HANDOFF.md` (14), `docs/PERSISTENCIA.md` (13), `docs/OPERACAO.md` (3), `docs/PLATAFORMAS.md` (3).
+`docs/DECISOES.md` (81), `README.md` (43), `docs/QUIC.md` (19), `docs/DECISOES-PENDENTES.md` (14), `docs/HANDOFF.md` (14), `docs/PERSISTENCIA.md` (13), `docs/OPERACAO.md` (3), `docs/PLATAFORMAS.md` (3).
 
 ## Sempre
 

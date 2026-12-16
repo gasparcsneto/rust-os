@@ -133,6 +133,15 @@ toca.
   com os cenários reordenados para somarem 80, 77, 81 e 79 minutos, e o x86
   82 e 79 nas 2 dele. A soma é uma previsão, a partir dos tempos de cada
   cenário; a duração medida sai da CI do lote.
+- **Medido na CI 639** (o `756705e`, 50 de 50 verdes, 2h26): as 4 partes
+  do aarch64 levaram 82, 88, 85 e 83 minutos (eram até 112 em 3), e as 2 do
+  x86, 80 e 88. A CI inteira não encurtou: a `Identidade (aarch64)` esperou
+  uns 70 minutos por uma máquina da CI e acabou às 2h26. O gargalo passou da
+  `Atualização` para a fila das máquinas, com 51 jobs.
+- **O V3 do ICM** (o `6fead01`, só ferramentas e texto: as suítes, sem
+  bancadas), de 04:20 a 08:40: os lints em 7 minutos, a suíte do x86_64 em
+  139 e a do aarch64 em 114 — 4h20. A suíte do x86_64 levou 35 minutos mais
+  que no V3 do ML-0 (104), na mesma máquina; a causa não foi medida.
 
 ## A medição do mapa de contexto
 
